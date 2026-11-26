@@ -30,9 +30,23 @@ namespace BinGames.EditorTools.FeatureArt
         const string RootKey = "BinGames.ArtHub.Root";
         const string ShowAllKey = "BinGames.ArtHub.ShowAllKinds";
 
+        static string DefaultHubRoot =>
+            Path.GetFullPath(Path.Combine(Application.dataPath, "GameRes", "Art", "Production~", "hub"))
+                .Replace('\\', '/')
+                .TrimEnd('/');
+
         public static string Root
         {
-            get => EditorPrefs.GetString(RootKey, "C:/AIArt/projects/BinGames/hub").Replace('\\', '/').TrimEnd('/');
+            get
+            {
+                var cur = EditorPrefs.GetString(RootKey, DefaultHubRoot).Replace('\\', '/').TrimEnd('/');
+                if (string.IsNullOrEmpty(cur) || cur.IndexOf("AIArt/projects/BinGames/hub", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    cur = DefaultHubRoot;
+                    EditorPrefs.SetString(RootKey, cur);
+                }
+                return cur;
+            }
             set => EditorPrefs.SetString(RootKey, value ?? "");
         }
 

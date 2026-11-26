@@ -57,23 +57,28 @@ namespace BinGames.EditorTools.FeatureArt
             }
 
             var modelGo = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
-            var mesh = FindPrimaryMesh(modelGo, modelPath, canonical);
-            if (mesh == null)
+            var validMeshCount = CountValidMeshes(modelGo);
+            Mesh singleMesh = null;
+            if (validMeshCount <= 1)
             {
-                foreach (var a in AssetDatabase.LoadAllAssetsAtPath(modelPath))
+                singleMesh = FindPrimaryMesh(modelGo, modelPath, canonical);
+                if (singleMesh == null)
                 {
-                    if (a is Mesh m)
+                    foreach (var a in AssetDatabase.LoadAllAssetsAtPath(modelPath))
                     {
-                        mesh = m;
-                        break;
+                        if (a is Mesh m)
+                        {
+                            singleMesh = m;
+                            break;
+                        }
                     }
                 }
-            }
 
-            if (mesh == null)
-            {
-                error = $"母带无 Mesh：{modelPath}";
-                return false;
+                if (singleMesh == null)
+                {
+                    error = $"母带无 Mesh：{modelPath}";
+                    return false;
+                }
             }
 
             EnsureAssetFolder(packageDir);
@@ -88,9 +93,33 @@ namespace BinGames.EditorTools.FeatureArt
             var go = new GameObject(canonical);
             try
             {
-                go.AddComponent<MeshFilter>().sharedMesh = mesh;
-                go.AddComponent<MeshRenderer>().sharedMaterial = mat;
-                CopySocketsToPrefabRoot(modelGo, go.transform);
+                if (validMeshCount > 1 && modelGo != null)
+                {
+                    var auxMatCache = new Dictionary<Material, Material>();
+                    var rootMf = modelGo.GetComponent<MeshFilter>();
+                    if (rootMf != null && rootMf.sharedMesh != null)
+                    {
+                        var rootPartName = CleanRootPartName(rootMf);
+                        var rootPartGo = new GameObject(rootPartName);
+                        rootPartGo.transform.SetParent(go.transform, false);
+                        rootPartGo.transform.localPosition = Vector3.zero;
+                        rootPartGo.transform.localRotation = Quaternion.identity;
+                        rootPartGo.transform.localScale = Vector3.one;
+                        CopyMeshAndMaterials(modelGo, rootPartGo, packageDir, canonical, mat, auxMatCache);
+                        CloneHierarchyToPrefab(modelGo.transform, rootPartGo.transform, packageDir, canonical, mat, auxMatCache);
+                    }
+                    else
+                    {
+                        CloneHierarchyToPrefab(modelGo.transform, go.transform, packageDir, canonical, mat, auxMatCache);
+                    }
+                }
+                else
+                {
+                    go.AddComponent<MeshFilter>().sharedMesh = singleMesh;
+                    go.AddComponent<MeshRenderer>().sharedMaterial = mat;
+                    CopySocketsToPrefabRoot(modelGo, go.transform);
+                }
+
                 prefab = PrefabUtility.SaveAsPrefabAsset(go, prefabPath);
             }
             finally
@@ -364,6 +393,214 @@ namespace BinGames.EditorTools.FeatureArt
             mat.enableInstancing = true;
             FeatureArtHunyuanGenerate.PaintPackageStandardMaps(mat, packageDir, canonical);
             EditorUtility.SetDirty(mat);
+        }
+
+        static int CountValidMeshes(GameObject go)
+        {
+            if (go == null)
+            {
+                return 0;
+            }
+
+            var count = 0;
+            foreach (var mf in go.GetComponentsInChildren<MeshFilter>(true))
+            {
+                if (mf != null && mf.sharedMesh != null)
+                {
+                    count++;
+                }
+            }
+
+            return count;
+        }
+
+        static bool IsPrimaryPackageMaterial(string matName, string nodeName, string canonical)
+        {
+            var m = (matName ?? "").ToLowerInvariant();
+            var n = (nodeName ?? "").ToLowerInvariant();
+            if (string.IsNullOrEmpty(m))
+            {
+                return false;
+            }
+
+            foreach (var auxKw in new[] { "wheel", "track", "suspend", "uplink", "core", "pad", "rim", "kit_", "ochre", "emissive", "aux_" })
+            {
+                if (m.Contains(auxKw) || n.Contains(auxKw))
+                {
+                    return false;
+                }
+            }
+
+            if (!string.IsNullOrEmpty(canonical) && m.Contains(canonical.ToLowerInvariant()))
+            {
+                return true;
+            }
+
+            return m.Contains("tripo") || m.Contains("hull") || m.Contains("turret") || m.Contains("primary");
+        }
+
+        static Material EnsureAuxMaterial(string packageDir, string canonical, Material srcMat, Dictionary<Material, Material> cache)
+        {
+            if (srcMat != null && cache.TryGetValue(srcMat, out var cached) && cached != null)
+            {
+                return cached;
+            }
+
+            var matFolder = $"{packageDir}/Materials";
+            EnsureAssetFolder(matFolder);
+
+            var rawName = srcMat != null ? srcMat.name : "aux";
+            var sb = new StringBuilder(rawName.Length);
+            foreach (var ch in rawName)
+            {
+                sb.Append(char.IsLetterOrDigit(ch) || ch == '_' || ch == '-' ? ch : '_');
+            }
+
+            var safeName = sb.ToString().Trim('_');
+            if (string.IsNullOrEmpty(safeName))
+            {
+                safeName = "aux_" + cache.Count;
+            }
+
+            var matPath = $"{matFolder}/{canonical}_{safeName}.mat";
+            var mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+            var shader = Shader.Find(DefaultRuntimeShader);
+            if (mat == null)
+            {
+                mat = new Material(shader) { name = $"{canonical}_{safeName}" };
+                AssetDatabase.CreateAsset(mat, matPath);
+                mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+            }
+            else if (shader != null && mat.shader != shader)
+            {
+                mat.shader = shader;
+            }
+
+            mat.enableInstancing = true;
+            if (srcMat != null)
+            {
+                var baseCol = srcMat.HasProperty("_BaseColor") ? srcMat.GetColor("_BaseColor")
+                    : (srcMat.HasProperty("_Color") ? srcMat.GetColor("_Color") : Color.white);
+                if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", baseCol);
+                if (mat.HasProperty("_Color")) mat.SetColor("_Color", baseCol);
+
+                var mainTex = srcMat.HasProperty("_BaseMap") ? srcMat.GetTexture("_BaseMap")
+                    : (srcMat.HasProperty("_MainTex") ? srcMat.GetTexture("_MainTex") : null);
+                if (mainTex != null)
+                {
+                    if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", mainTex);
+                    if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", mainTex);
+                }
+
+                if (srcMat.HasProperty("_BumpMap") && mat.HasProperty("_BumpMap"))
+                {
+                    var bump = srcMat.GetTexture("_BumpMap");
+                    if (bump != null) mat.SetTexture("_BumpMap", bump);
+                }
+
+                if (srcMat.HasProperty("_Metallic") && mat.HasProperty("_Metallic"))
+                {
+                    mat.SetFloat("_Metallic", srcMat.GetFloat("_Metallic"));
+                }
+
+                var sm = srcMat.HasProperty("_Smoothness") ? srcMat.GetFloat("_Smoothness")
+                    : (srcMat.HasProperty("_Glossiness") ? srcMat.GetFloat("_Glossiness") : 0.35f);
+                if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", sm);
+                if (mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness", sm);
+
+                var emitCol = srcMat.HasProperty("_EmissionColor") ? srcMat.GetColor("_EmissionColor") : Color.black;
+                var emitTex = srcMat.HasProperty("_EmissionMap") ? srcMat.GetTexture("_EmissionMap") : null;
+                if (emitTex != null || emitCol.maxColorComponent > 0.01f)
+                {
+                    if (mat.HasProperty("_EmissionMap")) mat.SetTexture("_EmissionMap", emitTex);
+                    if (mat.HasProperty("_EmissionColor")) mat.SetColor("_EmissionColor", emitCol);
+                    mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.BakedEmissive;
+                    mat.EnableKeyword("_EMISSION");
+                }
+            }
+
+            EditorUtility.SetDirty(mat);
+            if (srcMat != null)
+            {
+                cache[srcMat] = mat;
+            }
+
+            return mat;
+        }
+
+        static string CleanRootPartName(MeshFilter mf)
+        {
+            var meshName = mf != null && mf.sharedMesh != null ? (mf.sharedMesh.name ?? "").Trim() : "";
+            if (meshName.EndsWith("_mesh", StringComparison.OrdinalIgnoreCase))
+            {
+                meshName = meshName.Substring(0, meshName.Length - 5);
+            }
+
+            return !string.IsNullOrEmpty(meshName) ? meshName : "p_root";
+        }
+
+        static void CopyMeshAndMaterials(
+            GameObject src,
+            GameObject dst,
+            string packageDir,
+            string canonical,
+            Material primaryMat,
+            Dictionary<Material, Material> auxCache)
+        {
+            var srcMf = src.GetComponent<MeshFilter>();
+            var srcMr = src.GetComponent<MeshRenderer>();
+            if (srcMf == null || srcMf.sharedMesh == null)
+            {
+                return;
+            }
+
+            dst.AddComponent<MeshFilter>().sharedMesh = srcMf.sharedMesh;
+            var dstMr = dst.AddComponent<MeshRenderer>();
+            var srcMats = srcMr != null ? srcMr.sharedMaterials : Array.Empty<Material>();
+            if (srcMats == null || srcMats.Length == 0)
+            {
+                dstMr.sharedMaterial = primaryMat;
+                return;
+            }
+
+            var mapped = new Material[srcMats.Length];
+            for (var mIdx = 0; mIdx < srcMats.Length; mIdx++)
+            {
+                var sm = srcMats[mIdx];
+                mapped[mIdx] = (sm == null || IsPrimaryPackageMaterial(sm.name, src.name, canonical))
+                    ? primaryMat
+                    : EnsureAuxMaterial(packageDir, canonical, sm, auxCache);
+            }
+
+            dstMr.sharedMaterials = mapped;
+        }
+
+        static void CloneHierarchyToPrefab(
+            Transform srcParent,
+            Transform dstParent,
+            string packageDir,
+            string canonical,
+            Material primaryMat,
+            Dictionary<Material, Material> auxCache)
+        {
+            if (srcParent == null || dstParent == null)
+            {
+                return;
+            }
+
+            for (var i = 0; i < srcParent.childCount; i++)
+            {
+                var srcChild = srcParent.GetChild(i);
+                var dstChild = new GameObject(srcChild.name);
+                dstChild.transform.SetParent(dstParent, false);
+                dstChild.transform.localPosition = srcChild.localPosition;
+                dstChild.transform.localRotation = srcChild.localRotation;
+                dstChild.transform.localScale = srcChild.localScale;
+
+                CopyMeshAndMaterials(srcChild.gameObject, dstChild, packageDir, canonical, primaryMat, auxCache);
+
+                CloneHierarchyToPrefab(srcChild, dstChild.transform, packageDir, canonical, primaryMat, auxCache);
+            }
         }
 
         static Mesh FindPrimaryMesh(GameObject go, string modelPath, string canonical)

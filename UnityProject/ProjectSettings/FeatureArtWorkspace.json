@@ -5622,7 +5622,7 @@
             "notes": "；低矮宽大的履带车体，两条宽履带和装甲裙板，车体中央一个圆形转塔座，车体两侧各有一排收拢的散热鳍，能源核在车体中心，接入口在车顶一侧。",
             "designId": "mch_player_tracked",
             "faction": "玩家",
-            "requirementStatus": "待制作",
+            "requirementStatus": "已绑定",
             "designSources": [
                 "production/design/art-rules/20-Midjourney与Gemini出图口径.md",
                 "production/design/art-rules/05-提示词-机器与角色.md:14",
@@ -6767,7 +6767,7 @@
             "notes": "载体：射弹。多管速射炮，三到六根并排短炮管，下方弹链供弹箱",
             "designId": "mch_player_repeater",
             "faction": "玩家",
-            "requirementStatus": "待制作",
+            "requirementStatus": "已绑定",
             "designSources": [
                 "production/design/art-rules/20-Midjourney与Gemini出图口径.md",
                 "production/design/art-rules/05-提示词-机器与角色.md:28",

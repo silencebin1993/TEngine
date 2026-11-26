@@ -436,22 +436,62 @@ namespace BinGames.EditorTools.FeatureArt
 
             var mfs = prefab.GetComponentsInChildren<MeshFilter>(true);
             var mrs = prefab.GetComponentsInChildren<MeshRenderer>(true);
-            if (mfs.Length != 1 || mrs.Length != 1 || mfs[0].gameObject != prefab || mrs[0].gameObject != prefab)
+            if (mfs.Length == 0 || mfs.Length != mrs.Length)
             {
-                error = $"Prefab 根必须保留唯一 MeshFilter({mfs.Length}) + MeshRenderer({mrs.Length})。";
+                error = $"Prefab 必须包含有效网格且 MeshFilter({mfs.Length}) 与 MeshRenderer({mrs.Length}) 成对一致。";
                 return false;
             }
 
-            var mesh = mfs[0].sharedMesh;
-            var mat = mrs[0].sharedMaterial;
-            if (mesh == null || mat == null)
+            var tris = 0;
+            var hasBounds = false;
+            var bounds = new Bounds();
+            for (var i = 0; i < mfs.Length; i++)
             {
-                error = $"Prefab 缺少 sharedMesh({mesh != null}) 或 sharedMaterial({mat != null})。";
+                var mf = mfs[i];
+                var mr = mrs[i];
+                if (mf.sharedMesh == null)
+                {
+                    error = $"子节点 {mf.gameObject.name} 缺少 sharedMesh。";
+                    return false;
+                }
+
+                tris += mf.sharedMesh.triangles.Length / 3;
+                var b = mf.sharedMesh.bounds;
+                if (!hasBounds)
+                {
+                    bounds = b;
+                    hasBounds = true;
+                }
+                else
+                {
+                    bounds.Encapsulate(b);
+                }
+
+                var mats = mr.sharedMaterials;
+                if (mats == null || mats.Length == 0 || mats.Any(x => x == null))
+                {
+                    error = $"子节点 {mr.gameObject.name} 缺少有效 sharedMaterial。";
+                    return false;
+                }
+
+                foreach (var mm in mats)
+                {
+                    if (!mm.enableInstancing)
+                    {
+                        error = $"材质 {mm.name} 未开启 enableInstancing。";
+                        return false;
+                    }
+                }
+            }
+
+            var mat = AssetDatabase.LoadAssetAtPath<Material>(FeatureArtGamePrefabBaker.RuntimeMatAssetPath(pkgDir, canonical))
+                      ?? mrs[0].sharedMaterial;
+            if (mat == null)
+            {
+                error = $"Prefab 缺少主 runtime 材质。";
                 return false;
             }
 
-            var bounds = mesh.bounds;
-            var tris = mesh.triangles.Length / 3;
             var sockets = new List<string>();
             foreach (var t in prefab.GetComponentsInChildren<Transform>(true))
             {
@@ -572,7 +612,7 @@ namespace BinGames.EditorTools.FeatureArt
 
             summary =
                 $"[INGEST_SUMMARY] pkg={pkgDir} canonical={canonical} slot={slot.id} location={slot.location} " +
-                $"tris={tris} sharedMesh.bounds.size=({bounds.size.x:F4}, {bounds.size.y:F4}, {bounds.size.z:F4}) " +
+                $"parts={mfs.Length} tris={tris} sharedMesh.bounds.size=({bounds.size.x:F4}, {bounds.size.y:F4}, {bounds.size.z:F4}) " +
                 $"sharedMesh.bounds.min=({bounds.min.x:F4}, {bounds.min.y:F4}, {bounds.min.z:F4}) " +
                 $"skt_count={sockets.Count} sockets=[{string.Join(", ", sockets)}] " +
                 $"_MainTex={(mainTex != null ? mainTex.name : "null")} " +
@@ -603,6 +643,53 @@ namespace BinGames.EditorTools.FeatureArt
                 {
                     node.requirementStatus = "已绑定";
                     changed = true;
+                }
+            }
+
+            // 联动更新上层“成品模型/总装”容器节点：若其子级中所有成品主节点(_base)都已绑定，则父容器也同步为“已绑定”
+            var touchedParents = new Queue<string>();
+            foreach (var node in matched)
+            {
+                if (!string.IsNullOrEmpty(node.parentId))
+                {
+                    touchedParents.Enqueue(node.parentId);
+                }
+            }
+
+            var visited = new HashSet<string>(StringComparer.Ordinal);
+            while (touchedParents.Count > 0)
+            {
+                var pid = touchedParents.Dequeue();
+                if (!visited.Add(pid))
+                {
+                    continue;
+                }
+
+                var parent = ws.Find(pid);
+                if (parent == null || parent.archived)
+                {
+                    continue;
+                }
+
+                var directChildren = ws.Children(pid).Where(c => c != null && !c.archived).ToList();
+                var baseKids = directChildren
+                    .Where(c => !string.IsNullOrEmpty(c.id) && c.id.EndsWith("_base", StringComparison.Ordinal))
+                    .ToList();
+                var trackedKids = baseKids.Count > 0
+                    ? baseKids
+                    : directChildren.Where(c => string.Equals(c.kind, "成品模型", StringComparison.Ordinal)).ToList();
+                if (trackedKids.Count > 0 && trackedKids.All(c => string.Equals(c.requirementStatus, "已绑定", StringComparison.Ordinal)))
+                {
+                    if (!string.Equals(parent.requirementStatus, "已绑定", StringComparison.Ordinal))
+                    {
+                        parent.requirementStatus = "已绑定";
+                        changed = true;
+                    }
+
+                    if (!string.IsNullOrEmpty(parent.parentId))
+                    {
+                        touchedParents.Enqueue(parent.parentId);
+                    }
                 }
             }
 
