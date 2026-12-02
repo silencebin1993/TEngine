@@ -1063,7 +1063,9 @@ namespace BinGames.EditorTools.FeatureArt
                     changed = true;
                 }
             }
-            else if (file.Contains("_metallic") || file.Contains("_metalness") || file.Contains("_roughness"))
+            else if (file.Contains("_metallic_smoothness") || file.Contains("_metallic") ||
+                     file.Contains("_metalness") || file.Contains("_roughness") ||
+                     file.Contains("_ao") || file.Contains("_occlusion"))
             {
                 if (tex.textureType != TextureImporterType.Default)
                 {
@@ -1317,9 +1319,10 @@ namespace BinGames.EditorTools.FeatureArt
             return mat.HasProperty("_MainTex") ? mat.GetTexture("_MainTex") : null;
         }
 
-        /// <summary>把整包 {canonical}_* 贴图画到 Standard 材质上（绑定 Prefab 用）。不清贴图。
-        /// 混元 metallic/roughness 是分图，不能直接塞进 Standard 的 MetallicGlossMap（alpha 会被当成 smoothness=1，看起来像白模）。
-        /// 磁盘分图保留；局内只接 albedo+normal，金属度 0。</summary>
+        /// <summary>把整包 {canonical}_* 贴图画到 URP Lit / Standard 材质上（绑定 Prefab 用）。
+        /// 1) 混元 metallic/roughness 是分图，不能直接塞进 MetallicGlossMap；
+        /// 2) 若存在已打包 RGBA 的 {canonical}_metallic_smoothness.png（R=金属度, A=光滑度）与 {canonical}_ao.png，
+        ///    则直连 _MetallicGlossMap 与 _OcclusionMap；否则保留既有安全逻辑（仅 albedo+normal，金属度 0）。</summary>
         internal static void PaintPackageStandardMaps(Material mat, string folder, string name)
         {
             if (mat == null || string.IsNullOrEmpty(folder) || string.IsNullOrEmpty(name))
@@ -1331,28 +1334,85 @@ namespace BinGames.EditorTools.FeatureArt
             var albedo = FindMap(folder, name, isAlbedo: true, "texture_pbr", "albedo", "diffuse", "basecolor", "base_color", "texture");
             var normal = FindMap(folder, name, isAlbedo: false, "normal", "nor");
             var emission = FindMap(folder, name, isAlbedo: false, "emission", "emissive", "emit");
-            PaintStandard(mat, albedo, normal, metallic: null);
+            var packedMs = FindMap(folder, name, isAlbedo: false, "metallic_smoothness");
+            var ao = FindMap(folder, name, isAlbedo: false, "_ao", "occlusion");
+            PaintStandard(mat, albedo, normal, packedMs);
             ApplyPackageEmission(mat, emission);
-            if (mat.HasProperty("_MetallicGlossMap"))
+
+            if (packedMs != null)
             {
-                mat.SetTexture("_MetallicGlossMap", null);
+                if (mat.HasProperty("_Metallic"))
+                {
+                    mat.SetFloat("_Metallic", 1f);
+                }
+
+                if (mat.HasProperty("_Glossiness"))
+                {
+                    mat.SetFloat("_Glossiness", 1f);
+                }
+
+                if (mat.HasProperty("_Smoothness"))
+                {
+                    mat.SetFloat("_Smoothness", 1f);
+                }
+
+                if (mat.HasProperty("_GlossMapScale"))
+                {
+                    mat.SetFloat("_GlossMapScale", 1f);
+                }
+
+                if (mat.HasProperty("_SmoothnessTextureChannel"))
+                {
+                    mat.SetFloat("_SmoothnessTextureChannel", 0f);
+                }
+            }
+            else
+            {
+                if (mat.HasProperty("_MetallicGlossMap"))
+                {
+                    mat.SetTexture("_MetallicGlossMap", null);
+                }
+
+                mat.DisableKeyword("_METALLICGLOSSMAP");
+                mat.DisableKeyword("_METALLICSPECGLOSSMAP");
+                if (mat.HasProperty("_Metallic"))
+                {
+                    mat.SetFloat("_Metallic", 0f);
+                }
+
+                if (mat.HasProperty("_Glossiness"))
+                {
+                    mat.SetFloat("_Glossiness", 0.35f);
+                }
+
+                if (mat.HasProperty("_Smoothness"))
+                {
+                    mat.SetFloat("_Smoothness", 0.35f); // URP Lit 读 _Smoothness
+                }
             }
 
-            mat.DisableKeyword("_METALLICGLOSSMAP");
-            mat.DisableKeyword("_METALLICSPECGLOSSMAP");
-            if (mat.HasProperty("_Metallic"))
+            if (ao != null)
             {
-                mat.SetFloat("_Metallic", 0f);
-            }
+                if (mat.HasProperty("_OcclusionMap"))
+                {
+                    mat.SetTexture("_OcclusionMap", ao);
+                }
 
-            if (mat.HasProperty("_Glossiness"))
-            {
-                mat.SetFloat("_Glossiness", 0.35f);
-            }
+                if (mat.HasProperty("_OcclusionStrength"))
+                {
+                    mat.SetFloat("_OcclusionStrength", 0.75f);
+                }
 
-            if (mat.HasProperty("_Smoothness"))
+                mat.EnableKeyword("_OCCLUSIONMAP");
+            }
+            else
             {
-                mat.SetFloat("_Smoothness", 0.35f); // URP Lit 读 _Smoothness
+                if (mat.HasProperty("_OcclusionMap"))
+                {
+                    mat.SetTexture("_OcclusionMap", null);
+                }
+
+                mat.DisableKeyword("_OCCLUSIONMAP");
             }
         }
 
@@ -1417,9 +1477,10 @@ namespace BinGames.EditorTools.FeatureArt
                 if (isAlbedo)
                 {
                     if (suffix.Contains("_normal") || suffix.Contains("_nor") ||
-                        suffix.Contains("_roughness") || suffix.Contains("_metallic") ||
-                        suffix.Contains("_metalness") || suffix.Contains("_emission") ||
-                        suffix.Contains("_emissive") || suffix.Contains("_emit"))
+                        suffix.Contains("_roughness") || suffix.Contains("_metallic_smoothness") ||
+                        suffix.Contains("_metallic") || suffix.Contains("_metalness") ||
+                        suffix.Contains("_ao") || suffix.Contains("_occlusion") ||
+                        suffix.Contains("_emission") || suffix.Contains("_emissive") || suffix.Contains("_emit"))
                     {
                         continue;
                     }

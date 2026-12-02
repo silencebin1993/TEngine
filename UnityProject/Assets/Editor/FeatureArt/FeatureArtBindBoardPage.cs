@@ -98,11 +98,23 @@ namespace BinGames.EditorTools.FeatureArt
             var up = FeatureArtHub.Up;
             using (new EditorGUILayout.HorizontalScope())
             {
-                GUILayout.Label(up ? "● 素材中心运行中" : "○ 素材中心未启动", EditorStyles.boldLabel);
+                var label = up
+                    ? (FeatureArtHub.ApiVersion > 0 ? $"● 素材中心运行中 (API v{FeatureArtHub.ApiVersion})" : "● 素材中心运行中")
+                    : "○ 素材中心未启动";
+                GUILayout.Label(label, EditorStyles.boldLabel);
                 GUILayout.FlexibleSpace();
+                if (FeatureArtHub.IsOldApi && GUILayout.Button("升级重启", GUILayout.Width(76)))
+                {
+                    if (!FeatureArtHub.RestartServerViaLauncher(out var err))
+                        EditorUtility.DisplayDialog("升级重启", err, "好");
+                }
                 if (GUILayout.Button("打开网页", GUILayout.Width(80))) FeatureArtHub.OpenWeb();
                 if (!up && GUILayout.Button("启动服务", GUILayout.Width(80))) FeatureArtHub.StartServer();
                 if (GUILayout.Button("素材库文件夹", GUILayout.Width(100))) FeatureArtHub.OpenFolder();
+            }
+            if (FeatureArtHub.IsOldApi)
+            {
+                EditorGUILayout.HelpBox($"检测到后台运行的是旧版 API v{FeatureArtHub.ApiVersion}（当前编辑器与网页版需要 v{FeatureArtHub.ExpectedApiVersion}），点击「升级重启」即可自动切换。", MessageType.Warning);
             }
             _showSettings = EditorGUILayout.Foldout(_showSettings, "设置", true);
             if (!_showSettings) return;
@@ -224,8 +236,14 @@ namespace BinGames.EditorTools.FeatureArt
                 GUILayout.Space(14);
                 GUILayout.Label(new GUIContent($"{FeatureArtBoard.RoleLabel(n)}  {n.title}", n.id), GUILayout.MinWidth(120));
                 GUILayout.FlexibleSpace();
-                GUILayout.Label(s == null ? "无素材" : $"图{s.images}" + (s.views.Count > 0 ? $"/视角{s.views.Count}" : "") + (s.models > 0 ? $"  模型{s.models}" : ""),
-                    EditorStyles.miniLabel, GUILayout.Width(120));
+                GUILayout.Label(
+                    s == null
+                        ? "无素材"
+                        : $"图{s.images}" +
+                          (s.views.Count > 0 ? $"/视角{s.views.Count}" : "") +
+                          (s.partImages > 0 ? $"/零件{s.partImages}" : "") +
+                          (s.models > 0 ? $"  模型{s.models}" : ""),
+                    EditorStyles.miniLabel, GUILayout.Width(148));
                 GUILayout.Label(bound ? "✓ 已绑定" : "○ 未绑定", bound ? EditorStyles.miniBoldLabel : EditorStyles.miniLabel, GUILayout.Width(62));
                 if (Importable(s, slot) && GUILayout.Button(bound ? "重新导入" : "导入并绑定", EditorStyles.miniButton, GUILayout.Width(72)))
                     FeatureArtHub.ImportAdopted(n, slot);

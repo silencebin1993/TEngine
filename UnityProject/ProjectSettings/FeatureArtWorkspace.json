@@ -5431,7 +5431,7 @@
             "notes": "；矮宽的轮式工作车，四到六个粗大的越野轮，车体后部是开放式货斗，前部有挂载点可以装推铲，车体中心有能源核，车顶一侧有接入口。朴实、耐用、像工程车。",
             "designId": "mch_player_wheeled",
             "faction": "玩家",
-            "requirementStatus": "待制作",
+            "requirementStatus": "已绑定",
             "designSources": [
                 "production/design/art-rules/20-Midjourney与Gemini出图口径.md",
                 "production/design/art-rules/05-提示词-机器与角色.md:13",
@@ -5450,7 +5450,7 @@
             "notes": "；矮宽的轮式工作车，四到六个粗大的越野轮，车体后部是开放式货斗，前部有挂载点可以装推铲，车体中心有能源核，车顶一侧有接入口。朴实、耐用、像工程车。",
             "designId": "mch_player_wheeled_base",
             "faction": "玩家",
-            "requirementStatus": "待制作",
+            "requirementStatus": "已绑定",
             "designSources": [
                 "production/design/art-rules/20-Midjourney与Gemini出图口径.md",
                 "production/design/art-rules/05-提示词-机器与角色.md:13",

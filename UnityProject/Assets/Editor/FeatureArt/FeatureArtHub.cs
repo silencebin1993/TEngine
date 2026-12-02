@@ -16,22 +16,67 @@ using Debug = UnityEngine.Debug;
 namespace BinGames.EditorTools.FeatureArt
 {
     // 与素材中心（tools/art-hub）共用的数据形状；字段名对应 manifest.json / index.json，多余字段被 JsonUtility 忽略。
-    [Serializable] public sealed class HubImage { public string id, file, session, orig, role, view; public bool picked; }
-    [Serializable] public sealed class HubModel { public string id, file, stage, orig; public int ver; public bool adopted; }
-    [Serializable] public sealed class HubManifest { public List<HubImage> images = new List<HubImage>(); public List<HubModel> models = new List<HubModel>(); }
-    [Serializable] public sealed class HubNodeSummary { public string id, adopted; public int concept, images, unsorted, models; public List<string> views = new List<string>(); }
-    [Serializable] sealed class HubIndex { public List<HubNodeSummary> nodes = new List<HubNodeSummary>(); }
-    [Serializable] sealed class HubText { public string text; }
+    [Serializable] public sealed class HubPartSlot { public string id, name; }
+    [Serializable]
+    public sealed class HubImage
+    {
+        public string id, file, session, orig, name, role, view;
+        public bool picked;
 
-    /// <summary>素材中心的编辑器端：读它写的 index.json / manifest.json（只读），启动服务、开网页、导入已采用模型。</summary>
+        public string DisplayName => !string.IsNullOrEmpty(name) ? name : (orig ?? "");
+
+        public string Stem
+        {
+            get
+            {
+                if (!string.IsNullOrEmpty(name)) return name;
+                if (string.IsNullOrEmpty(orig)) return "";
+                var ext = Path.GetExtension(orig);
+                return !string.IsNullOrEmpty(ext) && FeatureArtHub.IsImageExt(ext)
+                    ? orig.Substring(0, orig.Length - ext.Length)
+                    : orig;
+            }
+        }
+    }
+    [Serializable] public sealed class HubModel { public string id, file, stage, orig; public int ver; public bool adopted; }
+    [Serializable]
+    public sealed class HubManifest
+    {
+        public List<HubImage> images = new List<HubImage>();
+        public List<HubModel> models = new List<HubModel>();
+        public List<HubPartSlot> partSlots = new List<HubPartSlot>();
+    }
+    [Serializable] public sealed class HubNodeSummary { public string id, adopted; public int concept, images, partImages, unsorted, models; public List<string> views = new List<string>(); }
+    [Serializable] public sealed class HubIndex { public List<HubNodeSummary> nodes = new List<HubNodeSummary>(); }
+    [Serializable] public sealed class HubText { public string text; }
+    [Serializable] public sealed class HubStatus { public bool ok, workspace, catalog; public int version; public string hub; }
+
+    internal sealed class HubPipelineInfo
+    {
+        public int TotalStages, Passed, Warn, Failed;
+        public bool HasQa, QaPassed;
+        public int QaErrors;
+    }
+
+    /// <summary>素材中心的编辑器端：读写 index.json / manifest.json（通过本地服务写）、启动服务、开网页、导入已采用模型。</summary>
     internal static class FeatureArtHub
     {
         public const int Port = 7870;
+        public const int ExpectedApiVersion = 7;
         const string RootKey = "BinGames.ArtHub.Root";
         const string ShowAllKey = "BinGames.ArtHub.ShowAllKinds";
+        static readonly HashSet<string> ImageExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            { ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif" };
+        public static bool IsImageExt(string ext) => !string.IsNullOrEmpty(ext) && ImageExts.Contains(ext);
+        public static bool IsImageFile(string path) => !string.IsNullOrEmpty(path) && IsImageExt(Path.GetExtension(path));
 
         static string DefaultHubRoot =>
             Path.GetFullPath(Path.Combine(Application.dataPath, "GameRes", "Art", "Production~", "hub"))
+                .Replace('\\', '/')
+                .TrimEnd('/');
+
+        static string DefaultPipelineRoot =>
+            Path.GetFullPath(Path.Combine(Application.dataPath, "GameRes", "Art", "Production~", "mech-pipeline"))
                 .Replace('\\', '/')
                 .TrimEnd('/');
 
@@ -60,6 +105,7 @@ namespace BinGames.EditorTools.FeatureArt
         public static string Url => "http://127.0.0.1:" + Port;
         static string RepoRoot => Path.GetFullPath(Path.Combine(Application.dataPath, "../../.."));
         static string ServerScript => Path.Combine(RepoRoot, "tools", "art-hub", "server.py");
+        static string LauncherBat => Path.Combine(RepoRoot, "start-art-hub.bat");
 
         // 美术类节点（与服务端 ART_KINDS 一致）
         static readonly HashSet<string> ArtKinds = new HashSet<string> { "成品模型", "源部件", "特效", "图标", "贴图", "概念图", "模型参考" };
@@ -115,6 +161,7 @@ namespace BinGames.EditorTools.FeatureArt
         public static IEnumerable<HubNodeSummary> AllSummaries() { RefreshIndex(); return _map.Values; }
 
         static readonly Dictionary<string, (DateTime time, HubManifest man)> ManCache = new Dictionary<string, (DateTime, HubManifest)>();
+        static readonly Dictionary<string, (DateTime time, HubPipelineInfo info)> PipeCache = new Dictionary<string, (DateTime, HubPipelineInfo)>();
 
         public static HubManifest Manifest(string nodeId)
         {
@@ -125,10 +172,73 @@ namespace BinGames.EditorTools.FeatureArt
                 var t = File.GetLastWriteTimeUtc(p);
                 if (ManCache.TryGetValue(nodeId, out var e) && e.time == t) return e.man;
                 var m = JsonUtility.FromJson<HubManifest>(File.ReadAllText(p, Encoding.UTF8));
+                if (m != null)
+                {
+                    m.images ??= new List<HubImage>();
+                    m.models ??= new List<HubModel>();
+                    m.partSlots ??= new List<HubPartSlot>();
+                }
                 ManCache[nodeId] = (t, m);
                 return m;
             }
             catch (Exception) { return null; }
+        }
+
+        public static HubPipelineInfo PipelineInfo(string nodeId)
+        {
+            if (string.IsNullOrEmpty(nodeId)) return null;
+            var p = Root + "/pipeline/" + nodeId + "/run_state.json";
+            try
+            {
+                if (!File.Exists(p)) return null;
+                var t = File.GetLastWriteTimeUtc(p);
+                if (PipeCache.TryGetValue(nodeId, out var e) && e.time == t) return e.info;
+                var doc = CellArtJson.AsDict(CellArtJson.Deserialize(File.ReadAllText(p, Encoding.UTF8)));
+                if (doc == null) return null;
+                var info = new HubPipelineInfo();
+                var stages = CellArtJson.AsDict(doc.TryGetValue("stages", out var sv) ? sv : null);
+                if (stages != null)
+                {
+                    info.TotalStages = stages.Count;
+                    foreach (var kv in stages)
+                    {
+                        var st = CellArtJson.AsDict(kv.Value);
+                        var status = CellArtJson.Str(st != null && st.TryGetValue("status", out var stv) ? stv : null, "");
+                        if (string.Equals(status, "passed", StringComparison.OrdinalIgnoreCase)) info.Passed++;
+                        else if (string.Equals(status, "warn", StringComparison.OrdinalIgnoreCase)) info.Warn++;
+                        else if (string.Equals(status, "failed", StringComparison.OrdinalIgnoreCase)) info.Failed++;
+                    }
+                }
+                var qa = CellArtJson.AsDict(doc.TryGetValue("qa", out var qv) ? qv : null);
+                if (qa != null)
+                {
+                    info.HasQa = true;
+                    info.QaPassed = CellArtJson.Bool(qa.TryGetValue("passed", out var pv) ? pv : null, false);
+                    var errs = CellArtJson.AsList(qa.TryGetValue("errors", out var ev) ? ev : null);
+                    info.QaErrors = errs?.Count ?? 0;
+                }
+                PipeCache[nodeId] = (t, info);
+                return info;
+            }
+            catch (Exception) { return null; }
+        }
+
+        public static void InvalidateCache(string nodeId = null)
+        {
+            if (!string.IsNullOrEmpty(nodeId))
+            {
+                ManCache.Remove(nodeId);
+                PipeCache.Remove(nodeId);
+            }
+            else
+            {
+                ManCache.Clear();
+                PipeCache.Clear();
+            }
+            _indexTime = default;
+            _nextIndexCheck = 0;
+            RefreshIndex();
+            foreach (var w in Resources.FindObjectsOfTypeAll<FeatureArtBindingWindow>()) w.Repaint();
         }
 
         // ───────────── 缩略图 ─────────────
@@ -154,10 +264,14 @@ namespace BinGames.EditorTools.FeatureArt
 
         // ───────────── 服务状态 / 启动 ─────────────
         static volatile bool _up;
+        static volatile HubStatus _apiStatus;
         static double _nextProbe;
         static bool _probing;
 
         public static bool Up { get { Probe(false); return _up; } }
+        public static HubStatus ApiStatus => _up ? _apiStatus : null;
+        public static int ApiVersion => _up && _apiStatus != null ? _apiStatus.version : 0;
+        public static bool IsOldApi => _up && _apiStatus != null && _apiStatus.version > 0 && _apiStatus.version < ExpectedApiVersion;
 
         static async void Probe(bool force)
         {
@@ -171,9 +285,36 @@ namespace BinGames.EditorTools.FeatureArt
                     var connect = c.ConnectAsync("127.0.0.1", Port);
                     _up = await Task.WhenAny(connect, Task.Delay(300)) == connect && c.Connected;
                 }
+                if (_up)
+                {
+                    await Task.Run(() => RefreshStatusInternal());
+                }
+                else
+                {
+                    _apiStatus = null;
+                }
             }
-            catch (Exception) { _up = false; }
+            catch (Exception) { _up = false; _apiStatus = null; }
             finally { _probing = false; }
+        }
+
+        static void RefreshStatusInternal()
+        {
+            try
+            {
+                var req = (HttpWebRequest)WebRequest.Create(Url + "/api/status");
+                req.Timeout = 1500;
+                using (var r = req.GetResponse())
+                using (var s = new StreamReader(r.GetResponseStream(), Encoding.UTF8))
+                    _apiStatus = JsonUtility.FromJson<HubStatus>(s.ReadToEnd());
+            }
+            catch (Exception) { _apiStatus = null; }
+        }
+
+        public static void RefreshStatus()
+        {
+            Probe(true);
+            if (_up) RefreshStatusInternal();
         }
 
         public static void StartServer()
@@ -193,12 +334,98 @@ namespace BinGames.EditorTools.FeatureArt
                         UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(ServerScript),
                     };
                     psi.EnvironmentVariables["ART_HUB_ROOT"] = Root;
+                    psi.EnvironmentVariables["MECH_PIPELINE_DIR"] = DefaultPipelineRoot;
                     Process.Start(psi);
+                    _nextProbe = 0;
                     return;
                 }
                 catch (Exception) { /* 换下一个启动器 */ }
             }
-            EditorUtility.DisplayDialog("素材中心", "启动失败：找不到 python。请先安装 Python 或手动运行 tools/art-hub/start.cmd。", "好");
+            EditorUtility.DisplayDialog("素材中心", "启动失败：找不到 python。请先安装 Python 或手动运行根目录 start-art-hub.bat。", "好");
+        }
+
+        public static bool RestartServerViaLauncher(out string error)
+        {
+            error = null;
+            if (File.Exists(LauncherBat))
+            {
+                try
+                {
+                    var psi = new ProcessStartInfo("cmd.exe", "/c \"\"" + LauncherBat + "\" -Restart -NoOpen\"")
+                    {
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        WorkingDirectory = RepoRoot,
+                        RedirectStandardError = true,
+                        RedirectStandardOutput = true,
+                    };
+                    psi.EnvironmentVariables["ART_HUB_ROOT"] = Root;
+                    psi.EnvironmentVariables["MECH_PIPELINE_DIR"] = DefaultPipelineRoot;
+                    using (var proc = Process.Start(psi))
+                    {
+                        if (proc != null && !proc.WaitForExit(20000))
+                        {
+                            try { proc.Kill(); } catch (Exception) { }
+                            error = "重启素材中心服务超时。";
+                            return false;
+                        }
+                        if (proc != null && proc.ExitCode != 0)
+                        {
+                            error = "重启脚本返回失败码 " + proc.ExitCode;
+                            return false;
+                        }
+                    }
+                    RefreshStatus();
+                    InvalidateCache();
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    error = ex.Message;
+                    return false;
+                }
+            }
+            error = "找不到根目录 start-art-hub.bat，请手动重启后台服务。";
+            return false;
+        }
+
+        static bool EnsureServerReady(out string error)
+        {
+            error = null;
+            RefreshStatus();
+            if (!_up)
+            {
+                StartServer();
+                var sw = Stopwatch.StartNew();
+                while (sw.ElapsedMilliseconds < 4000)
+                {
+                    System.Threading.Thread.Sleep(200);
+                    try
+                    {
+                        using (var c = new TcpClient())
+                        {
+                            if (c.ConnectAsync("127.0.0.1", Port).Wait(250) && c.Connected)
+                            {
+                                _up = true;
+                                RefreshStatusInternal();
+                                break;
+                            }
+                        }
+                    }
+                    catch (Exception) { }
+                }
+                if (!_up)
+                {
+                    error = "素材中心服务未启动，请先点击「启动服务」或运行根目录 start-art-hub.bat。";
+                    return false;
+                }
+            }
+            if (IsOldApi)
+            {
+                error = $"后台服务版本偏旧（API v{ApiVersion}，需要 v{ExpectedApiVersion}），请点击绑定台顶部「升级重启」或重新双击 start-art-hub.bat。";
+                return false;
+            }
+            return true;
         }
 
         /// <summary>打开网页（服务没起就先起）；nodeId 非空则直接定位到该对象。</summary>
@@ -231,18 +458,244 @@ namespace BinGames.EditorTools.FeatureArt
         }
 
         /// <summary>向服务取"复制给出图 AI 的关键词"。服务没起返回 null。</summary>
-        public static string FetchPrompt(string nodeId, bool branch)
+        public static string FetchPrompt(string nodeId, bool branch) => FetchPrompt(nodeId, branch ? "branch" : "self");
+
+        /// <summary>向服务取关键词或 Flow 拆图提示词（scope = self / branch / split）。</summary>
+        public static string FetchPrompt(string nodeId, string scope)
         {
             if (!Up) return null;
             try
             {
-                var req = (HttpWebRequest)WebRequest.Create(Url + "/api/prompt/" + nodeId + "?scope=" + (branch ? "branch" : "self"));
-                req.Timeout = 2500;
+                var req = (HttpWebRequest)WebRequest.Create(Url + "/api/prompt/" + Uri.EscapeDataString(nodeId) + "?scope=" + Uri.EscapeDataString(scope ?? "self"));
+                req.Timeout = 4000;
                 using (var r = req.GetResponse())
                 using (var s = new StreamReader(r.GetResponseStream(), Encoding.UTF8))
                     return JsonUtility.FromJson<HubText>(s.ReadToEnd()).text;
             }
             catch (Exception) { return null; }
+        }
+
+        // ───────────── 写入接口（通过本地服务同步写入，与网页版同源） ─────────────
+        static bool PostJsonDict(string path, Dictionary<string, object> payload, out Dictionary<string, object> resp, out string error)
+        {
+            var json = CellArtJson.Serialize(payload ?? new Dictionary<string, object>());
+            return PostBytes(path, Encoding.UTF8.GetBytes(json), "application/json; charset=utf-8", out resp, out error);
+        }
+
+        static bool PostBytes(string path, byte[] bytes, string contentType, out Dictionary<string, object> resp, out string error)
+        {
+            resp = null;
+            error = null;
+            if (!EnsureServerReady(out error)) return false;
+            try
+            {
+                var req = (HttpWebRequest)WebRequest.Create(Url + path);
+                req.Method = "POST";
+                req.ContentType = contentType;
+                req.Timeout = 10000;
+                req.ContentLength = bytes.Length;
+                using (var s = req.GetRequestStream())
+                    s.Write(bytes, 0, bytes.Length);
+                using (var r = req.GetResponse())
+                using (var sr = new StreamReader(r.GetResponseStream(), Encoding.UTF8))
+                {
+                    resp = CellArtJson.AsDict(CellArtJson.Deserialize(sr.ReadToEnd()));
+                    return true;
+                }
+            }
+            catch (WebException ex)
+            {
+                if (ex.Response is HttpWebResponse errResp)
+                {
+                    try
+                    {
+                        using (var sr = new StreamReader(errResp.GetResponseStream(), Encoding.UTF8))
+                        {
+                            var d = CellArtJson.AsDict(CellArtJson.Deserialize(sr.ReadToEnd()));
+                            var msg = CellArtJson.Str(d != null && d.TryGetValue("error", out var ev) ? ev : null);
+                            error = !string.IsNullOrEmpty(msg) ? msg : $"请求失败（HTTP {(int)errResp.StatusCode}）";
+                            return false;
+                        }
+                    }
+                    catch (Exception) { }
+                }
+                error = ex.Message;
+                return false;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+        }
+
+        public static (string role, string view) SlotToRoleView(string slot)
+        {
+            if (string.IsNullOrEmpty(slot) || slot == "unsorted") return ("unsorted", "");
+            if (slot == "concept") return ("concept", "");
+            if (slot.StartsWith("part:", StringComparison.Ordinal)) return ("part", slot.Substring(5));
+            return ("view", slot);
+        }
+
+        public static bool UploadImageFile(string nodeId, string localFilePath, string slot, out string error)
+        {
+            error = null;
+            if (string.IsNullOrEmpty(localFilePath) || !File.Exists(localFilePath))
+            {
+                error = "找不到本地图片文件。";
+                return false;
+            }
+            if (!IsImageFile(localFilePath))
+            {
+                error = "仅支持 PNG / JPG / WEBP / BMP / GIF 图片。";
+                return false;
+            }
+            byte[] data;
+            try { data = File.ReadAllBytes(localFilePath); }
+            catch (Exception ex) { error = "读取图片失败：" + ex.Message; return false; }
+
+            var name = Path.GetFileName(localFilePath);
+            var url = $"/api/upload?name={Uri.EscapeDataString(name)}&session=unity&node={Uri.EscapeDataString(nodeId ?? "")}";
+            if (!PostBytes(url, data, "application/octet-stream", out var resp, out error)) return false;
+
+            var status = CellArtJson.Str(resp != null && resp.TryGetValue("status", out var sv) ? sv : null, "");
+            if (status == "dup")
+            {
+                error = "该图片内容已存在于素材库中（已自动去重）。若需挪到此格，请从原图片菜单选择「改为…」。";
+                InvalidateCache(nodeId);
+                return false;
+            }
+            var id = CellArtJson.Str(resp != null && resp.TryGetValue("id", out var iv) ? iv : null, "");
+            var retRole = CellArtJson.Str(resp != null && resp.TryGetValue("role", out var rv) ? rv : null, "");
+            var retView = CellArtJson.Str(resp != null && resp.TryGetValue("view", out var vv) ? vv : null, "");
+            if (!string.IsNullOrEmpty(slot) && status == "assigned" && !string.IsNullOrEmpty(id))
+            {
+                var (targetRole, targetView) = SlotToRoleView(slot);
+                if (retRole != targetRole || retView != targetView)
+                {
+                    if (!AssignImage(nodeId, id, targetRole, targetView, out error)) return false;
+                }
+            }
+            InvalidateCache(nodeId);
+            return true;
+        }
+
+        public static bool RenameImage(string nodeId, string imageId, string newName, out string error)
+        {
+            var body = new Dictionary<string, object> { ["node"] = nodeId, ["id"] = imageId, ["name"] = newName };
+            if (!PostJsonDict("/api/rename-image", body, out _, out error)) return false;
+            InvalidateCache(nodeId);
+            return true;
+        }
+
+        public static bool AssignImage(string nodeId, string imageId, string role, string view, out string error)
+        {
+            var body = new Dictionary<string, object>
+            {
+                ["id"] = imageId, ["node"] = nodeId, ["role"] = role, ["view"] = view ?? "", ["from"] = nodeId,
+            };
+            if (!PostJsonDict("/api/assign", body, out _, out error)) return false;
+            InvalidateCache(nodeId);
+            return true;
+        }
+
+        public static bool PickImage(string nodeId, string imageId, out string error)
+        {
+            var body = new Dictionary<string, object> { ["node"] = nodeId, ["id"] = imageId };
+            if (!PostJsonDict("/api/pick", body, out _, out error)) return false;
+            InvalidateCache(nodeId);
+            return true;
+        }
+
+        public static bool DeleteImage(string nodeId, string imageId, out string error)
+        {
+            var body = new Dictionary<string, object> { ["node"] = nodeId, ["id"] = imageId };
+            if (!PostJsonDict("/api/delete-image", body, out _, out error)) return false;
+            InvalidateCache(nodeId);
+            return true;
+        }
+
+        public static bool FillOrder(string nodeId, out int filled, out string error)
+        {
+            filled = 0;
+            var body = new Dictionary<string, object>
+            {
+                ["node"] = nodeId,
+                ["order"] = new List<object> { "concept", "front", "back", "left", "right" },
+            };
+            if (!PostJsonDict("/api/fill-order", body, out var resp, out error)) return false;
+            if (resp != null && resp.TryGetValue("filled", out var fv))
+                filled = CellArtJson.IntNullable(fv) ?? 0;
+            InvalidateCache(nodeId);
+            return true;
+        }
+
+        public static bool PartSlotAdd(string nodeId, string name, out HubPartSlot created, out string error)
+        {
+            created = null;
+            var body = new Dictionary<string, object> { ["node"] = nodeId, ["action"] = "add", ["name"] = name };
+            if (!PostJsonDict("/api/part-slots", body, out var resp, out error)) return false;
+            var sd = CellArtJson.AsDict(resp != null && resp.TryGetValue("slot", out var sv) ? sv : null);
+            if (sd != null)
+            {
+                created = new HubPartSlot
+                {
+                    id = CellArtJson.Str(sd.TryGetValue("id", out var iv) ? iv : null, ""),
+                    name = CellArtJson.Str(sd.TryGetValue("name", out var nv) ? nv : null, name),
+                };
+            }
+            InvalidateCache(nodeId);
+            return true;
+        }
+
+        public static bool PartSlotAddBatch(string nodeId, IEnumerable<string> names, out int addedCount, out string error)
+        {
+            addedCount = 0;
+            var list = new List<object>();
+            if (names != null) foreach (var n in names) list.Add(n);
+            var body = new Dictionary<string, object> { ["node"] = nodeId, ["action"] = "add-batch", ["names"] = list };
+            if (!PostJsonDict("/api/part-slots", body, out var resp, out error)) return false;
+            var added = CellArtJson.AsList(resp != null && resp.TryGetValue("added", out var av) ? av : null);
+            addedCount = added?.Count ?? 0;
+            InvalidateCache(nodeId);
+            return true;
+        }
+
+        public static bool PartSlotRename(string nodeId, string slotId, string name, out string error)
+        {
+            var body = new Dictionary<string, object> { ["node"] = nodeId, ["action"] = "rename", ["id"] = slotId, ["name"] = name };
+            if (!PostJsonDict("/api/part-slots", body, out _, out error)) return false;
+            InvalidateCache(nodeId);
+            return true;
+        }
+
+        public static bool PartSlotReorder(string nodeId, List<string> ids, out string error)
+        {
+            var list = new List<object>();
+            if (ids != null) foreach (var id in ids) list.Add(id);
+            var body = new Dictionary<string, object> { ["node"] = nodeId, ["action"] = "reorder", ["ids"] = list };
+            if (!PostJsonDict("/api/part-slots", body, out _, out error)) return false;
+            InvalidateCache(nodeId);
+            return true;
+        }
+
+        public static bool PartSlotDelete(string nodeId, string slotId, out int movedToUnsorted, out string error)
+        {
+            movedToUnsorted = 0;
+            var body = new Dictionary<string, object> { ["node"] = nodeId, ["action"] = "delete", ["id"] = slotId };
+            if (!PostJsonDict("/api/part-slots", body, out var resp, out error)) return false;
+            if (resp != null && resp.TryGetValue("movedToUnsorted", out var mv))
+                movedToUnsorted = CellArtJson.IntNullable(mv) ?? 0;
+            InvalidateCache(nodeId);
+            return true;
+        }
+
+        public static bool AdoptModel(string nodeId, string modelId, out string error)
+        {
+            var body = new Dictionary<string, object> { ["node"] = nodeId, ["id"] = modelId };
+            if (!PostJsonDict("/api/adopt-model", body, out _, out error)) return false;
+            InvalidateCache(nodeId);
+            return true;
         }
 
         // ───────────── 编辑器里有窗口开着时，素材中心一有变动就刷新 ─────────────

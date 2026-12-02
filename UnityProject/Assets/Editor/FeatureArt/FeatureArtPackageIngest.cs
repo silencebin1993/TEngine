@@ -503,6 +503,8 @@ namespace BinGames.EditorTools.FeatureArt
 
             var mainTex = mat.HasProperty("_MainTex") ? mat.GetTexture("_MainTex") : null;
             var bumpTex = mat.HasProperty("_BumpMap") ? mat.GetTexture("_BumpMap") : null;
+            var msTex = mat.HasProperty("_MetallicGlossMap") ? mat.GetTexture("_MetallicGlossMap") : null;
+            var aoTex = mat.HasProperty("_OcclusionMap") ? mat.GetTexture("_OcclusionMap") : null;
             var emitTex = mat.HasProperty("_EmissionMap") ? mat.GetTexture("_EmissionMap") : null;
             var emitKeyword = mat.IsKeywordEnabled("_EMISSION");
 
@@ -541,6 +543,15 @@ namespace BinGames.EditorTools.FeatureArt
                     else if (suffix.Contains("_emission") || suffix.Contains("_emissive") || suffix.Contains("_emit"))
                     {
                         hasDiskEmission = true;
+                    }
+                    else if (suffix.Contains("_metallic_smoothness") || suffix.Contains("_ao") || suffix.Contains("_occlusion"))
+                    {
+                        var ti = AssetImporter.GetAtPath(asset) as TextureImporter;
+                        if (ti != null && ti.sRGBTexture)
+                        {
+                            error = $"线性贴图 {asset} 的 sRGBTexture=true（期望 false）。";
+                            return false;
+                        }
                     }
                     else if (!suffix.Contains("_metallic") && !suffix.Contains("_metalness") && !suffix.Contains("_roughness"))
                     {
@@ -617,6 +628,8 @@ namespace BinGames.EditorTools.FeatureArt
                 $"skt_count={sockets.Count} sockets=[{string.Join(", ", sockets)}] " +
                 $"_MainTex={(mainTex != null ? mainTex.name : "null")} " +
                 $"_BumpMap={(bumpTex != null ? bumpTex.name : "null")} NormalImporter={bumpImporterType} " +
+                $"_MetallicGlossMap={(msTex != null ? msTex.name : "null")} " +
+                $"_OcclusionMap={(aoTex != null ? aoTex.name : "null")} " +
                 $"_EmissionMap={(emitTex != null ? emitTex.name : "null")} _EMISSION={emitKeyword} " +
                 $"instancing={mat.enableInstancing} workspace={wsStatus} | {ingestLog}";
             return true;
