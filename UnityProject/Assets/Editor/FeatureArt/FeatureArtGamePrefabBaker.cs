@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEngine;
 
@@ -20,6 +21,8 @@ namespace BinGames.EditorTools.FeatureArt
         // FG15-PL-01（MERGE-PLAN §5.3）：跟着当前管线取 Lit，切 URP 后新烘焙的材质不再是会画成品红的 Standard
         static string DefaultRuntimeShader => BinGames.Presentation.PresentationMaterials.ShaderName(BinGames.Presentation.PresentationMaterialUse.Lit);
         const string RawPrefix = "Assets/GameRes/Raw/";
+        const string PreviewStepRootPrefix = "Assets/PresentationLab/ArtPreview/_StepPreview/";
+        static readonly Regex DupSuffixRegex = new Regex(@"(?:[\._]\d{3})$", RegexOptions.Compiled);
 
         /// <summary>story-018：改 internal 供 <see cref="FeatureArtPackageIngest"/> 判定选中目录是否为合法整包根的直接子文件夹。</summary>
         internal static IEnumerable<string> PackageRoots => FeatureArtCatalogIO.Load().slots
@@ -29,6 +32,27 @@ namespace BinGames.EditorTools.FeatureArt
 
         /// <summary>在整包内烘焙/覆盖 <c>{canonical}.prefab</c> 与 <c>{canonical}_runtime.mat</c>。</summary>
         public static bool TryBakePackage(string packageDir, string canonical, out GameObject prefab, out string error)
+        {
+            return TryBakePackageCore(packageDir, canonical, allowPreviewRoot: false, out prefab, out error);
+        }
+
+        /// <summary>步骤临时预览专用烘焙（位于 <c>Assets/PresentationLab/ArtPreview/_StepPreview/</c>，不修改 catalog 与 workspace）。</summary>
+        public static bool TryBakePreviewPackage(string packageDir, string canonical, out GameObject prefab, out string error)
+        {
+            packageDir = (packageDir ?? "").Replace('\\', '/').TrimEnd('/');
+            canonical = (canonical ?? "").Trim();
+            if (!packageDir.StartsWith(PreviewStepRootPrefix.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+            {
+                prefab = null;
+                error = $"预览包路径必须位于 {PreviewStepRootPrefix} 下：{packageDir}";
+                return false;
+            }
+
+            FeatureArtPackageIngest.NormalizeTextures(packageDir, canonical);
+            return TryBakePackageCore(packageDir, canonical, allowPreviewRoot: true, out prefab, out error);
+        }
+
+        static bool TryBakePackageCore(string packageDir, string canonical, bool allowPreviewRoot, out GameObject prefab, out string error)
         {
             prefab = null;
             error = null;
@@ -40,7 +64,9 @@ namespace BinGames.EditorTools.FeatureArt
                 return false;
             }
 
-            if (!packageDir.StartsWith(RawPrefix, StringComparison.OrdinalIgnoreCase))
+            var inRaw = packageDir.StartsWith(RawPrefix, StringComparison.OrdinalIgnoreCase);
+            var inPreview = allowPreviewRoot && packageDir.StartsWith(PreviewStepRootPrefix.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
+            if (!inRaw && !inPreview)
             {
                 error = "整包必须在 Assets/GameRes/Raw/ 下。";
                 return false;
@@ -416,24 +442,41 @@ namespace BinGames.EditorTools.FeatureArt
 
         static bool IsPrimaryPackageMaterial(string matName, string nodeName, string canonical)
         {
-            var m = (matName ?? "").ToLowerInvariant();
-            var n = (nodeName ?? "").ToLowerInvariant();
+            var m = DupSuffixRegex.Replace((matName ?? "").Trim().ToLowerInvariant(), "");
+            var n = (nodeName ?? "").Trim().ToLowerInvariant();
             if (string.IsNullOrEmpty(m))
             {
                 return false;
             }
 
-            foreach (var auxKw in new[] { "wheel", "track", "suspend", "uplink", "core", "pad", "rim", "kit_", "ochre", "emissive", "aux_" })
+            var c = (canonical ?? "").Trim().ToLowerInvariant();
+            if (!string.IsNullOrEmpty(c))
             {
-                if (m.Contains(auxKw) || n.Contains(auxKw))
+                // 优先精确识别主壳材质（如 mch_player_wheeled_base_primary），绝不能被 canonical 自带的 "wheel" 误伤
+                if (m == c || m == c + "_primary" || m == c + "_runtime" || m.StartsWith(c + "_primary", StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            // 仅把明确的独立辅件子节点名当做辅件（避免匹配根名称 mch_player_wheeled_base）
+            foreach (var nodePrefix in new[] { "p_wheel", "p_track", "p_suspend", "p_uplink", "p_skirt", "p_filler", "kit_" })
+            {
+                if (n.StartsWith(nodePrefix, StringComparison.Ordinal))
                 {
                     return false;
                 }
             }
 
-            if (!string.IsNullOrEmpty(canonical) && m.Contains(canonical.ToLowerInvariant()))
+            var mRemainder = (!string.IsNullOrEmpty(c) && m.StartsWith(c, StringComparison.Ordinal))
+                ? m.Substring(c.Length)
+                : m;
+            foreach (var auxKw in new[] { "kit_", "mat_hardware", "mat_uplink", "wheel", "track", "suspend", "uplink", "pad", "rim", "ochre", "emissive", "aux_" })
             {
-                return true;
+                if (mRemainder.Contains(auxKw))
+                {
+                    return false;
+                }
             }
 
             return m.Contains("tripo") || m.Contains("hull") || m.Contains("turret") || m.Contains("primary");
@@ -450,13 +493,15 @@ namespace BinGames.EditorTools.FeatureArt
             EnsureAssetFolder(matFolder);
 
             var rawName = srcMat != null ? srcMat.name : "aux";
-            var sb = new StringBuilder(rawName.Length);
-            foreach (var ch in rawName)
+            // 剥离 Blender 导出时残留的 .001 / _001 后缀，保证复用同一个稳定材质名
+            var strippedName = DupSuffixRegex.Replace(rawName.Trim(), "");
+            var sb = new StringBuilder(strippedName.Length);
+            foreach (var ch in strippedName)
             {
                 sb.Append(char.IsLetterOrDigit(ch) || ch == '_' || ch == '-' ? ch : '_');
             }
 
-            var safeName = sb.ToString().Trim('_');
+            var safeName = DupSuffixRegex.Replace(sb.ToString().Trim('_'), "");
             if (string.IsNullOrEmpty(safeName))
             {
                 safeName = "aux_" + cache.Count;
@@ -477,7 +522,9 @@ namespace BinGames.EditorTools.FeatureArt
             }
 
             mat.enableInstancing = true;
-            if (srcMat != null)
+            // 优先匹配磁盘上的 {canonical}_{safeName}_* / kit_* 全套 URP 贴图（Albedo + Normal + MetallicSmoothness + AO + Emission）
+            var boundDiskTextures = TryBindAuxDiskTextures(mat, packageDir, canonical, safeName);
+            if (!boundDiskTextures && srcMat != null)
             {
                 var baseCol = srcMat.HasProperty("_BaseColor") ? srcMat.GetColor("_BaseColor")
                     : (srcMat.HasProperty("_Color") ? srcMat.GetColor("_Color") : Color.white);
@@ -486,36 +533,30 @@ namespace BinGames.EditorTools.FeatureArt
 
                 var mainTex = srcMat.HasProperty("_BaseMap") ? srcMat.GetTexture("_BaseMap")
                     : (srcMat.HasProperty("_MainTex") ? srcMat.GetTexture("_MainTex") : null);
-                if (mainTex != null)
-                {
-                    if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", mainTex);
-                    if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", mainTex);
-                }
+                var bumpTex = srcMat.HasProperty("_BumpMap") ? srcMat.GetTexture("_BumpMap") : null;
+                var msTex = srcMat.HasProperty("_MetallicGlossMap") ? srcMat.GetTexture("_MetallicGlossMap") : null;
+                var aoTex = srcMat.HasProperty("_OcclusionMap") ? srcMat.GetTexture("_OcclusionMap") : null;
+                var emitTex = srcMat.HasProperty("_EmissionMap") ? srcMat.GetTexture("_EmissionMap") : null;
 
-                if (srcMat.HasProperty("_BumpMap") && mat.HasProperty("_BumpMap"))
-                {
-                    var bump = srcMat.GetTexture("_BumpMap");
-                    if (bump != null) mat.SetTexture("_BumpMap", bump);
-                }
+                var sm = srcMat.HasProperty("_Smoothness") ? srcMat.GetFloat("_Smoothness")
+                    : (srcMat.HasProperty("_Glossiness") ? srcMat.GetFloat("_Glossiness") : 0.35f);
 
-                if (srcMat.HasProperty("_Metallic") && mat.HasProperty("_Metallic"))
+                FeatureArtHunyuanGenerate.ApplyTextureSetToMaterial(mat, mainTex, bumpTex, msTex, aoTex, emitTex, fallbackSmoothness: sm);
+
+                if (msTex == null && srcMat.HasProperty("_Metallic") && mat.HasProperty("_Metallic"))
                 {
                     mat.SetFloat("_Metallic", srcMat.GetFloat("_Metallic"));
                 }
 
-                var sm = srcMat.HasProperty("_Smoothness") ? srcMat.GetFloat("_Smoothness")
-                    : (srcMat.HasProperty("_Glossiness") ? srcMat.GetFloat("_Glossiness") : 0.35f);
-                if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", sm);
-                if (mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness", sm);
-
-                var emitCol = srcMat.HasProperty("_EmissionColor") ? srcMat.GetColor("_EmissionColor") : Color.black;
-                var emitTex = srcMat.HasProperty("_EmissionMap") ? srcMat.GetTexture("_EmissionMap") : null;
-                if (emitTex != null || emitCol.maxColorComponent > 0.01f)
+                if (emitTex == null)
                 {
-                    if (mat.HasProperty("_EmissionMap")) mat.SetTexture("_EmissionMap", emitTex);
-                    if (mat.HasProperty("_EmissionColor")) mat.SetColor("_EmissionColor", emitCol);
-                    mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.BakedEmissive;
-                    mat.EnableKeyword("_EMISSION");
+                    var emitCol = srcMat.HasProperty("_EmissionColor") ? srcMat.GetColor("_EmissionColor") : Color.black;
+                    if (emitCol.maxColorComponent > 0.01f)
+                    {
+                        if (mat.HasProperty("_EmissionColor")) mat.SetColor("_EmissionColor", emitCol);
+                        mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.BakedEmissive;
+                        mat.EnableKeyword("_EMISSION");
+                    }
                 }
             }
 
@@ -526,6 +567,57 @@ namespace BinGames.EditorTools.FeatureArt
             }
 
             return mat;
+        }
+
+        static bool TryBindAuxDiskTextures(Material mat, string packageDir, string canonical, string baseMatName)
+        {
+            if (mat == null || string.IsNullOrEmpty(packageDir) || string.IsNullOrEmpty(baseMatName))
+            {
+                return false;
+            }
+
+            FeatureArtHunyuanGenerate.ImportMapAssets(packageDir, canonical);
+
+            var prefixes = new List<string>();
+            void AddCandidate(string p)
+            {
+                if (!string.IsNullOrEmpty(p) && !prefixes.Contains(p))
+                {
+                    prefixes.Add(p);
+                }
+            }
+
+            AddCandidate($"{canonical}_{baseMatName}");
+            AddCandidate(baseMatName);
+            if (baseMatName.StartsWith("kit_kit_", StringComparison.OrdinalIgnoreCase))
+            {
+                var singleKit = "kit_" + baseMatName.Substring("kit_kit_".Length);
+                AddCandidate($"{canonical}_{singleKit}");
+                AddCandidate(singleKit);
+            }
+            else if (baseMatName.StartsWith("kit_", StringComparison.OrdinalIgnoreCase))
+            {
+                var doubleKit = "kit_" + baseMatName;
+                AddCandidate($"{canonical}_{doubleKit}");
+                AddCandidate(doubleKit);
+            }
+
+            foreach (var pfx in prefixes)
+            {
+                var albedo = FeatureArtHunyuanGenerate.FindMap(packageDir, pfx, isAlbedo: true, ignoreAuxKitPrefix: false, "texture_pbr", "albedo", "diffuse", "basecolor", "base_color", "texture");
+                var normal = FeatureArtHunyuanGenerate.FindMap(packageDir, pfx, isAlbedo: false, ignoreAuxKitPrefix: false, "normal", "nor");
+                var packedMs = FeatureArtHunyuanGenerate.FindMap(packageDir, pfx, isAlbedo: false, ignoreAuxKitPrefix: false, "metallic_smoothness");
+                var ao = FeatureArtHunyuanGenerate.FindMap(packageDir, pfx, isAlbedo: false, ignoreAuxKitPrefix: false, "_ao", "occlusion");
+                var emission = FeatureArtHunyuanGenerate.FindMap(packageDir, pfx, isAlbedo: false, ignoreAuxKitPrefix: false, "emission", "emissive", "emit");
+
+                if (albedo != null || normal != null || packedMs != null || ao != null || emission != null)
+                {
+                    FeatureArtHunyuanGenerate.ApplyTextureSetToMaterial(mat, albedo, normal, packedMs, ao, emission, fallbackSmoothness: 0.30f);
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         static string CleanRootPartName(MeshFilter mf)

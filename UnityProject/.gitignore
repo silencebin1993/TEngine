@@ -110,3 +110,7 @@ Temp/bin/check/
 # MCP for Unity 运行日志目录，每次连接都会写，不入库（放在 .meta 放行规则之后才生效）
 /[Aa]ssets/UnityMCP/
 /[Aa]ssets/UnityMCP.meta
+
+# Art-Hub 步骤预览临时缓存（放在 .meta 放行规则之后确保 .meta 一并忽略）
+[Aa]ssets/PresentationLab/ArtPreview/_StepPreview/
+[Aa]ssets/PresentationLab/ArtPreview/_StepPreview.meta

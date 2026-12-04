@@ -1005,7 +1005,9 @@ namespace BinGames.EditorTools.FeatureArt
             File.Copy(srcAbs, destAbs, true);
         }
 
-        static void ImportMapAssets(string folder, string name)
+        const string PreviewStepRootPrefix = "Assets/PresentationLab/ArtPreview/_StepPreview/";
+
+        internal static void ImportMapAssets(string folder, string name)
         {
             var dir = AbsFromAsset(folder);
             if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
@@ -1013,17 +1015,24 @@ namespace BinGames.EditorTools.FeatureArt
                 return;
             }
 
-            var prefix = name + "_";
-            foreach (var path in Directory.GetFiles(dir, name + "_*"))
+            var prefix = string.IsNullOrEmpty(name) ? null : name + "_";
+            // 导入整包下全部贴图（含主包贴图与 kit_* 辅助组件贴图），确保法线与线性贴图类型正确
+            foreach (var path in Directory.GetFiles(dir))
             {
                 ImportOneMap(folder + "/" + Path.GetFileName(path), prefix);
             }
         }
 
-        static void ImportOneMap(string assetPath, string canonicalPrefix = null)
+        internal static void ImportOneMap(string assetPath, string canonicalPrefix = null)
         {
-            if (string.IsNullOrEmpty(assetPath) ||
-                !assetPath.StartsWith(RawPrefix, StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrEmpty(assetPath))
+            {
+                return;
+            }
+
+            var normalized = assetPath.Replace('\\', '/');
+            if (!normalized.StartsWith(RawPrefix, StringComparison.OrdinalIgnoreCase) &&
+                !normalized.StartsWith(PreviewStepRootPrefix, StringComparison.OrdinalIgnoreCase))
             {
                 return;
             }
@@ -1319,6 +1328,81 @@ namespace BinGames.EditorTools.FeatureArt
             return mat.HasProperty("_MainTex") ? mat.GetTexture("_MainTex") : null;
         }
 
+        /// <summary>统一将整套 URP/Standard PBR 贴图与 Shader Keyword 写入材质，供主材质与辅助组件材质共用。</summary>
+        internal static void ApplyTextureSetToMaterial(
+            Material mat,
+            Texture albedo,
+            Texture normal,
+            Texture packedMs,
+            Texture ao,
+            Texture emission,
+            float fallbackSmoothness = 0.25f)
+        {
+            if (mat == null)
+            {
+                return;
+            }
+
+            if (albedo != null)
+            {
+                if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", Color.white);
+                if (mat.HasProperty("_Color")) mat.SetColor("_Color", Color.white);
+                if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", albedo);
+                if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", albedo);
+                if (mat.HasProperty("_ColorMap")) mat.SetTexture("_ColorMap", albedo);
+            }
+
+            if (normal != null)
+            {
+                if (mat.HasProperty("_BumpMap")) mat.SetTexture("_BumpMap", normal);
+                if (mat.HasProperty("_NormalMap")) mat.SetTexture("_NormalMap", normal);
+                if (mat.HasProperty("_BumpScale")) mat.SetFloat("_BumpScale", 1f);
+                mat.EnableKeyword("_NORMALMAP");
+            }
+            else
+            {
+                if (mat.HasProperty("_BumpMap")) mat.SetTexture("_BumpMap", null);
+                if (mat.HasProperty("_NormalMap")) mat.SetTexture("_NormalMap", null);
+                mat.DisableKeyword("_NORMALMAP");
+            }
+
+            if (packedMs != null)
+            {
+                if (mat.HasProperty("_MetallicGlossMap")) mat.SetTexture("_MetallicGlossMap", packedMs);
+                mat.EnableKeyword("_METALLICGLOSSMAP");
+                mat.EnableKeyword("_METALLICSPECGLOSSMAP"); // URP Lit 的同义开关
+                if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", 1f);
+                if (mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness", 1f);
+                if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 1f);
+                if (mat.HasProperty("_GlossMapScale")) mat.SetFloat("_GlossMapScale", 1f);
+                if (mat.HasProperty("_SmoothnessTextureChannel")) mat.SetFloat("_SmoothnessTextureChannel", 0f);
+            }
+            else
+            {
+                if (mat.HasProperty("_MetallicGlossMap")) mat.SetTexture("_MetallicGlossMap", null);
+                mat.DisableKeyword("_METALLICGLOSSMAP");
+                mat.DisableKeyword("_METALLICSPECGLOSSMAP");
+                if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", 0f);
+                if (mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness", fallbackSmoothness);
+                if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", fallbackSmoothness);
+            }
+
+            if (ao != null)
+            {
+                if (mat.HasProperty("_OcclusionMap")) mat.SetTexture("_OcclusionMap", ao);
+                if (mat.HasProperty("_OcclusionStrength")) mat.SetFloat("_OcclusionStrength", 0.75f);
+                mat.EnableKeyword("_OCCLUSIONMAP");
+            }
+            else
+            {
+                if (mat.HasProperty("_OcclusionMap")) mat.SetTexture("_OcclusionMap", null);
+                mat.DisableKeyword("_OCCLUSIONMAP");
+            }
+
+            ApplyPackageEmission(mat, emission);
+            mat.enableInstancing = true;
+        }
+
         /// <summary>把整包 {canonical}_* 贴图画到 URP Lit / Standard 材质上（绑定 Prefab 用）。
         /// 1) 混元 metallic/roughness 是分图，不能直接塞进 MetallicGlossMap；
         /// 2) 若存在已打包 RGBA 的 {canonical}_metallic_smoothness.png（R=金属度, A=光滑度）与 {canonical}_ao.png，
@@ -1336,84 +1420,7 @@ namespace BinGames.EditorTools.FeatureArt
             var emission = FindMap(folder, name, isAlbedo: false, "emission", "emissive", "emit");
             var packedMs = FindMap(folder, name, isAlbedo: false, "metallic_smoothness");
             var ao = FindMap(folder, name, isAlbedo: false, "_ao", "occlusion");
-            PaintStandard(mat, albedo, normal, packedMs);
-            ApplyPackageEmission(mat, emission);
-
-            if (packedMs != null)
-            {
-                if (mat.HasProperty("_Metallic"))
-                {
-                    mat.SetFloat("_Metallic", 1f);
-                }
-
-                if (mat.HasProperty("_Glossiness"))
-                {
-                    mat.SetFloat("_Glossiness", 1f);
-                }
-
-                if (mat.HasProperty("_Smoothness"))
-                {
-                    mat.SetFloat("_Smoothness", 1f);
-                }
-
-                if (mat.HasProperty("_GlossMapScale"))
-                {
-                    mat.SetFloat("_GlossMapScale", 1f);
-                }
-
-                if (mat.HasProperty("_SmoothnessTextureChannel"))
-                {
-                    mat.SetFloat("_SmoothnessTextureChannel", 0f);
-                }
-            }
-            else
-            {
-                if (mat.HasProperty("_MetallicGlossMap"))
-                {
-                    mat.SetTexture("_MetallicGlossMap", null);
-                }
-
-                mat.DisableKeyword("_METALLICGLOSSMAP");
-                mat.DisableKeyword("_METALLICSPECGLOSSMAP");
-                if (mat.HasProperty("_Metallic"))
-                {
-                    mat.SetFloat("_Metallic", 0f);
-                }
-
-                if (mat.HasProperty("_Glossiness"))
-                {
-                    mat.SetFloat("_Glossiness", 0.35f);
-                }
-
-                if (mat.HasProperty("_Smoothness"))
-                {
-                    mat.SetFloat("_Smoothness", 0.35f); // URP Lit 读 _Smoothness
-                }
-            }
-
-            if (ao != null)
-            {
-                if (mat.HasProperty("_OcclusionMap"))
-                {
-                    mat.SetTexture("_OcclusionMap", ao);
-                }
-
-                if (mat.HasProperty("_OcclusionStrength"))
-                {
-                    mat.SetFloat("_OcclusionStrength", 0.75f);
-                }
-
-                mat.EnableKeyword("_OCCLUSIONMAP");
-            }
-            else
-            {
-                if (mat.HasProperty("_OcclusionMap"))
-                {
-                    mat.SetTexture("_OcclusionMap", null);
-                }
-
-                mat.DisableKeyword("_OCCLUSIONMAP");
-            }
+            ApplyTextureSetToMaterial(mat, albedo, normal, packedMs, ao, emission, fallbackSmoothness: 0.35f);
         }
 
         static void ApplyPackageEmission(Material mat, Texture emission)
@@ -1450,7 +1457,12 @@ namespace BinGames.EditorTools.FeatureArt
             }
         }
 
-        static Texture2D FindMap(string folder, string name, bool isAlbedo, params string[] hints)
+        internal static Texture2D FindMap(string folder, string name, bool isAlbedo, params string[] hints)
+        {
+            return FindMap(folder, name, isAlbedo, ignoreAuxKitPrefix: true, hints);
+        }
+
+        internal static Texture2D FindMap(string folder, string name, bool isAlbedo, bool ignoreAuxKitPrefix, params string[] hints)
         {
             Texture2D fallback = null;
             var dir = AbsFromAsset(folder);
@@ -1467,6 +1479,12 @@ namespace BinGames.EditorTools.FeatureArt
                 var suffix = lower.StartsWith(prefix, StringComparison.Ordinal)
                     ? lower.Substring(name.Length)
                     : lower;
+                // 避免主材质在扫描 {canonical}_*.png 时抢走 {canonical}_kit_* / *_aux_* 等组件贴图
+                if (ignoreAuxKitPrefix && (suffix.StartsWith("_kit_", StringComparison.Ordinal) || suffix.Contains("_aux_")))
+                {
+                    continue;
+                }
+
                 var asset = folder + "/" + Path.GetFileName(path);
                 var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(asset);
                 if (tex == null)

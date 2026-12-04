@@ -251,7 +251,7 @@ namespace BinGames.EditorTools.FeatureArt
         /// <summary>S6：包内 .png/.jpg/.tga 若文件名尚未以 <c>{canonical}_</c> 开头则补前缀改名，仅保证
         /// Address 唯一 + 母带预览可 remap。材质阶段锁：禁止把这些贴图赋给 <c>{canonical}_runtime.mat</c>，
         /// 本方法只改名，不touch材质。</summary>
-        static void NormalizeTextures(string packageDir, string canonical)
+        internal static void NormalizeTextures(string packageDir, string canonical)
         {
             var dir = AbsFromAsset(packageDir);
             if (!Directory.Exists(dir))
@@ -529,10 +529,11 @@ namespace BinGames.EditorTools.FeatureArt
                     var suffix = stem.StartsWith(prefix, StringComparison.Ordinal)
                         ? stem.Substring(canonical.Length)
                         : stem;
+                    var isAuxKitTex = suffix.StartsWith("_kit_", StringComparison.Ordinal) || suffix.Contains("_aux_");
                     var asset = pkgDir + "/" + Path.GetFileName(file);
                     if (suffix.Contains("_normal") || suffix.Contains("_nor"))
                     {
-                        hasDiskNormal = true;
+                        if (!isAuxKitTex) hasDiskNormal = true;
                         var ti = AssetImporter.GetAtPath(asset) as TextureImporter;
                         if (ti == null || ti.textureType != TextureImporterType.NormalMap)
                         {
@@ -542,7 +543,7 @@ namespace BinGames.EditorTools.FeatureArt
                     }
                     else if (suffix.Contains("_emission") || suffix.Contains("_emissive") || suffix.Contains("_emit"))
                     {
-                        hasDiskEmission = true;
+                        if (!isAuxKitTex) hasDiskEmission = true;
                     }
                     else if (suffix.Contains("_metallic_smoothness") || suffix.Contains("_ao") || suffix.Contains("_occlusion"))
                     {
@@ -553,7 +554,7 @@ namespace BinGames.EditorTools.FeatureArt
                             return false;
                         }
                     }
-                    else if (!suffix.Contains("_metallic") && !suffix.Contains("_metalness") && !suffix.Contains("_roughness"))
+                    else if (!isAuxKitTex && !suffix.Contains("_metallic") && !suffix.Contains("_metalness") && !suffix.Contains("_roughness"))
                     {
                         hasDiskAlbedo = true;
                     }

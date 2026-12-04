@@ -30,3 +30,7 @@ Tools/GameEventSourceGenerator/SourceGenerator/obj
 # IDE 生成的解决方案、Unity AI 生成器的个人设置：每次打开都会变，不入库（MCP 日志目录见 UnityProject/.gitignore）
 UnityProject/*.slnx
 UnityProject/UserSettings/AI.*/
+
+# Art-Hub 步骤预览临时缓存（每次可一键重导，不入库）
+UnityProject/Assets/PresentationLab/ArtPreview/_StepPreview/
+UnityProject/Assets/PresentationLab/ArtPreview/_StepPreview.meta

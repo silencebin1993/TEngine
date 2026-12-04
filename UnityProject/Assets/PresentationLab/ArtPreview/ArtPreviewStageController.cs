@@ -43,7 +43,8 @@ namespace BinGames.PresentationLab.ArtPreview
         All = 0,
         Mechs = 1,
         Components = 2,
-        Others = 3
+        StepPreviews = 3,
+        Others = 4
     }
 
     public enum ShadingInspectMode
@@ -268,6 +269,9 @@ namespace BinGames.PresentationLab.ArtPreview
                     case AssetFilterTab.Components:
                         keep = cat == ArtAssetCategory.Component;
                         break;
+                    case AssetFilterTab.StepPreviews:
+                        keep = cat == ArtAssetCategory.StepPreview;
+                        break;
                     case AssetFilterTab.Others:
                         keep = cat == ArtAssetCategory.Enemy || cat == ArtAssetCategory.Organ || cat == ArtAssetCategory.Summon || cat == ArtAssetCategory.Other;
                         break;
@@ -317,6 +321,46 @@ namespace BinGames.PresentationLab.ArtPreview
 
             int nextPos = (pos + delta + _filteredIndices.Count) % _filteredIndices.Count;
             SelectEntryIndex(_filteredIndices[nextPos]);
+        }
+
+        /// <summary>
+        /// 热刷新资产目录并原地切换到指定 Prefab 路径（保留当前观察视角以便同角度对比各步骤差异）。
+        /// </summary>
+        public bool RefreshCatalogAndSelect(string prefabAssetPath, bool reframeCamera = false)
+        {
+            RefreshCatalog();
+            if (string.IsNullOrEmpty(prefabAssetPath))
+            {
+                _dirtyModel = true;
+                SyncStageNow();
+                return false;
+            }
+
+            string normalized = prefabAssetPath.Replace('\\', '/');
+            int foundIdx = _entries.FindIndex(e => string.Equals(e.AssetPath, normalized, StringComparison.OrdinalIgnoreCase));
+            if (foundIdx < 0)
+            {
+                _dirtyModel = true;
+                SyncStageNow();
+                return false;
+            }
+
+            if (FilterTab != AssetFilterTab.All)
+            {
+                var cat = _entries[foundIdx].Category;
+                if (cat == ArtAssetCategory.StepPreview && FilterTab != AssetFilterTab.StepPreviews)
+                {
+                    FilterTab = AssetFilterTab.All;
+                }
+                else if (cat != ArtAssetCategory.StepPreview && FilterTab == AssetFilterTab.StepPreviews)
+                {
+                    FilterTab = AssetFilterTab.All;
+                }
+            }
+
+            RebuildFilteredIndices();
+            SelectEntryIndex(foundIdx, reframeCamera);
+            return true;
         }
 
         /// <summary>
@@ -1574,6 +1618,7 @@ namespace BinGames.PresentationLab.ArtPreview
             if (ToggleButton("全部", FilterTab == AssetFilterTab.All)) { FilterTab = AssetFilterTab.All; RebuildFilteredIndices(); }
             if (ToggleButton("机体", FilterTab == AssetFilterTab.Mechs)) { FilterTab = AssetFilterTab.Mechs; RebuildFilteredIndices(); }
             if (ToggleButton("武器", FilterTab == AssetFilterTab.Components)) { FilterTab = AssetFilterTab.Components; RebuildFilteredIndices(); }
+            if (ToggleButton("步骤", FilterTab == AssetFilterTab.StepPreviews)) { FilterTab = AssetFilterTab.StepPreviews; RebuildFilteredIndices(); }
             if (ToggleButton("其它", FilterTab == AssetFilterTab.Others)) { FilterTab = AssetFilterTab.Others; RebuildFilteredIndices(); }
             GUILayout.EndHorizontal();
 

@@ -1,0 +1,415 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using BinGames.PresentationLab.ArtPreview;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using Debug = UnityEngine.Debug;
+
+namespace BinGames.EditorTools.FeatureArt
+{
+    /// <summary>
+    /// Art-Hub 与运行中桌面 Unity Editor 之间的无锁在线热桥接器：
+    ///   - 通过 Library/ArtHubBridge/ 心跳与请求队列文件通讯，无需关闭 Unity 即可执行入库烘焙与步骤预览；
+    ///   - 支持 "ingest"（正式整包入库 + 绑定）与 "preview"（管线各步临时导出至 _StepPreview 并在 ArtPreview 原地切模）。
+    /// </summary>
+    [InitializeOnLoad]
+    public static class FeatureArtLiveBridge
+    {
+        const double PollIntervalSec = 0.35;
+        const double HeartbeatIntervalSec = 2.5;
+        const string StepPreviewAssetRoot = "Assets/PresentationLab/ArtPreview/_StepPreview";
+
+        static double s_nextPollTime;
+        static double s_nextHeartbeatTime;
+        static bool s_isProcessing;
+
+        [Serializable]
+        sealed class HeartbeatPayload
+        {
+            public int pid;
+            public string updatedUtc;
+            public long updatedUnixMs;
+            public string projectPath;
+            public string scenePath;
+            public bool isPlaying;
+            public int bridgeVersion = 1;
+        }
+
+        [Serializable]
+        sealed class BridgeRequest
+        {
+            public string requestId;
+            public string mode; // "ingest" | "preview"
+            public string[] packages;
+            public string packageDir;
+            public string canonical;
+            public bool selectInPreview = true;
+            public bool reframeCamera;
+        }
+
+        [Serializable]
+        sealed class BridgeResponse
+        {
+            public string requestId;
+            public bool ok;
+            public string mode;
+            public string message;
+            public string[] logs;
+            public string[] prefabs;
+            public bool previewSelected;
+            public string finishedUtc;
+        }
+
+        static FeatureArtLiveBridge()
+        {
+            if (Application.isBatchMode)
+            {
+                return;
+            }
+
+            // 保持后台响应，避免用户切到 Art-Hub 网页点击同步时 Unity 挂起不处理桥接队列
+            Application.runInBackground = true;
+            EditorApplication.update -= OnEditorUpdate;
+            EditorApplication.update += OnEditorUpdate;
+            WriteHeartbeat();
+        }
+
+        static string BridgeRootAbs
+        {
+            get
+            {
+                var proj = Directory.GetParent(Application.dataPath)?.FullName ?? "";
+                return Path.Combine(proj, "Library", "ArtHubBridge");
+            }
+        }
+
+        static string RequestsDirAbs => Path.Combine(BridgeRootAbs, "requests");
+        static string ResponsesDirAbs => Path.Combine(BridgeRootAbs, "responses");
+        static string HeartbeatFileAbs => Path.Combine(BridgeRootAbs, "unity_alive.json");
+
+        static void OnEditorUpdate()
+        {
+            if (Application.isBatchMode || s_isProcessing)
+            {
+                return;
+            }
+
+            var now = EditorApplication.timeSinceStartup;
+            if (now >= s_nextHeartbeatTime)
+            {
+                s_nextHeartbeatTime = now + HeartbeatIntervalSec;
+                WriteHeartbeat();
+            }
+
+            if (now < s_nextPollTime)
+            {
+                return;
+            }
+
+            s_nextPollTime = now + PollIntervalSec;
+            ProcessPendingRequests();
+        }
+
+        static void WriteHeartbeat()
+        {
+            try
+            {
+                Directory.CreateDirectory(BridgeRootAbs);
+                var nowUtc = DateTimeOffset.UtcNow;
+                var hb = new HeartbeatPayload
+                {
+                    pid = Process.GetCurrentProcess().Id,
+                    updatedUtc = nowUtc.ToString("O"),
+                    updatedUnixMs = nowUtc.ToUnixTimeMilliseconds(),
+                    projectPath = (Directory.GetParent(Application.dataPath)?.FullName ?? "").Replace('\\', '/'),
+                    scenePath = EditorSceneManager.GetActiveScene().path ?? "",
+                    isPlaying = EditorApplication.isPlaying,
+                    bridgeVersion = 1,
+                };
+                var tmp = HeartbeatFileAbs + ".tmp";
+                File.WriteAllText(tmp, JsonUtility.ToJson(hb, true));
+                if (File.Exists(HeartbeatFileAbs))
+                {
+                    File.Delete(HeartbeatFileAbs);
+                }
+
+                File.Move(tmp, HeartbeatFileAbs);
+            }
+            catch
+            {
+                // 心跳写盘失败不干扰 Editor 主线程
+            }
+        }
+
+        static void ProcessPendingRequests()
+        {
+            var reqDir = RequestsDirAbs;
+            if (!Directory.Exists(reqDir))
+            {
+                return;
+            }
+
+            string[] files;
+            try
+            {
+                files = Directory.GetFiles(reqDir, "*.json");
+            }
+            catch
+            {
+                return;
+            }
+
+            if (files.Length == 0)
+            {
+                return;
+            }
+
+            Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+            s_isProcessing = true;
+            try
+            {
+                foreach (var reqFile in files)
+                {
+                    HandleOneRequestFile(reqFile);
+                }
+            }
+            finally
+            {
+                s_isProcessing = false;
+                WriteHeartbeat();
+            }
+        }
+
+        static void HandleOneRequestFile(string reqFile)
+        {
+            var fallbackId = Path.GetFileNameWithoutExtension(reqFile);
+            BridgeRequest req = null;
+            try
+            {
+                var raw = File.ReadAllText(reqFile);
+                req = JsonUtility.FromJson<BridgeRequest>(raw);
+            }
+            catch (Exception e)
+            {
+                WriteResponse(new BridgeResponse
+                {
+                    requestId = fallbackId,
+                    ok = false,
+                    mode = "unknown",
+                    message = $"解析桥接请求失败：{e.Message}",
+                    logs = new[] { e.ToString() },
+                    prefabs = Array.Empty<string>(),
+                    finishedUtc = DateTimeOffset.UtcNow.ToString("O"),
+                });
+                TryDeleteFile(reqFile);
+                return;
+            }
+
+            if (req == null)
+            {
+                TryDeleteFile(reqFile);
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(req.requestId))
+            {
+                req.requestId = fallbackId;
+            }
+
+            var logs = new List<string>();
+            var prefabs = new List<string>();
+            var ok = false;
+            var msg = "";
+            var previewSelected = false;
+
+            try
+            {
+                AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+                var mode = (req.mode ?? "ingest").Trim().ToLowerInvariant();
+                if (mode == "preview")
+                {
+                    ok = ExecutePreviewRequest(req, logs, prefabs, out msg);
+                }
+                else
+                {
+                    ok = ExecuteIngestRequest(req, logs, prefabs, out msg);
+                }
+
+                if (ok && req.selectInPreview && prefabs.Count > 0)
+                {
+                    previewSelected = TryRefreshPreviewStage(prefabs[prefabs.Count - 1], req.reframeCamera);
+                    if (previewSelected)
+                    {
+                        logs.Add($"[ArtPreview] 已原地热切换预览模型：{prefabs[prefabs.Count - 1]}");
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                ok = false;
+                msg = e.Message;
+                logs.Add("[LIVE_BRIDGE_ERROR] " + e);
+                Debug.LogError("[FeatureArtLiveBridge] " + e);
+            }
+            finally
+            {
+                WriteResponse(new BridgeResponse
+                {
+                    requestId = req.requestId,
+                    ok = ok,
+                    mode = req.mode ?? "ingest",
+                    message = msg,
+                    logs = logs.ToArray(),
+                    prefabs = prefabs.ToArray(),
+                    previewSelected = previewSelected,
+                    finishedUtc = DateTimeOffset.UtcNow.ToString("O"),
+                });
+                TryDeleteFile(reqFile);
+            }
+        }
+
+        static bool ExecuteIngestRequest(BridgeRequest req, List<string> logs, List<string> prefabs, out string msg)
+        {
+            var pkgs = req.packages ?? Array.Empty<string>();
+            if (pkgs.Length == 0 && !string.IsNullOrWhiteSpace(req.packageDir))
+            {
+                pkgs = new[] { req.packageDir };
+            }
+
+            if (pkgs.Length == 0)
+            {
+                msg = "桥接请求缺少 packages 参数。";
+                return false;
+            }
+
+            var allOk = true;
+            var msgs = new List<string>();
+            foreach (var rawPkg in pkgs)
+            {
+                var pkg = (rawPkg ?? "").Replace('\\', '/').Trim().TrimEnd('/');
+                if (string.IsNullOrEmpty(pkg))
+                {
+                    continue;
+                }
+
+                if (FeatureArtPackageIngest.TryIngestPackage(pkg, out var ingestLog))
+                {
+                    logs.Add($"[INGEST_OK] {pkg}: {ingestLog}");
+                    msgs.Add(ingestLog);
+                    if (FeatureArtPackageIngest.LastBoundPrefab != null)
+                    {
+                        var pPath = AssetDatabase.GetAssetPath(FeatureArtPackageIngest.LastBoundPrefab);
+                        if (!string.IsNullOrEmpty(pPath))
+                        {
+                            prefabs.Add(pPath.Replace('\\', '/'));
+                        }
+                    }
+                }
+                else
+                {
+                    allOk = false;
+                    logs.Add($"[INGEST_FAIL] {pkg}: {ingestLog}");
+                    msgs.Add(ingestLog);
+                }
+            }
+
+            msg = string.Join("；", msgs);
+            return allOk && prefabs.Count > 0;
+        }
+
+        static bool ExecutePreviewRequest(BridgeRequest req, List<string> logs, List<string> prefabs, out string msg)
+        {
+            var pkgDir = (req.packageDir ?? "").Replace('\\', '/').Trim().TrimEnd('/');
+            var canonical = (req.canonical ?? "").Trim();
+            if (string.IsNullOrEmpty(pkgDir) || string.IsNullOrEmpty(canonical))
+            {
+                msg = "preview 请求缺少 packageDir 或 canonical。";
+                return false;
+            }
+
+            if (FeatureArtGamePrefabBaker.TryBakePreviewPackage(pkgDir, canonical, out var prefab, out var err) && prefab != null)
+            {
+                var pPath = AssetDatabase.GetAssetPath(prefab).Replace('\\', '/');
+                prefabs.Add(pPath);
+                msg = $"步骤预览烘焙成功：{pPath}";
+                logs.Add($"[PREVIEW_OK] {pPath}");
+                return true;
+            }
+
+            msg = err ?? "步骤预览烘焙失败。";
+            logs.Add($"[PREVIEW_FAIL] {pkgDir}: {msg}");
+            return false;
+        }
+
+        static bool TryRefreshPreviewStage(string prefabAssetPath, bool reframeCamera)
+        {
+            var stage = UnityEngine.Object.FindAnyObjectByType<ArtPreviewStageController>();
+            if (stage == null)
+            {
+                return false;
+            }
+
+            var ok = stage.RefreshCatalogAndSelect(prefabAssetPath, reframeCamera);
+            SceneView.RepaintAll();
+            EditorApplication.QueuePlayerLoopUpdate();
+            return ok;
+        }
+
+        static void WriteResponse(BridgeResponse resp)
+        {
+            try
+            {
+                Directory.CreateDirectory(ResponsesDirAbs);
+                var target = Path.Combine(ResponsesDirAbs, resp.requestId + ".json");
+                var tmp = target + ".tmp";
+                File.WriteAllText(tmp, JsonUtility.ToJson(resp, true));
+                if (File.Exists(target))
+                {
+                    File.Delete(target);
+                }
+
+                File.Move(tmp, target);
+            }
+            catch (Exception e)
+            {
+                Debug.LogError("[FeatureArtLiveBridge] 写回响应失败：" + e);
+            }
+        }
+
+        static void TryDeleteFile(string path)
+        {
+            try
+            {
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+            }
+            catch
+            {
+                // 忽略清理失败
+            }
+        }
+
+        [MenuItem("BinGames/功能美术/清空管线步骤预览缓存", false, 57)]
+        public static void ClearStepPreviewCache()
+        {
+            if (AssetDatabase.IsValidFolder(StepPreviewAssetRoot))
+            {
+                AssetDatabase.DeleteAsset(StepPreviewAssetRoot);
+                AssetDatabase.Refresh();
+            }
+
+            var stage = UnityEngine.Object.FindAnyObjectByType<ArtPreviewStageController>();
+            if (stage != null)
+            {
+                stage.RefreshCatalog();
+            }
+
+            Debug.Log("[FeatureArtLiveBridge] 已清空管线步骤预览缓存：" + StepPreviewAssetRoot);
+        }
+    }
+}
