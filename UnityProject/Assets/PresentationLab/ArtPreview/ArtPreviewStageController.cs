@@ -84,6 +84,8 @@ namespace BinGames.PresentationLab.ArtPreview
         [Range(10f, 85f)] public float SunPitch = 50f;
         [Range(0.2f, 3f)] public float SunIntensity = 1.6f;
         public bool CastShadows = true;
+        [Tooltip("单机近景检视时是否让模型自身接收实时阴影（关闭可避免大地图 ShadowMap 在近景车身产生锯齿黑纹，同时保留地面投影）")]
+        public bool SelfReceiveShadows = false;
 
         [Header("群体性能压测")]
         public SwarmRenderPath RenderPath = SwarmRenderPath.GpuInstancingDirect;
@@ -643,6 +645,8 @@ namespace BinGames.PresentationLab.ArtPreview
             l.color = color;
             l.intensity = intensity;
             l.shadows = shadows;
+            l.shadowBias = 0.02f;
+            l.shadowNormalBias = 0.2f;
             return l;
         }
 
@@ -732,11 +736,13 @@ namespace BinGames.PresentationLab.ArtPreview
         private void UpdateShadowSettings()
         {
             var shadowMode = CastShadows ? ShadowCastingMode.On : ShadowCastingMode.Off;
+            var receiveSelf = CastShadows && SelfReceiveShadows;
             if (_singleRoot != null)
             {
                 foreach (var mr in _singleRoot.GetComponentsInChildren<MeshRenderer>(true))
                 {
                     mr.shadowCastingMode = shadowMode;
+                    mr.receiveShadows = receiveSelf;
                 }
             }
             if (_swarmRoot != null)
@@ -744,6 +750,7 @@ namespace BinGames.PresentationLab.ArtPreview
                 foreach (var mr in _swarmRoot.GetComponentsInChildren<MeshRenderer>(true))
                 {
                     mr.shadowCastingMode = shadowMode;
+                    mr.receiveShadows = receiveSelf;
                 }
             }
         }
