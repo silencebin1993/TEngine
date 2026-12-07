@@ -57,12 +57,25 @@ namespace BinGames.EditorTools.FeatureArt
             return _cards;
         }
 
-        // 整机 → 状态变体 → 图标 → 拆件 → 其它
+        // 整机 → 子件 → 残骸 → 状态变体 → 图标 → 拆件 → 其它
         static int Rank(FeatureArtNode n) =>
-            n.kind == "成品模型" ? (n.id.EndsWith("_base", StringComparison.Ordinal) ? 0 : 1) : n.kind == "图标" ? 2 : n.kind == "源部件" ? 3 : 4;
+            n.kind == "成品模型"
+                ? (n.id.EndsWith("_base", StringComparison.Ordinal) ? 0
+                    : n.id.EndsWith("_wreck", StringComparison.Ordinal) ? 2
+                    : IsMorphStateId(n.id) ? 3 : 1)
+                : n.kind == "图标" ? 4 : n.kind == "源部件" ? 5 : 6;
 
         public static string RoleLabel(FeatureArtNode n) =>
-            n.kind == "成品模型" ? (n.id.EndsWith("_base", StringComparison.Ordinal) ? "整机" : "状态") : n.kind == "图标" ? "图标" : n.kind == "源部件" ? "拆件" : n.kind;
+            n.kind == "成品模型"
+                ? (n.id.EndsWith("_base", StringComparison.Ordinal) ? "整机"
+                    : n.id.EndsWith("_wreck", StringComparison.Ordinal) ? "残骸"
+                    : IsMorphStateId(n.id) ? "状态" : "子件")
+                : n.kind == "图标" ? "图标" : n.kind == "源部件" ? "拆件" : n.kind;
+
+        static bool IsMorphStateId(string id) =>
+            id.EndsWith("_morph", StringComparison.Ordinal) ||
+            id.EndsWith("_nozzle", StringComparison.Ordinal) ||
+            id.EndsWith("_coil", StringComparison.Ordinal);
     }
 
     /// <summary>左侧树第一页「绑定台」：按 模块 → 机体 直接列出要绑定的对象与它们在素材中心的状态，一行一个主操作。</summary>

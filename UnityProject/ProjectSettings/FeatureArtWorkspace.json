@@ -20191,13 +20191,13 @@
         {
             "id": "env_prop_ruin_wall_variant_0",
             "parentId": "env_prop_ruin_wall",
-            "title": "直段",
-            "kind": "变体需求",
+            "title": "废墟墙体套件 · 直段",
+            "kind": "成品模型",
             "sourceId": "env_prop_ruin_wall_variant_0",
-            "slotId": "",
+            "slotId": "custom.env_prop_ruin_wall_variant_0",
             "notes": "套件中单独制作直段；可复用已制作网格，按用户制作安排增加成品槽。",
             "designId": "env_prop_ruin_wall_variant_0",
-            "faction": "",
+            "faction": "中立",
             "requirementStatus": "待制作",
             "designSources": [
                 "production/design/art-rules/06-提示词-环境与地形.md:128"
@@ -20208,13 +20208,13 @@
         {
             "id": "env_prop_ruin_wall_variant_1",
             "parentId": "env_prop_ruin_wall",
-            "title": "转角",
-            "kind": "变体需求",
+            "title": "废墟墙体套件 · 转角",
+            "kind": "成品模型",
             "sourceId": "env_prop_ruin_wall_variant_1",
-            "slotId": "",
+            "slotId": "custom.env_prop_ruin_wall_variant_1",
             "notes": "套件中单独制作转角；可复用已制作网格，按用户制作安排增加成品槽。",
             "designId": "env_prop_ruin_wall_variant_1",
-            "faction": "",
+            "faction": "中立",
             "requirementStatus": "待制作",
             "designSources": [
                 "production/design/art-rules/06-提示词-环境与地形.md:128"
@@ -20225,13 +20225,13 @@
         {
             "id": "env_prop_ruin_wall_variant_2",
             "parentId": "env_prop_ruin_wall",
-            "title": "断口",
-            "kind": "变体需求",
+            "title": "废墟墙体套件 · 断口",
+            "kind": "成品模型",
             "sourceId": "env_prop_ruin_wall_variant_2",
-            "slotId": "",
+            "slotId": "custom.env_prop_ruin_wall_variant_2",
             "notes": "套件中单独制作断口；可复用已制作网格，按用户制作安排增加成品槽。",
             "designId": "env_prop_ruin_wall_variant_2",
-            "faction": "",
+            "faction": "中立",
             "requirementStatus": "待制作",
             "designSources": [
                 "production/design/art-rules/06-提示词-环境与地形.md:128"
@@ -20378,13 +20378,13 @@
         {
             "id": "env_prop_rock_variant_0",
             "parentId": "env_prop_rock",
-            "title": "大",
-            "kind": "变体需求",
+            "title": "岩石 · 大",
+            "kind": "成品模型",
             "sourceId": "env_prop_rock_variant_0",
-            "slotId": "",
+            "slotId": "custom.env_prop_rock_variant_0",
             "notes": "套件中单独制作大；可复用已制作网格，按用户制作安排增加成品槽。",
             "designId": "env_prop_rock_variant_0",
-            "faction": "",
+            "faction": "中立",
             "requirementStatus": "待制作",
             "designSources": [
                 "production/design/art-rules/06-提示词-环境与地形.md:132"
@@ -20395,13 +20395,13 @@
         {
             "id": "env_prop_rock_variant_1",
             "parentId": "env_prop_rock",
-            "title": "中",
-            "kind": "变体需求",
+            "title": "岩石 · 中",
+            "kind": "成品模型",
             "sourceId": "env_prop_rock_variant_1",
-            "slotId": "",
+            "slotId": "custom.env_prop_rock_variant_1",
             "notes": "套件中单独制作中；可复用已制作网格，按用户制作安排增加成品槽。",
             "designId": "env_prop_rock_variant_1",
-            "faction": "",
+            "faction": "中立",
             "requirementStatus": "待制作",
             "designSources": [
                 "production/design/art-rules/06-提示词-环境与地形.md:132"
@@ -20412,13 +20412,13 @@
         {
             "id": "env_prop_rock_variant_2",
             "parentId": "env_prop_rock",
-            "title": "小",
-            "kind": "变体需求",
+            "title": "岩石 · 小",
+            "kind": "成品模型",
             "sourceId": "env_prop_rock_variant_2",
-            "slotId": "",
+            "slotId": "custom.env_prop_rock_variant_2",
             "notes": "套件中单独制作小；可复用已制作网格，按用户制作安排增加成品槽。",
             "designId": "env_prop_rock_variant_2",
-            "faction": "",
+            "faction": "中立",
             "requirementStatus": "待制作",
             "designSources": [
                 "production/design/art-rules/06-提示词-环境与地形.md:132"
@@ -20599,10 +20599,10 @@
         {
             "id": "env_prop_scout_nest_silent",
             "parentId": "env_prop_scout_nest",
-            "title": "静默变体",
-            "kind": "变体需求",
+            "title": "敌方侦察巢 · 静默变体",
+            "kind": "成品模型",
             "sourceId": "env_prop_scout_nest_silent",
-            "slotId": "",
+            "slotId": "custom.env_prop_scout_nest_silent",
             "notes": "按所属阵营的风格做的小型前哨（静默：伪装天线堆；铸造：沙袋炮位；澄净：小型泵站；超频：发红的机柜堆） 使用静默阵营配色与结构。",
             "designId": "env_prop_scout_nest_silent",
             "faction": "静默",
@@ -20618,10 +20618,10 @@
         {
             "id": "env_prop_scout_nest_foundry",
             "parentId": "env_prop_scout_nest",
-            "title": "铸造变体",
-            "kind": "变体需求",
+            "title": "敌方侦察巢 · 铸造变体",
+            "kind": "成品模型",
             "sourceId": "env_prop_scout_nest_foundry",
-            "slotId": "",
+            "slotId": "custom.env_prop_scout_nest_foundry",
             "notes": "按所属阵营的风格做的小型前哨（静默：伪装天线堆；铸造：沙袋炮位；澄净：小型泵站；超频：发红的机柜堆） 使用铸造阵营配色与结构。",
             "designId": "env_prop_scout_nest_foundry",
             "faction": "铸造",
@@ -20637,10 +20637,10 @@
         {
             "id": "env_prop_scout_nest_pristine",
             "parentId": "env_prop_scout_nest",
-            "title": "澄净变体",
-            "kind": "变体需求",
+            "title": "敌方侦察巢 · 澄净变体",
+            "kind": "成品模型",
             "sourceId": "env_prop_scout_nest_pristine",
-            "slotId": "",
+            "slotId": "custom.env_prop_scout_nest_pristine",
             "notes": "按所属阵营的风格做的小型前哨（静默：伪装天线堆；铸造：沙袋炮位；澄净：小型泵站；超频：发红的机柜堆） 使用澄净阵营配色与结构。",
             "designId": "env_prop_scout_nest_pristine",
             "faction": "澄净",
@@ -20656,10 +20656,10 @@
         {
             "id": "env_prop_scout_nest_overclocked",
             "parentId": "env_prop_scout_nest",
-            "title": "超频变体",
-            "kind": "变体需求",
+            "title": "敌方侦察巢 · 超频变体",
+            "kind": "成品模型",
             "sourceId": "env_prop_scout_nest_overclocked",
-            "slotId": "",
+            "slotId": "custom.env_prop_scout_nest_overclocked",
             "notes": "按所属阵营的风格做的小型前哨（静默：伪装天线堆；铸造：沙袋炮位；澄净：小型泵站；超频：发红的机柜堆） 使用超频阵营配色与结构。",
             "designId": "env_prop_scout_nest_overclocked",
             "faction": "超频",
@@ -20709,10 +20709,10 @@
         {
             "id": "env_prop_outpost_silent",
             "parentId": "env_prop_outpost",
-            "title": "静默变体",
-            "kind": "变体需求",
+            "title": "敌方据点 · 静默变体",
+            "kind": "成品模型",
             "sourceId": "env_prop_outpost_silent",
-            "slotId": "",
+            "slotId": "custom.env_prop_outpost_silent",
             "notes": "按阵营风格的大型前哨：围墙、炮塔、生产建筑，是突袭的出发地 使用静默阵营配色与结构。",
             "designId": "env_prop_outpost_silent",
             "faction": "静默",
@@ -20728,10 +20728,10 @@
         {
             "id": "env_prop_outpost_foundry",
             "parentId": "env_prop_outpost",
-            "title": "铸造变体",
-            "kind": "变体需求",
+            "title": "敌方据点 · 铸造变体",
+            "kind": "成品模型",
             "sourceId": "env_prop_outpost_foundry",
-            "slotId": "",
+            "slotId": "custom.env_prop_outpost_foundry",
             "notes": "按阵营风格的大型前哨：围墙、炮塔、生产建筑，是突袭的出发地 使用铸造阵营配色与结构。",
             "designId": "env_prop_outpost_foundry",
             "faction": "铸造",
@@ -20747,10 +20747,10 @@
         {
             "id": "env_prop_outpost_pristine",
             "parentId": "env_prop_outpost",
-            "title": "澄净变体",
-            "kind": "变体需求",
+            "title": "敌方据点 · 澄净变体",
+            "kind": "成品模型",
             "sourceId": "env_prop_outpost_pristine",
-            "slotId": "",
+            "slotId": "custom.env_prop_outpost_pristine",
             "notes": "按阵营风格的大型前哨：围墙、炮塔、生产建筑，是突袭的出发地 使用澄净阵营配色与结构。",
             "designId": "env_prop_outpost_pristine",
             "faction": "澄净",
@@ -20766,10 +20766,10 @@
         {
             "id": "env_prop_outpost_overclocked",
             "parentId": "env_prop_outpost",
-            "title": "超频变体",
-            "kind": "变体需求",
+            "title": "敌方据点 · 超频变体",
+            "kind": "成品模型",
             "sourceId": "env_prop_outpost_overclocked",
-            "slotId": "",
+            "slotId": "custom.env_prop_outpost_overclocked",
             "notes": "按阵营风格的大型前哨：围墙、炮塔、生产建筑，是突袭的出发地 使用超频阵营配色与结构。",
             "designId": "env_prop_outpost_overclocked",
             "faction": "超频",
@@ -25236,6 +25236,2675 @@
             "requirementStatus": "待制作",
             "designSources": [
                 "production/design/art-rules/20-Midjourney与Gemini出图口径.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "mch_player_jammer",
+            "parentId": "components",
+            "title": "干扰发射器",
+            "kind": "概念与需求",
+            "sourceId": "mch_player_jammer",
+            "slotId": "",
+            "notes": "comp_jammer；静默阵营标志组件，隐身折面干扰发射转塔",
+            "designId": "mch_player_jammer",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_emg.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "mch_player_jammer_base",
+            "parentId": "mch_player_jammer",
+            "title": "干扰发射器 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "mch_player_jammer_base",
+            "slotId": "custom.mch_player_jammer_base",
+            "notes": "comp_jammer；静默阵营标志组件，隐身折面干扰发射转塔",
+            "designId": "mch_player_jammer_base",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_emg.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "mch_player_brace_mortar",
+            "parentId": "components",
+            "title": "驻锄曲射炮",
+            "kind": "概念与需求",
+            "sourceId": "mch_player_brace_mortar",
+            "slotId": "",
+            "notes": "comp_brace_mortar；铸造阵营标志组件，后置液压驻锄重迫击炮",
+            "designId": "mch_player_brace_mortar",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_emg.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "mch_player_brace_mortar_base",
+            "parentId": "mch_player_brace_mortar",
+            "title": "驻锄曲射炮 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "mch_player_brace_mortar_base",
+            "slotId": "custom.mch_player_brace_mortar_base",
+            "notes": "comp_brace_mortar；铸造阵营标志组件，后置液压驻锄重迫击炮",
+            "designId": "mch_player_brace_mortar_base",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_emg.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "mch_player_spray_arm",
+            "parentId": "components",
+            "title": "喷淋臂",
+            "kind": "概念与需求",
+            "sourceId": "mch_player_spray_arm",
+            "slotId": "",
+            "notes": "comp_spray_arm；澄净阵营标志组件，化学高压喷淋臂转塔",
+            "designId": "mch_player_spray_arm",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_emg.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "mch_player_spray_arm_base",
+            "parentId": "mch_player_spray_arm",
+            "title": "喷淋臂 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "mch_player_spray_arm_base",
+            "slotId": "custom.mch_player_spray_arm_base",
+            "notes": "comp_spray_arm；澄净阵营标志组件，化学高压喷淋臂转塔",
+            "designId": "mch_player_spray_arm_base",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_emg.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "mch_player_ring_sprinkler",
+            "parentId": "components",
+            "title": "环形喷淋架",
+            "kind": "概念与需求",
+            "sourceId": "mch_player_ring_sprinkler",
+            "slotId": "",
+            "notes": "comp_ring_sprinkler；澄净阵营固定炮塔专用环形喷淋架",
+            "designId": "mch_player_ring_sprinkler",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_emg.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "mch_player_ring_sprinkler_base",
+            "parentId": "mch_player_ring_sprinkler",
+            "title": "环形喷淋架 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "mch_player_ring_sprinkler_base",
+            "slotId": "custom.mch_player_ring_sprinkler_base",
+            "notes": "comp_ring_sprinkler；澄净阵营固定炮塔专用环形喷淋架",
+            "designId": "mch_player_ring_sprinkler_base",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_emg.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "mch_player_heat_repeater",
+            "parentId": "components",
+            "title": "蓄热连射枪",
+            "kind": "概念与需求",
+            "sourceId": "mch_player_heat_repeater",
+            "slotId": "",
+            "notes": "comp_heat_repeater；超频阵营标志组件，铜质散热鳃蓄热连射转塔",
+            "designId": "mch_player_heat_repeater",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_emg.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "mch_player_heat_repeater_base",
+            "parentId": "mch_player_heat_repeater",
+            "title": "蓄热连射枪 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "mch_player_heat_repeater_base",
+            "slotId": "custom.mch_player_heat_repeater_base",
+            "notes": "comp_heat_repeater；超频阵营标志组件，铜质散热鳃蓄热连射转塔",
+            "designId": "mch_player_heat_repeater_base",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_emg.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "mch_player_worm_drill",
+            "parentId": "components",
+            "title": "掘进钻头",
+            "kind": "概念与需求",
+            "sourceId": "mch_player_worm_drill",
+            "slotId": "",
+            "notes": "comp_worm_drill；掘进蠕虫掉落唯一组件，多级钨钢滚刀钻头转塔",
+            "designId": "mch_player_worm_drill",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_emg.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "mch_player_worm_drill_base",
+            "parentId": "mch_player_worm_drill",
+            "title": "掘进钻头 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "mch_player_worm_drill_base",
+            "slotId": "custom.mch_player_worm_drill_base",
+            "notes": "comp_worm_drill；掘进蠕虫掉落唯一组件，多级钨钢滚刀钻头转塔",
+            "designId": "mch_player_worm_drill_base",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_emg.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "mch_player_heritage_howitzer",
+            "parentId": "components",
+            "title": "人类制式重炮",
+            "kind": "概念与需求",
+            "sourceId": "mch_player_heritage_howitzer",
+            "slotId": "",
+            "notes": "comp_heritage_howitzer；人类遗产唯一重型榴弹炮塔",
+            "designId": "mch_player_heritage_howitzer",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_emg.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "mch_player_heritage_howitzer_base",
+            "parentId": "mch_player_heritage_howitzer",
+            "title": "人类制式重炮 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "mch_player_heritage_howitzer_base",
+            "slotId": "custom.mch_player_heritage_howitzer_base",
+            "notes": "comp_heritage_howitzer；人类遗产唯一重型榴弹炮塔",
+            "designId": "mch_player_heritage_howitzer_base",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_emg.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "mch_player_heritage_railgun",
+            "parentId": "components",
+            "title": "轨道电磁炮",
+            "kind": "概念与需求",
+            "sourceId": "mch_player_heritage_railgun",
+            "slotId": "",
+            "notes": "comp_heritage_railgun；人类遗产唯一动能轨道电磁炮塔",
+            "designId": "mch_player_heritage_railgun",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_emg.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "mch_player_heritage_railgun_base",
+            "parentId": "mch_player_heritage_railgun",
+            "title": "轨道电磁炮 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "mch_player_heritage_railgun_base",
+            "slotId": "custom.mch_player_heritage_railgun_base",
+            "notes": "comp_heritage_railgun；人类遗产唯一动能轨道电磁炮塔",
+            "designId": "mch_player_heritage_railgun_base",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_emg.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "mch_player_heritage_dome",
+            "parentId": "components",
+            "title": "穹顶护盾发生器",
+            "kind": "概念与需求",
+            "sourceId": "mch_player_heritage_dome",
+            "slotId": "",
+            "notes": "comp_heritage_dome；人类遗产唯一穹顶偏折护盾发生器",
+            "designId": "mch_player_heritage_dome",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_emg.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "mch_player_heritage_dome_base",
+            "parentId": "mch_player_heritage_dome",
+            "title": "穹顶护盾发生器 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "mch_player_heritage_dome_base",
+            "slotId": "custom.mch_player_heritage_dome_base",
+            "notes": "comp_heritage_dome；人类遗产唯一穹顶偏折护盾发生器",
+            "designId": "mch_player_heritage_dome_base",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_emg.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "mch_player_module_stealth_cloak",
+            "parentId": "modules",
+            "title": "静默隐匿外装",
+            "kind": "概念与需求",
+            "sourceId": "mch_player_module_stealth_cloak",
+            "slotId": "",
+            "notes": "struct_stealth_cloak；静默阵营标志结构模块，雷达吸波折面外装",
+            "designId": "mch_player_module_stealth_cloak",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_emg.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "mch_player_module_stealth_cloak_base",
+            "parentId": "mch_player_module_stealth_cloak",
+            "title": "静默隐匿外装 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "mch_player_module_stealth_cloak_base",
+            "slotId": "custom.mch_player_module_stealth_cloak_base",
+            "notes": "struct_stealth_cloak；静默阵营标志结构模块，雷达吸波折面外装",
+            "designId": "mch_player_module_stealth_cloak_base",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_emg.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "mch_player_module_armor_skirt",
+            "parentId": "modules",
+            "title": "装甲裙板",
+            "kind": "概念与需求",
+            "sourceId": "mch_player_module_armor_skirt",
+            "slotId": "",
+            "notes": "struct_armor_skirt；铸造阵营标志结构模块，重型侧挂螺栓反应装甲裙板",
+            "designId": "mch_player_module_armor_skirt",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_emg.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "mch_player_module_armor_skirt_base",
+            "parentId": "mch_player_module_armor_skirt",
+            "title": "装甲裙板 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "mch_player_module_armor_skirt_base",
+            "slotId": "custom.mch_player_module_armor_skirt_base",
+            "notes": "struct_armor_skirt；铸造阵营标志结构模块，重型侧挂螺栓反应装甲裙板",
+            "designId": "mch_player_module_armor_skirt_base",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_emg.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "mch_player_module_fin_crown",
+            "parentId": "modules",
+            "title": "全开散热鳍冠",
+            "kind": "概念与需求",
+            "sourceId": "mch_player_module_fin_crown",
+            "slotId": "",
+            "notes": "struct_fin_crown；超频阵营标志结构模块，背部径向全开散热鳍冠",
+            "designId": "mch_player_module_fin_crown",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_emg.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "mch_player_module_fin_crown_base",
+            "parentId": "mch_player_module_fin_crown",
+            "title": "全开散热鳍冠 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "mch_player_module_fin_crown_base",
+            "slotId": "custom.mch_player_module_fin_crown_base",
+            "notes": "struct_fin_crown；超频阵营标志结构模块，背部径向全开散热鳍冠",
+            "designId": "mch_player_module_fin_crown_base",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_emg.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "bos_foundry_core_node",
+            "parentId": "bos_foundry_core",
+            "title": "供能节点（Boss 附属）",
+            "kind": "成品模型",
+            "sourceId": "bos_foundry_core_node",
+            "slotId": "custom.bos_foundry_core_node",
+            "notes": "enemy_core_node；铸造主核心外围独立供能节点塔，受击供能枢纽",
+            "designId": "bos_foundry_core_node",
+            "faction": "铸造",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_enemy.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "bos_pristine_baptistery_pump_oil",
+            "parentId": "bos_pristine_baptistery",
+            "title": "油泵站（Boss 附属）",
+            "kind": "成品模型",
+            "sourceId": "bos_pristine_baptistery_pump_oil",
+            "slotId": "custom.bos_pristine_baptistery_pump_oil",
+            "notes": "enemy_baptism_pump_oil；洗礼塔外围原油输送泵站",
+            "designId": "bos_pristine_baptistery_pump_oil",
+            "faction": "澄净",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_enemy.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "bos_pristine_baptistery_pump_acid",
+            "parentId": "bos_pristine_baptistery",
+            "title": "酸泵站（Boss 附属）",
+            "kind": "成品模型",
+            "sourceId": "bos_pristine_baptistery_pump_acid",
+            "slotId": "custom.bos_pristine_baptistery_pump_acid",
+            "notes": "enemy_baptism_pump_acid；洗礼塔外围酸液输送泵站",
+            "designId": "bos_pristine_baptistery_pump_acid",
+            "faction": "澄净",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_enemy.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "bos_pristine_baptistery_pump_water",
+            "parentId": "bos_pristine_baptistery",
+            "title": "水泵站（Boss 附属）",
+            "kind": "成品模型",
+            "sourceId": "bos_pristine_baptistery_pump_water",
+            "slotId": "custom.bos_pristine_baptistery_pump_water",
+            "notes": "enemy_baptism_pump_water；洗礼塔外围清水输送泵站",
+            "designId": "bos_pristine_baptistery_pump_water",
+            "faction": "澄净",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_enemy.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "bos_whitetide_homecoming_battery",
+            "parentId": "bos_whitetide_homecoming",
+            "title": "旗舰炮位（Boss 附属）",
+            "kind": "成品模型",
+            "sourceId": "bos_whitetide_homecoming_battery",
+            "slotId": "custom.bos_whitetide_homecoming_battery",
+            "notes": "enemy_flagship_battery；归乡号主炮台独立重型炮位",
+            "designId": "bos_whitetide_homecoming_battery",
+            "faction": "白潮",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_enemy.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "enm_whitetide_orbital_anchor",
+            "parentId": "faction_whitetide",
+            "title": "轨道锚点",
+            "kind": "概念与需求",
+            "sourceId": "enm_whitetide_orbital_anchor",
+            "slotId": "",
+            "notes": "enemy_orbital_anchor；白潮从天而降插进地面的三瓣瓷白轨道锚定巨柱",
+            "designId": "enm_whitetide_orbital_anchor",
+            "faction": "白潮",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_enemy.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "enm_whitetide_orbital_anchor_base",
+            "parentId": "enm_whitetide_orbital_anchor",
+            "title": "轨道锚点 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "enm_whitetide_orbital_anchor_base",
+            "slotId": "custom.enm_whitetide_orbital_anchor_base",
+            "notes": "enemy_orbital_anchor；白潮从天而降插进地面的三瓣瓷白轨道锚定巨柱",
+            "designId": "enm_whitetide_orbital_anchor_base",
+            "faction": "白潮",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_enemy.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "enm_whitetide_landing_beacon",
+            "parentId": "faction_whitetide",
+            "title": "登陆信标",
+            "kind": "概念与需求",
+            "sourceId": "enm_whitetide_landing_beacon",
+            "slotId": "",
+            "notes": "enemy_landing_beacon；白潮登陆区引导八角瓷白与香槟金信标塔",
+            "designId": "enm_whitetide_landing_beacon",
+            "faction": "白潮",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_enemy.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "enm_whitetide_landing_beacon_base",
+            "parentId": "enm_whitetide_landing_beacon",
+            "title": "登陆信标 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "enm_whitetide_landing_beacon_base",
+            "slotId": "custom.enm_whitetide_landing_beacon_base",
+            "notes": "enemy_landing_beacon；白潮登陆区引导八角瓷白与香槟金信标塔",
+            "designId": "enm_whitetide_landing_beacon_base",
+            "faction": "白潮",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_enemy.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "bld_player_power_pylon_t2_base",
+            "parentId": "bld_player_power_pylon",
+            "title": "电塔 T2 · 升级模型",
+            "kind": "成品模型",
+            "sourceId": "bld_player_power_pylon_t2_base",
+            "slotId": "custom.bld_player_power_pylon_t2_base",
+            "notes": "power_pole_t2；覆盖半径翻倍的重型双层绝缘子配电塔",
+            "designId": "bld_player_power_pylon_t2_base",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_structures.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "bld_player_barrier_t2_base",
+            "parentId": "bld_player_barrier",
+            "title": "屏障 T2 · 升级模型",
+            "kind": "成品模型",
+            "sourceId": "bld_player_barrier_t2_base",
+            "slotId": "custom.bld_player_barrier_t2_base",
+            "notes": "barrier_t2；加厚复合斜甲与铸铁背肋的 2 级防线屏障墙",
+            "designId": "bld_player_barrier_t2_base",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_structures.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "bld_player_barrier_t3_base",
+            "parentId": "bld_player_barrier",
+            "title": "屏障 T3 · 升级模型",
+            "kind": "成品模型",
+            "sourceId": "bld_player_barrier_t3_base",
+            "slotId": "custom.bld_player_barrier_t3_base",
+            "notes": "barrier_t3；多层反应甲与防爆导流脊的 3 级要塞屏障墙",
+            "designId": "bld_player_barrier_t3_base",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_structures.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "mch_player_repair_drone_base",
+            "parentId": "bld_player_repair_drone_station",
+            "title": "维修无人机 · 实体模型",
+            "kind": "成品模型",
+            "sourceId": "mch_player_repair_drone_base",
+            "slotId": "custom.mch_player_repair_drone_base",
+            "notes": "repair_drone_station 派出的独立飞行涵道维修无人机，底部带双折叠焊臂",
+            "designId": "mch_player_repair_drone_base",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_structures.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "itm_player_unparsed_module_base",
+            "parentId": "itm_player_unparsed_module",
+            "title": "未解析模块 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "itm_player_unparsed_module_base",
+            "slotId": "custom.itm_player_unparsed_module_base",
+            "notes": "unparsed_module；战斗与风暴掉落的待解析敌方机械模块",
+            "designId": "itm_player_unparsed_module_base",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_eco.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "itm_player_encrypted_firmware_base",
+            "parentId": "itm_player_encrypted_firmware",
+            "title": "敌方加密固件 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "itm_player_encrypted_firmware_base",
+            "slotId": "custom.itm_player_encrypted_firmware_base",
+            "notes": "encrypted_firmware；战斗掉落的带机械锁扣敌方固件板",
+            "designId": "itm_player_encrypted_firmware_base",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_eco.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "itm_player_data_core_base",
+            "parentId": "itm_player_data_core",
+            "title": "数据核心 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "itm_player_data_core_base",
+            "slotId": "custom.itm_player_data_core_base",
+            "notes": "data_core；风暴残骸与据点掉落的八角装甲数据核心",
+            "designId": "itm_player_data_core_base",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_eco.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "itm_player_human_legacy_base",
+            "parentId": "itm_player_human_legacy",
+            "title": "人类遗产 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "itm_player_human_legacy_base",
+            "slotId": "custom.itm_player_human_legacy_base",
+            "notes": "human_legacy；战前密封保存的人类遗产圆柱归档舱",
+            "designId": "itm_player_human_legacy_base",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_eco.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "itm_player_listening_core_base",
+            "parentId": "itm_player_listening_core",
+            "title": "监听阵列核 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "itm_player_listening_core_base",
+            "slotId": "custom.itm_player_listening_core_base",
+            "notes": "listening_array_core；静默 Boss 关键掉落核心",
+            "designId": "itm_player_listening_core_base",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_eco.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "itm_player_furnace_heart_base",
+            "parentId": "itm_player_furnace_heart",
+            "title": "熔炉心 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "itm_player_furnace_heart_base",
+            "slotId": "custom.itm_player_furnace_heart_base",
+            "notes": "furnace_heart；铸造 Boss 关键掉落高炉核心",
+            "designId": "itm_player_furnace_heart_base",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_eco.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "itm_player_reaction_core_base",
+            "parentId": "itm_player_reaction_core",
+            "title": "反应核 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "itm_player_reaction_core_base",
+            "slotId": "custom.itm_player_reaction_core_base",
+            "notes": "reactor_core；澄净 Boss 关键掉落不锈钢反应核心",
+            "designId": "itm_player_reaction_core_base",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_eco.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "itm_player_compute_remnant_base",
+            "parentId": "itm_player_compute_remnant",
+            "title": "超算残核 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "itm_player_compute_remnant_base",
+            "slotId": "custom.itm_player_compute_remnant_base",
+            "notes": "supercomputer_core；超频 Boss 关键掉落烧蚀铜散片超算核心",
+            "designId": "itm_player_compute_remnant_base",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_eco.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "itm_player_blackbox_base",
+            "parentId": "itm_player_blackbox",
+            "title": "机器黑匣子 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "itm_player_blackbox_base",
+            "slotId": "custom.itm_player_blackbox_base",
+            "notes": "blackbox；己方机器阵亡掉落的醒目橙边耐毁黑匣子",
+            "designId": "itm_player_blackbox_base",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_eco.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "itm_player_enemy_wreck",
+            "parentId": "items",
+            "title": "敌方残骸块",
+            "kind": "概念与需求",
+            "sourceId": "itm_player_enemy_wreck",
+            "slotId": "",
+            "notes": "enemy_wreck；战场搬运回解析台拆解的通用敌方机械残骸块",
+            "designId": "itm_player_enemy_wreck",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_eco.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "itm_player_enemy_wreck_base",
+            "parentId": "itm_player_enemy_wreck",
+            "title": "敌方残骸块 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "itm_player_enemy_wreck_base",
+            "slotId": "custom.itm_player_enemy_wreck_base",
+            "notes": "enemy_wreck；战场搬运回解析台拆解的通用敌方机械残骸块",
+            "designId": "itm_player_enemy_wreck_base",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_eco.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "itm_player_combat_component",
+            "parentId": "items",
+            "title": "作战组件成品箱",
+            "kind": "概念与需求",
+            "sourceId": "itm_player_combat_component",
+            "slotId": "",
+            "notes": "combat_component；产线输出上传送带的标准化作战组件成品封装箱",
+            "designId": "itm_player_combat_component",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_eco.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "itm_player_combat_component_base",
+            "parentId": "itm_player_combat_component",
+            "title": "作战组件成品箱 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "itm_player_combat_component_base",
+            "slotId": "custom.itm_player_combat_component_base",
+            "notes": "combat_component；产线输出上传送带的标准化作战组件成品封装箱",
+            "designId": "itm_player_combat_component_base",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_eco.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "itm_player_structure_module",
+            "parentId": "items",
+            "title": "结构模块成品箱",
+            "kind": "概念与需求",
+            "sourceId": "itm_player_structure_module",
+            "slotId": "",
+            "notes": "structure_module；产线输出上传送带的标准化结构模块成品封装箱",
+            "designId": "itm_player_structure_module",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_eco.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "itm_player_structure_module_base",
+            "parentId": "itm_player_structure_module",
+            "title": "结构模块成品箱 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "itm_player_structure_module_base",
+            "slotId": "custom.itm_player_structure_module_base",
+            "notes": "structure_module；产线输出上传送带的标准化结构模块成品封装箱",
+            "designId": "itm_player_structure_module_base",
+            "faction": "玩家",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_eco.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_prop_scout_nest_whitetide",
+            "parentId": "env_prop_scout_nest",
+            "title": "敌方侦察巢 · 白潮变体",
+            "kind": "成品模型",
+            "sourceId": "env_prop_scout_nest_whitetide",
+            "slotId": "custom.env_prop_scout_nest_whitetide",
+            "notes": "白潮阵营侦察巢：三瓣瓷白陶瓷护盾环抱香槟金谐振传感尖塔",
+            "designId": "env_prop_scout_nest_whitetide",
+            "faction": "白潮",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_prop_outpost_whitetide",
+            "parentId": "env_prop_outpost",
+            "title": "敌方据点 · 白潮变体",
+            "kind": "成品模型",
+            "sourceId": "env_prop_outpost_whitetide",
+            "slotId": "custom.env_prop_outpost_whitetide",
+            "notes": "白潮阵营领地据点：阶梯八角纯瓷白壁垒环绕香槟金核心高塔",
+            "designId": "env_prop_outpost_whitetide",
+            "faction": "白潮",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_prop_cliff_straight",
+            "parentId": "env_ground_cliff",
+            "title": "悬崖 · 直段",
+            "kind": "成品模型",
+            "sourceId": "env_prop_cliff_straight",
+            "slotId": "custom.env_prop_cliff_straight",
+            "notes": "可拼接灰色沉积岩悬崖直段墙体",
+            "designId": "env_prop_cliff_straight",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_prop_cliff_corner",
+            "parentId": "env_ground_cliff",
+            "title": "悬崖 · 转角",
+            "kind": "成品模型",
+            "sourceId": "env_prop_cliff_corner",
+            "slotId": "custom.env_prop_cliff_corner",
+            "notes": "可拼接灰色沉积岩悬崖 90 度外转角",
+            "designId": "env_prop_cliff_corner",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_prop_cliff_end",
+            "parentId": "env_ground_cliff",
+            "title": "悬崖 · 端头",
+            "kind": "成品模型",
+            "sourceId": "env_prop_cliff_end",
+            "slotId": "custom.env_prop_cliff_end",
+            "notes": "可拼接灰色沉积岩悬崖收尾端头岩脊",
+            "designId": "env_prop_cliff_end",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_ground_glazed",
+            "parentId": "environment",
+            "title": "玻化地",
+            "kind": "地形需求",
+            "sourceId": "env_ground_glazed",
+            "slotId": "",
+            "notes": "轨道高温融化形成的黑亮玻璃态结晶地面无缝贴图",
+            "designId": "env_ground_glazed",
+            "faction": "",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_grid.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_ground_glazed_texture",
+            "parentId": "env_ground_glazed",
+            "title": "玻化地 · 地表贴图",
+            "kind": "贴图",
+            "sourceId": "env_ground_glazed_texture",
+            "slotId": "custom.env_ground_glazed_texture",
+            "notes": "轨道高温融化形成的黑亮玻璃态结晶地面无缝贴图",
+            "designId": "env_ground_glazed_texture",
+            "faction": "",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_grid.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_prop_glazed",
+            "parentId": "env_ground_glazed",
+            "title": "玻化地 · 场景件",
+            "kind": "成品模型",
+            "sourceId": "env_prop_glazed",
+            "slotId": "custom.env_prop_glazed",
+            "notes": "玻璃化地面隆起的黑亮结晶碎块簇场景件",
+            "designId": "env_prop_glazed",
+            "faction": "",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_grid.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_ground_frozen",
+            "parentId": "environment",
+            "title": "冻结地",
+            "kind": "地形需求",
+            "sourceId": "env_ground_frozen",
+            "slotId": "",
+            "notes": "冻土与淡蓝冰霜覆盖的荒原地面无缝贴图",
+            "designId": "env_ground_frozen",
+            "faction": "",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_grid.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_ground_frozen_texture",
+            "parentId": "env_ground_frozen",
+            "title": "冻结地 · 地表贴图",
+            "kind": "贴图",
+            "sourceId": "env_ground_frozen_texture",
+            "slotId": "custom.env_ground_frozen_texture",
+            "notes": "冻土与淡蓝冰霜覆盖的荒原地面无缝贴图",
+            "designId": "env_ground_frozen_texture",
+            "faction": "",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_grid.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_prop_frozen",
+            "parentId": "env_ground_frozen",
+            "title": "冻结地 · 场景件",
+            "kind": "成品模型",
+            "sourceId": "env_prop_frozen",
+            "slotId": "custom.env_prop_frozen",
+            "notes": "冻土表面突起的冰棱与霜冻岩块障碍场景件",
+            "designId": "env_prop_frozen",
+            "faction": "",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_grid.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_ground_meltpit",
+            "parentId": "environment",
+            "title": "熔坑",
+            "kind": "地形需求",
+            "sourceId": "env_ground_meltpit",
+            "slotId": "",
+            "notes": "高炉/高温塌陷形成的黑铁凝固熔渣坑地面无缝贴图",
+            "designId": "env_ground_meltpit",
+            "faction": "",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_grid.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_ground_meltpit_texture",
+            "parentId": "env_ground_meltpit",
+            "title": "熔坑 · 地表贴图",
+            "kind": "贴图",
+            "sourceId": "env_ground_meltpit_texture",
+            "slotId": "custom.env_ground_meltpit_texture",
+            "notes": "高炉/高温塌陷形成的黑铁凝固熔渣坑地面无缝贴图",
+            "designId": "env_ground_meltpit_texture",
+            "faction": "",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_grid.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_prop_meltpit",
+            "parentId": "env_ground_meltpit",
+            "title": "熔坑 · 场景件",
+            "kind": "成品模型",
+            "sourceId": "env_prop_meltpit",
+            "slotId": "custom.env_prop_meltpit",
+            "notes": "高温熔融塌陷坑周圈凝固熔渣边沿场景件",
+            "designId": "env_prop_meltpit",
+            "faction": "",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "tools/cell_tables/fgdata_grid.py"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_flora_nature",
+            "parentId": "environment",
+            "title": "自然植被与岸线",
+            "kind": "分类",
+            "sourceId": "env_flora_nature",
+            "slotId": "",
+            "notes": "净化复苏植被、枯木变体与湖泊/河床岸线件",
+            "designId": "env_flora_nature",
+            "faction": "",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_prop_purified_grass",
+            "parentId": "env_flora_nature",
+            "title": "净化新绿草丛",
+            "kind": "概念与需求",
+            "sourceId": "env_prop_purified_grass",
+            "slotId": "",
+            "notes": "净化地核心恢复反馈的新绿草丛簇（pcg_scrub）",
+            "designId": "env_prop_purified_grass",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_prop_purified_grass_base",
+            "parentId": "env_prop_purified_grass",
+            "title": "净化新绿草丛 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_prop_purified_grass_base",
+            "slotId": "custom.env_prop_purified_grass_base",
+            "notes": "净化地核心恢复反馈的新绿草丛簇（pcg_scrub）",
+            "designId": "env_prop_purified_grass_base",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_prop_purified_moss",
+            "parentId": "env_flora_nature",
+            "title": "净化苔藓斑块",
+            "kind": "概念与需求",
+            "sourceId": "env_prop_purified_moss",
+            "slotId": "",
+            "notes": "生长于石面与湿土上的复苏苔藓斑块",
+            "designId": "env_prop_purified_moss",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_prop_purified_moss_base",
+            "parentId": "env_prop_purified_moss",
+            "title": "净化苔藓斑块 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_prop_purified_moss_base",
+            "slotId": "custom.env_prop_purified_moss_base",
+            "notes": "生长于石面与湿土上的复苏苔藓斑块",
+            "designId": "env_prop_purified_moss_base",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_prop_purified_shrub",
+            "parentId": "env_flora_nature",
+            "title": "净化低矮灌木",
+            "kind": "概念与需求",
+            "sourceId": "env_prop_purified_shrub",
+            "slotId": "",
+            "notes": "净化土地上萌发的低矮复苏绿色灌木",
+            "designId": "env_prop_purified_shrub",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_prop_purified_shrub_base",
+            "parentId": "env_prop_purified_shrub",
+            "title": "净化低矮灌木 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_prop_purified_shrub_base",
+            "slotId": "custom.env_prop_purified_shrub_base",
+            "notes": "净化土地上萌发的低矮复苏绿色灌木",
+            "designId": "env_prop_purified_shrub_base",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_prop_dead_tree_fallen",
+            "parentId": "env_flora_nature",
+            "title": "倒伏枯木",
+            "kind": "概念与需求",
+            "sourceId": "env_prop_dead_tree_fallen",
+            "slotId": "",
+            "notes": "横向倒伏的石化废土枯树干与断根",
+            "designId": "env_prop_dead_tree_fallen",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_prop_dead_tree_fallen_base",
+            "parentId": "env_prop_dead_tree_fallen",
+            "title": "倒伏枯木 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_prop_dead_tree_fallen_base",
+            "slotId": "custom.env_prop_dead_tree_fallen_base",
+            "notes": "横向倒伏的石化废土枯树干与断根",
+            "designId": "env_prop_dead_tree_fallen_base",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_prop_dead_tree_stump",
+            "parentId": "env_flora_nature",
+            "title": "枯树树桩",
+            "kind": "概念与需求",
+            "sourceId": "env_prop_dead_tree_stump",
+            "slotId": "",
+            "notes": "断裂石化枯树桩与板状根基",
+            "designId": "env_prop_dead_tree_stump",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_prop_dead_tree_stump_base",
+            "parentId": "env_prop_dead_tree_stump",
+            "title": "枯树树桩 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_prop_dead_tree_stump_base",
+            "slotId": "custom.env_prop_dead_tree_stump_base",
+            "notes": "断裂石化枯树桩与板状根基",
+            "designId": "env_prop_dead_tree_stump_base",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_prop_shore_saltcrust",
+            "parentId": "env_flora_nature",
+            "title": "沉淀湖盐壳岸线",
+            "kind": "概念与需求",
+            "sourceId": "env_prop_shore_saltcrust",
+            "slotId": "",
+            "notes": "沉淀湖岸边析出的白色工业盐壳结晶簇",
+            "designId": "env_prop_shore_saltcrust",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_prop_shore_saltcrust_base",
+            "parentId": "env_prop_shore_saltcrust",
+            "title": "沉淀湖盐壳岸线 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_prop_shore_saltcrust_base",
+            "slotId": "custom.env_prop_shore_saltcrust_base",
+            "notes": "沉淀湖岸边析出的白色工业盐壳结晶簇",
+            "designId": "env_prop_shore_saltcrust_base",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_prop_shore_mudflat_reeds",
+            "parentId": "env_flora_nature",
+            "title": "湿泥滩与枯苇桩",
+            "kind": "概念与需求",
+            "sourceId": "env_prop_shore_mudflat_reeds",
+            "slotId": "",
+            "notes": "湿泥岸线滩涂与折断的干枯芦苇残桩",
+            "designId": "env_prop_shore_mudflat_reeds",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_prop_shore_mudflat_reeds_base",
+            "parentId": "env_prop_shore_mudflat_reeds",
+            "title": "湿泥滩与枯苇桩 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_prop_shore_mudflat_reeds_base",
+            "slotId": "custom.env_prop_shore_mudflat_reeds_base",
+            "notes": "湿泥岸线滩涂与折断的干枯芦苇残桩",
+            "designId": "env_prop_shore_mudflat_reeds_base",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_prop_dry_riverbed_rubble",
+            "parentId": "env_flora_nature",
+            "title": "干涸河床碎石带",
+            "kind": "概念与需求",
+            "sourceId": "env_prop_dry_riverbed_rubble",
+            "slotId": "",
+            "notes": "干涸河床上冲刷留下的卵石与龟裂淤泥块",
+            "designId": "env_prop_dry_riverbed_rubble",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_prop_dry_riverbed_rubble_base",
+            "parentId": "env_prop_dry_riverbed_rubble",
+            "title": "干涸河床碎石带 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_prop_dry_riverbed_rubble_base",
+            "slotId": "custom.env_prop_dry_riverbed_rubble_base",
+            "notes": "干涸河床上冲刷留下的卵石与龟裂淤泥块",
+            "designId": "env_prop_dry_riverbed_rubble_base",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_kit",
+            "parentId": "environment",
+            "title": "PCG 废墟与高架桥套件",
+            "kind": "分类",
+            "sourceId": "env_pcg_kit",
+            "slotId": "",
+            "notes": "TerrainDetailBuilder 程序聚落与地标模块化拼装套件",
+            "designId": "env_pcg_kit",
+            "faction": "",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_bridge_deck",
+            "parentId": "env_pcg_kit",
+            "title": "断裂高架桥·桥面",
+            "kind": "概念与需求",
+            "sourceId": "env_pcg_bridge_deck",
+            "slotId": "",
+            "notes": "pcg_bridge_deck；断裂混凝土高速公路桥面模块化单跨段",
+            "designId": "env_pcg_bridge_deck",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_bridge_deck_base",
+            "parentId": "env_pcg_bridge_deck",
+            "title": "断裂高架桥·桥面 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_pcg_bridge_deck_base",
+            "slotId": "custom.env_pcg_bridge_deck_base",
+            "notes": "pcg_bridge_deck；断裂混凝土高速公路桥面模块化单跨段",
+            "designId": "env_pcg_bridge_deck_base",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_bridge_pier",
+            "parentId": "env_pcg_kit",
+            "title": "断裂高架桥·桥墩",
+            "kind": "概念与需求",
+            "sourceId": "env_pcg_bridge_pier",
+            "slotId": "",
+            "notes": "pcg_bridge_pier；T 型盖梁混凝土高速公路桥墩",
+            "designId": "env_pcg_bridge_pier",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_bridge_pier_base",
+            "parentId": "env_pcg_bridge_pier",
+            "title": "断裂高架桥·桥墩 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_pcg_bridge_pier_base",
+            "slotId": "custom.env_pcg_bridge_pier_base",
+            "notes": "pcg_bridge_pier；T 型盖梁混凝土高速公路桥墩",
+            "designId": "env_pcg_bridge_pier_base",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_ruin_bay",
+            "parentId": "env_pcg_kit",
+            "title": "废墟建筑·结构间",
+            "kind": "概念与需求",
+            "sourceId": "env_pcg_ruin_bay",
+            "slotId": "",
+            "notes": "pcg_ruin_bay；4×4m 废墟钢筋混凝土模块化结构单元",
+            "designId": "env_pcg_ruin_bay",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_ruin_bay_base",
+            "parentId": "env_pcg_ruin_bay",
+            "title": "废墟建筑·结构间 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_pcg_ruin_bay_base",
+            "slotId": "custom.env_pcg_ruin_bay_base",
+            "notes": "pcg_ruin_bay；4×4m 废墟钢筋混凝土模块化结构单元",
+            "designId": "env_pcg_ruin_bay_base",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_ruin_facade_window",
+            "parentId": "env_pcg_kit",
+            "title": "废墟建筑·窗洞立面",
+            "kind": "概念与需求",
+            "sourceId": "env_pcg_ruin_facade_window",
+            "slotId": "",
+            "notes": "pcg_ruin_window；带方窗框无玻璃的废墟混凝土立面",
+            "designId": "env_pcg_ruin_facade_window",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_ruin_facade_window_base",
+            "parentId": "env_pcg_ruin_facade_window",
+            "title": "废墟建筑·窗洞立面 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_pcg_ruin_facade_window_base",
+            "slotId": "custom.env_pcg_ruin_facade_window_base",
+            "notes": "pcg_ruin_window；带方窗框无玻璃的废墟混凝土立面",
+            "designId": "env_pcg_ruin_facade_window_base",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_ruin_facade_broken",
+            "parentId": "env_pcg_kit",
+            "title": "废墟建筑·破损立面",
+            "kind": "概念与需求",
+            "sourceId": "env_pcg_ruin_facade_broken",
+            "slotId": "",
+            "notes": "pcg_ruin_broken；坍塌缺口露钢筋的废墟混凝土立面",
+            "designId": "env_pcg_ruin_facade_broken",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_ruin_facade_broken_base",
+            "parentId": "env_pcg_ruin_facade_broken",
+            "title": "废墟建筑·破损立面 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_pcg_ruin_facade_broken_base",
+            "slotId": "custom.env_pcg_ruin_facade_broken_base",
+            "notes": "pcg_ruin_broken；坍塌缺口露钢筋的废墟混凝土立面",
+            "designId": "env_pcg_ruin_facade_broken_base",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_ruin_roof",
+            "parentId": "env_pcg_kit",
+            "title": "废墟建筑·屋顶板",
+            "kind": "概念与需求",
+            "sourceId": "env_pcg_ruin_roof",
+            "slotId": "",
+            "notes": "pcg_ruin_roof；废墟混凝土女儿墙平屋顶板",
+            "designId": "env_pcg_ruin_roof",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_ruin_roof_base",
+            "parentId": "env_pcg_ruin_roof",
+            "title": "废墟建筑·屋顶板 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_pcg_ruin_roof_base",
+            "slotId": "custom.env_pcg_ruin_roof_base",
+            "notes": "pcg_ruin_roof；废墟混凝土女儿墙平屋顶板",
+            "designId": "env_pcg_ruin_roof_base",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_factory_bay",
+            "parentId": "env_pcg_kit",
+            "title": "废弃厂房·金属结构间",
+            "kind": "概念与需求",
+            "sourceId": "env_pcg_factory_bay",
+            "slotId": "",
+            "notes": "pcg_factory_bay；4×4m 钢桁架压型钢板废弃厂房结构间",
+            "designId": "env_pcg_factory_bay",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_factory_bay_base",
+            "parentId": "env_pcg_factory_bay",
+            "title": "废弃厂房·金属结构间 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_pcg_factory_bay_base",
+            "slotId": "custom.env_pcg_factory_bay_base",
+            "notes": "pcg_factory_bay；4×4m 钢桁架压型钢板废弃厂房结构间",
+            "designId": "env_pcg_factory_bay_base",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_factory_facade_door",
+            "parentId": "env_pcg_kit",
+            "title": "废弃厂房·大门立面",
+            "kind": "概念与需求",
+            "sourceId": "env_pcg_factory_facade_door",
+            "slotId": "",
+            "notes": "pcg_factory_door；带卷帘货仓大门的工业厂房立面",
+            "designId": "env_pcg_factory_facade_door",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_factory_facade_door_base",
+            "parentId": "env_pcg_factory_facade_door",
+            "title": "废弃厂房·大门立面 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_pcg_factory_facade_door_base",
+            "slotId": "custom.env_pcg_factory_facade_door_base",
+            "notes": "pcg_factory_door；带卷帘货仓大门的工业厂房立面",
+            "designId": "env_pcg_factory_facade_door_base",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_factory_roof",
+            "parentId": "env_pcg_kit",
+            "title": "废弃厂房·锯齿屋顶",
+            "kind": "概念与需求",
+            "sourceId": "env_pcg_factory_roof",
+            "slotId": "",
+            "notes": "pcg_factory_roof；斜坡锯齿形金属厂房屋顶模块",
+            "designId": "env_pcg_factory_roof",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_factory_roof_base",
+            "parentId": "env_pcg_factory_roof",
+            "title": "废弃厂房·锯齿屋顶 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_pcg_factory_roof_base",
+            "slotId": "custom.env_pcg_factory_roof_base",
+            "notes": "pcg_factory_roof；斜坡锯齿形金属厂房屋顶模块",
+            "designId": "env_pcg_factory_roof_base",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_pillar",
+            "parentId": "env_pcg_kit",
+            "title": "独立混凝土柱",
+            "kind": "概念与需求",
+            "sourceId": "env_pcg_pillar",
+            "slotId": "",
+            "notes": "pillar；独立方柱与顶部钢牛腿支撑柱",
+            "designId": "env_pcg_pillar",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_pillar_base",
+            "parentId": "env_pcg_pillar",
+            "title": "独立混凝土柱 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_pcg_pillar_base",
+            "slotId": "custom.env_pcg_pillar_base",
+            "notes": "pillar；独立方柱与顶部钢牛腿支撑柱",
+            "designId": "env_pcg_pillar_base",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_tank",
+            "parentId": "env_pcg_kit",
+            "title": "废弃工业储罐",
+            "kind": "概念与需求",
+            "sourceId": "env_pcg_tank",
+            "slotId": "",
+            "notes": "pcg_tank；卧式或鞍座式锈蚀废弃工业储罐",
+            "designId": "env_pcg_tank",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_tank_base",
+            "parentId": "env_pcg_tank",
+            "title": "废弃工业储罐 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_pcg_tank_base",
+            "slotId": "custom.env_pcg_tank_base",
+            "notes": "pcg_tank；卧式或鞍座式锈蚀废弃工业储罐",
+            "designId": "env_pcg_tank_base",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_crate",
+            "parentId": "env_pcg_kit",
+            "title": "废土工业货箱",
+            "kind": "概念与需求",
+            "sourceId": "env_pcg_crate",
+            "slotId": "",
+            "notes": "pcg_crate；聚落散落的波纹钢军事工业货箱",
+            "designId": "env_pcg_crate",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_crate_base",
+            "parentId": "env_pcg_crate",
+            "title": "废土工业货箱 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_pcg_crate_base",
+            "slotId": "custom.env_pcg_crate_base",
+            "notes": "pcg_crate；聚落散落的波纹钢军事工业货箱",
+            "designId": "env_pcg_crate_base",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_rubble",
+            "parentId": "env_pcg_kit",
+            "title": "地面碎石堆",
+            "kind": "概念与需求",
+            "sourceId": "env_pcg_rubble",
+            "slotId": "",
+            "notes": "pcg_rubble；瓦砾碎混凝土与短钢筋地面杂物堆",
+            "designId": "env_pcg_rubble",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_rubble_base",
+            "parentId": "env_pcg_rubble",
+            "title": "地面碎石堆 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_pcg_rubble_base",
+            "slotId": "custom.env_pcg_rubble_base",
+            "notes": "pcg_rubble；瓦砾碎混凝土与短钢筋地面杂物堆",
+            "designId": "env_pcg_rubble_base",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_pipe_straight",
+            "parentId": "env_pcg_kit",
+            "title": "外露锈蚀管道·直段",
+            "kind": "概念与需求",
+            "sourceId": "env_pcg_pipe_straight",
+            "slotId": "",
+            "notes": "pcg_pipe_straight；带混凝土枕座的锈蚀粗工业管直段",
+            "designId": "env_pcg_pipe_straight",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_pipe_straight_base",
+            "parentId": "env_pcg_pipe_straight",
+            "title": "外露锈蚀管道·直段 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_pcg_pipe_straight_base",
+            "slotId": "custom.env_pcg_pipe_straight_base",
+            "notes": "pcg_pipe_straight；带混凝土枕座的锈蚀粗工业管直段",
+            "designId": "env_pcg_pipe_straight_base",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_pipe_corner",
+            "parentId": "env_pcg_kit",
+            "title": "外露锈蚀管道·转角",
+            "kind": "概念与需求",
+            "sourceId": "env_pcg_pipe_corner",
+            "slotId": "",
+            "notes": "外露锈蚀工业管道 90 度法兰弯头段",
+            "designId": "env_pcg_pipe_corner",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_pipe_corner_base",
+            "parentId": "env_pcg_pipe_corner",
+            "title": "外露锈蚀管道·转角 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_pcg_pipe_corner_base",
+            "slotId": "custom.env_pcg_pipe_corner_base",
+            "notes": "外露锈蚀工业管道 90 度法兰弯头段",
+            "designId": "env_pcg_pipe_corner_base",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_pipe_end",
+            "parentId": "env_pcg_kit",
+            "title": "外露锈蚀管道·端头",
+            "kind": "概念与需求",
+            "sourceId": "env_pcg_pipe_end",
+            "slotId": "",
+            "notes": "外露锈蚀工业管道盲板封堵端头段",
+            "designId": "env_pcg_pipe_end",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_pcg_pipe_end_base",
+            "parentId": "env_pcg_pipe_end",
+            "title": "外露锈蚀管道·端头 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_pcg_pipe_end_base",
+            "slotId": "custom.env_pcg_pipe_end_base",
+            "notes": "外露锈蚀工业管道盲板封堵端头段",
+            "designId": "env_pcg_pipe_end_base",
+            "faction": "中立",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_faction_landmarks",
+            "parentId": "environment",
+            "title": "五大阵营领地地标",
+            "kind": "分类",
+            "sourceId": "env_faction_landmarks",
+            "slotId": "",
+            "notes": "破碎都市/铸造前哨/沉淀湖/热寂数据城/白潮滩头专属地标与危害结构",
+            "designId": "env_faction_landmarks",
+            "faction": "",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_silent_leaning_tower",
+            "parentId": "env_faction_landmarks",
+            "title": "静默·倾斜高楼残骸",
+            "kind": "概念与需求",
+            "sourceId": "env_landmark_silent_leaning_tower",
+            "slotId": "",
+            "notes": "破碎都市倾斜倒塌的粗野主义高楼残骸，加装隐身折面障板",
+            "designId": "env_landmark_silent_leaning_tower",
+            "faction": "静默",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_silent_leaning_tower_base",
+            "parentId": "env_landmark_silent_leaning_tower",
+            "title": "静默·倾斜高楼残骸 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_landmark_silent_leaning_tower_base",
+            "slotId": "custom.env_landmark_silent_leaning_tower_base",
+            "notes": "破碎都市倾斜倒塌的粗野主义高楼残骸，加装隐身折面障板",
+            "designId": "env_landmark_silent_leaning_tower_base",
+            "faction": "静默",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_silent_comm_tower",
+            "parentId": "env_faction_landmarks",
+            "title": "静默·废弃通信塔",
+            "kind": "概念与需求",
+            "sourceId": "env_landmark_silent_comm_tower",
+            "slotId": "",
+            "notes": "破碎都市折断倾斜的通信铁塔与隐身微波天线阵列",
+            "designId": "env_landmark_silent_comm_tower",
+            "faction": "静默",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_silent_comm_tower_base",
+            "parentId": "env_landmark_silent_comm_tower",
+            "title": "静默·废弃通信塔 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_landmark_silent_comm_tower_base",
+            "slotId": "custom.env_landmark_silent_comm_tower_base",
+            "notes": "破碎都市折断倾斜的通信铁塔与隐身微波天线阵列",
+            "designId": "env_landmark_silent_comm_tower_base",
+            "faction": "静默",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_silent_em_jammer",
+            "parentId": "env_faction_landmarks",
+            "title": "静默·电磁噪声发射塔",
+            "kind": "概念与需求",
+            "sourceId": "env_landmark_silent_em_jammer",
+            "slotId": "",
+            "notes": "静默领地八角基座区域电磁噪声干扰塔",
+            "designId": "env_landmark_silent_em_jammer",
+            "faction": "静默",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_silent_em_jammer_base",
+            "parentId": "env_landmark_silent_em_jammer",
+            "title": "静默·电磁噪声发射塔 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_landmark_silent_em_jammer_base",
+            "slotId": "custom.env_landmark_silent_em_jammer_base",
+            "notes": "静默领地八角基座区域电磁噪声干扰塔",
+            "designId": "env_landmark_silent_em_jammer_base",
+            "faction": "静默",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_silent_camo_bunker",
+            "parentId": "env_faction_landmarks",
+            "title": "静默·伪装网掩体",
+            "kind": "概念与需求",
+            "sourceId": "env_landmark_silent_camo_bunker",
+            "slotId": "",
+            "notes": "静默领地几何吸波伪装板覆盖的前线掩体",
+            "designId": "env_landmark_silent_camo_bunker",
+            "faction": "静默",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_silent_camo_bunker_base",
+            "parentId": "env_landmark_silent_camo_bunker",
+            "title": "静默·伪装网掩体 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_landmark_silent_camo_bunker_base",
+            "slotId": "custom.env_landmark_silent_camo_bunker_base",
+            "notes": "静默领地几何吸波伪装板覆盖的前线掩体",
+            "designId": "env_landmark_silent_camo_bunker_base",
+            "faction": "静默",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_silent_relay_entrance",
+            "parentId": "env_faction_landmarks",
+            "title": "静默·地下中继大厅入口",
+            "kind": "概念与需求",
+            "sourceId": "env_landmark_silent_relay_entrance",
+            "slotId": "",
+            "notes": "破碎都市通往地下中继大厅的隐身混凝土斜坡入口掩体",
+            "designId": "env_landmark_silent_relay_entrance",
+            "faction": "静默",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_silent_relay_entrance_base",
+            "parentId": "env_landmark_silent_relay_entrance",
+            "title": "静默·地下中继大厅入口 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_landmark_silent_relay_entrance_base",
+            "slotId": "custom.env_landmark_silent_relay_entrance_base",
+            "notes": "破碎都市通往地下中继大厅的隐身混凝土斜坡入口掩体",
+            "designId": "env_landmark_silent_relay_entrance_base",
+            "faction": "静默",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_foundry_blast_furnace",
+            "parentId": "env_faction_landmarks",
+            "title": "铸造·工业高炉遗址",
+            "kind": "概念与需求",
+            "sourceId": "env_landmark_foundry_blast_furnace",
+            "slotId": "",
+            "notes": "铸造前哨高耸的铸铁炼钢高炉与粗大下降管遗址",
+            "designId": "env_landmark_foundry_blast_furnace",
+            "faction": "铸造",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_foundry_blast_furnace_base",
+            "parentId": "env_landmark_foundry_blast_furnace",
+            "title": "铸造·工业高炉遗址 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_landmark_foundry_blast_furnace_base",
+            "slotId": "custom.env_landmark_foundry_blast_furnace_base",
+            "notes": "铸造前哨高耸的铸铁炼钢高炉与粗大下降管遗址",
+            "designId": "env_landmark_foundry_blast_furnace_base",
+            "faction": "铸造",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_foundry_slag_channel",
+            "parentId": "env_faction_landmarks",
+            "title": "铸造·熔渣河边沿槽",
+            "kind": "概念与需求",
+            "sourceId": "env_landmark_foundry_slag_channel",
+            "slotId": "",
+            "notes": "铸造前哨耐火砖与铸铁构成的熔渣河道边沿段",
+            "designId": "env_landmark_foundry_slag_channel",
+            "faction": "铸造",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_foundry_slag_channel_base",
+            "parentId": "env_landmark_foundry_slag_channel",
+            "title": "铸造·熔渣河边沿槽 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_landmark_foundry_slag_channel_base",
+            "slotId": "custom.env_landmark_foundry_slag_channel_base",
+            "notes": "铸造前哨耐火砖与铸铁构成的熔渣河道边沿段",
+            "designId": "env_landmark_foundry_slag_channel_base",
+            "faction": "铸造",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_foundry_bunker",
+            "parentId": "env_faction_landmarks",
+            "title": "铸造·重型混凝土碉堡",
+            "kind": "概念与需求",
+            "sourceId": "env_landmark_foundry_bunker",
+            "slotId": "",
+            "notes": "铸造前哨军橄榄螺栓装甲加固的低矮射击孔碉堡",
+            "designId": "env_landmark_foundry_bunker",
+            "faction": "铸造",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_foundry_bunker_base",
+            "parentId": "env_landmark_foundry_bunker",
+            "title": "铸造·重型混凝土碉堡 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_landmark_foundry_bunker_base",
+            "slotId": "custom.env_landmark_foundry_bunker_base",
+            "notes": "铸造前哨军橄榄螺栓装甲加固的低矮射击孔碉堡",
+            "designId": "env_landmark_foundry_bunker_base",
+            "faction": "铸造",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_foundry_trench",
+            "parentId": "env_faction_landmarks",
+            "title": "铸造·装甲战壕掩体",
+            "kind": "概念与需求",
+            "sourceId": "env_landmark_foundry_trench",
+            "slotId": "",
+            "notes": "铸造前哨纯钢板与铸铁踏步组成的模块战壕掩体",
+            "designId": "env_landmark_foundry_trench",
+            "faction": "铸造",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_foundry_trench_base",
+            "parentId": "env_landmark_foundry_trench",
+            "title": "铸造·装甲战壕掩体 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_landmark_foundry_trench_base",
+            "slotId": "custom.env_landmark_foundry_trench_base",
+            "notes": "铸造前哨纯钢板与铸铁踏步组成的模块战壕掩体",
+            "designId": "env_landmark_foundry_trench_base",
+            "faction": "铸造",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_foundry_armored_gate",
+            "parentId": "env_faction_landmarks",
+            "title": "铸造·核心区装甲大门",
+            "kind": "概念与需求",
+            "sourceId": "env_landmark_foundry_armored_gate",
+            "slotId": "",
+            "notes": "铸造前哨横跨通道的巨型双开螺栓防爆装甲闸门",
+            "designId": "env_landmark_foundry_armored_gate",
+            "faction": "铸造",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_foundry_armored_gate_base",
+            "parentId": "env_landmark_foundry_armored_gate",
+            "title": "铸造·核心区装甲大门 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_landmark_foundry_armored_gate_base",
+            "slotId": "custom.env_landmark_foundry_armored_gate_base",
+            "notes": "铸造前哨横跨通道的巨型双开螺栓防爆装甲闸门",
+            "designId": "env_landmark_foundry_armored_gate_base",
+            "faction": "铸造",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_pristine_chem_plant",
+            "parentId": "env_faction_landmarks",
+            "title": "澄净·废弃化工厂主建筑",
+            "kind": "概念与需求",
+            "sourceId": "env_landmark_pristine_chem_plant",
+            "slotId": "",
+            "notes": "沉淀湖灰绿搪瓷与盐壳腐蚀的多层化工厂主塔楼",
+            "designId": "env_landmark_pristine_chem_plant",
+            "faction": "澄净",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_pristine_chem_plant_base",
+            "parentId": "env_landmark_pristine_chem_plant",
+            "title": "澄净·废弃化工厂主建筑 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_landmark_pristine_chem_plant_base",
+            "slotId": "custom.env_landmark_pristine_chem_plant_base",
+            "notes": "沉淀湖灰绿搪瓷与盐壳腐蚀的多层化工厂主塔楼",
+            "designId": "env_landmark_pristine_chem_plant_base",
+            "faction": "澄净",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_pristine_sphere_tanks",
+            "parentId": "env_faction_landmarks",
+            "title": "澄净·球形储罐群",
+            "kind": "概念与需求",
+            "sourceId": "env_landmark_pristine_sphere_tanks",
+            "slotId": "",
+            "notes": "沉淀湖带法兰管汇的成对灰绿搪瓷球形高压储罐",
+            "designId": "env_landmark_pristine_sphere_tanks",
+            "faction": "澄净",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_pristine_sphere_tanks_base",
+            "parentId": "env_landmark_pristine_sphere_tanks",
+            "title": "澄净·球形储罐群 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_landmark_pristine_sphere_tanks_base",
+            "slotId": "custom.env_landmark_pristine_sphere_tanks_base",
+            "notes": "沉淀湖带法兰管汇的成对灰绿搪瓷球形高压储罐",
+            "designId": "env_landmark_pristine_sphere_tanks_base",
+            "faction": "澄净",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_pristine_pipe_cluster",
+            "parentId": "env_faction_landmarks",
+            "title": "澄净·盘绕化工厂管网",
+            "kind": "概念与需求",
+            "sourceId": "env_landmark_pristine_pipe_cluster",
+            "slotId": "",
+            "notes": "沉淀湖高架不锈钢法兰管廊与盐壳阀门节点",
+            "designId": "env_landmark_pristine_pipe_cluster",
+            "faction": "澄净",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_pristine_pipe_cluster_base",
+            "parentId": "env_landmark_pristine_pipe_cluster",
+            "title": "澄净·盘绕化工厂管网 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_landmark_pristine_pipe_cluster_base",
+            "slotId": "custom.env_landmark_pristine_pipe_cluster_base",
+            "notes": "沉淀湖高架不锈钢法兰管廊与盐壳阀门节点",
+            "designId": "env_landmark_pristine_pipe_cluster_base",
+            "faction": "澄净",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_pristine_lake_platform",
+            "parentId": "env_faction_landmarks",
+            "title": "澄净·湖心平台基座",
+            "kind": "概念与需求",
+            "sourceId": "env_landmark_pristine_lake_platform",
+            "slotId": "",
+            "notes": "沉淀湖锚入浅湖底的八角混凝土不锈钢抽液平台",
+            "designId": "env_landmark_pristine_lake_platform",
+            "faction": "澄净",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_pristine_lake_platform_base",
+            "parentId": "env_landmark_pristine_lake_platform",
+            "title": "澄净·湖心平台基座 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_landmark_pristine_lake_platform_base",
+            "slotId": "custom.env_landmark_pristine_lake_platform_base",
+            "notes": "沉淀湖锚入浅湖底的八角混凝土不锈钢抽液平台",
+            "designId": "env_landmark_pristine_lake_platform_base",
+            "faction": "澄净",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_overclocked_melted_tower",
+            "parentId": "env_faction_landmarks",
+            "title": "超频·熔化服务器大楼",
+            "kind": "概念与需求",
+            "sourceId": "env_landmark_overclocked_melted_tower",
+            "slotId": "",
+            "notes": "热寂数据城因极端过热弯曲熔融的黑铜服务器摩天楼残骸",
+            "designId": "env_landmark_overclocked_melted_tower",
+            "faction": "超频",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_overclocked_melted_tower_base",
+            "parentId": "env_landmark_overclocked_melted_tower",
+            "title": "超频·熔化服务器大楼 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_landmark_overclocked_melted_tower_base",
+            "slotId": "custom.env_landmark_overclocked_melted_tower_base",
+            "notes": "热寂数据城因极端过热弯曲熔融的黑铜服务器摩天楼残骸",
+            "designId": "env_landmark_overclocked_melted_tower_base",
+            "faction": "超频",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_overclocked_burned_racks",
+            "parentId": "env_faction_landmarks",
+            "title": "超频·烧毁机柜堆",
+            "kind": "概念与需求",
+            "sourceId": "env_landmark_overclocked_burned_racks",
+            "slotId": "",
+            "notes": "热寂数据城焦黑热变形的大型主机构架机柜堆",
+            "designId": "env_landmark_overclocked_burned_racks",
+            "faction": "超频",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_overclocked_burned_racks_base",
+            "parentId": "env_landmark_overclocked_burned_racks",
+            "title": "超频·烧毁机柜堆 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_landmark_overclocked_burned_racks_base",
+            "slotId": "custom.env_landmark_overclocked_burned_racks_base",
+            "notes": "热寂数据城焦黑热变形的大型主机构架机柜堆",
+            "designId": "env_landmark_overclocked_burned_racks_base",
+            "faction": "超频",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_overclocked_fallen_spire",
+            "parentId": "env_faction_landmarks",
+            "title": "超频·倒塌数据塔",
+            "kind": "概念与需求",
+            "sourceId": "env_landmark_overclocked_fallen_spire",
+            "slotId": "",
+            "notes": "热寂数据城横倒地面的巨型紫铜散热数据发射塔",
+            "designId": "env_landmark_overclocked_fallen_spire",
+            "faction": "超频",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_overclocked_fallen_spire_base",
+            "parentId": "env_landmark_overclocked_fallen_spire",
+            "title": "超频·倒塌数据塔 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_landmark_overclocked_fallen_spire_base",
+            "slotId": "custom.env_landmark_overclocked_fallen_spire_base",
+            "notes": "热寂数据城横倒地面的巨型紫铜散热数据发射塔",
+            "designId": "env_landmark_overclocked_fallen_spire_base",
+            "faction": "超频",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_overclocked_datacenter_entrance",
+            "parentId": "env_faction_landmarks",
+            "title": "超频·数据中心地表入口",
+            "kind": "概念与需求",
+            "sourceId": "env_landmark_overclocked_datacenter_entrance",
+            "slotId": "",
+            "notes": "热寂数据城通往地下数据中心的焦黑斜坡防爆门入口",
+            "designId": "env_landmark_overclocked_datacenter_entrance",
+            "faction": "超频",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_overclocked_datacenter_entrance_base",
+            "parentId": "env_landmark_overclocked_datacenter_entrance",
+            "title": "超频·数据中心地表入口 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_landmark_overclocked_datacenter_entrance_base",
+            "slotId": "custom.env_landmark_overclocked_datacenter_entrance_base",
+            "notes": "热寂数据城通往地下数据中心的焦黑斜坡防爆门入口",
+            "designId": "env_landmark_overclocked_datacenter_entrance_base",
+            "faction": "超频",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_whitetide_drop_cluster",
+            "parentId": "env_faction_landmarks",
+            "title": "白潮·洁白空投结构群",
+            "kind": "概念与需求",
+            "sourceId": "env_landmark_whitetide_drop_cluster",
+            "slotId": "",
+            "notes": "白潮滩头围绕香槟金信标塔降落的纯瓷白空投舱结构群",
+            "designId": "env_landmark_whitetide_drop_cluster",
+            "faction": "白潮",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_whitetide_drop_cluster_base",
+            "parentId": "env_landmark_whitetide_drop_cluster",
+            "title": "白潮·洁白空投结构群 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_landmark_whitetide_drop_cluster_base",
+            "slotId": "custom.env_landmark_whitetide_drop_cluster_base",
+            "notes": "白潮滩头围绕香槟金信标塔降落的纯瓷白空投舱结构群",
+            "designId": "env_landmark_whitetide_drop_cluster_base",
+            "faction": "白潮",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_whitetide_glass_crater",
+            "parentId": "env_faction_landmarks",
+            "title": "白潮·黑玻璃焦土冲击坑",
+            "kind": "概念与需求",
+            "sourceId": "env_landmark_whitetide_glass_crater",
+            "slotId": "",
+            "notes": "白潮轨道打击烧结形成的放射状黑玻璃态冲击坑",
+            "designId": "env_landmark_whitetide_glass_crater",
+            "faction": "白潮",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "env_landmark_whitetide_glass_crater_base",
+            "parentId": "env_landmark_whitetide_glass_crater",
+            "title": "白潮·黑玻璃焦土冲击坑 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "env_landmark_whitetide_glass_crater_base",
+            "slotId": "custom.env_landmark_whitetide_glass_crater_base",
+            "notes": "白潮轨道打击烧结形成的放射状黑玻璃态冲击坑",
+            "designId": "env_landmark_whitetide_glass_crater_base",
+            "faction": "白潮",
+            "requirementStatus": "待制作",
+            "designSources": [
+                "production/design/art-rules/06-提示词-环境与地形.md"
             ],
             "dependencyIds": [],
             "archived": false
