@@ -5594,25 +5594,6 @@
             "archived": false
         },
         {
-            "id": "mch_player_wheeled_wreck",
-            "parentId": "mch_player_wheeled",
-            "title": "搬运轮式 · 残骸",
-            "kind": "成品模型",
-            "sourceId": "mch_player_wheeled_wreck",
-            "slotId": "custom.mch_player_wheeled_wreck",
-            "notes": "按基础型号制作破裂、倾覆、焦黑残骸，能源核熄灭；掉落黑匣子单独复用。",
-            "designId": "mch_player_wheeled_wreck",
-            "faction": "玩家",
-            "requirementStatus": "待制作",
-            "designSources": [
-                "production/design/art-rules/05-提示词-机器与角色.md:67"
-            ],
-            "dependencyIds": [
-                "mch_player_wheeled_base"
-            ],
-            "archived": false
-        },
-        {
             "id": "mch_player_tracked",
             "parentId": "chassis",
             "title": "战斗履带",
@@ -5805,25 +5786,6 @@
                 "production/design/art-rules/05-提示词-机器与角色.md:62"
             ],
             "dependencyIds": [],
-            "archived": false
-        },
-        {
-            "id": "mch_player_tracked_wreck",
-            "parentId": "mch_player_tracked",
-            "title": "战斗履带 · 残骸",
-            "kind": "成品模型",
-            "sourceId": "mch_player_tracked_wreck",
-            "slotId": "custom.mch_player_tracked_wreck",
-            "notes": "按基础型号制作破裂、倾覆、焦黑残骸，能源核熄灭；掉落黑匣子单独复用。",
-            "designId": "mch_player_tracked_wreck",
-            "faction": "玩家",
-            "requirementStatus": "待制作",
-            "designSources": [
-                "production/design/art-rules/05-提示词-机器与角色.md:67"
-            ],
-            "dependencyIds": [
-                "mch_player_tracked_base"
-            ],
             "archived": false
         },
         {
@@ -6041,25 +6003,6 @@
             "archived": false
         },
         {
-            "id": "mch_player_hover_wreck",
-            "parentId": "mch_player_hover",
-            "title": "维修悬浮 · 残骸",
-            "kind": "成品模型",
-            "sourceId": "mch_player_hover_wreck",
-            "slotId": "custom.mch_player_hover_wreck",
-            "notes": "按基础型号制作破裂、倾覆、焦黑残骸，能源核熄灭；掉落黑匣子单独复用。",
-            "designId": "mch_player_hover_wreck",
-            "faction": "玩家",
-            "requirementStatus": "待制作",
-            "designSources": [
-                "production/design/art-rules/05-提示词-机器与角色.md:67"
-            ],
-            "dependencyIds": [
-                "mch_player_hover_base"
-            ],
-            "archived": false
-        },
-        {
             "id": "tur_player_light",
             "parentId": "chassis",
             "title": "固定底盘·轻型炮塔座（2×2）",
@@ -6211,25 +6154,6 @@
             "archived": false
         },
         {
-            "id": "tur_player_light_wreck",
-            "parentId": "tur_player_light",
-            "title": "固定底盘·轻型炮塔座（2×2） · 残骸",
-            "kind": "成品模型",
-            "sourceId": "tur_player_light_wreck",
-            "slotId": "custom.tur_player_light_wreck",
-            "notes": "按基础型号制作破裂、倾覆、焦黑残骸，能源核熄灭；掉落黑匣子单独复用。",
-            "designId": "tur_player_light_wreck",
-            "faction": "玩家",
-            "requirementStatus": "待制作",
-            "designSources": [
-                "production/design/art-rules/05-提示词-机器与角色.md:67"
-            ],
-            "dependencyIds": [
-                "tur_player_light_base"
-            ],
-            "archived": false
-        },
-        {
             "id": "tur_player_heavy",
             "parentId": "chassis",
             "title": "固定底盘·重型炮塔座（3×3）",
@@ -6378,25 +6302,6 @@
                 "production/design/art-rules/05-提示词-机器与角色.md:62"
             ],
             "dependencyIds": [],
-            "archived": false
-        },
-        {
-            "id": "tur_player_heavy_wreck",
-            "parentId": "tur_player_heavy",
-            "title": "固定底盘·重型炮塔座（3×3） · 残骸",
-            "kind": "成品模型",
-            "sourceId": "tur_player_heavy_wreck",
-            "slotId": "custom.tur_player_heavy_wreck",
-            "notes": "按基础型号制作破裂、倾覆、焦黑残骸，能源核熄灭；掉落黑匣子单独复用。",
-            "designId": "tur_player_heavy_wreck",
-            "faction": "玩家",
-            "requirementStatus": "待制作",
-            "designSources": [
-                "production/design/art-rules/05-提示词-机器与角色.md:67"
-            ],
-            "dependencyIds": [
-                "tur_player_heavy_base"
-            ],
             "archived": false
         },
         {
@@ -6571,25 +6476,6 @@
                 "production/design/art-rules/05-提示词-机器与角色.md:62"
             ],
             "dependencyIds": [],
-            "archived": false
-        },
-        {
-            "id": "mch_player_legged_wreck",
-            "parentId": "mch_player_legged",
-            "title": "越野多足 · 残骸",
-            "kind": "成品模型",
-            "sourceId": "mch_player_legged_wreck",
-            "slotId": "custom.mch_player_legged_wreck",
-            "notes": "按基础型号制作破裂、倾覆、焦黑残骸，能源核熄灭；掉落黑匣子单独复用。",
-            "designId": "mch_player_legged_wreck",
-            "faction": "玩家",
-            "requirementStatus": "待制作",
-            "designSources": [
-                "production/design/art-rules/05-提示词-机器与角色.md:67"
-            ],
-            "dependencyIds": [
-                "mch_player_legged_base"
-            ],
             "archived": false
         },
         {
