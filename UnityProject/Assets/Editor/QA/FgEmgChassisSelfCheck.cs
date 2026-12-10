@@ -585,14 +585,78 @@ namespace GameLogic.EditorTools
 
         private static void CheckDash()
         {
-            Line("  · F. 冲刺（FG-GAP-176）：攻击命令下目标在射程外冲刺距离内 → 冲上去；撞上挡路单位发 evt.impact 并停；离地不冲；没装不冲；按声明开（不按部件 ID）");
+            Line("  · F. 相位推进器（Task 4.2）：攻击 / 移动 / WASD 直控均触发；去 ChsGround 限制（悬浮可冲）；飞行与固定基座禁用；穿怪单次撞击不阻停；墙体阻挡；起止震波；过载液冷排过热排冷却液");
             var on = DashRun(true);
             var off = DashRun(false);
             var hover = DashRun(true, EmgTraitConst.HoverFloat);
+            var air = DashRun(true, EmgTraitConst.AirDrop);
+            var fixedBase = DashRun(true, EmgTraitConst.FixedAnchor);
             var hit = DashRun(true, EmgTraitConst.None, true);
-            Expect(on.moved > off.moved + 2.0, $"0.5 秒内：装冲刺器走 {on.moved:0.##} 米，没装 {off.moved:0.##} 米（每步位移 < emg.push.d_min，不逐步发 evt.push）");
-            Expect(hover.moved < on.moved - 2.0, $"负向：悬浮（chs.ground 为假）不冲（{hover.moved:0.##} 米）");
-            Expect(hit.impact && hit.moved < on.moved - 1.0, $"挡路单位：撞上发 evt.impact {hit.impact}，冲刺当场结束（0.5 秒只到 {hit.moved:0.##} 米，自由冲刺 {on.moved:0.##} 米）");
+            Expect(on.moved > off.moved + 2.0, $"攻击命令 0.5 秒内：装相位推进器走 {on.moved:0.##} 米，没装 {off.moved:0.##} 米");
+            Expect(hover.moved > off.moved + 2.0, $"去 ChsGround 限制：悬浮（{hover.moved:0.##} 米）正常触发冲刺");
+            Expect(air.moved <= off.moved + 0.1 && fixedBase.moved <= off.moved + 0.1,
+                $"负向禁用：飞行（{air.moved:0.##} 米）与固定基座（{fixedBase.moved:0.##} 米）不可冲刺");
+            Expect(hit.impact && hit.moved >= on.moved - 0.5,
+                $"穿怪折跃：路径挡路敌人触发 evt.impact={hit.impact}，穿过继续冲完（0.5 秒位移 {hit.moved:0.##} 米 ≈ 自由 {on.moved:0.##} 米）");
+
+            // 穿怪去重（同一次冲刺只撞同一敌机 1 次）+ 起止瞬发震波场 + 障碍圆阻挡不穿墙
+            using (CombatKernel kp = NewKernel())
+            {
+                int listen = Listener(kp, 0, EmgEventKind.Impact);
+                int me = Machine(kp, new double2(0, 0), EmgTraitConst.None, listen, 1000f);
+                kp.SetUnitDash(me, true);
+                int e1 = Foe(kp, new double2(0, 2.5), 1000f);
+                Move(kp, me, new double2(0, 12));
+                StepN(kp, 30);
+                double endY = Pos(kp, me).y;
+                float e1Lost = 1000f - Hp(kp, e1);
+                int pushFields = 0;
+                for (int i = 0; i < kp.FieldCount; i++)
+                {
+                    if (kp.FieldAt(i).Port == EmgFieldConst.PortPush) pushFields++;
+                }
+                Expect(endY > 6.0 && kp.EmgBusStats.Impacts == 1 && e1Lost > 0f && pushFields >= 1,
+                    $"移动命令触发 + 单次穿怪仅撞 1 次（Impacts={kp.EmgBusStats.Impacts}，敌掉血 {e1Lost:0.##}）+ 瞬发震波场 {pushFields} 个（终位置 y={endY:0.##}）");
+            }
+
+            // WASD 直控触发 + 静态障碍圆阻挡防穿墙
+            using (CombatKernel kw = NewKernel())
+            {
+                int me = Machine(kw, new double2(0, 0), EmgTraitConst.None, -1, 1000f);
+                kw.SetUnitDash(me, true);
+                kw.SetObstacles(new[] { new float3(0f, 3f, 0.5f) });
+                kw.SetFlag(me, CombatUnitFlags.Possessed, true);
+                kw.SetDirectInput(me, new float2(0f, 1f));
+                StepN(kw, 30);
+                double wallY = Pos(kw, me).y;
+                Expect(wallY > 1.0 && wallY <= 2.1, $"WASD 直控触发 + 墙体阻挡防穿墙：停在 y={wallY:0.##}（≤ 障碍边 2.05 米）");
+            }
+
+            // struct_fin 过载液冷排（HeatSink 标志）：过热触顶次拍在脚下排放冷却液斑块
+            using (CombatKernel kf = NewKernel())
+            {
+                CombatWeapon wp = new CombatWeapon
+                {
+                    Mode = CombatWeaponMode.Instant, HasOutput = 1, TargetMode = CombatTargetMode.Nearest,
+                    Range = 14f, Damage = 5f, Cooldown = 0.2f, HeatPerShot = 60f, OverheatAt = 50f, RecoverBelow = 20f, Dissipation = 5f,
+                };
+                int me = kf.Spawn(new CombatSpawn
+                {
+                    ExtKey = -1, Kind = CombatUnitKind.Machine, Faction = CombatFaction.Player, Behavior = CombatBehavior.Commanded,
+                    Flags = Live | CombatUnitFlags.HeatSink, Position = new double2(0, 0), Home = new double2(0, 0),
+                    Radius = 0.5f, Speed = 4f, Health = 400f, MaxHealth = 400f, Weapon = kf.AddWeapon(wp), BehaviorProfile = -1, Priority = 1,
+                });
+                int foe = Foe(kf, new double2(0, 4), 1000f);
+                kf.FireAt(me, foe, kf.Time);
+                StepN(kf, 2); // 次拍生成斑块
+                int coolant = 0;
+                for (int i = 0; i < 4096 && kf.TryGetPatch(i, out CombatZone z); i++)
+                {
+                    if (z.Matter == EmgMatterConst.Coolant && math.distance(z.Pos, double2.zero) <= 2f) coolant++;
+                }
+                Expect(coolant >= 1, $"过载液冷排（HeatSink 标志）：过热触顶次拍在脚下生成冷却液斑块 {coolant} 块");
+            }
+
             var pre = DashFreeze(-1);
             var mid = DashFreeze(8);
             Expect(pre.frozen && pre.end - pre.at < 0.05, $"负向：冻住的车不冲（下令前冻住，0.5 秒位移 {pre.end - pre.at:0.###} 米，冻结 {pre.frozen}）");

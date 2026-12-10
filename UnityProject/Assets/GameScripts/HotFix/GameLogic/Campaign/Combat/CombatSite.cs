@@ -726,6 +726,11 @@ namespace GameLogic.Campaign.Combat
                     p.PivotDps = e.PivotDps;
                     p.SprayStatus = e.SprayStatus;
                     p.SprayStatusSeconds = e.SprayStatusSeconds;
+                    if (Emergence.EmgCatalog.PartWriteAmount("mat.water", Emergence.EmgRole.Emit, primaryId) > 0f
+                        && Content.CarrierReadings.TryGetTagEffect("Wet", out uint wetBit, out _, out _))
+                    {
+                        p.SprayStatus = wetBit;
+                    }
                     any = e.PivotRadius > 0f || any;
                 }
                 if (row.OcRampHeat > 0f)

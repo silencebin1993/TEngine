@@ -848,12 +848,14 @@ namespace GameLogic.EditorTools
         private static bool Hidden(CombatKernel k, int id) => (View(k, id).Flags & CombatUnitFlags.Stealthed) != 0;
 
         /// <summary>离 <paramref name="at"/> 不超过 <paramref name="r"/> 米的活酸液斑块数（物质码 = mat.acid）。</summary>
-        private static int AcidNear(CombatKernel k, double2 at, float r)
+        private static int AcidNear(CombatKernel k, double2 at, float r) => PatchNear(k, EmgMatterConst.Acid, at, r);
+
+        private static int PatchNear(CombatKernel k, byte matter, double2 at, float r)
         {
             int n = 0;
             for (int i = 0; i < 4096 && k.TryGetPatch(i, out CombatZone z); i++)
             {
-                if (z.Matter == EmgMatterConst.Acid && math.distance(z.Pos, at) <= r)
+                if (z.Matter == matter && math.distance(z.Pos, at) <= r)
                 {
                     n++;
                 }
@@ -952,7 +954,7 @@ namespace GameLogic.EditorTools
                     $"没装裙板的机器保持内核默认朝向 ({plainFace.x:0.##},{plainFace.y:0.##})");
             }
 
-            // F3 喷淋臂（喷淋布区）：打中的地方留下酸液斑块（主组件声明“命中 → 排放酸液”编成内置指令）；同载体的普通喷洒器不留
+            // F3 喷淋臂（酸液布区）vs 燃油迫击炮（comp_sprayer 内置指令留燃油）：分别留下酸液与燃油斑块
             using (var site = new CombatSite("emg4loot-spray", CombatSite.ConfigFromTuning()))
             {
                 CombatKernel k = site.Kernel;
@@ -965,9 +967,11 @@ namespace GameLogic.EditorTools
                 Run(k, 1f);
                 int acid = AcidNear(k, new double2(0, 4), 3f);
                 int plainAcid = AcidNear(k, new double2(40, 4), 3f);
-                bool innate = prog != null && prog.Steps.Any(x => x.Innate && x.OwnerId == "comp_spray_arm") && (plainProg == null || plainProg.IsEmpty);
-                Expect(r1 == CombatFireResult.Ok && innate && acid > 0 && plainAcid == 0,
-                    $"F3 喷淋臂：出手 {r1}，目标脚下酸液斑块 {acid} 块（内置指令 {innate}）；普通喷洒器出手 {r2}、酸液 {plainAcid} 块");
+                int plainOil = PatchNear(k, EmgMatterConst.Oil, new double2(40, 4), 3f);
+                bool innate = prog != null && prog.Steps.Any(x => x.Innate && x.OwnerId == "comp_spray_arm")
+                              && plainProg != null && plainProg.Steps.Any(x => x.Innate && x.OwnerId == "comp_sprayer");
+                Expect(r1 == CombatFireResult.Ok && r2 == CombatFireResult.Ok && innate && acid > 0 && plainAcid == 0 && plainOil > 0,
+                    $"F3 喷淋臂与燃油迫击炮：喷淋臂留酸液 {acid} 块，燃油迫击炮（{r2}）不留酸液（{plainAcid}）并留下燃油 {plainOil} 块（内置指令 {innate}）");
             }
 
             // F4 干扰发射器（信号干扰）：打中杂兵注入入侵度；精英按入侵抗性拒绝并发“拒绝劫持”原因事件（与重启注入同一条内核结算，不绕过抗性）
@@ -1023,7 +1027,7 @@ namespace GameLogic.EditorTools
                     $"盲区内（< {src?.MinRange} 米）{blind}；架好后下移动：收炮中原地不动（{stay}，{f2.Deploy}），收好后走开（{gone}，{f3.Deploy}）");
             }
 
-            // F6 环形喷淋架（枢轴喷灌，参数取自沉淀巨罐行，只能装固定底盘）：炮塔先亮预警，再转动喷淋臂扫过一圈；扫中的敌机掉血，脚下留下酸液斑块；圈外不受影响；本体不动
+            // F6 环形喷淋架（枢轴喷灌，导电水幕）：炮塔先亮预警，再转动喷淋臂扫过一圈；扫中的敌机掉血并浸湿，脚下留下水幕斑块；圈外不受影响；本体不动
             using (var site = new CombatSite("emg4loot-ring", CombatSite.ConfigFromTuning()))
             {
                 CombatKernel k = site.Kernel;
@@ -1039,10 +1043,10 @@ namespace GameLogic.EditorTools
                 Run(k, warn + 360f / Math.Max(1f, src?.TurnRate ?? 70f) + 0.5f);
                 k.TryGetClarity(tower, out CombatClarityUnit c1);
                 bool hurt = View(k, foe).Health < 5000f && View(k, outside).Health == 5000f;
-                int acid = AcidNear(k, new double2(3, 0), 3f);
+                int water = PatchNear(k, EmgMatterConst.Water, new double2(3, 0), 3f);
                 bool still = math.distance(View(k, tower).Position, double2.zero) < 1e-9;
-                Expect(src != null && c0.Pivot == 1 && untouched && c1.Pivot == 2 && hurt && acid > 0 && still,
-                    $"F6 环形喷淋架：发现敌机先预警（{c0.Pivot}，预警 {warn} 秒内不伤人 {untouched}），再转臂扫圈（{c1.Pivot}）；圈内敌机掉血、圈外不掉（{hurt}），脚下酸液 {acid} 块；炮塔原地（{still}）");
+                Expect(src != null && c0.Pivot == 1 && untouched && c1.Pivot == 2 && hurt && water > 0 && still,
+                    $"F6 环形喷淋架：发现敌机先预警（{c0.Pivot}，预警 {warn} 秒内不伤人 {untouched}），再转臂扫圈（{c1.Pivot}）；圈内敌机掉血、圈外不掉（{hurt}），脚下水幕 {water} 块；炮塔原地（{still}）");
             }
         }
 

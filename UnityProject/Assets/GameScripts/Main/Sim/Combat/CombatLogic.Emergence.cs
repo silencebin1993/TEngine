@@ -781,6 +781,10 @@ namespace BinGames.Sim.Combat
         internal static void EmgOnOverheat(ref CombatData d, int a, float heat)
         {
             EmgOverheatRules(ref d, a); // EMG2-RULE-01：event_matter（evt.overheat × 冷却液 / 水：V04 / V05）在生产点内联求值，不依赖总线监听（DEBT-EMG1BUS01-02）
+            if (a >= 0 && a < d.Count && d.Has(a, CombatUnitFlags.HeatSink) && EmgPatchesOn(ref d))
+            {
+                EmgRequestPatch(ref d, EmgMatterConst.Coolant, d.Pos[a], 1.8f, 1.0f, 0f, d.Id[a], 0, 0); // Task 4.3：过载液冷排（HeatSink）过热触顶自动向脚下排放冷却液（次拍生效）
+            }
             if (d.EmgListen == 0u)
             {
                 return;

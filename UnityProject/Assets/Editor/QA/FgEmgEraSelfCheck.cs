@@ -298,7 +298,7 @@ namespace GameLogic.EditorTools
 
         private static void CheckControls()
         {
-            Line("  · D. 对照：弹体命中、触及范围外的即时命中、反伤命中都不扣块；同一步 3 名攻击者只剩 2 块 → 只有 2 名吃反伤");
+            Line("  · D. 远程射弹与高伤拦截 + 对照：弹体命中引爆 1 块并减伤一半 + 放破片；触及外低伤即时射击不引爆；触及外高伤即时射击引爆减伤；反伤不递归扣块；同一步 3 名攻击者只剩 2 块");
             using (CombatKernel k = NewKernel(64))
             {
                 int me = k.Spawn(Machine(double2.zero, k.AddWeapon(Armored())));
@@ -306,10 +306,20 @@ namespace GameLogic.EditorTools
                 int hp = k.Spawn(Hostile(new double2(1.5, 0), k.AddWeapon(shell)));
                 k.FireAt(hp, me, k.Time);
                 Run(k, 0.5f);
+                Expect(Intact(k, me) == 11 && Mathf.Abs(Lost(k, me) - 5f) < 0.05f && Lost(k, hp) > 0f,
+                    $"远程射弹命中：引爆 1 块（剩 {Intact(k, me)}）、伤害减半（{Lost(k, me):0.##}）、朝来袭方向反击破片打中攻击者（掉 {Lost(k, hp):0.##}）");
                 int hg = k.Spawn(Hostile(new double2(8, 0), k.AddWeapon(Gun)));
                 k.FireAt(hg, me, k.Time);
-                Expect(Lost(k, me) >= 19.9f && Intact(k, me) == 12 && Lost(k, hp) == 0f && Lost(k, hg) == 0f,
-                    $"弹体命中（贴身 1.5 米）与 8 米外的即时射击：机器挨了 {Lost(k, me):0}，块数仍 {Intact(k, me)}、两名攻击者都没吃反伤");
+                Expect(Intact(k, me) == 11 && Mathf.Abs(Lost(k, me) - 15f) < 0.05f && Lost(k, hg) == 0f,
+                    $"对照：8 米外低伤即时射击（10 < 15）不引爆（块仍 {Intact(k, me)}，受全额 10 伤害至 {Lost(k, me):0.##}，攻击者未吃破片）");
+                CombatWeapon heavyGun = Gun;
+                heavyGun.Damage = 20f;
+                int hHigh = k.Spawn(Hostile(new double2(-8, 0), k.AddWeapon(heavyGun)));
+                float beforeHigh = Lost(k, me);
+                k.FireAt(hHigh, me, k.Time);
+                Run(k, 0.6f);
+                Expect(Intact(k, me) == 10 && Mathf.Abs((Lost(k, me) - beforeHigh) - 10f) < 0.05f && Lost(k, hHigh) > 0f,
+                    $"8 米外高伤即时射击（20 ≥ 15）：引爆 1 块（剩 {Intact(k, me)}）、减伤一半（只掉 {Lost(k, me) - beforeHigh:0.##}）并反击破片（攻击者掉 {Lost(k, hHigh):0.##}）");
             }
             using (CombatKernel k = NewKernel(64))
             {

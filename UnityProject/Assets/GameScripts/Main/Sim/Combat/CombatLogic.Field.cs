@@ -305,6 +305,10 @@ namespace BinGames.Sim.Combat
                 double len = math.length(to);
                 at += len > 1e-6 ? to / len * (wp.FieldRadius * 0.5) : double2.zero;
             }
+            else if (wp.Reading.Carrier == CombatCarrier.Field && wp.Reading.FieldPlacement == CombatZonePlacement.Attacker)
+            {
+                at = d.Pos[a];
+            }
             else if (wp.Reading.Carrier != CombatCarrier.Aura && t >= 0)
             {
                 at = d.Pos[t];

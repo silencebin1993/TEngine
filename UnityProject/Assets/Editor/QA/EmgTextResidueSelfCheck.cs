@@ -41,8 +41,8 @@ namespace GameLogic.EditorTools
     public static class EmgTextResidueSelfCheck
     {
         private const int Slot = 0;
-        private const string SpikesZh = "爆炸反应装甲";
-        private const string SpikesEn = "Explosive Reactive Armor";
+        private const string SpikesZh = "主动防御装甲裙";
+        private const string SpikesEn = "Active Defense Skirt";
 
         private static StringBuilder _report;
         private static int _fail;
@@ -174,10 +174,10 @@ namespace GameLogic.EditorTools
 
             // 审计器对照：旧文案（第 11 节换掉的写法）必须被抓到；新文案与正式名不误伤。
             string[] mustHit = { "凋亡信号", "命中处留下糖膜", "把酶雾扔到落点", "感染：死亡时生成友方单位", "寄生吻器", "吸血", "增殖腺", "菌网", "Apoptosis signal", "Infected", "parasite", "enzyme mist" };
-            string[] mustPass = { SpikesZh, "罐弹抛洒器", "处决", "信号劫持", "胶膜", "回收修复", "爆燃", SpikesEn, "Canister Lobber", "Reactive Armor", "Execute" };
+            string[] mustPass = { SpikesZh, "燃油迫击炮", "处决", "信号劫持", "胶膜", "回收修复", "爆燃", SpikesEn, "Incendiary Mortar", "Reactive Armor", "Execute" };
             List<string> missed = mustHit.Where(x => AuditHit(x, x) == null).ToList();
             List<string> wrong = mustPass.Where(x => AuditHit(x, x) != null).ToList();
-            Expect(missed.Count == 0 && wrong.Count == 0, "审计器对照：旧生物写法（中 / 英）都能抓到；新名“爆炸反应装甲 / 罐弹抛洒器 / 信号劫持”等不误伤" + Detail(missed.Select(x => "漏抓 " + x).Concat(wrong.Select(x => "误伤 " + x)).ToList()));
+            Expect(missed.Count == 0 && wrong.Count == 0, "审计器对照：旧生物写法（中 / 英）都能抓到；新名“主动防御装甲裙 / 燃油迫击炮 / 信号劫持”等不误伤" + Detail(missed.Select(x => "漏抓 " + x).Concat(wrong.Select(x => "误伤 " + x)).ToList()));
         }
 
         // ── B. 第 11 节文案 ──────────────────────────────────────────────────────
@@ -204,7 +204,7 @@ namespace GameLogic.EditorTools
 
             ComponentCatalog.TryGet(ComponentCatalog.CompSprayerId, out MechanicalContentDef sprayer);
             string sd = sprayer?.Description ?? string.Empty;
-            Expect(sprayer != null && sprayer.DisplayName == "罐弹抛洒器" && sd.Contains("化学罐弹") && sd.Contains("落地破裂") && !sd.Contains("喷出"),
+            Expect(sprayer != null && sprayer.DisplayName == "燃油迫击炮" && sd.Contains("燃油迫击炮弹") && sd.Contains("燃油斑块") && !sd.Contains("喷出"),
                 $"喷洒器改名“{sprayer?.DisplayName}”：{sd}");
 
             CarrierReadings.TryGetTagEffect("Dark", out _, out string effect, out float amount);

@@ -347,18 +347,19 @@ namespace GameLogic.EditorTools
 
         private static void CheckPulser()
         {
-            Line("  · D. 震荡脉冲器（布区·脉冲）：区域落在自己脚下、画成冲击波；把目标推开；触及外直控点击 = 射程外（不算开火）；对照喷洒器区域落在目标脚下");
+            Line("  · D. 奇点内爆器（布区·脉冲）：区域落在自己脚下、画成冲击波；经 WithPartField 展开 4.5 米涡旋场（取代旧推开）；触及外直控点击 = 射程外（不算开火）；对照喷洒器区域落在目标脚下");
             using (CombatKernel k = NewKernel(8))
             {
-                int wi = k.AddWeapon(WeaponFor(ComponentCatalog.CompPulserId, null));
+                CombatWeapon pw = CombatSite.WithPartField(ComponentCatalog.CompPulserId, WeaponFor(ComponentCatalog.CompPulserId, null));
+                int wi = k.AddWeapon(pw);
                 int me = k.Spawn(Machine(new double2(1, 1), wi));
                 int t = k.Spawn(Hostile(new double2(3, 1), 5000f));
                 CombatFireResult r = k.FireAt(me, t, k.Time);
                 k.TryGetZone(0, out CombatZone z);
-                k.TryGetUnit(t, out CombatUnitView tv);
                 Expect(r == CombatFireResult.Ok && k.ZoneCount == 1 && math.distance(z.Pos, new double2(1, 1)) < 1e-9 && z.Look == CombatZoneLook.Pulse
-                       && tv.Position.x > 3.5 && Lost(k, t) > 0f,
-                    $"脉冲区落在自己脚下 ({z.Pos.x:0.0},{z.Pos.y:0.0})、外观 = 冲击波；目标被推到 x={tv.Position.x:0.00}（推开 0.8 米）");
+                       && pw.FieldPort == EmgFieldConst.PortVortex && Mathf.Approximately(pw.FieldRadius, 4.5f)
+                       && k.FieldCount == 1 && k.FieldAt(0).Port == EmgFieldConst.PortVortex && Lost(k, t) > 0f,
+                    $"脉冲区落在自己脚下 ({z.Pos.x:0.0},{z.Pos.y:0.0})、外观 = 冲击波；脚下展开 4.5 米涡旋场（字段 {pw.FieldPort}/{pw.FieldRadius:0.0}，场数 {k.FieldCount}）");
                 float l0 = Lost(k, t);
                 Run(k, 1f);
                 Expect(Lost(k, t) > l0 + 0.5f, $"脉冲区持续伤害圈内的敌人（1 秒内再掉 {Lost(k, t) - l0:0.##}）");

@@ -507,18 +507,21 @@ namespace GameLogic.EditorTools
             Expect(toRam.Success && toFixed.Success && undo1 && undo2 && redo,
                 "蓝图编辑器撤销 / 重做包括外层槽：换固定底盘、换主组件都能一步步撤回再重做");
 
-            // 推铲在炮塔上读作击退铲：内核真推。
+            // 斥力震波炮在移动车体与炮塔上均通过 WithPartField 生成 3.5 米 fld.push 推斥场推动近身敌人（固定击退字段清零不再覆盖）。
             NewState(9105, unlockAll: true);
-            CombatWeapon onTurret = WeaponFor(ComponentCatalog.CompShovelId, fixedId);
-            CombatWeapon onMobile = WeaponFor(ComponentCatalog.CompShovelId, HomeValleyLayout.Erc003ChassisId);
+            CombatWeapon onTurret = CombatSite.WithPartField(ComponentCatalog.CompShovelId, WeaponFor(ComponentCatalog.CompShovelId, fixedId));
+            CombatWeapon onMobile = CombatSite.WithPartField(ComponentCatalog.CompShovelId, WeaponFor(ComponentCatalog.CompShovelId, HomeValleyLayout.Erc003ChassisId));
             TurretObs nearT = TurretProbe(onTurret, 1.6);
             TurretObs nearM = TurretProbe(onMobile, 1.6);
             float pushTurret = nearT.Push;
             float pushMobile = nearM.Push;
-            Expect(Mathf.Approximately(onTurret.Reading.Knockback, 3f) && Mathf.Approximately(onMobile.Reading.Knockback, 1f) && onTurret.Reading.Carrier == CombatCarrier.Melee
-                   && onTurret.Range > 10f && Mathf.Approximately(onTurret.Cooldown, CombatSite.MachineAttackInterval)
-                   && pushTurret > 2.5f && pushMobile > 0.5f && pushMobile < 1.5f && nearT.Shots == 1,
-                $"推铲 · 炮塔 = 击退铲（MachineWeaponFrom 原样输出，射程 {onTurret.Range:0} 米、冷却 {onTurret.Cooldown:0.0} 秒，不手改）：驻守开火的炮塔把近身敌人推开 {pushTurret:0.0} 米（移动底盘上的推铲 {pushMobile:0.0} 米）");
+            Expect(Mathf.Approximately(onTurret.Reading.Knockback, 0f) && Mathf.Approximately(onMobile.Reading.Knockback, 0f)
+                   && onTurret.FieldPort == EmgFieldConst.PortPush && Mathf.Approximately(onTurret.FieldRadius, 3.5f)
+                   && onMobile.FieldPort == EmgFieldConst.PortPush && Mathf.Approximately(onMobile.FieldRadius, 3.5f)
+                   && onTurret.Reading.Carrier == CombatCarrier.Melee && onTurret.Range > 10f
+                   && Mathf.Approximately(onTurret.Cooldown, CombatSite.MachineAttackInterval)
+                   && pushTurret > 0.2f && pushMobile > 0.2f && nearT.Shots == 1,
+                $"斥力震波炮（移动 / 炮塔）：固定击退字段已清零，经 WithPartField 均产生 3.5 米 fld.push 场把近身敌人推开 {pushTurret:0.0} / {pushMobile:0.0} 米");
             // 负向：6 米外（射程 12 米以内、触及 3 米以外）的敌人——炮塔不出手、不推、不伤（不是“12 米内的敌人全推开”）。
             TurretObs farT = TurretProbe(onTurret, 6.0);
             Expect(farT.Shots == 0 && Math.Abs(farT.Push) < 0.01f && farT.Damage < 0.01f,

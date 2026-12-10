@@ -98,14 +98,14 @@ namespace GameLogic.EditorTools
             // func_spikes 是部件，不在准入范围，但按同标准自查（FGR-EMG-233 第 5 条）
             Expect(EmgCatalog.Admit(EmgCatalog.DeclsOf(src, "func_spikes"), ports, out string spikes),
                 $"爆炸反应装甲（func_spikes，部件）按同标准自查通过：读 evt.hurt（事件族）写 ent.fragment（实体族）→ {spikes}");
-            // 部件 / 结构 / 底盘声明：全部进内核数组（外键、角色、阶段都合法），16 组件里只有罐弹抛洒器不声明（FG19A 第 2.1 节）
+            // 部件 / 结构 / 底盘声明：全部进内核数组（外键、角色、阶段都合法）
             EmgCompiled c = EmgCatalog.Compile(src);
             string[] parts = { "comp_gun", "comp_beam", "comp_cannon", "comp_repairbeam", "func_dash", "func_marker", "comp_ram", "comp_shovel", "comp_dronebay", "comp_corona",
-                "comp_orbit", "comp_sentry", "comp_pulser", "comp_claw", "func_spikes", "struct_cargo", "struct_relay", "struct_armor", "struct_fin",
-                "chassis_track", "chassis_wheel", "chassis_hover", "chassis_fixed", "chassis_legged", "chassis_air", "chassis_hull" };
+                "comp_orbit", "comp_sentry", "comp_pulser", "comp_claw", "comp_sprayer", "func_spikes", "struct_cargo", "struct_relay", "struct_armor", "struct_fin",
+                "chassis_track", "chassis_wheel", "chassis_hover", "chassis_fixed", "chassis_legged", "chassis_air", "chassis_colossus", "chassis_burrow", "chassis_hull" };
             var missing = parts.Where(o => !c.OwnerIndex.ContainsKey(o)).ToList();
-            Expect(missing.Count == 0 && c.Problems.Count == 0 && !c.OwnerIndex.ContainsKey("comp_sprayer"),
-                $"FG19A 第 2 节：15 个作战 / 功能组件 + 4 个结构模块 + 7 条底盘特性的声明全部进内核数组（罐弹抛洒器不声明）；编译问题 {c.Problems.Count} 条{(missing.Count > 0 ? "；缺：" + string.Join("、", missing) : string.Empty)}{(c.Problems.Count > 0 ? "：" + string.Join("；", c.Problems.Take(3)) : string.Empty)}");
+            Expect(missing.Count == 0 && c.Problems.Count == 0,
+                $"FG19A 第 2 节：16 个作战 / 功能组件 + 4 个结构模块 + 9 条底盘特性的声明全部进内核数组；编译问题 {c.Problems.Count} 条{(missing.Count > 0 ? "；缺：" + string.Join("、", missing) : string.Empty)}{(c.Problems.Count > 0 ? "：" + string.Join("；", c.Problems.Take(3)) : string.Empty)}");
         }
 
         private static void CheckFakes()

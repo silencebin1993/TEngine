@@ -1430,6 +1430,10 @@ namespace BinGames.Sim.Combat
             bool wasMarked = d.MarkedUntil[hit] > now;
             float pierce = 0f; // EMG2-REACT-01：熔穿过载旧穿甲退役（FG19B P03）
             float dealt = StrikeDamage(ref d, owner, hit, pr.Damage, r, fromSide, !viaDrone, pierce);
+            if (owner < 0 || owner >= d.Count || d.Faction[owner] != d.Faction[hit])
+            {
+                EmgEraIntercept(ref d, hit, owner, fromSide, ref dealt, isProjectile: true);
+            }
             if (!DamageUnit(ref d, hit, dealt, owner))
             {
                 return;

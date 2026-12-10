@@ -42,6 +42,8 @@ namespace BinGames.Sim.Combat
         public NativeArray<EmgChainOwn> EmgChainOwns;
         /// <summary>EMG3-CHS-01：碾压拖带 / 拖挂单位的运行态（快照段 22；只有这两种特性的单位有一行）。</summary>
         public NativeList<EmgTraitRun> TraitRun;
+        /// <summary>Task 4.2：相位推进器单次冲刺穿怪去重表（(冲刺者 Id, 已碰撞敌方 Id)，不进快照）。</summary>
+        public NativeList<int2> DashHits;
         /// <summary>EMG3-CHS-01（ADR ⑩ 版本 18）：元程序运行态（快照段 23；本卡只铺结构，执行者归元程序卡，表恒空）。</summary>
         public NativeList<EmgMetaRun> MetaRun;
         /// <summary>EMG3-SQD-01（FGR-EMG-132）：装信号中继的机器（快照段 25；热更层按结构模块的 sqd.relay scope 声明写，只有这些机器做转发遍历，ADR ④）。</summary>
@@ -124,6 +126,7 @@ namespace BinGames.Sim.Combat
             EmgPhaseSrc = new NativeList<int>(capacity * EmgPhaseConst.Count, Allocator.Persistent);
             EmgChainOwns = new NativeArray<EmgChainOwn>(EmgConst.ChainOwnSlots, Allocator.Persistent);
             TraitRun = new NativeList<EmgTraitRun>(4, Allocator.Persistent);
+            DashHits = new NativeList<int2>(16, Allocator.Persistent);
             MetaRun = new NativeList<EmgMetaRun>(0, Allocator.Persistent);
             Relays = new NativeList<EmgRelay>(0, Allocator.Persistent);
             Hijacks = new NativeList<EmgHijack>(0, Allocator.Persistent);
@@ -233,6 +236,7 @@ namespace BinGames.Sim.Combat
             EmgPhaseSrc.Dispose();
             EmgChainOwns.Dispose();
             TraitRun.Dispose();
+            if (DashHits.IsCreated) DashHits.Dispose();
             MetaRun.Dispose();
             Relays.Dispose();
             Hijacks.Dispose();
@@ -340,6 +344,7 @@ namespace BinGames.Sim.Combat
             CoatAttr.Clear();
             CoatIndexValid[0] = 0;
             TraitRun.Clear();
+            if (DashHits.IsCreated) DashHits.Clear();
             MetaRun.Clear();
             Relays.Clear();
             Hijacks.Clear();

@@ -102,6 +102,11 @@ namespace BinGames.Sim.Combat
                 return CombatFireResult.Covered;
             }
             float dealt = StrikeDamage(ref d, a, t, baseDamage, r, d.Pos[a], true, 0f);
+            if (dealt >= EmgEraHighDamageThreshold && EmgEraArmed(ref d, t)
+                && math.distance(d.Pos[a], d.Pos[t]) > d.Weapons[d.Weapon[t]].Reading.ThornsReach + d.Radius[a] + d.Radius[t])
+            {
+                EmgEraIntercept(ref d, t, a, d.Pos[a], ref dealt, isProjectile: false);
+            }
             Cue(ref d, CombatEventKind.Fired, a, d.Id[t], 0f, d.Pos[t], 0);
             if (!DamageUnit(ref d, t, dealt, a))
             {

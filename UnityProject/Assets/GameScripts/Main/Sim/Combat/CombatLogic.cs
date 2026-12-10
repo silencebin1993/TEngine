@@ -2536,6 +2536,10 @@ namespace BinGames.Sim.Combat
                         {
                             EmgAttrFragment(ref d, pr); // EMG2-DISC-01（FGR-EMG-182 / 184）
                         }
+                        if (d.EmgFragmentHit == 0 && (owner < 0 || owner >= d.Count || d.Faction[owner] != d.Faction[hit]))
+                        {
+                            EmgEraIntercept(ref d, hit, owner, fromSide, ref dmg, isProjectile: true);
+                        }
                         bool landed = DamageUnit(ref d, hit, dmg, owner);
                         d.EmgAttr.On = 0;
                         d.EmgFragmentHit = 0;

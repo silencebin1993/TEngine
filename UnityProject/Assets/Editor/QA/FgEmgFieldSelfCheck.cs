@@ -653,8 +653,12 @@ namespace GameLogic.EditorTools
             {
                 EmgCatalog.ResetForTests();
             }
-            // 部件场：电晕场主部件 → 武器 FieldPort = fld.corona；推铲的推斥由击退读法执行（不另开场）
+            // 部件场：电晕场 / 斥力震波炮 / 奇点内爆器 / 磁浮飞刃阵 / 磁力撕裂臂分别写入对应场端口；已有非零击退读法时不重复开 fld.push 场
             CombatWeapon cw = CombatSite.WithPartField("comp_corona", Instant(3f, -1, CombatCarrier.Aura));
+            CombatWeapon shovelW = CombatSite.WithPartField("comp_shovel", Instant(3f, -1, CombatCarrier.Melee));
+            CombatWeapon pulserW = CombatSite.WithPartField("comp_pulser", Instant(3f, -1, CombatCarrier.Field));
+            CombatWeapon orbitW = CombatSite.WithPartField("comp_orbit", Instant(3f, -1, CombatCarrier.Melee));
+            CombatWeapon clawW = CombatSite.WithPartField("comp_claw", Instant(3f, -1, CombatCarrier.Melee));
             CombatWeapon sw = Instant(3f, -1, CombatCarrier.Melee);
             sw.Reading.Knockback = 1f;
             sw = CombatSite.WithPartField("comp_shovel", sw);
@@ -665,8 +669,13 @@ namespace GameLogic.EditorTools
             c.FireAt(me2, f2, c.Time);
             int born1 = c.EmgScalars.FieldsBorn;
             c.FireAt(me2, f2, c.Time + 0.6);
-            Expect(cw.FieldPort == Corona && cw.FieldRadius == 4f && sw.FieldPort == 0 && gw.FieldPort == 0 && c.FieldCount == 1 && born1 == 1 && c.FieldAt(0).Pos.Equals(new double2(0, 0)),
-                $"电晕场部件 → 武器部件场 fld.corona 4 米，出手在本机处展开、再次出手续期不叠（场 {c.FieldCount} 个）；推铲（击退读法已在推）与连射器不开场");
+            Expect(cw.FieldPort == Corona && cw.FieldRadius == 4f
+                   && shovelW.FieldPort == Push && shovelW.FieldRadius == 3.5f
+                   && pulserW.FieldPort == Vortex && pulserW.FieldRadius == 4.5f
+                   && orbitW.FieldPort == Magnet && orbitW.FieldRadius == 2.4f
+                   && clawW.FieldPort == Pull && clawW.FieldRadius == 3.5f
+                   && sw.FieldPort == 0 && gw.FieldPort == 0 && c.FieldCount == 1 && born1 == 1 && c.FieldAt(0).Pos.Equals(new double2(0, 0)),
+                $"部件场映射：电晕场 {cw.FieldPort}/{cw.FieldRadius}、斥力震波炮 {shovelW.FieldPort}/{shovelW.FieldRadius}、奇点内爆器 {pulserW.FieldPort}/{pulserW.FieldRadius}、磁浮飞刃阵 {orbitW.FieldPort}/{orbitW.FieldRadius}、磁力撕裂臂 {clawW.FieldPort}/{clawW.FieldRadius}；已有击退读法与连射器不开场");
             // 修复轮：部件场在 WithProgram 出口统一写——炮塔（TurretService）与试验场（TestRangeService）都经 WithProgram，电晕主组件同样得到 fld.corona；弹体武器出手（投送分支之前）同样展开
             using (var site = new CombatSite("emg-field-turret", CombatSite.ConfigFromTuning()))
             {

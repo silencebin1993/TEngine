@@ -21,10 +21,10 @@
 
 ## 4. 组件体系换魂与副槽内核原生机制（原子更新防自检互锁）
 
-- [ ] 4.1 在 `fgdata_reading.py`、`fgdata_emg.py`、`check_luban.py` 与 LocText 中原子更新 8 件换魂主武器（`comp_shovel`、`comp_orbit`、`comp_worm_drill`、`comp_ram`、`comp_claw`、`comp_pulser`、`comp_sprayer`、`comp_sentry` 及 `comp_ring_sprinkler`）的显示名、投送参数与 FG19 端口读写声明（保持 `FGR-EMG-210` 内部 ID 不变）。
-- [ ] 4.2 改造 `CombatLogic.Chassis.cs` `StepDash`（`func_dash` 相位推进器）：支持 WASD/移动/攻击随时触发、去 `ChsGround` 限制、单次穿怪限撞 1 次且保留格网墙体阻挡防穿墙、起点/终点瞬发内核震波，飞行与固定基座禁用。
-- [ ] 4.3 扩展 `CombatLogic.Era.cs`（`func_spikes` 主动防御装甲裙）支持远程射弹/高伤引爆反击破片；在 `Main/Sim` 实现 `struct_fin`（过载液冷排）过热触顶自动向脚下排放 `mat.coolant`（次拍生效），清理 `AddInnate` 之外无效的副槽死声明。
-- [ ] 4.4 同步更新受影响的自检与校验（`FgEmergenceRuleAuditSelfCheck`、`FgEmgReservedChassisSelfCheck`、`FgChannelAdmissionSelfCheck`、`FgReadingMatrixSelfCheck` 基线迁移、`FgCombatComponentRosterSelfCheck`、`fgdata_emg.py:1458` 正则）。
+- [x] 4.1 在 `fgdata_reading.py`、`fgdata_emg.py`、`check_luban.py` 与 LocText 中原子更新 8 件换魂主武器（`comp_shovel`、`comp_orbit`、`comp_worm_drill`、`comp_ram`、`comp_claw`、`comp_pulser`、`comp_sprayer`、`comp_sentry` 及 `comp_ring_sprinkler`）的显示名、投送参数与 FG19 端口读写声明（保持 `FGR-EMG-210` 内部 ID 不变）。
+- [x] 4.2 改造 `CombatLogic.Chassis.cs` `StepDash`（`func_dash` 相位推进器）：支持 WASD/移动/攻击随时触发、去 `ChsGround` 限制、单次穿怪限撞 1 次且保留格网墙体阻挡防穿墙、起点/终点瞬发内核震波，飞行与固定基座禁用。
+- [x] 4.3 扩展 `CombatLogic.Era.cs`（`func_spikes` 主动防御装甲裙）支持远程射弹/高伤引爆反击破片；在 `Main/Sim` 实现 `struct_fin`（过载液冷排）过热触顶自动向脚下排放 `mat.coolant`（次拍生效），清理 `AddInnate` 之外无效的副槽死声明。
+- [x] 4.4 同步更新受影响的自检与校验（`FgEmergenceRuleAuditSelfCheck`、`FgEmgReservedChassisSelfCheck`、`FgChannelAdmissionSelfCheck`、`FgReadingMatrixSelfCheck` 基线迁移、`FgCombatComponentRosterSelfCheck`、`fgdata_emg.py:1458` 正则）。
 
 ## 5. 3D 去车头挂点规范重塑与全量验收
 

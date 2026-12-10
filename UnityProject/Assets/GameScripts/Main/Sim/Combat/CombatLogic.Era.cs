@@ -11,6 +11,9 @@ namespace BinGames.Sim.Combat
     /// </summary>
     public static partial class CombatLogic
     {
+        internal const float EmgEraHighDamageThreshold = 15f;
+        internal const float EmgEraInterceptMitigation = 0.5f;
+
         /// <summary>每台总块数（表校验 2～16 的偶数；内核再钳一次防坏值）。</summary>
         internal static int EmgEraN(ref CombatData d) => math.clamp(d.Config.EmgEraBlocks & ~1, 2, 16);
 
@@ -82,7 +85,19 @@ namespace BinGames.Sim.Combat
                     EmgUnitEvent(ref d, EmgEventKind.Hit, t, d.Id[a], reflect, 0f, EmgCode.HitDirect, d.Pos[a]);
                 }
             }
+            double2 to = d.Pos[a] - d.Pos[t];
+            float2 fwd = math.lengthsq(to) > 1e-12 ? (float2)math.normalize(to) : EmgEraFacing(ref d, t);
+            EmgEraSpawnFrags(ref d, t, d.Id[a], fwd, chain, depth);
+        }
 
+        private static float2 EmgEraFacing(ref CombatData d, int t)
+        {
+            float2 f = d.Armor[t].zw; // 单位朝向（CombatKernel.SetFacing 写入；装甲朝向同一个量）
+            return math.lengthsq(f) > 1e-12f ? math.normalize(f) : new float2(0f, 1f);
+        }
+
+        private static void EmgEraSpawnFrags(ref CombatData d, int t, int otherId, float2 fwd, int chain, byte depth)
+        {
             EmgEntityParams ep = d.EmgEntParams[0];
             if (ep.EraFragCount <= 0 || !(ep.EraFragSpeed > 0f) || !(ep.EraFragRange > 0f))
             {
@@ -97,8 +112,6 @@ namespace BinGames.Sim.Combat
                 EmgChainLog(ref d, EmgChainNode.DepthCut, chain, depth, d.Id[t], d.Id[t], d.Pos[t]);
                 return;
             }
-            double2 to = d.Pos[a] - d.Pos[t];
-            float2 fwd = math.lengthsq(to) > 1e-12 ? (float2)math.normalize(to) : EmgEraFacing(ref d, t);
             double2 from = d.Pos[t] + (double2)(fwd * (d.Radius[t] + 0.15f));
             int cnt = ep.EraFragCount;
             for (int q = 0; q < cnt; q++)
@@ -108,24 +121,70 @@ namespace BinGames.Sim.Combat
                 float2 v = new float2(fwd.x * cs - fwd.y * sn, fwd.x * sn + fwd.y * cs);
                 EmgSpawnFragment(ref d, from, v, d.Id[t], (CombatFaction)d.Faction[t], (byte)(depth + 1), chain, ep.EraFragDamage, ep.EraFragSpeed, ep.EraFragRange);
             }
-        }
-
-        private static float2 EmgEraFacing(ref CombatData d, int t)
-        {
-            float2 f = d.Armor[t].zw; // 单位朝向（CombatKernel.SetFacing 写入；装甲朝向同一个量）
-            return math.lengthsq(f) > 1e-12f ? math.normalize(f) : new float2(0f, 1f);
+            _ = otherId;
         }
 
         /// <summary>
-        /// 选块（只影响表现与因果链）：攻击者在朝向左侧取左裙、右侧取右裙，正前 / 正后 ±15° 内取完整块多的一侧（相同取左）；
-        /// 前半侧取该侧最前一块完整块，后半侧取最后一块；该侧没有完整块时按同一规则取另一侧。
+        /// Task 4.3（func_spikes 主动防御装甲裙）：远程射弹或高伤攻击（≥ <see cref="EmgEraHighDamageThreshold"/>）引爆 1 块装甲减伤一半并朝来袭方向反击破片。
         /// </summary>
+        internal static bool EmgEraIntercept(ref CombatData d, int t, int attackerSlot, double2 incomingFrom, ref float dmg, bool isProjectile)
+        {
+            if (!EmgEraArmed(ref d, t) || !(dmg > 0f) || d.EmgFragmentHit != 0)
+            {
+                return false;
+            }
+            if (attackerSlot >= 0 && attackerSlot < d.Count && d.Faction[attackerSlot] == d.Faction[t])
+            {
+                return false;
+            }
+            if (!isProjectile && dmg < EmgEraHighDamageThreshold)
+            {
+                return false;
+            }
+            int n = EmgEraN(ref d);
+            int full = (1 << n) - 1;
+            EmgUnitState u = d.EmgUnit[t];
+            int miss = u.EraMiss & full;
+            if (miss == full)
+            {
+                return false;
+            }
+            double2 to = incomingFrom - d.Pos[t];
+            float2 fwd = math.lengthsq(to) > 1e-12 ? (float2)math.normalize(to) : EmgEraFacing(ref d, t);
+            int b = EmgEraPickDir(ref d, t, fwd, n, miss);
+            u.EraMiss = (ushort)(miss | (1 << b));
+            d.EmgUnit[t] = u;
+            EmgEraDirtyAdd(ref d, t);
+
+            bool inCtx = attackerSlot >= 0 && d.EmgCtx.Prog >= 0 && d.EmgCtx.Owner == attackerSlot;
+            int chain = inCtx ? d.EmgCtx.Chain : 0;
+            byte depth = inCtx ? d.EmgCtx.Depth : (byte)0;
+            if (chain <= 0)
+            {
+                EmgScalars es = d.EmgS[0];
+                chain = es.NextChain++;
+                d.EmgS[0] = es;
+            }
+            int otherId = attackerSlot >= 0 && attackerSlot < d.Count ? d.Id[attackerSlot] : 0;
+            EmgChainLog(ref d, EmgChainNode.Era, chain, depth, (int)EmgEventKind.Hurt, d.Id[t], d.Pos[t], otherId, (byte)(b + 1));
+            NoteReading(ref d, CombatConst.ReadingFeedEra, d.Pos[t], t);
+            dmg *= EmgEraInterceptMitigation;
+            EmgEraSpawnFrags(ref d, t, otherId, fwd, chain, depth);
+            return true;
+        }
+
         internal static int EmgEraPick(ref CombatData d, int t, int a, int n, int miss)
         {
-            int half = n >> 1;
             float2 f = EmgEraFacing(ref d, t);
             double2 v = d.Pos[a] - d.Pos[t];
             float2 r = math.lengthsq(v) > 1e-12 ? (float2)math.normalize(v) : f;
+            return EmgEraPickDir(ref d, t, r, n, miss);
+        }
+
+        internal static int EmgEraPickDir(ref CombatData d, int t, float2 r, int n, int miss)
+        {
+            int half = n >> 1;
+            float2 f = EmgEraFacing(ref d, t);
             float cross = f.x * r.y - f.y * r.x; // > 0：攻击者在左侧（俯视逆时针）
             bool front = math.dot(f, r) >= 0f;
             int sideMask = (1 << half) - 1;

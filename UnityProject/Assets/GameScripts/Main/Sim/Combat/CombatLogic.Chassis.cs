@@ -38,6 +38,8 @@ namespace BinGames.Sim.Combat
 
         /// <summary>冲刺参数缺省（运行时取 <see cref="CombatData.EmgTraitParams"/>[0] = emg.dash.speed / seconds / cooldown；下标 0 = 机制 None，借来放冲刺器参数）。</summary>
         public const float DefaultDashSpeed = 14f, DefaultDashSeconds = 0.4f, DefaultDashCooldown = 6f;
+        /// <summary>Task 4.2：相位推进器起止震波半径/存续与移动命令触发阈值。</summary>
+        public const float DashShockRadius = 2.5f, DashShockLife = 0.25f, DashMinMoveDist = 1.8f;
         /// <summary>运行态行标志（<see cref="EmgTraitRun.Flags"/> 位掩码，快照段 22）：冲刺器 / 巨像已展开驻锄 / 掘进潜地中 / 巨像已拍出掩体。</summary>
         public const byte FlagDash = 1, FlagBraced = 2, FlagBuried = 4, FlagCoverOut = 8, KnownFlags = 0x0F;
 
@@ -376,12 +378,14 @@ namespace BinGames.Sim.Combat
                 if ((flags & EmgTraitConst.FlagDash) == 0)
                 {
                     x.DashT = 0f;
+                    ClearDashHits(ref d, x.Unit);
                 }
                 d.TraitRun[r] = x;
             }
             else if (r >= 0)
             {
                 EmgTraitRun x = d.TraitRun[r];
+                ClearDashHits(ref d, x.Unit);
                 TowDrop(ref d, ref x, d.Pos[i]);
                 d.TraitRun.RemoveAt(r);
             }
@@ -488,6 +492,7 @@ namespace BinGames.Sim.Combat
                 int u = d.SlotOf(x.Unit);
                 if (u < 0 || !d.IsAlive(u))
                 {
+                    ClearDashHits(ref d, x.Unit);
                     TowDrop(ref d, ref x, x.Last); // 车没了：车上的那块落在最后的位置（不吞份量）
                     d.TraitRun.RemoveAt(r);
                     continue;
@@ -828,57 +833,231 @@ namespace BinGames.Sim.Combat
         /// 但在冲刺距离（速度 × 时长）内，且本机着地（离地不冲，读 chs.ground）、冷却好了 → 朝目标冲 emg.dash.seconds 秒。冲刺位移走统一位移入口 <see cref="EmgDisplaceUnit"/>
         /// （按冲刺速度结算撞击：撞上单位 / 残骸 / 障碍发 evt.impact、扣撞击伤害，位移发 evt.push）；撞上即停。玩家没下攻击命令时不冲（不替玩家补动作）。
         /// </summary>
+        private static void ClearDashHits(ref CombatData d, int unitId)
+        {
+            if (!d.DashHits.IsCreated)
+            {
+                return;
+            }
+            for (int k = d.DashHits.Length - 1; k >= 0; k--)
+            {
+                if (d.DashHits[k].x == unitId)
+                {
+                    d.DashHits.RemoveAtSwapBack(k);
+                }
+            }
+        }
+
+        private static bool HasDashHit(ref CombatData d, int unitId, int targetId)
+        {
+            if (!d.DashHits.IsCreated)
+            {
+                return false;
+            }
+            for (int k = 0; k < d.DashHits.Length; k++)
+            {
+                int2 h = d.DashHits[k];
+                if (h.x == unitId && h.y == targetId)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static void EmitDashShockwave(ref CombatData d, int u, double2 at)
+        {
+            if (!EmgEntOn(ref d))
+            {
+                return;
+            }
+            EmgSpawnField(ref d, EmgFieldConst.PortPush, at, EmgTraitConst.DashShockRadius, EmgTraitConst.DashShockLife,
+                d.Id[u], (CombatFaction)d.Faction[u], 0, 0, refresh: false);
+            if (ShatterUnder(ref d, at))
+            {
+                EmgKineticAt(ref d, at, math.max(MatterOf(ref d, EmgMatterConst.Ice).Hp, MatterOf(ref d, EmgMatterConst.Glass).Hp));
+            }
+        }
+
+        private static double2 StepDashPhaseMove(ref CombatData d, int u, double2 from, double2 want, float speed, out bool hitWall)
+        {
+            if (d.Has(u, CombatUnitFlags.Possessed))
+            {
+                CombatScalars s = d.Scalars[0];
+                want.y = math.clamp(want.y, s.DirectMinY, s.DirectMaxY);
+            }
+            double2 actual = MoveCollide(ref d, u, from, want);
+            hitWall = math.distancesq(actual, want) > 1e-6;
+            float r = d.Radius[u];
+            double bestWall = 2.0;
+            for (int o = 0; o < d.Obstacles.Length; o++)
+            {
+                float3 ob = d.Obstacles[o];
+                double2 c = new double2(ob.x, ob.y);
+                if (math.distance(from, c) <= ob.z + r)
+                {
+                    continue;
+                }
+                double tt = SegmentCircleT(from, actual, c, ob.z + r);
+                if (tt >= 0 && tt < bestWall)
+                {
+                    bestWall = tt;
+                }
+            }
+            double segLen = math.distance(from, actual);
+            if (bestWall <= 1.0 && segLen > 1e-6)
+            {
+                actual = from + (actual - from) * math.max(0.0, bestWall - 0.02 / segLen);
+                hitWall = true;
+                segLen = math.distance(from, actual);
+            }
+            float mass = EmgUnitMass(ref d, u);
+            float kinetic = mass * speed * speed * d.EmgEntParams[0].KineticImpact;
+            bool impactSpeedOk = speed >= ImpactVMinOf(ref d);
+            for (int k = 0; k < d.Count; k++)
+            {
+                if (k == u || d.Faction[k] == d.Faction[u] || !d.IsAlive(k) || IsAir(ref d, k) || !IsTargetableForFoe(ref d, k))
+                {
+                    continue;
+                }
+                if (HasDashHit(ref d, d.Id[u], d.Id[k]))
+                {
+                    continue;
+                }
+                double rr = d.Radius[k] + r;
+                bool touched = math.distance(from, d.Pos[k]) <= rr || (segLen > 1e-6 && SegmentCircleT(from, actual, d.Pos[k], rr) >= 0);
+                if (!touched)
+                {
+                    continue;
+                }
+                if (d.DashHits.IsCreated)
+                {
+                    d.DashHits.Add(new int2(d.Id[u], d.Id[k]));
+                }
+                if (impactSpeedOk)
+                {
+                    EmgCountImpact(ref d);
+                    EmgUnitEvent(ref d, EmgEventKind.Impact, u, d.Id[k], speed, mass, 0, d.Pos[k], EmgEntKind.Unit);
+                    EmgKineticAt(ref d, d.Pos[k], kinetic);
+                    EmgImpactDamage(ref d, k, kinetic, u);
+                }
+            }
+            if (hitWall && impactSpeedOk)
+            {
+                EmgCountImpact(ref d);
+                EmgUnitEvent(ref d, EmgEventKind.Impact, u, 0, speed, mass, 0, actual, EmgEntKind.None);
+                EmgKineticAt(ref d, actual, kinetic);
+            }
+            float moved = (float)math.distance(from, actual);
+            if (moved >= PushDMinOf(ref d))
+            {
+                EmgBusStats st = d.EmgStats[0];
+                st.Pushes++;
+                d.EmgStats[0] = st;
+                EmgUnitEvent(ref d, EmgEventKind.Push, u, d.Id[u], moved, 0f, EmgTraitConst.PushCauseDash, actual);
+            }
+            return actual;
+        }
+
+        /// <summary>
+        /// 相位推进器（Task 4.2；func_dash）：支持 WASD 直控 / 移动 / 攻击随时触发、去 ChsGround 限制（悬浮与船体皆可冲）、飞行与固定基座禁用；
+        /// 单次穿怪仅结算一次碰撞，仍受格网墙体与障碍圆阻挡不穿墙，并在起点与终点瞬发震波冲击。
+        /// </summary>
         private static void StepDash(ref CombatData d, int u, ref EmgTraitRun x, float dt)
         {
             x.DashCd = math.max(0f, x.DashCd - dt);
-            if (IsImmobile(ref d, u) || d.Has(u, CombatUnitFlags.Possessed))
+            if (IsImmobile(ref d, u) || IsAir(ref d, u) || d.EmgUnit[u].Trait == EmgTraitConst.FixedAnchor)
             {
-                x.DashT = 0f; // 冻结 / 电麻痹“这一步什么都不做”、受控机不执行命令（与 StepPlayerUnit 同口径）；冲刺途中被冻住当场停
+                if (x.DashT > 0f)
+                {
+                    x.DashT = 0f;
+                    ClearDashHits(ref d, d.Id[u]);
+                }
                 return;
             }
             float4 p = d.EmgTraitParams.IsCreated ? d.EmgTraitParams[0] : float4.zero;
             float speed = p.x > 0f ? p.x : EmgTraitConst.DefaultDashSpeed;
             float secs = p.y > 0f ? p.y : EmgTraitConst.DefaultDashSeconds;
             float cd = p.z > 0f ? p.z : EmgTraitConst.DefaultDashCooldown;
-            bool ground = (ChsMask(ref d, u) & EmgTraitConst.ChsGround) != 0;
             if (x.DashT > 0f)
             {
-                if (!ground || !EmgEntOn(ref d))
+                if (!EmgEntOn(ref d))
                 {
                     x.DashT = 0f;
+                    ClearDashHits(ref d, d.Id[u]);
                     return;
                 }
                 double2 from = d.Pos[u];
                 double2 want = from + (double2)(x.DashDir * (speed * dt));
-                double2 got = EmgDisplaceUnit(ref d, u, from, want, u, EmgTraitConst.PushCauseDash, speed);
+                double2 got = StepDashPhaseMove(ref d, u, from, want, speed, out bool hitWall);
                 d.Pos[u] = got; d.PosEpoch++;
-                x.DashT = math.max(0f, x.DashT - dt);
-                if (math.distancesq(got, want) > 1e-6)
+                x.DashT = hitWall ? 0f : math.max(0f, x.DashT - dt);
+                if (x.DashT <= 0f)
                 {
-                    x.DashT = 0f; // 撞上 / 被挡：冲刺结束
+                    EmitDashShockwave(ref d, u, got);
+                    ClearDashHits(ref d, d.Id[u]);
                 }
                 return;
             }
-            CombatCommand cmd = d.Cmd[u];
-            if (x.DashCd > 0f || !ground || !EmgEntOn(ref d) || cmd.Kind != CombatCommandKind.Attack)
+            if (x.DashCd > 0f || !EmgEntOn(ref d))
             {
                 return;
             }
-            int t = d.SlotOf(cmd.Target);
-            if (t < 0 || !d.IsAlive(t) || d.Faction[t] == d.Faction[u])
+            float2 dir = float2.zero;
+            bool trigger = false;
+            if (d.Has(u, CombatUnitFlags.Possessed))
+            {
+                float2 direct = d.Direct[u];
+                if (math.lengthsq(direct) > 0.0001f)
+                {
+                    dir = math.normalize(direct);
+                    trigger = true;
+                }
+            }
+            else
+            {
+                CombatCommand cmd = d.Cmd[u];
+                if (cmd.Kind == CombatCommandKind.Attack)
+                {
+                    int t = d.SlotOf(cmd.Target);
+                    if (t >= 0 && d.IsAlive(t) && d.Faction[t] != d.Faction[u] && IsTargetableForFoe(ref d, t))
+                    {
+                        double2 to = d.Pos[t] - d.Pos[u];
+                        double dist = math.length(to);
+                        double gap = dist - d.Radius[t] - d.Radius[u];
+                        if (gap > cmd.AttackRange && dist >= 1e-6)
+                        {
+                            dir = (float2)(to / dist);
+                            trigger = true;
+                        }
+                    }
+                }
+                else if (cmd.Kind == CombatCommandKind.Move || cmd.Kind == CombatCommandKind.Retreat
+                         || cmd.Kind == CombatCommandKind.Guard || cmd.Kind == CombatCommandKind.WorkMove)
+                {
+                    double2 to = cmd.Pos - d.Pos[u];
+                    double dist = math.length(to);
+                    if (dist > math.max(cmd.Arrive + 0.5, EmgTraitConst.DashMinMoveDist))
+                    {
+                        dir = (float2)(to / dist);
+                        trigger = true;
+                    }
+                }
+            }
+            if (!trigger)
             {
                 return;
             }
-            double2 to = d.Pos[t] - d.Pos[u];
-            double dist = math.length(to);
-            double gap = dist - d.Radius[t] - d.Radius[u];
-            if (gap <= cmd.AttackRange || gap > cmd.AttackRange + speed * secs || dist < 1e-6)
+            if ((x.Flags & EmgTraitConst.FlagBraced) != 0)
             {
-                return;
+                x.Odo = 0f;
+                x.Flags = (byte)(x.Flags & ~(EmgTraitConst.FlagBraced | EmgTraitConst.FlagCoverOut));
             }
-            x.DashDir = (float2)(to / dist);
+            x.DashDir = dir;
             x.DashT = secs;
             x.DashCd = cd;
+            ClearDashHits(ref d, d.Id[u]);
+            EmitDashShockwave(ref d, u, d.Pos[u]);
         }
 
         private static bool ShatterUnder(ref CombatData d, double2 p)
