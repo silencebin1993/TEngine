@@ -68,7 +68,7 @@
 | `FG02:49-51` FGR-FW-002 | 44 条全量迁移 | 增“44 条与 30 条混合固件全部改为声明写法（FG19A）” | 019 |
 | `FG02:60-62` FGR-FW-010 | 读法按载体与字段实现，禁两两特例 | 改写为“规则只写在端口 × 端口之间”，零死对扩为载体 × 端口 | 013、015 |
 | `FG02:64-66` FGR-FW-011 | 详情页逐载体读法 | 增“读 / 写端口”与“与现有固件可产生 N 种新交互” | 191 |
-| `FG02:68-73` FGR-FW-012 | 只有固定底盘有读法调整 | 扩为底盘特性表（7 行） | 140 |
+| `FG02:68-73` FGR-FW-012 | 只有固定底盘有读法调整 | 扩为底盘特性表（`fg.TbChassisTrait` 9 行全开放，含飞行 S 槽限制） | 140 |
 | `FG02:82-83` FGR-FW-020 末句 | 尖刺外装（被动反伤） | 改名“爆炸反应装甲”；`thorns` 字段、反伤公式与数值不动，加装甲块数、起爆破片与定时补块（第 3 层，2026-10-26 用户批准） | 230、233 |
 | `FG02:116-127` 机制标记表 | `Thorns` 反伤、`FeedbackHit` 追击 | `Thorns` 显示名随装甲改名；`FeedbackHit` 见缺口登记 | 230、第 19 节 |
 | `FG02:137-143` FGR-FW-040 | 先探针核实再命名；倍率结算公式 | 整段由本文取代；原公式作历史说明保留；探针退役为“旧引擎对照”，守门改为模糊测试器 | 085、220 |
@@ -100,7 +100,7 @@
 | 1 | 弹体 2 代 / 召唤 2 代 / 内核硬顶 3 代、`JobProjectile` 分裂处改造（§5.5） | 这些在旧细胞阶段 `SimWorld`；正式版战斗内核 `CombatKernel` 的弹体**没有代际**，一发弹体最多命中一个单位（`Sim/Combat/CombatData.cs:30-44`、`CombatLogic.cs:1644-1663`；底稿 03 §0.1、§4B） | 代际是新设计，落在 `CombatKernel`（FGR-EMG-031、045） |
 | 2 | `Packet` 加子载荷、要进 Burst（§5.5） | `Packet` 字段不进内核；战斗里固件效果来自 `CarrierReadings.Build` → `CombatReading`（`GL/Campaign/Content/CarrierReadings.cs:231-346`；`GL/Campaign/Combat/CombatSite.cs:678-731`） | 子载荷以内核“程序表”表达，与武器表同样去重、进快照（FGR-EMG-045） |
 | 3 | 电路板让固件落格，位置决定上下游（§5.5） | 固件不落在 3×3 格；机器 2 个固件槽插在链尾前，接入固件插在接入口那一格之后（`GL/Campaign/Blueprint/BlueprintCircuitCompiler.cs:219-243`）；内核读扁平列表（`CombatSite.cs:751-766`） | 不落格；“槽位顺序即程序顺序”（FGR-EMG-030），落格列为待用户确认 |
-| 4 | 7 种底盘（§3） | 代码只有轮式 / 履带 / 悬浮 / 固定 4 种（`GL/Campaign/Content/ChassisCatalog.cs:27,52,77,149`）；多足、飞行、船体只有设计 | 4 条现行特性 + 3 条预留（FGR-EMG-140） |
+| 4 | 8+1 种车体（§3，原 7 种） | 2026-10 曾只有 4 种；**2026-12-10 [ADR-OVR-001](../../../../production/design/full-game/adr/ADR-OVR-001-车体与组件全面重塑及去车头挂点.md) 已全量落地 `fg.TbChassis` 8+1 车体与 8 类 `ushort` 寻路** | 9 条现行底盘特性全部开放（`reserved=0`，FGR-EMG-140） |
 | 5 | 可破坏地形（F.2 #11） | 地形不可破坏；战斗内核没有地形网格，只有障碍圆（底稿 03 §8） | 分阶段：先场地物长期留存与残骸掩体，再有限地形改变（FGR-EMG-150～154） |
 | 6 | 物质格子（F.4） | 场地物是圆形区域列表 `NativeList<CombatZone>`（`Sim/Combat/CombatTypes.cs:329-357`），无网格 | 物质斑块（FGR-EMG-081） |
 | 7 | 追射 `FeedbackHit` 没有消费方 | C# 游戏代码里**连定义都没有**，只在 `ComposeEngine/src/ComposeEngine/Builtin/Modules/FeedbackLoop.cs:23` 写入、`fg.TbStatusTag` 里登记为机制标记（底稿 03 §11.4、01 D-14） | 缺口描述按此写（第 19 节） |
@@ -237,7 +237,7 @@
 
 **FGR-EMG-020 附录 FG19A / FG19B 必须遵守的规则**
 - FG19A（固件与部件通道映射）：
-  1. 覆盖 44 条正式固件、30 条混合固件（按两父展开说明）、16 个作战 / 功能组件、4 个结构模块、7 条底盘特性、敌方单位行（`ownerKind = enemy`，先列云端澄净的排放行，合并云端后补全；准入阶段见 FGR-EMG-014 末条）的 `fg.TbChannelDecl` 行，以及每个写端在 `fg.TbPortCarrier` 的 5 载体行。
+  1. 覆盖 44 条正式固件、30 条混合固件（按两父展开说明）、32 个实体组件对应的声明（作战 / 功能组件及 7 个结构模块）、9 条底盘特性、敌方单位行（`ownerKind = enemy`，先列云端澄净的排放行，合并云端后补全；准入阶段见 FGR-EMG-014 末条）的 `fg.TbChannelDecl` 行，以及每个写端在 `fg.TbPortCarrier` 的 5 载体行。
   2. 每条固件写明：推导出的指令类别、旧 `readFields` → 新端口对照、`stageGate`、准入判定结果。
   3. 8 条数值型与 13 条混合型逐条给改造方案，满足 FGR-EMG-014；同时修正底稿 01 §5 的高 / 中严重度文案不符项（D-01～D-17）。
   4. 只用本文注册的端口；内容 ID 一律不改；生物残留项按第 11 节。
@@ -916,28 +916,29 @@
 
 ### 7.3 底盘读法（通道 10，阶段 3）
 
-**FGR-EMG-140 底盘特性表 `fg.TbChassisTrait`（每种底盘 1 条）**
+**FGR-EMG-140 底盘特性表 `fg.TbChassisTrait`（8+1 车体共 9 条，2026-12-10 全量开放）**
 - 特性按状态端口或载体类别生效，不按固件 ID。字段：`chassis`、`trait`、`appliesTo`（端口族 / 载体 / 物质层）、参数、文本键 `emg.trait.<短名>.name/.desc`。
 
-| 底盘 | 内部 ID | 特性 ID | 名称 | 规则 | 状态端口 | 阶段 |
+| 车体（无前缀） | 内部 ID | 特性 ID | 名称 | 规则 | 状态端口 | 阶段 |
 |---|---|---|---|---|---|---|
-| 战斗履带 | `chassis_track` | `trait.track.drag` | 碾压拖带 | 移动中经过地面层液体或明火斑块时，每走 `emg.trait.track.step`（1.5 米）从该斑块分出 `emg.trait.track.share`（0.1）份量，在身后生成同物质小斑块，连成一条线（燃烧区被拖成火线）；碾过冰、玻化层时注入动能使其碎裂 | `chs.ground`、`chs.moving` | 3 |
-| 搬运轮式 | `chassis_wheel` | `trait.wheel.tow` | 拖挂 | 在地面层斑块里停留 ≥ 1 秒后带走一块随车斑块（份量 `emg.trait.wheel.share` 0.3，半径上限 2 米），随车移动 `emg.trait.wheel.seconds`（12 秒）或驶入另一斑块时落下；同时最多 1 块 | `chs.ground`、`chs.moving` | 3 |
-| 维修悬浮 | `chassis_hover` | `trait.hover.float` | 离地 | 不沾染地面层物质、不受地面层斑块伤害与相变累积、不触发地面层 `evt.enter`；气体层照常；可跨过燃烧区 | `chs.airborne` | 3 |
-| 固定 | `chassis_fixed` | `trait.fixed.anchor` | 锚定 | 沿用 FGR-FW-012 兼容表（冲刺器不兼容，推铲读作击退铲，`CarrierReadings.cs:132-157`）；不受场与击退位移 | `chs.ground` | 3 |
-| 越野多足（预留） | `chassis_legged` | `trait.legged.stomp` | 震地 | 移动中每 `emg.trait.legged.step`（0.8 秒）对脚下发 `evt.impact`：冰与玻化层碎裂、液体斑块溅出小斑块、扬起粉尘 | `chs.ground`、`chs.moving` | 随 FG17-CHS-01 |
-| 飞行（预留） | `chassis_air` | `trait.air.drop` | 空投 | 布区类落区与物质排放改为从空中投放：落点不受视线与地面通行限制，半径 × `emg.trait.air.radius`（0.6）；不沾染地面层（同离地） | `chs.airborne` | 随 FG18-AIR-01 |
-| 船体（预留） | `chassis_hull` | `trait.hull.draw` | 取水 | 在水面上时，写 `mat.water` / `mat.coolant` 的指令不计热量、排放量 × `emg.trait.hull.amount`（1.5）；离水无效 | `chs.water` | 随 FG18-SEA-01 |
-- 提案原文“船体：流体固件不占配额”的字面含义与程序容量规则冲突，本文按“取水类写端不计热量”实现，待用户确认（第 14 节）。
+| 履带 | `chassis_track` | `trait.track.drag` | 碾压拖带 | 移动中经过地面层液体或明火斑块时，每走 `emg.trait.track.step`（1.5 米）从该斑块分出 `emg.trait.track.share`（0.1）份量，在身后生成同物质小斑块，连成一条线（燃烧区被拖成火线）；碾过冰、玻化层时注入动能使其碎裂 | `chs.ground`、`chs.moving` | 3 |
+| 轮式 | `chassis_wheel` | `trait.wheel.tow` | 拖挂 | 在地面层斑块里停留 ≥ 1 秒后带走一块随车斑块（份量 `emg.trait.wheel.share` 0.3，半径上限 2 米），随车移动 `emg.trait.wheel.seconds`（12 秒）或驶入另一斑块时落下；同时最多 1 块 | `chs.ground`、`chs.moving` | 3 |
+| 悬浮 | `chassis_hover` | `trait.hover.float` | 离地 | 不沾染地面层物质、不受地面层斑块伤害与相变累积、不触发地面层 `evt.enter`；气体层照常；可跨过燃烧区并带气垫排液推斥（`emg.trait.hover.step`/`push`） | `chs.airborne` | 3 |
+| 固定基座 | `chassis_fixed` | `trait.fixed.anchor` | 锚定 | 沿用 FGR-FW-012 兼容表（相位推进器 `func_dash` 不兼容，斥力震波炮 `comp_shovel` 读作重型斥力炮，`CarrierReadings.cs`）；不受场与击退位移 | `chs.ground` | 3 |
+| 六足 | `chassis_legged` | `trait.legged.stomp` | 震地 | 纯机械六足无轮，移动中每 `emg.trait.legged.step`（0.8 秒）对脚下发 `evt.impact`：冰与玻化层碎裂、液体斑块溅出小斑块（`emg.trait.legged.splash`）、扬起粉尘（`emg.trait.legged.dust`） | `chs.ground`、`chs.moving` | 3（已开放） |
+| 飞行 | `chassis_air` | `trait.air.drop` | 空投 | 布区类落区与物质排放改为从空中投放：落点不受视线与地面通行限制，半径 × `emg.trait.air.radius`（0.6）；不沾染地面层并同步 `d.Clarity.Air` 走真 `IsAir` 空中层 | `chs.airborne` | 3（已开放） |
+| 船体 | `chassis_hull` | `trait.hull.draw` | 取水 | 封闭破浪舰首重装旗舰；处于 `chs.water` 水域时启用泵水直冷——机体自然散热倍率提升至 **2.5×**（`emg.trait.hull.cool`），同时写 `mat.water` / `mat.coolant` 排放量 × `emg.trait.hull.amount`（1.5）；离水无效；水域遇 `en.elec` 导电易伤 | `chs.water` | 3（已开放） |
+| 巨像 | `chassis_colossus` | `trait.colossus.brace` | 驻锄锚定 (`BraceDeploy`) | 停稳 `emg.trait.colossus.dwell` 后展开尾部液压驻锄：免疫场推拉与击退位移，并在身前立起双固态掩体（`ter.cover`、`cover_radius`/`cover_life`）；状态存稀疏 `EmgTraitRun` 段 22 | `chs.ground` | 3（已开放） |
+| 掘进 | `chassis_burrow` | `trait.burrow.dive` | 潜地突袭 (`Burrow`) | 移动中潜入地下写 `chs.buried`（经 `IsTargetableForFoe()` 判对敌不可锁定，友方治疗/维修束保持可锁定）；停下破土震击注入动能 `en.kinetic` 并掀出金属碎屑 `mat.debris` | `chs.ground`、`chs.buried` | 3（已开放） |
+- 2026-12-10 [ADR-OVR-001](../../../../production/design/full-game/adr/ADR-OVR-001-车体与组件全面重塑及去车头挂点.md) 已将 `fg.TbChassis` 9 款车体全部置为 `reserved=0` 开放，并按“泵水直冷散热 ×2.5 + 水/冷却液排放 ×1.5”统一船体口径。
 
 **FGR-EMG-141 底盘状态端口**
 - 底盘特性只做两件事：设置 `chs.*` 状态端口；在其 `appliesTo` 范围内改物质层 / 载体的结算。固件想“随底盘变化”只能读 `chs.*` 状态端口（例：“离地时……”），读不到底盘 ID——因此悬浮与飞行共享“离地”读法，新底盘不需要改任何固件。
 
-- EMG3-CHS-01 落地口径（2026-11-05）：`chs.*` 内核按需派生（`CombatLogic.ChsMask`：离地 = 离地类特性或云端空中单位；着地 = 非离地；移动 = 本步位移 > 1 毫米；水面恒 0），不存状态；地面层物质（接触、沾染、相变累积、`evt.enter`、避险）一律读 `chs.airborne`；规则产物打单位（电弧放电、二次起爆、附带伤害，`EmgUnitsInCircle`）按产物来源斑块的层：地面层斑块排除离地，气体层斑块与场的湮灭爆发只排除云端空中单位（逐字同旧）；地面固态斑块的阻挡、绕行与生成时推出同样读 `chs.airborne`（离地不受，ADR-EMG-001 固态斑块条）。仍读云端空中单位本身的地面路径：残骸减速、拦索减速、冷渣遮蔽（实体 / 弹道遮蔽，不是地面层物质，悬浮照旧受；修复轮 2026-11-05）。“谁能被打到”（索敌与开火结果“打不到空中”）仍读云端空中单位本身，不因悬浮特性改变（偏离卡片与 ADR ⑭ #6 字面，FG-GAP-196，待用户复核，证据 emg3-chs-01）。冲刺在冻结 / 电麻痹 / 受控时不起冲、途中被冻住当场停。固件读 `chs.*` condition：同序号的事件唤起与根节点门控效果按宿主单位此刻的状态门控（DEBT-EMG3CHS01-02）。拖带分出的小斑块落在身后上一步位置（半径 = 步长 × 0.4 的点线），源斑块分出量 < 0.02 或源消失即停；碾过冰 / 玻化层按撞击口径（质量 × 速度² × emg.impact.k）把动能落到固态斑块。拖挂的随车斑块装在车上（不与世界互作），到期 / 驶入另一块斑块 / 车没了时落下，份量守恒；拖挂与拖带一样认明火（`chassis_wheel` 声明含 `mat.fire`），误入燃烧区的轮式车会把明火带走、落在别处（修复轮 3，M10-BASELINE 差异表 FG6-E2E-01 B2 行）。
+- EMG3-CHS-01 落地口径（2026-11-05）及 **2026-12-10 ADR-OVR-001 扩充**：`chs.*` 内核按需派生（`CombatLogic.ChsMask`：离地 = 离地类特性或云端空中单位；着地 = 非离地；移动 = 本步位移 > 1 毫米；潜地 `chs.buried` = 稀疏 `EmgTraitRun` 潜地状态；水面 `chs.water` = 船体在水域网格时激活）。地面层物质（接触、沾染、相变累积、`evt.enter`、避险）一律读 `chs.airborne`；规则产物打单位（电弧放电、二次起爆、附带伤害，`EmgUnitsInCircle`）按产物来源斑块的层：地面层斑块排除离地，气体层斑块与场的湮灭爆发只排除空中单位。飞行车体 `EmgSetTrait` 将 `AirDrop` 同步至 `d.Clarity[i].Air`（使 `IsAir` 免于高频读取冷结构 `d.EmgUnit`，`CanHitAir` 对空中单位放行打同层空中目标）。冲刺（`func_dash` 相位推进器）在 2026-12-10 重塑为直控/移动/攻击三路触发 `StepDashPhaseMove` 穿怪折跃冲刺（单目标仅碰撞 1 次，走 `NavGridOps.Passable` + 障碍圆射线防穿墙），冻结/电麻痹/受控时不起冲。拖带/拖挂均含明火；悬停/固定锚定口径见 `CombatLogic.Chassis.cs`。
 
-**FGR-EMG-142 预留底盘的接口**
-- 越野多足、飞行、船体落地时只需新增 `fg.TbChassisTrait` 一行与 `fg.TbEntityProfile` 默认值，不改规则表、不改固件声明；零死对与模糊测试器自动把新底盘纳入用例（FGR-EMG-220）。
-- EMG3-CHS-02 落地口径（2026-11-05）：三条机制已在内核实现、只用自检里的测试底盘行验证（`FgEmgReservedChassisSelfCheck`；正式表三行仍 `reserved = 1`，不进底盘列表、研发树、三选一）。震地：移动中按模拟时间每 0.8 秒发一次 `evt.impact`（宿主 = 自己），脚下冰 / 玻化层注入等于其耐久的动能（碎裂由 E18 / E19 结算），站在地面层液体里溅出 `emg.trait.legged.splash` 份量的同物质小斑块（落在斑块外缘），否则扬起 `emg.trait.legged.dust` 份量的粉尘；停住计时清零，计时借运行态行的里程列（快照段 22，不升格式）。空投：布区落点不被途中障碍 / 残骸截停（不调掩体落点 `EmgDropPoint`），落区与物质排放半径 × 0.6；落在不可通行区照常生成；“谁能被打到”同悬浮（FG-GAP-196 口径不变）。取水：水面判定在水面地形（FG18-SEA-01）落地前只有自检测试水域（不进快照，正式路径 `chs.water` 恒 0）；编译期把写 `mat.water` / `mat.coolant` 的指令热量记进武器 `DrawHeat`（Emg 武器段格式 18 尾部追加，短段取 0），在水面上出手时不计、排水 / 冷却液份量 × 1.5，离水按需派生立即失效。读档时快照里有单位带着非正式（预留 / 测试）特性 → 拒绝（`CombatLoadResult.ReservedTrait`，原因文本 `combat.load.reason.reserved_trait`）并按记录重建。模糊测试器底盘列表改为“现行 4 种 + 特性已生效的新底盘”。
+**FGR-EMG-142 全开放底盘接口与稀疏运行态（段 22）**
+- 2026-11-05 EMG3-CHS-02 曾以 `reserved=1` 测试行验证六足/飞行/船体机制；**2026-12-10 全面重塑（ADR-OVR-001）后，全部 8+1 车体已在 `fg.TbChassis` 设 `reserved=0` 正式开放**，并新增巨像（`BraceDeploy`）与掘进（`Burrow`），共 9 条特性全面进模糊测试器与常规战局，同时严守 K1 预算（巨像/掘进状态放入稀疏 `EmgTraitRun` 段 22，不膨胀 `EmgUnitState` 108B 上限）。
 
 ### 7.4 地形与永久改变（通道 11）
 
@@ -1094,7 +1095,7 @@
 - 在打开数据包时计算一次（热更层，O(候选 × 端口 × 规则)，≤ 1 毫秒），不按帧。
 
 **FGR-EMG-192 部件也是通道源**
-- 作战组件、功能组件、结构模块、底盘特性都在 `fg.TbChannelDecl` 声明读写端口（FG19A）。例：推铲写 `fld.push`（对残骸同样生效）、电晕场写 `fld.corona`、信号中继提供 `sqd.relay`、散热鳍读 `en.heat`。
+- 作战组件、功能组件、结构模块、底盘特性都在 `fg.TbChannelDecl` 声明读写端口（FG19A）。例：斥力震波炮（原推铲）写 `fld.push`（对残骸同样生效）、电晕场写 `fld.corona`、折叠信号中继提供 `sqd.relay`、过载液冷排（原散热鳍）读 `en.heat`。
 - 每个阵营带来新的端口源（新物质、新事件读法、新部件），取代“每阵营 ≥2 条新反应”（`FG02:188`、`ProjectA_GDD.md:237`）。
 - **FG11-REACT-01 核对（2026-11-17）**：超频阵营带来的端口源——敌人行声明（冲刺 / 蓄热 / 光环 = 写自身热；过热泄爆 = 读阵亡 / 完整度、写 `en.heat`），泄爆按声明幅度往半径内单位积热、斑块升温（此前只扣伤害；幅度 60 热量单位为临时值，按推荐默认执行，待用户确认，FG15-BAL-01 重定）；标志组件两件（蓄热连射枪、全开散热鳍冠）。四条超频计划反应在超频内容下：电解靠玩家电 / 酸与世界酸沼（超频不新增配料，FG19B §4.1）、玻化可由泄爆或玩家热源触发、回路溶断 / 连锁锈蚀读残骸（超频单位阵亡即可），均有“只有一种配料不发生”的对照（FgOverclockReactionSelfCheck）。
 
@@ -1192,7 +1193,7 @@
 - 每个用例随机组装：
   - 程序：0～4 条指令，从全部可获得固件（含混合固件）中抽取，随机顺序，随机有无接入；
   - 载体：13 个主作战组件之一，可选 1 个功能组件；
-  - 底盘：现有 4 种（预留底盘落地后自动加入）；
+  - 底盘：全部 8+1 通用车体（按 `fg.TbChassis` 全量纳入）；
   - 地形 / 地点模板：家园、破碎都市、铸造前哨、酸沼（云端落地后）、水面（落地后）；
   - 敌人：按阵营抽 3～12 个；阶段 3 起另有 2～3 台己方机器协同用例（含中继）。
 - 每例默认跑 8 游戏秒、1 倍速。
@@ -1411,13 +1412,13 @@
 | FGT-EMG-034 | 相变：7 个累积量的进入、退出、免疫窗、抗性 | 100～103 | 2 |
 | FGT-EMG-035 | 区域迁移等价：迁移前后 FGJ-M6 火墙、管线泄漏遇火烧产线、洗礼塔灌注的结果一致；酸池（喷淋池）打己方炮塔 / 打建筑，迁移前后一致（中立斑块不得因复用中立区域分支而跳过炮塔与建筑，FGR-EMG-083） | 083、087、150 | 2 |
 | FGT-EMG-036 | 场与载体：穿过电晕场的弹体带电、穿过烟失锁 0.5 秒、穿过蒸汽失锁 0.3 秒、撞玻化层反弹、穿过磁场偏转 | 120～122 | 2 |
-| FGT-EMG-037 | 实体与残骸：场推动 6 种实体；推铲推残骸撞敌产生 `evt.impact`；残骸挡弹、崩解为碎屑；回收修复拆残骸；外部血量单位（己方机器、首领）经热更层阵亡也生成残骸且只生成一次、击杀者不为 0，直接击毁首领后不被下一次血量同步复活 | 110～115 | 1 / 2 |
+| FGT-EMG-037 | 实体与残骸：场推动 6 种实体；斥力震波炮（原推铲）推残骸撞敌产生 `evt.impact`；残骸挡弹、崩解为碎屑；回收修复与磁力撕裂臂拆残骸；外部血量单位（己方机器、首领）经热更层阵亡也生成残骸且只生成一次、击杀者不为 0，直接击毁首领后不被下一次血量同步复活 | 110～115 | 1 / 2 |
 | FGT-EMG-038 | 交互伤害归因与友伤通知：规则产物造成的伤害按因果链平分给链上各台机器、按 `StableKey` 统计；己方被己方物质 / 能量 / 破片伤害时出警告级聚合通知并可定位 | 182、184 | 2 |
 | FGT-EMG-039 | AI 避险：AI 驾驶的己方机器绕开己方带电水洼和明火，接入的机器不绕；因果链 / 悬停显示“由教义触发”；关闭教义后不绕（对照）；玩家显式移动命令穿过危险斑块时路径不被改写、只给一次警告 | 088 | 2 |
 | FGT-EMG-040 | 存读档往返：任意时刻（在飞子弹药、斑块、残骸、累积量、队列）`StateHash` 一致，不复制不丢失 | 210、211、213 | 1 起每阶段 |
 | FGT-EMG-041 | 迁移：v2 旧档读入后 schema 仍为 2、新增字段取缺省（语法发现记录为空、`ReactionFirstTriggers` 原样）且行为正确；旧快照格式 14 / 15 读入；旧蓝图提示重编译且固件全部有效 | 211、212 | 2 |
 | FGT-EMG-042 | 确定性：0.5x～3x、暂停、观察 / 不观察、不同线程数结果一致 | 213 | 1 起每阶段 |
-| FGT-EMG-050 | 底盘特性：7 条特性（预留 3 条用测试底盘行）各一例与对照；固件读 `chs.airborne` 对悬浮与飞行同样生效 | 140～142 | 3 |
+| FGT-EMG-050 | 底盘特性：9 条特性（含六足、飞行、船体、巨像、掘进，均已开放）各一例与对照；固件读 `chs.airborne` 对悬浮与飞行同样生效 | 140～142 | 3 |
 | FGT-EMG-051 | 跨机：A 铺油、B 点火的因果链同时记两台；中继转发只对白名单事件的 trigger 读端生效（`evt.fire` 读端不被转发，对照）、限流；信号脉冲跨机触发 | 130～133、180 | 3 |
 | FGT-EMG-052 | 元程序：6 条指令各一例（含 5 载体读法）、嵌套顺序、上限与热量 | 040～043 | 3 |
 | FGT-EMG-053 | 节拍：周期与相位、相位对齐齐射、倍速下拍序一致 | 170～172 | 3 |
@@ -1477,7 +1478,7 @@
 | `emg.smoke.lockloss_seconds` | 0.5 秒 | `emg.wreck.capacity` | 256 |
 | `emg.wreck.seconds` | 90 秒（野外） | `emg.wreck.hp_ratio` | 0.5 |
 | `emg.wreck.slow` | 0.5 | `emg.reclaim.max_ratio` | 0.15 |
-| `emg.push.knock_seconds` | 0.2 秒（击退等效用时：位移 ÷ 用时 = 撞击速度；EMG1-ENT-01 新增，按 FG19B §6.3 反推，待用户确认） | `emg.push.ref_mass` | 10（推铲推动残骸的参考质量：速度 × 10 ÷ 残骸质量；同上） |
+| `emg.push.knock_seconds` | 0.2 秒（击退等效用时：位移 ÷ 用时 = 撞击速度；EMG1-ENT-01 新增，按 FG19B §6.3 反推，待用户确认） | `emg.push.ref_mass` | 10（斥力震波炮（原推铲）推动残骸的参考质量：速度 × 10 ÷ 残骸质量；同上） |
 | `emg.relay.range` | 12 米 | `emg.relay.per_second` | 4 |
 | `emg.hijack.seconds` | 30 秒 | `emg.hijack.max` | 2 |
 | `emg.hijack.hp_ratio` | 0.3 | `emg.tempo.beat` | 0.5 秒 |

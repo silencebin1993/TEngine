@@ -346,20 +346,22 @@ FGR-EMG-015 规则二要求每条声明在 5 载体上开 / 关都有行为差�
 |---|---|---|---|---|---|---|
 | `comp_gun` | 连射器 | 射弹 | — | `en.kinetic` inject（动能系数：中） | 基础投射载体；每发产生 `evt.fire` / `evt.hit` / `evt.expire` | 1 |
 | `comp_beam` | 切割束 | 射弹·光束（每 0.5 秒一段） | — | `en.heat` inject（每段 20 热量单位，每 0.5 秒一段 = 40 / 秒；单位见第 0.1 节） | 光束持续加热：每段都够 C01 / C05 的单次 20 门槛——照在站在油里（已沾油）的目标上，第 2 段（约 0.5 秒）就让它脚下起火、整片油斑块爆燃；只靠斑块升温时每段的热按斑块份量摊开（10 份油斑块每段约 +10 度），单台切割束抵不过斑块每秒 40 度的回落，照不到沾油目标就点不着整片油（要不要让单台也能点着交 FG15-BAL-01，FG-GAP-222），加 [过载] 后约 2.75 秒升到 180 度整片爆燃（组合 #33）；以上为 EMGR-TRIG-01 实测（FgEmgTriggerSelfCheck A2，含散热）；同理蒸发水 / 冷却液、把目标推向过热与熔穿；动能系数 0 | 1（过渡）→ 2 |
-| `comp_cannon` | 铸造重炮 | 射弹·重型 | — | `en.kinetic` inject（高）；`prop.mass` modify（重弹体） | 远程碎冰、碎冻结目标的主力（伤害 55 × 重型系数 2.0 = 110，FG19B §6.3）；熔穿过载装配反应端口化后由 FG19B P03（同一次命中结构积热注入 ≥ 0.15 × 动能 ≥ 40）承接，结果是命中点溅出熔融金属、目标直接进入熔穿，不再是额外穿甲 | 1 |
+| `comp_cannon` | 铸造重炮 | 射弹·重型 | — | `en.kinetic` inject（高）；`prop.mass` modify（重弹体） | 远程碎冰、碎冻结目标的主力；按 `fg.TbCombatComponent` 各自读取 `Damage`/`Range`/`Cooldown`（2026-12-10 已清除 `CombatSite` 固定常量 55 覆盖，与 `comp_brace_mortar`、`comp_heritage_howitzer` 拉开差异）；熔穿过载端口化由 FG19B P03 承接 | 1 |
 | `comp_repairbeam` | 维修束 | 射弹·治疗 | — | `prop.integrity` modify（修复友军） | 命中事件 `Code = heal`：触发器、物质排放同样按修复命中结算（例：给友军脚下排冷却液 = 降温） | 1 |
-| `func_dash` | 冲刺器 | 功能 | `chs.ground` condition | `en.kinetic` inject（撞击：本机质量 × 速度²） | 冲刺撞上单位、残骸、障碍时发 `evt.impact`；固定底盘不可装，由装配期兼容表判定（`GL/Campaign/Content/CarrierReadings.cs:132-155` `CanMount` 读组件行自身的 `Turret` 列 = `no`），不写进战斗声明、也不读底盘条件。**EMG1-FW-01 修复核实：0.2 战斗里冲刺器还没有位移 / 撞击实现，声明无落点 → FG-GAP-176（承接 EMG2-FLD-01）** | 1 |
-| `func_marker` | 静默标记器 | 功能 | — | `evt.marked` emit（主目标 + 6 米内 2 个，6 秒） | 标记源之一。EMG1-FW-01 修复：声明生效时标记秒数取声明幅度（6 秒，旧轨 10 秒），“6 米内 2 个”的扩散仍未实现，随 FG-GAP-176 同批核对 | 1 |
-| `comp_ram` | 液压刺锤 | 格斗 | — | `en.kinetic` inject（高） | 近战碎冰主力：伤害 14 × 格斗系数 2.2 = 30.8，够碎裂阈值 24，不够熔穿过载 40（FG19B §6.3） | 1 |
-| `comp_shovel` | 推铲 | 格斗·扇形 | `prop.mass` sense | `fld.push` spawn（扇形 1 米） | 对残骸、破片同样生效：把残骸推成掩体或抛射物（撞上即 `evt.impact`）。装在固定底盘（炮塔）上的“3 米击退铲”读法沿用装配期兼容表（组件行 `Turret` = `adjusted` + 炮塔读法键 `component.comp_shovel.turret_reading`“推开 3 米”，数值取 `fg.TbCombatComponent` 的 `turretKnockback` 列（推铲行 = 3.0，`tools/cell_tables/fgdata_reading.py:331` 列定义、`:367` 行值），`tools/fgdata_reading.py:367`、`:437`；`CarrierReadings.cs:132-155`），属组件自身数据，不在战斗声明里按底盘写条件（FGR-EMG-141） | 1（`Knock` 过渡）→ 2 |
+| `func_dash` | 相位推进器（原冲刺器） | 功能（侧裙成对，`skt_func_l/_r`） | —（内核原生执行） | `en.kinetic` inject（撞击：本机质量 × 速度²） | **2026-12-10 重塑（ADR-OVR-001）**：走 `Main/Sim` 内核 `StepDashPhaseMove` 原生驱动，在 WASD 直控、移动指令与攻击指令三路均可触发穿怪折跃冲刺（单目标单次撞击 `IsDashing`，起终点瞬发震荡冲击波，步进走 `NavGridOps.Passable` + 障碍圆射线防穿墙）；固定基座与飞行不可装（`fg.TbChassis.allowSideFunc` + `Turret = no`） | 1 → 3 |
+| `func_marker` | 全息锁定吊舱（原静默标记器） | 功能（侧裙成对，`skt_func_l/_r`） | — | `evt.marked` emit（主目标 + 6 米内群体，6 秒） | **2026-12-10 落地**：`CombatLogic.Reading.DeliverInstant` 与 `CombatSite` 读取 `param2=6m` 实现 6 米群体标记 | 1 |
+| `comp_ram` | 热熔打桩臂（原液压刺锤） | 格斗（顶置机械臂） | `prop.mass` sense；`evt.hit` trigger | `en.heat` inject 30；`en.kinetic` inject 2.2 | 近战高热爆破与碎冰主力（伤害 14 × 格斗系数 2.2 = 30.8 + 命中注热 30 触发高温反应），解决旧版只有动能的平庸感 | 2 |
+| `comp_shovel` | 斥力震波炮（原推铲） | 格斗·扇形（顶置声波炮塔） | `prop.mass` sense | `fld.push` spawn（扇形 3.5 米，固定在施放者 `d.Pos[a]`） | 废除车头推铲形态与旧固定 `knockback` 吞场 Bug，改为顶置重型斥力炮塔；对残骸、破片同样生效；固定基座读作“重型斥力炮”（`turretKnockback`） | 2 |
 | `comp_dronebay` | 蜂群无人机舱 | 无人机 | — | `ent.drone` spawn 2（10 秒） | 刷写带宽的主要消耗方（FGR-EMG-036） | 1 |
 | `comp_corona` | 电晕场 | 力场 | — | `fld.corona` spawn（4 米）；`en.elec` inject（每次脉冲） | 穿过的己方载荷带电（FGR-EMG-120） | 1（过渡）→ 2 |
-| `comp_sprayer` | 罐弹抛洒器（原喷洒器） | 布区·池 | — | — | 落区本身是读法区域，不是物质（FGR-EMG-081 末段）；它是物质类固件最强的投送载体：每块落区都是一次结算。改名属第 1 层（FG19 第 11 节第 3 行） | 1 |
-| `comp_orbit` | 旋刃环 | 格斗·环绕 | — | `en.kinetic` inject（中） | 一整圈都是命中面 | 1 |
-| `comp_sentry` | 哨戒桩 | 无人机·定点 | — | `ent.post` spawn 2（14 秒） | 桩导电高、磁性高、不被场推动（FGR-EMG-111）：插在水洼里就是电网节点 | 1 |
-| `comp_pulser` | 震荡脉冲器 | 布区·脉冲（脚下） | `prop.mass` sense | `fld.push` spawn（0.8 米）；`en.kinetic` inject | 碎冰、碎玻化层 | 1 → 2 |
-| `comp_claw` | 拆解钳 | 格斗·拆解 | `evt.kill` trigger | `ent.wreck` modify（拆解，额外得废料物品） | 与回收修复同一条“拆解残骸”规则（FGR-EMG-115；EMG2-RECL-01 落地：部件声明经 `CombatSite.WithPartField` 写进武器，击毁后拆走残骸、不修复，同装回收修复时同一残骸只拆一次）；“击毁多回收废料”已核实由 FG8-LOOT-01 落地（底稿 07 §1.2）。**阶段 4 预留**（FG19B §1.4 第 13 条、第 12 节第 15 项）：拆解时一并拾取 2 米内金属碎屑（读 `mat.debris` sense，发 `evt.pickup`，`Code` = 碎屑，1 份 = 0.5 废料）；这条声明 `stageGate` = 4，承接卡还没有，合并日在卡片草稿里指定前不施工、不进 FGT-EMG-031 断言 | 2（拾取预留 4） |
-| `func_spikes` | 爆炸反应装甲（原尖刺外装） | 功能·被动（宿主单位结算，不走载体） | `evt.hurt` trigger；条件：来源为即时命中（与现 `ReflectMelee` 调用点一致，弹体、重炮、区域、无人机、回波、破片的命中不触发）、攻击者距离 ≤ `ThornsReach` + 双方半径（与现判定一致，不区分近战 / 远程）、块数 ≥ 1 | `ent.fragment` spawn 3（起爆破片，每片参数见 FG19B 第 2.9 节“爆炸反应装甲起爆”行）；反伤沿用 `thorns`（字段、公式、数值不动） | **块数机制（第 3 层，2026-10-26 用户批准；FG19 FGR-EMG-233）**：每台 `emg.era.blocks`（12）块，左右侧裙各 6，对应美术 `p_block_01`～`_06`（左件，右件镜像）；每次起爆扣 1 块、按 `thorns` 反伤（4 + 这一击伤害 × 0.5，`tools/fgdata_reading.py:383-384`）、放 3 片破片；块为 0 时不反伤、不放破片；每 `emg.era.refill_seconds`（3 秒）补回 1 块。起爆哪一块按攻击者所在侧与前后选（只影响表现与因果链）。破片是普通破片，命中发 `evt.hit`，与磁场、推斥 / 牵引 / 涡旋场、明火、水、液氮、玻化层、冰、固态斑块、残骸的互作全部走 FG19B 第 5 节现有规则，没有起爆专用规则。读事件族、写实体族，写端非纯数值，按 FGR-EMG-014 口径自查通过；`emg.stage` = 0 时回旧轨（不限次数、不放破片）。外观三态（完整 / 起爆缺块 / 补充中）与供块匣已批准，写进美术方案与台账（只写计划）。文案先由 EMG1-TXT-01 写第 1 层（“反伤范围内的攻击者会被起爆反伤”，不写“远程攻击不触发”，与 FG19 第 11 节第 1 行一致），机制生效的同一提交换成 FGR-EMG-233 第 6 条的描述。反伤本身是否发 `evt.hit` 并产生动能仍待确认（第 8.3 节第 4 条），与块数机制无关；EMG1-FW-01 起反伤发 `evt.hit`（宿主 = 装甲宿主，只进总线、不回灌起爆入口），**按推荐默认执行（2026-10-28），待用户确认**（LANDING-PLAN 第 12 节 #7）；起爆挂在即时命中的同步处理点（与 `ReflectMelee` 同一入口），因为 `evt.hurt` 进总线是按需、异步的，来源码不区分即时命中（EMG1-FW-01 开工核实） | 文案 1；机制 1（EMG1-FW-01，`stageGate` = 1） |
+| `comp_sprayer` | 燃油迫击炮（原喷洒臂 / 罐弹抛洒器） | 布区·池（顶置迫击炮） | `ter.ground` sense；`evt.hit` trigger | `mat.oil` emit | 抛射燃油弹在目标点铺开油污池（主动铺油引燃链核心）；与环形喷淋架（导电水幕）明确区分 | 2 |
+| `comp_orbit` | 磁浮飞刃阵（原旋刃环） | 格斗·环绕（顶置磁环） | `prop.magnetic` sense | `fld.magnet` spawn 2.4；`en.kinetic` inject 1.0 | 2.4 米外圈悬浮飞刃全向公转绞杀，带磁聚牵引并吸引金属/弹道 | 2 |
+| `comp_sentry` | 电弧信标桩（原哨戒桩） | 无人机·定点（顶置投放） | `prop.conductive` sense；`evt.hit` trigger | `en.elec` inject 1.0；`ent.post` spawn 2（14 秒） | 桩导电高、磁性高、不被场推动（FGR-EMG-111），命中自动注入电能量并插桩构筑电网节点 | 2 |
+| `comp_pulser` | 震荡脉冲器 → 奇点内爆器 | 布区·脉冲（顶置发生器） | `prop.mass` sense | `fld.vortex` spawn 4.5；`en.kinetic` inject 0.3 | **2026-12-10 换魂**：清零冲突 `knockback=0.8`，改为主打 4.5m 聚怪涡旋场（配合近战/迫击炮/油火连携） | 2 |
+| `comp_claw` | 磁力撕裂臂（原拆解钳） | 格斗·拆解（顶置磁力臂） | `prop.magnetic` sense；`evt.kill` trigger | `fld.pull` spawn 3.5；`ent.wreck` modify | 拉扯聚怪后就地撕裂拆解残骸（与主动防御装甲裙职责彻底分离） | 2 |
+| `comp_worm_drill` | 震地裂岩炮（原虫钻 / 掘进钻头） | 格斗（顶置震地炮塔） | `ter.ground` sense；`evt.hit` trigger | `mat.dust` emit；`en.kinetic` inject 2.5；`grm.mod.armor` modify 0.5 | 独特主组件；顶置强破甲震地炮，命中扬起粉尘云并高破甲 | 4 |
+| `comp_ring_sprinkler` | 环形喷淋架 | 布区·池（固定基座） | `evt.hit` trigger | `mat.water` emit | **2026-12-10 调整**：改排导电水幕 `mat.water`（配合电晕/电弧打水电链），与 `comp_sprayer` 燃油迫击炮区分 | 4 |
+| `func_spikes` | 主动防御装甲裙（原尖刺外装 / 爆炸反应装甲） | 功能·被动（侧裙成对，`skt_func_l/_r`） | `evt.hurt` trigger（近远程即时命中均响应，距 ≤ `ThornsReach` + 双方半径，块数 ≥ 1） | `ent.fragment` spawn 3（起爆破片）；反伤沿用 `thorns` | **2026-12-10 重塑**：保留 12 块再生机制（FGR-EMG-233），放开至**近战与远程即时命中通用**起爆防身，不再对远程 0 收益 | 1 |
 
 ### 2.1.1 根载荷实体化参数（ADR-EMG-001 ③、T7 由本文给值）
 
@@ -393,28 +395,35 @@ FGR-EMG-015 规则二要求每条声明在 5 载体上开 / 关都有行为差�
 
 **EMG1-TRIG-01 已落地（2026-10-29）**：作战组件表新增 `flight` / `flightSpeed` / `flightRadius` / `flightLifeScale` / `flightLob` / `kinetic` 6 列（`tools/cell_tables/fgdata_reading.py` `_FLIGHT`），`fg.TbSubPayload` 5 行按上表写进内核（`CombatSite.ApplyEmgSubForms`）；“缺值”= 允许实体化的行弹速 / 半径 / 寿命系数为 0 或未填，0 弹速只对不实体化的行合法（check_luban R27、`CombatSite.FlightProblem`）。寿命由热更层显式写：射程（无人机为牵引绳）÷ 弹速 × 寿命系数。全部为临时值，由 FG15-BAL-01 重定。阶段 1 排放映射（第 0.3 节口径 3）：9 种物质 × 5 载体的 `fg.TbPortCarrier` 行动词 = emit、A = 驻留区半径 1.5 米、B = 6 秒、C = 沾染状态位号 + 1（液氮没有沾染位，只留区域），与声明 `stageGate` = 1 对齐。 审查补记（2026-10-29）：`comp_repairbeam` 表里保留“是 / 40”，但玩家维修束目前没有战场修复出手（装配没有攻击出口，内核开火报 NoCombatOutput），实体化与“命中 Code = heal”随友军修复出手一起由 EMG1-FW-01 交付（DEBT-EMG1TRIG01-03）；在此之前 `ApplySpawnFlight` 对没有攻击出口的武器与炮塔的弹体武器（本来就飞）不置位。切割束“每 0.5 秒一段”暂未生效（DEBT-EMG1TRIG01-04）。
 
-### 2.2 4 个结构模块
+### 2.2 7 个结构模块（4 基础 + 3 阵营；`MechanicalContentDef.IsTopMount` 标定顶后）
+
+> 2026-12-10 修订（`ADR-OVR-001`）：`struct_cargo`、`struct_relay`、`struct_stealth_cloak`、`struct_fin_crown` 在目录中以 `IsTopMount = true` 数据属性标定为顶后 `skt_mod_top` 模块（移除 `BlueprintCircuitBoard.cs` 对结构 ID 的硬编码判断）；其余模块装于 `skt_mod_l/_r` 并左右成对镜像实例化。
 
 | owner | 玩家名 | 读端 | 写端 | 通道作用 | 阶段 |
 |---|---|---|---|---|---|
-| `struct_cargo` | 货舱 | — | `prop.mass` modify（本机质量 +20%） | 满载更重：更难被推、被拉，冲刺撞击更重；货位 +2 不变 | 1 |
-| `struct_relay` | 信号中继 | `sqd.relay` scope（12 米） | — | 装本模块的机器，其程序里所有 `role = trigger` 且端口属于白名单（`evt.hit`、`evt.kill`、`evt.marked`、`evt.hurt`、`evt.bounce`、`evt.pierce`）的读端，自动获得 `sqd.relay` 作用域；固件不需要、也不能自行声明 `sqd.relay`；预览在这些指令上标“可被中继转发”（与 FGR-EMG-132 同一句）。只转发事件，不转发程序；信号覆盖延伸不变 | 3 |
-| `struct_armor` | 重甲 | — | `prop.mass` modify（本机质量 +50%） | 不易被推、被拉、被涡旋卷走；撞击动能大；HP 与速度数值不动 | 1 |
-| `struct_fin` | 散热鳍 | `en.heat` sense；`mat.coolant`、`mat.water` condition（身下有该斑块） | `prop.heat` modify（散热 5 / 秒；泡在冷却液或水里 ×2） | 冷却液池成为散热站；“热量 Stat 管线未建立”的现状是否已在 0.2 接线未核实（底稿 07 §1.3）。**EMG3-FW-01 已落地（2026-11-05）**：内核武器散热（`Dissipate`）里散热件那份 = 声明幅度，单位站在冷却液 / 水斑块里 × `param2`（`CombatConfig.EmgFinWetMul`，按声明写） | 2 |
+| `struct_cargo` | 磁吸货舱（原货舱） | `evt.pickup` trigger（6 米范围） | `prop.mass` modify（本机质量 +20%） | 顶后 `IsTopMount`；满载更重且可磁吸周围掉落物，货位 +2 | 1 |
+| `struct_relay` | 折叠信号中继（原信号中继） | `sqd.relay` scope（12 米） | — | 顶后 `IsTopMount`；自动转发白名单 trigger 读端，扩展信号覆盖 | 3 |
+| `struct_armor` | 复合重甲（原重甲） | `evt.hurt` trigger（180° 全向，减伤 20%） | `prop.mass` modify（本机质量 +50%） | **2026-12-10 修复**：接入 `CombatData.cs` 全向 20% 真减伤 + 质量 +50% | 1 |
+| `struct_fin` | 过载液冷排（原散热鳍） | `en.heat` sense；`mat.coolant` / `mat.water` condition | `prop.heat` modify（5 / 秒，浸液 ×2）；`mat.coolant` emit | **2026-12-10 重塑**：过热触顶时内核自动向脚下排放冷却液斑块辅助急冷 | 2 |
+| `struct_stealth_cloak` | 吸波伪装罩（静默阵营） | `chs.moving` condition（静止 3s / 展开 0.9s） | `prop.mass` modify（+50%） | 顶后 `IsTopMount`；静止收拢潜伏防远程锁定 | 4 |
+| `struct_armor_skirt` | 铸造偏转侧盾（铸造阵营） | `evt.hurt` trigger（正面 ±60° 减伤 50%） | `prop.mass` modify（+50%） | **2026-12-10 修复**：内核移动步实时更新 `ArmorFacing` 跟随车体朝向 | 4 |
+| `struct_fin_crown` | 全开散热鳍冠（超频阵营） | `chs.moving` condition；`prop.heat` sense | `prop.mass` modify（+20%） | 顶后 `IsTopMount`；移动 ×1.5 并持续积热，满热强制停机 2.5s | 4 |
 
-### 2.3 7 条底盘特性（`fg.TbChassisTrait` 的声明部分；规则与参数见 FG19 FGR-EMG-140）
+### 2.3 9 条底盘特性（`fg.TbChassisTrait` 全量开放，规则与参数见 FG19 FGR-EMG-140）
 
 底盘特性只设置 `chs.*` 状态端口，并在 `appliesTo` 范围内改结算（FGR-EMG-141）。固件读不到底盘 ID。
 
 | owner | 特性 ID | 读端 | 写端 | 说明 | 阶段 |
 |---|---|---|---|---|---|
-| `chassis_track` | `trait.track.drag` | `chs.moving` condition；地面液体 8 端口与 `mat.fire` sense（身下斑块） | `chs.ground`；同物质 emit（分出 10% 份量拖成线）；`en.kinetic` inject（碾过冰、玻化层） | 燃烧区被拖成火线 | 3 |
-| `chassis_wheel` | `trait.wheel.tow` | `chs.moving`；地面层斑块 sense（停留 ≥1 秒） | `chs.ground`；同物质 modify（带走一块随车斑块） | 随车 12 秒或驶入另一斑块时落下 | 3 |
-| `chassis_hover` | `trait.hover.float` | — | `chs.airborne` | 不沾地面层、不触发地面层 `evt.enter` | 3 |
-| `chassis_fixed` | `trait.fixed.anchor` | — | `chs.ground` | 沿用兼容表（`GL/Campaign/Content/CarrierReadings.cs:132-157`）；不受场与击退位移 | 3 |
-| `chassis_legged`（预留） | `trait.legged.stomp` | `chs.moving` | `chs.ground`；`evt.impact`（脚下，每 0.8 秒）；`en.kinetic` | 冰与玻化层碎、液体斑块溅出、扬起粉尘 | 随 FG17-CHS-01 |
-| `chassis_air`（预留） | `trait.air.drop` | — | `chs.airborne` | 布区与物质排放改空投 | 随 FG18-AIR-01 |
-| `chassis_hull`（预留） | `trait.hull.draw` | `chs.water` condition | `chs.water`；对写 `mat.water` / `mat.coolant` 的指令 modify（不计热量、排放 ×1.5） | 按 FG19 第 14 节第 11 条的解读 | 随 FG18-SEA-01 |
+| `chassis_track` | `trait.track.drag` | `chs.moving` condition；地面液体与 `mat.fire` sense | `chs.ground`；同物质 emit（10% 拖线）；`en.kinetic` inject | 燃烧区被拖成火线 | 3 |
+| `chassis_wheel` | `trait.wheel.tow` | `chs.moving`；地面层斑块 sense（≥1 秒） | `chs.ground`；同物质 modify（随车斑块） | 随车 12 秒或驶入另一斑块时落下 | 3 |
+| `chassis_hover` | `trait.hover.float` | — | `chs.airborne` | 离地免地面沾染 + 气垫排液推斥 | 3 |
+| `chassis_fixed` | `trait.fixed.anchor` | — | `chs.ground` | 锚定免疫场推拉；相位推进器不兼容、斥力震波炮读作重型斥力炮 | 3 |
+| `chassis_legged` | `trait.legged.stomp` | `chs.moving` | `chs.ground`；`evt.impact`；`en.kinetic` | 纯六足无轮；碎冰、液体溅出、扬起粉尘（已开放） | 3 |
+| `chassis_air` | `trait.air.drop` | — | `chs.airborne` | 空投改写 + `Clarity.Air` 同步真空中层（已开放） | 3 |
+| `chassis_hull` | `trait.hull.draw` | `chs.water` condition | `chs.water`；`mat.water`/`mat.coolant` modify 1.5× | 封闭破浪旗舰；水下泵水直冷散热 2.5×，水域导电易伤（已开放） | 3 |
+| `chassis_colossus` | `trait.colossus.brace` | `chs.moving` condition | `chs.ground`；`ter.cover` spawn 2.0 | 停稳展开驻锄免击退并在身前立双固态掩体（稀疏段 22） | 3 |
+| `chassis_burrow` | `trait.burrow.dive` | `chs.moving` condition；`ter.ground` sense | `chs.ground`；`chs.buried`；`en.kinetic` 18.0；`mat.debris` emit | 移动潜地对敌不可锁定（`IsTargetableForFoe`），停下破土震击掀碎屑 | 3 |
 
 ### 2.4 敌方单位声明（`ownerKind = enemy`；**合并云端后补全行 ID 与行号**）
 
