@@ -173,7 +173,7 @@ namespace BinGames.Sim.Combat
                     {
                         if (air)
                         {
-                            InterceptOne(ref d, i, range);
+                            InterceptOne(ref d, i, range, in wp);
                         }
                         else
                         {
@@ -195,7 +195,7 @@ namespace BinGames.Sim.Combat
             d.Foundry[i] = f;
         }
 
-        /// <summary>射程内最近的空中目标：己方无人机（还在场）或飞行中的己方弹体。kind 0 = 无人机，1 = 弹体；index = 在各自列表里的下标。</summary>
+        /// <summary>射程内最近的空中目标：己方无人机、飞行中的己方弹体、或真实空中飞行单位。kind 0 = 无人机，1 = 弹体，2 = 空中单位；index = 在各自列表里的下标。</summary>
         private static bool NearestAirTarget(ref CombatData d, int i, float range, out double2 at, out int kind, out int index)
         {
             double2 pos = d.Pos[i];
@@ -204,10 +204,12 @@ namespace BinGames.Sim.Combat
             kind = -1;
             index = -1;
             double now = d.Scalars[0].Time;
+            byte foeFaction = d.Faction[i] == (byte)CombatFaction.Hostile ? (byte)CombatFaction.Player : (byte)CombatFaction.Hostile;
+            CombatFaction foeEnum = (CombatFaction)foeFaction;
             for (int q = 0; q < d.Drones.Length; q++)
             {
                 CombatDrone dr = d.Drones[q];
-                if (dr.Faction != CombatFaction.Player || dr.Until <= now)
+                if (dr.Faction != foeEnum || dr.Until <= now)
                 {
                     continue;
                 }
@@ -223,7 +225,7 @@ namespace BinGames.Sim.Combat
             for (int q = 0; q < d.Projectiles.Length; q++)
             {
                 CombatProjectile pr = d.Projectiles[q];
-                if (pr.Faction != CombatFaction.Player)
+                if (pr.Faction != foeEnum)
                 {
                     continue;
                 }
@@ -236,11 +238,26 @@ namespace BinGames.Sim.Combat
                     index = q;
                 }
             }
+            for (int k = 0; k < d.Count; k++)
+            {
+                if (d.Faction[k] != foeFaction || !d.IsAlive(k) || !CombatLogic.IsAir(ref d, k) || !CombatLogic.IsTargetableForFoe(ref d, k))
+                {
+                    continue;
+                }
+                double ds = math.distancesq(pos, d.Pos[k]);
+                if (ds <= best)
+                {
+                    best = ds;
+                    at = d.Pos[k];
+                    kind = 2;
+                    index = k;
+                }
+            }
             return kind >= 0;
         }
 
-        /// <summary>对空一发：击落射程内最近的一个空中目标（无人机到期、弹体移除）。没有目标这一发打空。</summary>
-        private static void InterceptOne(ref CombatData d, int i, float range)
+        /// <summary>对空一发：击落射程内最近的无人机/弹体，或对空中飞行单位造成 1.5 倍防空加成伤害。</summary>
+        private static void InterceptOne(ref CombatData d, int i, float range, in CombatWeapon wp)
         {
             if (!NearestAirTarget(ref d, i, range, out double2 at, out int kind, out int index))
             {
@@ -252,14 +269,18 @@ namespace BinGames.Sim.Combat
                 dr.Until = d.Scalars[0].Time;
                 d.Drones[index] = dr;
             }
-            else
+            else if (kind == 1)
             {
                 RemoveProjectileAt(ref d, index);
+            }
+            else
+            {
+                CombatLogic.DamageFrom(ref d, index, wp.Damage * 1.5f, i, EmgCode.SrcProjectile);
             }
             CombatCounters c = d.Counters[0];
             c.AirIntercepts++;
             d.Counters[0] = c;
-            Cue2(ref d, i, 0, 0f, at, 2, (byte)(kind + 1));
+            Cue2(ref d, i, 0, 0f, at, 2, (byte)(kind >= 2 ? 1 : kind + 1));
         }
 
         private static void RemoveProjectileAt(ref CombatData d, int index)
@@ -276,7 +297,7 @@ namespace BinGames.Sim.Combat
         private static void AirburstRound(ref CombatData d, ref CombatGrid grid, int i, in CombatBehaviorProfile p, in CombatWeapon wp, ref CombatFoundryUnit f, float range)
         {
             int t = d.SlotOf(f.SalvoTarget);
-            if (t < 0 || !d.IsAlive(t) || math.distance(d.Pos[t], d.Pos[i]) > range + d.Radius[t] || d.Has(t, CombatUnitFlags.Stealthed))
+            if (t < 0 || !d.IsAlive(t) || math.distance(d.Pos[t], d.Pos[i]) > range + d.Radius[t] || d.Has(t, CombatUnitFlags.Stealthed) || CombatLogic.IsUnitBuried(ref d, t))
             {
                 t = FindTarget(ref d, ref grid, i, range, d.Has(i, CombatUnitFlags.NeedsLos), CombatTargetMode.Nearest);
                 f.SalvoTarget = t >= 0 ? d.Id[t] : 0;
@@ -296,7 +317,8 @@ namespace BinGames.Sim.Combat
                 }
                 if (math.distance(d.Pos[k], center) <= radius + d.Radius[k])
                 {
-                    DamageFrom(ref d, k, wp.Damage, i, EmgCode.SrcProjectile);
+                    float dmg = CombatLogic.IsAir(ref d, k) ? wp.Damage * 1.5f : wp.Damage;
+                    DamageFrom(ref d, k, dmg, i, EmgCode.SrcProjectile);
                 }
             }
             double now = d.Scalars[0].Time;

@@ -423,7 +423,7 @@ namespace BinGames.Sim.Combat
         private static bool AttackTargetLost(ref CombatData d, int targetId)
         {
             int t = d.SlotOf(targetId);
-            return t < 0 || !d.IsAlive(t) || !d.Has(t, CombatUnitFlags.Targetable) || d.Has(t, CombatUnitFlags.Stealthed) || d.Has(t, CombatUnitFlags.AreaOnly);
+            return t < 0 || !d.IsAlive(t) || !IsTargetableForFoe(ref d, t) || d.Has(t, CombatUnitFlags.Stealthed) || d.Has(t, CombatUnitFlags.AreaOnly);
         }
 
         /// <summary>返回 true = 命令结束（成功或失败都算），<paramref name="reason"/> 为原因。</summary>
@@ -432,7 +432,7 @@ namespace BinGames.Sim.Combat
             reason = CombatEndReason.None;
             double2 pos = d.Pos[i];
 
-            if (d.Config.NavEnabled != 0 && cmd.Kind != CombatCommandKind.Attack)
+            if (d.Config.NavEnabled != 0 && !IsAir(ref d, i) && cmd.Kind != CombatCommandKind.Attack)
             {
                 return TickNavMove(ref d, i, ref cmd, dt, out reason);
             }
@@ -576,7 +576,7 @@ namespace BinGames.Sim.Combat
         /// </summary>
         private static bool AttackNeedsRoute(ref CombatData d, int i, double2 pos, double2 target, float range)
         {
-            if (d.Config.NavEnabled == 0 || d.Clarity[i].Air != 0)
+            if (d.Config.NavEnabled == 0 || IsAir(ref d, i))
             {
                 return false; // 不寻路的地点 / 空中单位（不受格网，FG10-FAC-01）：照旧直线
             }
@@ -786,6 +786,10 @@ namespace BinGames.Sim.Combat
             CombatWeapon wp = d.Weapons[w];
             float rate = (wp.Dissipation + (d.Has(i, CombatUnitFlags.HeatSink) ? wp.HeatSinkBonus * (d.Heat[i] > 0f ? EmgFinWetFactor(ref d, i) : 1f) : 0f)) * (1f + math.max(0f, d.DissipationBonus)); // FG7-ENV-03 寒潮散热加成
             rate *= SlagFactor(ref d, i) * RadDissFactor(ref d, i); // FG9-FAC-02：熔渣热区内散热 -30%；FG11-FAC-01：高温辐射区内散热 -20%
+            if (HullDrawing(ref d, i))
+            {
+                rate *= TraitParam(ref d, EmgTraitConst.HullDraw, 1, EmgTraitConst.DefaultHullCool); // Task 3.3：船体水上泵水直冷自然散热 ×2.5
+            }
             float h = math.max(0f, d.Heat[i] - rate * dt);
             d.Heat[i] = h;
             if (d.Has(i, CombatUnitFlags.Overheated) && h < wp.RecoverBelow)
@@ -1216,7 +1220,7 @@ namespace BinGames.Sim.Combat
             float retarget = d.Secondary[i] - dt;
             // FG-GAP-223 审查修复：放弃追击（OcGiveUpChase 记 HasLast = RaiderGaveUp）后真等半秒再重选，不在下一步就选回同一个够不着的目标、再发一次寻路
             bool giveUpWait = cmd.Target == 0 && cmd.HasLast == RaiderGaveUp && retarget > 0f;
-            if (!giveUpWait && (t < 0 || !d.IsAlive(t) || !d.Has(t, CombatUnitFlags.Targetable) || retarget <= 0f))
+            if (!giveUpWait && (t < 0 || !d.IsAlive(t) || !IsTargetableForFoe(ref d, t) || retarget <= 0f))
             {
                 if (cmd.HasLast == RaiderGaveUp)
                 {
@@ -1627,9 +1631,9 @@ namespace BinGames.Sim.Combat
             {
                 return CombatFireResult.NotHostile;
             }
-            if (d.Has(t, CombatUnitFlags.Stealthed))
+            if (d.Has(t, CombatUnitFlags.Stealthed) || IsUnitBuried(ref d, t))
             {
-                return CombatFireResult.Hidden; // FG9-FAC-01：潜伏中不能被远程锁定
+                return CombatFireResult.Hidden; // FG9-FAC-01 / 掘进潜地：不能被敌方单体锁定
             }
             if (d.Has(t, CombatUnitFlags.AreaOnly))
             {
@@ -1640,9 +1644,9 @@ namespace BinGames.Sim.Combat
             {
                 return CombatFireResult.NoWeapon;
             }
-            if (IsAir(ref d, t) && !CanHitAir(ref d, a))
+            if ((IsAir(ref d, t) && !CanHitAir(ref d, a)) || (IsAir(ref d, a) && !IsAir(ref d, t) && !CanHitGroundFromAir(ref d, a)))
             {
-                return CombatFireResult.CannotHitAir; // FG10-FAC-01（FGR-AIR-010）：格斗 / 力场 / 布区打不到空中目标
+                return CombatFireResult.CannotHitAir; // FG10-FAC-01 / 飞行车体：格斗/力场/布区打不到空中；飞行装近战格斗也打不到地面
             }
             if (d.BProfile[a] >= 0)
             {
@@ -2153,8 +2157,8 @@ namespace BinGames.Sim.Combat
                     for (int e = start; e < start + count; e++)
                     {
                         int k = grid.Slots[e];
-                        if (k == i || d.Faction[k] != want || !d.IsAlive(k) || !d.Has(k, CombatUnitFlags.Targetable) || d.Has(k, CombatUnitFlags.Stealthed)
-                            || d.Has(k, CombatUnitFlags.AreaOnly) || (!hitsAir && IsAir(ref d, k)))
+                        if (k == i || d.Faction[k] != want || !d.IsAlive(k) || !IsTargetableForFoe(ref d, k) || d.Has(k, CombatUnitFlags.Stealthed)
+                            || d.Has(k, CombatUnitFlags.AreaOnly) || (!hitsAir && IsAir(ref d, k)) || (IsAir(ref d, i) && !IsAir(ref d, k) && !CanHitGroundFromAir(ref d, i)))
                         {
                             continue;
                         }
@@ -2779,9 +2783,18 @@ namespace BinGames.Sim.Combat
                 return from; // EMG2-REACT-01（C06 bhv.stick）：粘住期间不能移动、不受推动
             }
             to = EmgBlockClamp(ref d, i, from, to); // EMG2-REACT-01（ADR ⑯）：阻路斑块不可进入（离地单位不受阻）
-            if (d.Config.NavEnabled == 0 || (i >= 0 && i < d.Count && d.Clarity[i].Air != 0))
+            if (d.Config.NavEnabled == 0)
             {
-                return to; // FG10-FAC-01：空中单位不受格网碰撞
+                return to;
+            }
+            if (i >= 0 && i < d.Count && IsAir(ref d, i))
+            {
+                if (d.Nav.IsCreated && d.Nav.S[0].CoordLimit > 0)
+                {
+                    int lim = d.Nav.S[0].CoordLimit;
+                    to = new double2(math.clamp(to.x, -lim, lim), math.clamp(to.y, -lim, lim));
+                }
+                return to; // 空中单位不受地面/水域地形格阻挡，仅钳制在世界坐标边界内
             }
             int cls = ClassOf(ref d, i);
             int2 cf = CellOf(from);

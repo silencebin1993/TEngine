@@ -14,10 +14,10 @@
 
 ## 3. 8+1 车体新机制实现（AOT `Main/Sim` 与水陆空兜底）
 
-- [ ] 3.1 实现悬浮（`HoverFloat` 进 `HasRun`）：移动中感知脚下流体并向两侧推开清出安全通道，同时支持悬浮在水面正常开火。
-- [ ] 3.2 激活纯六足（`LeggedStomp`）与飞行（`AirDrop` 真 `IsAir`）：启用六足攀爬与踏步粉尘/碎冰；启用飞行防空易伤、近战禁打地面及深水迫降残骸漂回最近海岸格兜底。
-- [ ] 3.3 保留并重塑船体（`HullDraw`）：实现 `chs.water` 下泵水直冷散热 `×2.5`、水域及水/冷却液斑块 `1.5x` 规模增幅、以及水域导电易伤规则。
-- [ ] 3.4 在 `EmgTraitConst` / `EmgTraitRun`（段 22）原子扩充 `BraceDeploy`（巨像）与 `Burrow`（掘进，新端口 `chs.buried=1005`）：放宽段 22 `HasRun`/`Flags` 掩码校验、更新 `Entity.cs:590` & `Reading.cs:791` 双锚定判定、实现 `IsTargetableForFoe()` 封装并同步 `EmgProgramCompiler.cs:293,896` 与 `ChsBitOfPort`。
+- [x] 3.1 实现悬浮（`HoverFloat` 进 `HasRun`）：移动中感知脚下流体并向两侧推开清出安全通道，同时支持悬浮在水面正常开火。
+- [x] 3.2 激活纯六足（`LeggedStomp`）与飞行（`AirDrop` 真 `IsAir`）：启用六足攀爬与踏步粉尘/碎冰；启用飞行防空易伤、近战禁打地面及深水迫降残骸漂回最近海岸格兜底。
+- [x] 3.3 保留并重塑船体（`HullDraw`）：实现 `chs.water` 下泵水直冷散热 `×2.5`、水域及水/冷却液斑块 `1.5x` 规模增幅、以及水域导电易伤规则。
+- [x] 3.4 在 `EmgTraitConst` / `EmgTraitRun`（段 22）原子扩充 `BraceDeploy`（巨像）与 `Burrow`（掘进，新端口 `chs.buried=1005`）：放宽段 22 `HasRun`/`Flags` 掩码校验、更新 `Entity.cs:590` & `Reading.cs:791` 双锚定判定、实现 `IsTargetableForFoe()` 封装并同步 `EmgProgramCompiler.cs:293,896` 与 `ChsBitOfPort`。
 
 ## 4. 组件体系换魂与副槽内核原生机制（原子更新防自检互锁）
 

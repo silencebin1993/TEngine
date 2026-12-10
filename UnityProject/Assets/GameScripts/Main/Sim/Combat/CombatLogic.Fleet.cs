@@ -546,7 +546,7 @@ namespace BinGames.Sim.Combat
             }
             int ls = d.SlotOf(r.Leader);
             int lt = ls >= 0 && d.IsAlive(ls) ? d.SlotOf(d.Cmd[ls].Target) : -1;
-            return lt >= 0 && d.IsAlive(lt) && d.Has(lt, CombatUnitFlags.Targetable) && d.Faction[lt] != d.Faction[i] ? lt : t;
+            return lt >= 0 && d.IsAlive(lt) && IsTargetableForFoe(ref d, lt) && d.Faction[lt] != d.Faction[i] ? lt : t;
         }
 
         /// <summary>编队：编队半径内同阵营、带编队参数的活单位（含自己）≥ 下限 = 完整；长机 = 其中单位号最小的那台。完整编队里的突袭者跟随长机的目标（整体转向）。</summary>
@@ -588,7 +588,7 @@ namespace BinGames.Sim.Combat
                 return;
             }
             int lt = d.SlotOf(d.Cmd[ls].Target);
-            if (lt < 0 || !d.IsAlive(lt) || !d.Has(lt, CombatUnitFlags.Targetable))
+            if (lt < 0 || !d.IsAlive(lt) || !IsTargetableForFoe(ref d, lt))
             {
                 return;
             }

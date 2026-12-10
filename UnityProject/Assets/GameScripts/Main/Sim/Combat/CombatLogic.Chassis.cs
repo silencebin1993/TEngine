@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using BinGames.Sim.Nav;
 using Unity.Collections;
 using Unity.Mathematics;
 
@@ -11,9 +12,9 @@ namespace BinGames.Sim.Combat
     /// </summary>
     public static class EmgTraitConst
     {
-        public const byte None = 0, TrackDrag = 1, WheelTow = 2, HoverFloat = 3, FixedAnchor = 4, LeggedStomp = 5, AirDrop = 6, HullDraw = 7, Count = 8;
+        public const byte None = 0, TrackDrag = 1, WheelTow = 2, HoverFloat = 3, FixedAnchor = 4, LeggedStomp = 5, AirDrop = 6, HullDraw = 7, BraceDeploy = 8, Burrow = 9, Count = 10;
         /// <summary>chs.* 状态位（<see cref="CombatLogic.ChsMask"/>）。</summary>
-        public const byte ChsGround = 1, ChsAirborne = 2, ChsMoving = 4, ChsWater = 8;
+        public const byte ChsGround = 1, ChsAirborne = 2, ChsMoving = 4, ChsWater = 8, ChsBuried = 16;
         /// <summary>本步位移超过这个距离（米）才算 chs.moving（“本步位移超阈值”，ADR ⑧）。</summary>
         public const double MoveEps = 1e-3;
         /// <summary>参数缺省（运行时取热更层按 fg.TbHomeTuning emg.trait.* 写进 <see cref="CombatData.EmgTraitParams"/> 的值，≤ 0 用这里）。</summary>
@@ -37,17 +38,20 @@ namespace BinGames.Sim.Combat
 
         /// <summary>冲刺参数缺省（运行时取 <see cref="CombatData.EmgTraitParams"/>[0] = emg.dash.speed / seconds / cooldown；下标 0 = 机制 None，借来放冲刺器参数）。</summary>
         public const float DefaultDashSpeed = 14f, DefaultDashSeconds = 0.4f, DefaultDashCooldown = 6f;
-        /// <summary>运行态行标志：装着冲刺器（FG-GAP-176）。</summary>
-        public const byte FlagDash = 1;
+        /// <summary>运行态行标志（<see cref="EmgTraitRun.Flags"/> 位掩码，快照段 22）：冲刺器 / 巨像已展开驻锄 / 掘进潜地中 / 巨像已拍出掩体。</summary>
+        public const byte FlagDash = 1, FlagBraced = 2, FlagBuried = 4, FlagCoverOut = 8, KnownFlags = 0x0F;
 
-        /// <summary>EMG3-CHS-02 预留特性参数缺省（运行时取 fg.TbChassisTrait paramKeys 的 emg.trait.* 值）：震地间隔 / 溅出份量比例 / 扬尘份量；空投半径系数；取水排放系数。</summary>
+        /// <summary>阶段 3 车体特性参数缺省（运行时取 fg.TbChassisTrait paramKeys 的 emg.trait.* 值）：震地、空投、船体水冷、悬浮排液、巨像驻锄、掘进破土。</summary>
         public const float DefaultStompStep = 0.8f, DefaultStompSplash = 0.15f, DefaultStompDust = 0.5f, DefaultAirRadius = 0.6f, DefaultHullAmount = 1.5f;
-        /// <summary>震地扬起的粉尘 / 溅出小斑块的半径（米）。shortcut: 临时定值，多足底盘落地（FG17-CHS-01）调参时如需可调再进 emg.trait.*。</summary>
+        public const float DefaultHullCool = 2.5f, DefaultHoverStep = 1.2f, DefaultHoverPush = 0.35f, HoverSideOffset = 0.6f;
+        public const float DefaultBraceDwell = 2f, DefaultBraceCoverRadius = 0.9f, DefaultBraceCoverLife = 10f;
+        public const float DefaultBurrowKinetic = 18f, DefaultBurrowDebris = 1f, DefaultBurrowRadius = 1.8f;
+        /// <summary>震地扬起的粉尘 / 溅出小斑块的半径（米）。</summary>
         public const float StompDustRadius = 1f, StompSplashMinRadius = 0.3f;
 
         public static bool IsAirborneKind(byte k) => k == HoverFloat || k == AirDrop;
-        /// <summary>有运行态行的机制：拖带 / 拖挂（站位相关）与震地（Odo 借作“移动中累计秒数”，快照段 22 已有这一列，不升格式）。</summary>
-        public static bool HasRun(byte k) => k == TrackDrag || k == WheelTow || k == LeggedStomp;
+        /// <summary>有运行态行的机制：拖带 / 拖挂 / 悬浮排液 / 震地 / 巨像驻锄 / 掘进潜地（均复用段 22，不升格式）。</summary>
+        public static bool HasRun(byte k) => k == TrackDrag || k == WheelTow || k == HoverFloat || k == LeggedStomp || k == BraceDeploy || k == Burrow;
     }
 
     /// <summary>
@@ -140,8 +144,54 @@ namespace BinGames.Sim.Combat
         /// </summary>
         internal static bool ChsAirborne(ref CombatData d, int i) => IsAir(ref d, i) || EmgTraitConst.IsAirborneKind(EmgTraitOf(ref d, i));
 
-        /// <summary>chs.* 状态位（内核派生，O(1)，按需读、不存）：着地 = 非离地；移动 = 本步位移 &gt; <see cref="EmgTraitConst.MoveEps"/>；
-        /// 水面 = 站在水面上（正式水面地形 FG18-SEA-01 落地前只有自检的测试水域 <see cref="CombatData.WaterTest"/>，正式路径恒 0）。</summary>
+        /// <summary>判断点 <paramref name="pos"/> 是否位于水域格网（仅允许 ClassNaval/Amphibious 的纯水域格，或测试水域桩）。</summary>
+        internal static bool IsWaterTerrainAt(ref CombatData d, double2 pos)
+        {
+            if (d.WaterTest.z > 0f && math.distance(pos, new double2(d.WaterTest.x, d.WaterTest.y)) <= d.WaterTest.z)
+            {
+                return true;
+            }
+            if (d.Config.NavEnabled != 0 && d.Nav.IsCreated)
+            {
+                int2 c = CellOf(pos);
+                ushort cell = NavGridOps.CellAt(ref d.Nav, c.x, c.y);
+                return !NavGridOps.IsBlockedClass(cell, NavConst.ClassNaval) && NavGridOps.IsBlockedClass(cell, NavConst.ClassPlayer);
+            }
+            return false;
+        }
+
+        /// <summary>掘进底盘此刻是否处于潜地不可锁定状态（存放于稀疏表 EmgTraitRun，不占 EmgUnitState / CombatUnitFlags）。</summary>
+        internal static bool IsUnitBuried(ref CombatData d, int i)
+        {
+            if (i < 0 || i >= d.Count || EmgTraitOf(ref d, i) != EmgTraitConst.Burrow || d.TraitRun.Length == 0)
+            {
+                return false;
+            }
+            int r = TraitRunOf(ref d, d.Id[i]);
+            return r >= 0 && (d.TraitRun[r].Flags & EmgTraitConst.FlagBuried) != 0;
+        }
+
+        /// <summary>敌方单体索敌与锁定统一裁决：存活可选中且不处于潜地状态（友方维修束不调此处，保留可奶）。</summary>
+        internal static bool IsTargetableForFoe(ref CombatData d, int t) =>
+            t >= 0 && t < d.Count && d.Has(t, CombatUnitFlags.Targetable) && !IsUnitBuried(ref d, t);
+
+        /// <summary>单位此刻是否处于锚定免位移状态（固定基座锚定，或巨像展开驻锄已锚定）。</summary>
+        internal static bool IsUnitAnchored(ref CombatData d, int k)
+        {
+            byte tr = EmgTraitOf(ref d, k);
+            if (tr == EmgTraitConst.FixedAnchor)
+            {
+                return true;
+            }
+            if (tr != EmgTraitConst.BraceDeploy || d.TraitRun.Length == 0)
+            {
+                return false;
+            }
+            int r = TraitRunOf(ref d, d.Id[k]);
+            return r >= 0 && (d.TraitRun[r].Flags & EmgTraitConst.FlagBraced) != 0;
+        }
+
+        /// <summary>chs.* 状态位（内核派生，O(1)，按需读、不存）：着地 / 离地 / 移动 / 水面 / 潜地。</summary>
         internal static byte ChsMask(ref CombatData d, int i)
         {
             if (i < 0 || i >= d.Count)
@@ -153,9 +203,13 @@ namespace BinGames.Sim.Combat
             {
                 m |= EmgTraitConst.ChsMoving;
             }
-            if (d.WaterTest.z > 0f && (m & EmgTraitConst.ChsGround) != 0 && math.distance(d.Pos[i], new double2(d.WaterTest.x, d.WaterTest.y)) <= d.WaterTest.z)
+            if ((m & EmgTraitConst.ChsGround) != 0 && IsWaterTerrainAt(ref d, d.Pos[i]))
             {
-                m |= EmgTraitConst.ChsWater; // shortcut: 测试水域只有一圈、不进快照，水面地形（FG18-SEA-01）落地时换成“站在 ter.water 上”
+                m |= EmgTraitConst.ChsWater;
+            }
+            if (IsUnitBuried(ref d, i))
+            {
+                m |= EmgTraitConst.ChsBuried;
             }
             return m;
         }
@@ -192,16 +246,20 @@ namespace BinGames.Sim.Combat
             }
             else if (kind == EmgTraitConst.HullDraw && (matter == EmgMatterConst.Water || matter == EmgMatterConst.Coolant) && HullDrawing(ref d, ownerSlot))
             {
-                amount *= TraitParam(ref d, EmgTraitConst.HullDraw, 0, EmgTraitConst.DefaultHullAmount);
+                float mult = TraitParam(ref d, EmgTraitConst.HullDraw, 0, EmgTraitConst.DefaultHullAmount);
+                amount *= mult;
+                radius *= math.sqrt(mult);
             }
         }
 
-        private static byte ChsBitOfPort(ushort port) => port switch
+        /// <summary>端口码对应的 chs.* 状态位（热更编译器与内核共用；不支持返回 0）。</summary>
+        public static byte ChsBitOfPort(ushort port) => port switch
         {
             EmgConst.PortChsGround => EmgTraitConst.ChsGround,
             EmgConst.PortChsAirborne => EmgTraitConst.ChsAirborne,
             EmgConst.PortChsMoving => EmgTraitConst.ChsMoving,
             EmgConst.PortChsWater => EmgTraitConst.ChsWater,
+            EmgConst.PortChsBuried => EmgTraitConst.ChsBuried,
             _ => 0,
         };
 
@@ -312,6 +370,7 @@ namespace BinGames.Sim.Combat
                     x.DragId = 0;
                     x.DragMatter = 0;
                     x.Kind = kind;
+                    flags = (byte)(flags & ~(EmgTraitConst.FlagBraced | EmgTraitConst.FlagBuried | EmgTraitConst.FlagCoverOut));
                 }
                 x.Flags = flags;
                 if ((flags & EmgTraitConst.FlagDash) == 0)
@@ -445,6 +504,24 @@ namespace BinGames.Sim.Combat
                     d.TraitRun[r] = x;
                     continue;
                 }
+                if (x.Kind == EmgTraitConst.HoverFloat)
+                {
+                    StepHoverFloat(ref d, u, ref x, patches);
+                    d.TraitRun[r] = x;
+                    continue;
+                }
+                if (x.Kind == EmgTraitConst.BraceDeploy)
+                {
+                    StepBraceDeploy(ref d, u, ref x, dt, patches);
+                    d.TraitRun[r] = x;
+                    continue;
+                }
+                if (x.Kind == EmgTraitConst.Burrow)
+                {
+                    StepBurrow(ref d, u, ref x, patches);
+                    d.TraitRun[r] = x;
+                    continue;
+                }
                 if (!patches || ChsAirborne(ref d, u))
                 {
                     d.TraitRun[r] = x;
@@ -511,6 +588,187 @@ namespace BinGames.Sim.Combat
             dir = math.lengthsq(dir) > 1e-8 ? math.normalize(dir) : math.normalize(d.Pos[u] - d.Prev[u]);
             float sr = math.max(EmgTraitConst.StompSplashMinRadius, z.Radius * math.sqrt(take / math.max(z.Amount, 1e-4f)));
             EmgRequestPatch(ref d, z.Matter, z.Pos + dir * (z.Radius + sr + 0.05), sr, take, 0f, d.Id[u], z.EmgChain, z.EmgDepth);
+        }
+
+        /// <summary>
+        /// 悬浮气垫排液（Task 3.1）：移动中感知脚下地面流体斑块，每走 emg.trait.hover.step 米将部分流体向两侧推开清出安全通道（次拍生成）。
+        /// </summary>
+        private static void StepHoverFloat(ref CombatData d, int u, ref EmgTraitRun x, bool patches)
+        {
+            double moved = math.distance(d.Pos[u], d.Prev[u]);
+            if (moved <= EmgTraitConst.MoveEps)
+            {
+                return;
+            }
+            float step = TraitParam(ref d, EmgTraitConst.HoverFloat, 0, EmgTraitConst.DefaultHoverStep);
+            x.Odo += (float)moved;
+            if (x.Odo < step)
+            {
+                return;
+            }
+            x.Odo -= step * math.floor(x.Odo / step);
+            if (!patches)
+            {
+                return;
+            }
+            int fluid = GroundFluidAt(ref d, d.Pos[u], EmgTraitConst.GroundFluidMask);
+            if (fluid < 0)
+            {
+                return;
+            }
+            CombatZone z = d.Patches[fluid];
+            float share = TraitParam(ref d, EmgTraitConst.HoverFloat, 1, EmgTraitConst.DefaultHoverPush);
+            float take = TakeFromPatch(ref d, fluid, share);
+            if (take < EmgTraitConst.TrackMinSplit)
+            {
+                return;
+            }
+            double2 fwd = math.normalizesafe(d.Pos[u] - d.Prev[u], new double2(0, 1));
+            double2 side = new double2(-fwd.y, fwd.x);
+            float half = take * 0.5f;
+            if (half < EmgTraitConst.TrackMinSplit * 0.5f)
+            {
+                return;
+            }
+            float sr = math.max(0.3f, z.Radius * math.sqrt(half / math.max(z.Amount, 1e-4f)));
+            double offset = d.Radius[u] + sr + EmgTraitConst.HoverSideOffset;
+            EmgRequestPatch(ref d, z.Matter, d.Pos[u] + side * offset, sr, half, 0f, d.Id[u], z.EmgChain, z.EmgDepth);
+            EmgRequestPatch(ref d, z.Matter, d.Pos[u] - side * offset, sr, half, 0f, d.Id[u], z.EmgChain, z.EmgDepth);
+        }
+
+        /// <summary>巨像拍出前侧掩体的防堵路检查：仅允许在可通行且周围宽敞（阻挡邻格 <= 2）处生成，避免堵死家园/走廊。</summary>
+        private static bool CanPlaceBraceCoverAt(ref CombatData d, double2 p)
+        {
+            if (d.Config.NavEnabled == 0 || !d.Nav.IsCreated)
+            {
+                return true;
+            }
+            int2 c = CellOf(p);
+            if (!NavGridOps.Passable(ref d.Nav, c.x, c.y, NavConst.ClassPlayer))
+            {
+                return false;
+            }
+            int blocked = 0;
+            for (int dy = -1; dy <= 1; dy++)
+            {
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    if ((dx != 0 || dy != 0) && !NavGridOps.Passable(ref d.Nav, c.x + dx, c.y + dy, NavConst.ClassPlayer))
+                    {
+                        blocked++;
+                    }
+                }
+            }
+            return blocked <= 2;
+        }
+
+        /// <summary>
+        /// 巨像展开驻锄（Task 3.4）：静止满 emg.trait.colossus.dwell 秒自动展开（FlagBraced，免疫击退与力场位移），并在身前两侧拍出 2 块有限寿命的固态掩体；移动立即收起。
+        /// </summary>
+        private static void StepBraceDeploy(ref CombatData d, int u, ref EmgTraitRun x, float dt, bool patches)
+        {
+            if (math.distance(d.Pos[u], d.Prev[u]) > EmgTraitConst.MoveEps || ChsAirborne(ref d, u))
+            {
+                x.Odo = 0f;
+                x.Flags = (byte)(x.Flags & ~(EmgTraitConst.FlagBraced | EmgTraitConst.FlagCoverOut));
+                return;
+            }
+            if ((x.Flags & EmgTraitConst.FlagBraced) == 0)
+            {
+                x.Odo += dt;
+                float dwell = TraitParam(ref d, EmgTraitConst.BraceDeploy, 0, EmgTraitConst.DefaultBraceDwell);
+                if (x.Odo + 1e-4f < dwell)
+                {
+                    return;
+                }
+                x.Flags |= EmgTraitConst.FlagBraced;
+            }
+            if (patches && (x.Flags & EmgTraitConst.FlagCoverOut) == 0)
+            {
+                x.Flags |= EmgTraitConst.FlagCoverOut;
+                float2 af = d.Armor[u].zw;
+                double2 fwd = math.lengthsq(af) > 0.25f ? math.normalize((double2)af) : new double2(0, 1);
+                double2 side = new double2(-fwd.y, fwd.x);
+                float coverR = TraitParam(ref d, EmgTraitConst.BraceDeploy, 1, EmgTraitConst.DefaultBraceCoverRadius);
+                float coverLife = TraitParam(ref d, EmgTraitConst.BraceDeploy, 2, EmgTraitConst.DefaultBraceCoverLife);
+                double dist = d.Radius[u] + coverR + 0.35;
+                double2 dL = math.normalize(fwd * 0.788 - side * 0.616);
+                double2 dR = math.normalize(fwd * 0.788 + side * 0.616);
+                double2 pL = d.Pos[u] + dL * dist;
+                double2 pR = d.Pos[u] + dR * dist;
+                if (CanPlaceBraceCoverAt(ref d, pL))
+                {
+                    EmgRequestPatch(ref d, EmgMatterConst.Slag, pL, coverR, 1.5f, coverLife, d.Id[u], 0, 0);
+                }
+                if (CanPlaceBraceCoverAt(ref d, pR))
+                {
+                    EmgRequestPatch(ref d, EmgMatterConst.Slag, pR, coverR, 1.5f, coverLife, d.Id[u], 0, 0);
+                }
+            }
+        }
+
+        private static bool CanBurrowAt(ref CombatData d, double2 p)
+        {
+            if (IsWaterTerrainAt(ref d, p))
+            {
+                return false;
+            }
+            for (int i = 0; i < d.Pits.Length; i++)
+            {
+                EmgPit pit = d.Pits[i];
+                if (math.distance(p, pit.Pos) <= pit.Radius)
+                {
+                    return false;
+                }
+            }
+            if (d.EmgS[0].PatchLive > 0)
+            {
+                var hits = new NativeList<int2>(EmgMatterConst.ContactPerUnit + 1, Allocator.Temp);
+                PatchesAt(ref d, p, false, ref hits, EmgMatterConst.ContactPerUnit, legacyInHits: false);
+                bool ice = false;
+                for (int k = 0; k < hits.Length && !ice; k++)
+                {
+                    ice = d.Patches[hits[k].x].Matter == EmgMatterConst.Ice;
+                }
+                hits.Dispose();
+                if (ice)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// 掘进潜地（Task 3.4）：在合法陆地移动时潜入地下（FlagBuried，对敌不可锁定但友方可维修且不免 AOE）；停下或驶入水/冰/熔坑时破土震击并掀出金属碎屑。
+        /// </summary>
+        private static void StepBurrow(ref CombatData d, int u, ref EmgTraitRun x, bool patches)
+        {
+            double moved = math.distance(d.Pos[u], d.Prev[u]);
+            if (moved > EmgTraitConst.MoveEps && !ChsAirborne(ref d, u) && CanBurrowAt(ref d, d.Pos[u]))
+            {
+                x.Odo += (float)moved;
+                x.Flags |= EmgTraitConst.FlagBuried;
+                return;
+            }
+            if ((x.Flags & EmgTraitConst.FlagBuried) != 0)
+            {
+                x.Flags = (byte)(x.Flags & ~EmgTraitConst.FlagBuried);
+                if (x.Odo >= 0.2f)
+                {
+                    float kin = TraitParam(ref d, EmgTraitConst.Burrow, 0, EmgTraitConst.DefaultBurrowKinetic);
+                    float deb = TraitParam(ref d, EmgTraitConst.Burrow, 1, EmgTraitConst.DefaultBurrowDebris);
+                    float rad = TraitParam(ref d, EmgTraitConst.Burrow, 2, EmgTraitConst.DefaultBurrowRadius);
+                    EmgCountImpact(ref d);
+                    EmgUnitEvent(ref d, EmgEventKind.Impact, u, 0, d.Speed[u], EmgUnitMass(ref d, u), 0, d.Pos[u], EmgEntKind.None);
+                    if (patches && d.IsAlive(u))
+                    {
+                        EmgKineticAt(ref d, d.Pos[u], kin);
+                        EmgRequestPatch(ref d, EmgMatterConst.Debris, d.Pos[u], math.max(0.8f, rad * 0.75f), deb, 0f, d.Id[u], 0, 0);
+                    }
+                }
+                x.Odo = 0f;
+            }
         }
 
         /// <summary>

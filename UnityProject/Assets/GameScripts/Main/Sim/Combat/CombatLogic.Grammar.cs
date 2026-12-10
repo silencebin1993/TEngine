@@ -273,7 +273,7 @@ namespace BinGames.Sim.Combat
             float hMax = float.MinValue, hMin = float.MaxValue;
             for (int k = 0; k < d.Count; k++)
             {
-                if (d.Faction[k] != want || !d.IsAlive(k) || !d.Has(k, CombatUnitFlags.Targetable) || d.Id[k] == excludeId)
+                if (d.Faction[k] != want || !d.IsAlive(k) || !IsTargetableForFoe(ref d, k) || d.Id[k] == excludeId)
                 {
                     continue;
                 }
@@ -323,7 +323,7 @@ namespace BinGames.Sim.Combat
             double dn = double.MaxValue, dm = double.MaxValue, dc = double.MaxValue;
             for (int k = 0; k < d.Count; k++)
             {
-                if (d.Faction[k] != want || !d.IsAlive(k) || !d.Has(k, CombatUnitFlags.Targetable) || hit.Contains(k))
+                if (d.Faction[k] != want || !d.IsAlive(k) || !IsTargetableForFoe(ref d, k) || hit.Contains(k))
                 {
                     continue;
                 }
@@ -551,7 +551,7 @@ namespace BinGames.Sim.Combat
             }
             EmgModsOf(ref d, pr.Prog, pr.Node, out EmgMods m);
             int t = d.SlotOf(pr.HomingTarget);
-            if (t < 0 || !d.IsAlive(t) || !d.Has(t, CombatUnitFlags.Targetable))
+            if (t < 0 || !d.IsAlive(t) || !IsTargetableForFoe(ref d, t))
             {
                 // FG19A 第 1.1 节第 1 行：目标中途阵亡时按同一偏好在剩余修正额度内重新选目标，没有目标就直飞。
                 byte want = pr.Faction == CombatFaction.Player ? (byte)CombatFaction.Hostile : (byte)CombatFaction.Player;

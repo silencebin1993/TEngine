@@ -90,6 +90,10 @@ namespace BinGames.Sim.Combat
                 return 0f; // 免疫窗（ADR ⑥ guard，沿用云端 ThawGuardT）/ 冻结、麻痹期间
             }
             float gain = raw ? amount : amount * (1f - EmgResist(ref d, u, r.Resist));
+            if (!raw && k == EmgPhaseConst.Charge && (ChsMask(ref d, u) & EmgTraitConst.ChsWater) != 0)
+            {
+                gain *= 1.5f; // Task 3.3：水域中导电加速累积麻痹电荷
+            }
             float before = AccOf(s, k);
             float after = math.min(math.max(r.Cap, r.Enter), before + math.max(0f, gain));
             if (!(after > before))
@@ -282,7 +286,7 @@ namespace BinGames.Sim.Combat
             if (d.FrozenBit != 0u && (mask & d.FrozenBit) != 0u)
             {
                 mask &= ~d.FrozenBit;
-                if (d.Clarity[k].Air == 0)
+                if (!IsAir(ref d, k))
                 {
                     EmgAddAcc(ref d, k, EmgPhaseConst.Chill, d.EmgPhases[EmgPhaseConst.Chill].TagGain, src);
                 }

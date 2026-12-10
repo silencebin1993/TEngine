@@ -711,8 +711,12 @@ namespace BinGames.Sim.Combat
                         if (sr.F()) x.DashDir.y = r.ReadSingle();
                         if (sr.F()) x.DashT = r.ReadSingle();
                         if (sr.F()) x.DashCd = r.ReadSingle();
-                        if (!sr.RecordOk || x.Unit <= 0 || !seen.Add(x.Unit) || x.Kind >= EmgTraitConst.Count || (!EmgTraitConst.HasRun(x.Kind) && x.Flags == 0)
-                            || x.Flags > EmgTraitConst.FlagDash || !(x.DashT >= 0f) || !(x.DashCd >= 0f) || float.IsNaN(x.DashDir.x) || float.IsNaN(x.DashDir.y) || double.IsNaN(x.Last.x) || double.IsNaN(x.Last.y)
+                        if (!sr.RecordOk || x.Unit <= 0 || !seen.Add(x.Unit) || x.Kind >= EmgTraitConst.Count
+                            || (!EmgTraitConst.HasRun(x.Kind) && (x.Flags & EmgTraitConst.FlagDash) == 0)
+                            || (x.Flags & ~EmgTraitConst.KnownFlags) != 0
+                            || (x.Kind != EmgTraitConst.BraceDeploy && (x.Flags & (EmgTraitConst.FlagBraced | EmgTraitConst.FlagCoverOut)) != 0)
+                            || (x.Kind != EmgTraitConst.Burrow && (x.Flags & EmgTraitConst.FlagBuried) != 0)
+                            || !(x.DashT >= 0f) || !(x.DashCd >= 0f) || float.IsNaN(x.DashDir.x) || float.IsNaN(x.DashDir.y) || double.IsNaN(x.Last.x) || double.IsNaN(x.Last.y)
                             || !(x.Odo >= 0f) || !(x.Dwell >= 0f) || !(x.TowAmount >= 0f) || !(x.TowRadius >= 0f) || float.IsNaN(x.TowT) || float.IsInfinity(x.TowT)
                             || x.DragMatter > EmgMatterConst.Count || x.TowMatter > EmgMatterConst.Count || x.TowChain < 0 || float.IsInfinity(x.TowAmount))
                         {

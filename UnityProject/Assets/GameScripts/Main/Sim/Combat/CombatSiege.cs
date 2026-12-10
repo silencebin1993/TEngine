@@ -1606,7 +1606,7 @@ namespace BinGames.Sim.Combat
             float retarget = d.Secondary[i] - dt;
             bool holds = su.Hold != 0;
             bool fresh = false;
-            if (t < 0 || !d.IsAlive(t) || !d.Has(t, CombatUnitFlags.Targetable) || retarget <= 0f)
+            if (t < 0 || !d.IsAlive(t) || !CombatLogic.IsTargetableForFoe(ref d, t) || retarget <= 0f)
             {
                 fresh = true;
                 t = -1;
@@ -1846,7 +1846,7 @@ namespace BinGames.Sim.Combat
                         for (int e = start; e < start + count; e++)
                         {
                             int k = grid.Slots[e];
-                            if (d.Faction[k] != (byte)CombatFaction.Hostile || !d.IsAlive(k) || !d.Has(k, CombatUnitFlags.Targetable)
+                            if (d.Faction[k] != (byte)CombatFaction.Hostile || !d.IsAlive(k) || !CombatLogic.IsTargetableForFoe(ref d, k)
                                 || (fireOnly && (d.Has(k, CombatUnitFlags.Stealthed) || d.Has(k, CombatUnitFlags.AreaOnly)))
                                 || (!fireOnly && math.distance(post, d.Pos[k]) > radius) || (CombatLogic.IsAir(ref d, k) && !CombatLogic.CanHitAir(ref d, i)))
                             {
@@ -2071,7 +2071,7 @@ namespace BinGames.Sim.Combat
             double bestD = double.MaxValue;
             for (int k = 0; k < d.Count; k++)
             {
-                if (d.Faction[k] != (byte)CombatFaction.Player || !d.IsAlive(k) || !d.Has(k, CombatUnitFlags.Targetable) || (d.Siege[k].Cat & mask) == 0)
+                if (d.Faction[k] != (byte)CombatFaction.Player || !d.IsAlive(k) || !CombatLogic.IsTargetableForFoe(ref d, k) || (d.Siege[k].Cat & mask) == 0)
                 {
                     continue;
                 }
@@ -2152,7 +2152,7 @@ namespace BinGames.Sim.Combat
                     for (int e = start; e < start + count; e++)
                     {
                         int k = grid.Slots[e];
-                        if (d.Faction[k] != (byte)CombatFaction.Player || !d.IsAlive(k) || !d.Has(k, CombatUnitFlags.Targetable))
+                        if (d.Faction[k] != (byte)CombatFaction.Player || !d.IsAlive(k) || !CombatLogic.IsTargetableForFoe(ref d, k))
                         {
                             continue;
                         }
@@ -2222,7 +2222,7 @@ namespace BinGames.Sim.Combat
                     for (int e = start; e < start + count; e++)
                     {
                         int k = grid.Slots[e];
-                        if (d.Faction[k] != (byte)CombatFaction.Player || !d.IsAlive(k) || !d.Has(k, CombatUnitFlags.Targetable))
+                        if (d.Faction[k] != (byte)CombatFaction.Player || !d.IsAlive(k) || !CombatLogic.IsTargetableForFoe(ref d, k))
                         {
                             continue;
                         }

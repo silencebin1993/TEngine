@@ -1023,7 +1023,7 @@ namespace BinGames.Sim.Combat
                 double best = double.MaxValue;
                 for (int u = 0; u < d.Count; u++)
                 {
-                    if (d.Faction[u] != want || !d.IsAlive(u) || !d.Has(u, CombatUnitFlags.Targetable) || d.Id[u] == s.Other)
+                    if (d.Faction[u] != want || !d.IsAlive(u) || !d.Has(u, CombatUnitFlags.Targetable) || (!heal && IsUnitBuried(ref d, u)) || d.Id[u] == s.Other)
                     {
                         continue;
                     }

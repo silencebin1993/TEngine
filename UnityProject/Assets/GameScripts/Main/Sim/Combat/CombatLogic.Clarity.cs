@@ -35,8 +35,20 @@ namespace BinGames.Sim.Combat
 
         // ─────────────────────────────── 查询（各处共用，O(1)） ───────────────────────────────
 
-        /// <summary>空中单位（灭活无人机）。</summary>
-        internal static bool IsAir(ref CombatData d, int i) => d.Clarity[i].Air != 0;
+        /// <summary>空中单位（灭活无人机与真 IsAir 飞行底盘）。</summary>
+        internal static bool IsAir(ref CombatData d, int i) =>
+            i >= 0 && i < d.Count && (d.Clarity[i].Air != 0 || EmgTraitOf(ref d, i) == EmgTraitConst.AirDrop);
+
+        /// <summary>空中单位的武器能否打击地面目标：近战格斗载体在飞行时无法触及地面单位（Task 3.2）。</summary>
+        internal static bool CanHitGroundFromAir(ref CombatData d, int i)
+        {
+            int w = d.Weapon[i];
+            if (w < 0 || w >= d.Weapons.Length)
+            {
+                return true;
+            }
+            return d.Weapons[w].Reading.Carrier != CombatCarrier.Melee;
+        }
 
         /// <summary>受寒后的移动速度倍率（冻结 / 麻痹 = 0；没有受寒 = 1）。EMG2-PHS-01：受寒 = 寒量累积量（phase_chill，减速上限 p1 = 0.6，与云端同数）。</summary>
         internal static float ChillFactor(ref CombatData d, int i)
@@ -131,7 +143,7 @@ namespace BinGames.Sim.Combat
                     {
                         int k = grid.Slots[e];
                         byte kind = d.Kind[k];
-                        if (k == i || d.Faction[k] != (byte)CombatFaction.Player || !d.IsAlive(k) || !d.Has(k, CombatUnitFlags.Targetable)
+                        if (k == i || d.Faction[k] != (byte)CombatFaction.Player || !d.IsAlive(k) || !IsTargetableForFoe(ref d, k)
                             || d.Has(k, CombatUnitFlags.Stealthed) || d.Has(k, CombatUnitFlags.AreaOnly)
                             || (kind != (byte)CombatUnitKind.Turret && kind != (byte)CombatUnitKind.Structure))
                         {
@@ -258,7 +270,7 @@ namespace BinGames.Sim.Combat
         /// <summary>给单位加受寒（液氮命中 / 液氮池节拍）。EMG2-PHS-01：并入寒量累积量（EmgAddAcc：冻结中 / 免疫窗内不加、按寒抗折减、满了进入冻结）；空中单位不加。</summary>
         internal static void ApplyChill(ref CombatData d, int k, float amount, int sourceId = 0)
         {
-            if (!(amount > 0f) || k < 0 || k >= d.Count || !d.IsAlive(k) || d.Clarity[k].Air != 0)
+            if (!(amount > 0f) || k < 0 || k >= d.Count || !d.IsAlive(k) || IsAir(ref d, k))
             {
                 return;
             }
@@ -358,7 +370,7 @@ namespace BinGames.Sim.Combat
                     for (int e = start; e < start + count; e++)
                     {
                         int k = grid.Slots[e];
-                        if (k == i || d.Faction[k] != (byte)CombatFaction.Player || !d.IsAlive(k) || !d.Has(k, CombatUnitFlags.Targetable)
+                        if (k == i || d.Faction[k] != (byte)CombatFaction.Player || !d.IsAlive(k) || !IsTargetableForFoe(ref d, k)
                             || d.Has(k, CombatUnitFlags.Stealthed) || d.Has(k, CombatUnitFlags.AreaOnly) || IsAir(ref d, k))
                         {
                             continue;
@@ -563,7 +575,7 @@ namespace BinGames.Sim.Combat
             int n = d.Count;
             for (int k = 0; k < n; k++)
             {
-                if (k == i || d.Faction[k] != foe || !d.IsAlive(k) || !d.Has(k, CombatUnitFlags.Targetable) || IsAir(ref d, k))
+                if (k == i || d.Faction[k] != foe || !d.IsAlive(k) || !(foe == (byte)CombatFaction.Player ? IsTargetableForFoe(ref d, k) : d.Has(k, CombatUnitFlags.Targetable)) || IsAir(ref d, k))
                 {
                     continue;
                 }
@@ -636,7 +648,7 @@ namespace BinGames.Sim.Combat
             int n = d.Count;
             for (int k = 0; k < n; k++)
             {
-                if (d.Faction[k] != faction || !d.IsAlive(k) || !d.Has(k, CombatUnitFlags.Targetable) || IsAir(ref d, k))
+                if (d.Faction[k] != faction || !d.IsAlive(k) || !(faction == (byte)CombatFaction.Player ? IsTargetableForFoe(ref d, k) : d.Has(k, CombatUnitFlags.Targetable)) || IsAir(ref d, k))
                 {
                     continue;
                 }
@@ -716,7 +728,7 @@ namespace BinGames.Sim.Combat
             int n = d.Count;
             for (int k = 0; k < n; k++)
             {
-                if (d.Faction[k] == (byte)CombatFaction.Player && d.IsAlive(k) && d.Has(k, CombatUnitFlags.Targetable) && !IsAir(ref d, k)
+                if (d.Faction[k] == (byte)CombatFaction.Player && d.IsAlive(k) && IsTargetableForFoe(ref d, k) && !IsAir(ref d, k)
                     && math.distance(d.Pos[k], pos) <= radius + d.Radius[k])
                 {
                     return true;

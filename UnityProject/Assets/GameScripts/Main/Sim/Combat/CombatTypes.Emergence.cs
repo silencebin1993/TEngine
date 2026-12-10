@@ -159,8 +159,8 @@ namespace BinGames.Sim.Combat
         public const ushort PortClueSpread = 99;
         /// <summary>EMG3-FUSE-01：熔合线索配方位数与每条配方记住的最近计过的链数（CombatData.EmgClue：[0, 32) 待取走次数、[32, 64) 环头、其后 32 × 8 链号环、规则路径上一次计数的链号与步号低 32 位）。</summary>
         public const int ClueSlots = 32, ClueRing = 8, ClueRuleChain = ClueSlots * 2 + ClueSlots * ClueRing, ClueRuleStep = ClueRuleChain + ClueSlots, ClueLen = ClueRuleStep + ClueSlots;
-        /// <summary>EMG3-CHS-01（FG19 第 2.7 节）：底盘状态端口码 chs.ground / airborne / moving / water（读端只作 condition / sense，FGR-EMG-141）。</summary>
-        public const ushort PortChsGround = 1001, PortChsAirborne = 1002, PortChsMoving = 1003, PortChsWater = 1004;
+        /// <summary>EMG3-CHS-01（FG19 第 2.7 节）：底盘状态端口码 chs.ground / airborne / moving / water / buried（读端只作 condition / sense，FGR-EMG-141）。</summary>
+        public const ushort PortChsGround = 1001, PortChsAirborne = 1002, PortChsMoving = 1003, PortChsWater = 1004, PortChsBuried = 1005;
         public const byte RoleCondition = 2;
         /// <summary>EMG3-META-01（FG19 第 2.4 节）：元程序写端端口码 200～205（复制 / 循环 / 条件 / 随机 / 反转 / 延后，码 − 200 = <see cref="EmgMetaConst"/> 种类）；条件读端常用的属性端口码。</summary>
         public const ushort PortMetaBase = 200, PortPropHeat = 624, PortPropIntegrity = 626, PortPhsBase = 901;

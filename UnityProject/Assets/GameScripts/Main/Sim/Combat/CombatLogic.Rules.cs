@@ -699,6 +699,10 @@ namespace BinGames.Sim.Combat
                 if (damage > 0f)
                 {
                     float dmg = src >= 0 && d.Faction[src] == d.Faction[u] ? damage * fs : damage;
+                    if (arc && (ChsMask(ref d, u) & EmgTraitConst.ChsWater) != 0)
+                    {
+                        dmg *= 1.25f; // Task 3.3：水域导电易伤（严守 FGR-EMG-085 倍率 <= 1.25）
+                    }
                     if (dmg > 0f)
                     {
                         EmgAttrBegin(ref d, key, owners, arc ? EmgFriendlyCode.Energy : EmgFriendlyCode.Reaction, chain); // EMG2-DISC-01（FGR-EMG-182 / 184）
@@ -736,6 +740,10 @@ namespace BinGames.Sim.Combat
         /// <summary>有效抗性（ADR ⑦：档案值与运行时覆盖取大）；k：0 寒、1 热、2 电、3 腐蚀、4 磁、5 入侵。</summary>
         internal static float EmgResist(ref CombatData d, int u, int k)
         {
+            if (k == 2 && (ChsMask(ref d, u) & EmgTraitConst.ChsWater) != 0)
+            {
+                return 0f; // Task 3.3：位于水域中水体浸没短路，电抗清零
+            }
             EmgProfile p = EmgProfileAt(ref d, EmgUnitProfileIndex(ref d, u));
             EmgUnitState st = d.EmgUnit[u];
             float prof = k switch { 0 => p.ResistCold, 1 => p.ResistHeat, 2 => p.ResistElec, 3 => p.ResistCorrode, 4 => p.ResistMag, _ => p.ResistHack };

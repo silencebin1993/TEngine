@@ -239,6 +239,46 @@ namespace BinGames.Sim.Combat
 
         // ─────────────────────────────── 残骸 ───────────────────────────────
 
+        /// <summary>深水阵亡/迫降残骸兜底：落于纯水域格时按最近可通行海岸格（ClassPlayer）漂回落位。</summary>
+        private static double2 CoerceWreckToCoast(ref CombatData d, double2 pos)
+        {
+            if (d.Config.NavEnabled == 0 || !d.Nav.IsCreated || !IsWaterTerrainAt(ref d, pos))
+            {
+                return pos;
+            }
+            int2 origin = CellOf(pos);
+            bool found = false;
+            int2 bestCell = origin;
+            long bestDistSq = long.MaxValue;
+            for (int r = 1; r <= 24 && !found; r++)
+            {
+                for (int dy = -r; dy <= r; dy++)
+                {
+                    for (int dx = -r; dx <= r; dx++)
+                    {
+                        if (math.max(math.abs(dx), math.abs(dy)) != r)
+                        {
+                            continue;
+                        }
+                        int nx = origin.x + dx;
+                        int ny = origin.y + dy;
+                        if (!BinGames.Sim.Nav.NavGridOps.Passable(ref d.Nav, nx, ny, BinGames.Sim.Nav.NavConst.ClassPlayer))
+                        {
+                            continue;
+                        }
+                        long ds = (long)dx * dx + (long)dy * dy;
+                        if (!found || ds < bestDistSq || (ds == bestDistSq && (dy < bestCell.y - origin.y || (dy == bestCell.y - origin.y && dx < bestCell.x - origin.x))))
+                        {
+                            found = true;
+                            bestDistSq = ds;
+                            bestCell = new int2(nx, ny);
+                        }
+                    }
+                }
+            }
+            return found ? new double2(bestCell.x, bestCell.y) : pos;
+        }
+
         private static bool EmgSpawnWreck(ref CombatData d, int t)
         {
             float maxHp = d.MaxHp[t] * WreckHpRatioOf(ref d);
@@ -251,7 +291,7 @@ namespace BinGames.Sim.Combat
             double now = d.Scalars[0].Time;
             var w = new EmgWreck
             {
-                Pos = d.Pos[t], Born = now, Until = d.Config.EmgPersist != 0 ? double.MaxValue : now + WreckSecondsOf(ref d), Radius = d.Radius[t] * EmgConst.WreckRadiusRatio, MaxHp = maxHp, Hp = maxHp,
+                Pos = CoerceWreckToCoast(ref d, d.Pos[t]), Born = now, Until = d.Config.EmgPersist != 0 ? double.MaxValue : now + WreckSecondsOf(ref d), Radius = d.Radius[t] * EmgConst.WreckRadiusRatio, MaxHp = maxHp, Hp = maxHp,
                 Mass = EmgUnitMass(ref d, t), Temp = d.Heat[t], SrcKind = d.Kind[t], SrcExtKey = d.ExtKey[t],
                 NoSalvage = (byte)(d.Faction[t] == (byte)CombatFaction.Player ? 1 : 0), // T5：己方机器的残骸在回收修复（EMG2-RECL-01）定稿前不可拆解回收
                 Chain = d.EmgCtx.Prog >= 0 ? d.EmgCtx.Chain : 0, Id = es.NextWreckId++,
@@ -587,9 +627,9 @@ namespace BinGames.Sim.Combat
         /// </summary>
         internal static double2 EmgDisplaceUnit(ref CombatData d, int k, double2 from, double2 want, int pusher, ushort cause, float speedOverride = -1f)
         {
-            if (EmgProfileAt(ref d, EmgUnitProfileIndex(ref d, k)).Displace == 0 || EmgTraitOf(ref d, k) == EmgTraitConst.FixedAnchor)
+            if (EmgProfileAt(ref d, EmgUnitProfileIndex(ref d, k)).Displace == 0 || IsUnitAnchored(ref d, k))
             {
-                return from; // EMG3-CHS-01：锚定特性同样不位移（场 / 推力 / 冲撞的统一入口）
+                return from; // EMG3-CHS-01：锚定特性（固定基座 / 展开驻锄巨像）同样不位移（场 / 推力 / 冲撞的统一入口）
             }
             double2 actual = MoveCollide(ref d, k, from, want);
             bool navBlocked = math.distancesq(actual, want) > 1e-6;

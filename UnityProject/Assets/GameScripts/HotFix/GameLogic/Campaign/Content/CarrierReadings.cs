@@ -160,6 +160,11 @@ namespace GameLogic.Campaign.Content
                             reasonKey = "component.mount.tier_s_only";
                             return false;
                         }
+                        if (chRow.NavClass == "air" && fixedRow.Slot == "main" && fixedRow.Carrier == "melee")
+                        {
+                            reasonKey = "component.mount.air_no_melee";
+                            return false;
+                        }
                     }
                 }
                 return true;

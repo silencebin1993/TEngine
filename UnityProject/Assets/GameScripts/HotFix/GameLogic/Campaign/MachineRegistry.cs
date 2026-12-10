@@ -561,7 +561,9 @@ namespace GameLogic.Campaign
             }
 
             // FG0-UX-01（FGR-UX-020 定位）：阵亡那一刻的实时位置（区域机器标记 / 内核实体），取不到才用记录里的上次同步值。
+            // 若在深水迫降/击毁（纯水域格），兜底漂回最近可通行海岸格，确保黑匣子与货舱掉落物资均可被地面单位回收。
             Vector2 deathPosition = TryGetLivePosition(logicId, out Vector2 live) ? live : record.WorldPosition;
+            deathPosition = Nav.NavService.CoerceToCoastIfWater(CampaignSession.Current, record.RegionId, deathPosition);
             record.IsAlive = false;
             record.IsDeployed = false;
             // FG5-RND-06（纪念墙“阵亡地点”、按时间 / 地点排序）：阵亡那一刻的时刻与地点。

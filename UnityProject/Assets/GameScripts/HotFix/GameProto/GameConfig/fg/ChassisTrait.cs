@@ -45,7 +45,7 @@ public sealed partial class ChassisTrait : Luban.BeanBase
     /// </summary>
     public readonly string Chassis;
     /// <summary>
-    /// 机制枚举(C# EmgTraitKind):TrackDrag/WheelTow/HoverFloat/FixedAnchor/LeggedStomp/AirDrop/HullDraw
+    /// 机制枚举(C# EmgTraitKind):TrackDrag/WheelTow/HoverFloat/FixedAnchor/LeggedStomp/AirDrop/HullDraw/BraceDeploy/Burrow
     /// </summary>
     public readonly string Kind;
     /// <summary>

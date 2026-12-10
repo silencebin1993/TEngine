@@ -56,7 +56,7 @@ namespace BinGames.Sim.Combat
         {
             for (int k = 0; k < d.Count; k++)
             {
-                if (k == exclude || d.Faction[k] != want || !d.IsAlive(k) || !d.Has(k, CombatUnitFlags.Targetable) || IsAir(ref d, k))
+                if (k == exclude || d.Faction[k] != want || !d.IsAlive(k) || !IsTargetableForFoe(ref d, k) || IsAir(ref d, k))
                 {
                     continue;
                 }

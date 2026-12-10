@@ -954,6 +954,53 @@ namespace GameLogic.Campaign.Nav
             }
         }
 
+        /// <summary>深水迫降/坠毁兜底：若坐标位于纯水域格（仅允许 ClassNaval/Amphibious，阻挡 ClassPlayer），按距离平方最小找最近可通行海岸格中心。</summary>
+        public static UnityEngine.Vector2 CoerceToCoastIfWater(CampaignState state, string regionId, UnityEngine.Vector2 pos)
+        {
+            if (!IsBound || (!string.IsNullOrEmpty(regionId) && regionId != HomeValleyLayout.RegionId))
+            {
+                return pos;
+            }
+            GridCell origin = CellOf(pos.x, pos.y);
+            ushort cur = Kernel.CellAt(origin.X, origin.Y);
+            if (!NavGridOps.IsBlockedClass(cur, NavConst.ClassPlayer) || NavGridOps.IsBlockedClass(cur, NavConst.ClassNaval))
+            {
+                return pos;
+            }
+            bool found = false;
+            int bestX = origin.X;
+            int bestY = origin.Y;
+            long bestDistSq = long.MaxValue;
+            for (int r = 1; r <= 32 && !found; r++)
+            {
+                for (int dy = -r; dy <= r; dy++)
+                {
+                    for (int dx = -r; dx <= r; dx++)
+                    {
+                        if (Math.Max(Math.Abs(dx), Math.Abs(dy)) != r)
+                        {
+                            continue;
+                        }
+                        int nx = origin.X + dx;
+                        int ny = origin.Y + dy;
+                        if (!Kernel.Passable(nx, ny, NavConst.ClassPlayer))
+                        {
+                            continue;
+                        }
+                        long ds = (long)dx * dx + (long)dy * dy;
+                        if (!found || ds < bestDistSq || (ds == bestDistSq && (ny < bestY || (ny == bestY && nx < bestX))))
+                        {
+                            found = true;
+                            bestDistSq = ds;
+                            bestX = nx;
+                            bestY = ny;
+                        }
+                    }
+                }
+            }
+            return found ? new UnityEngine.Vector2(bestX, bestY) : pos;
+        }
+
         /// <summary>失败原因（当前语言）；目标在未探索区域时追加说明。</summary>
         public static string FailText(NavFailReason r, GridCell goal)
         {

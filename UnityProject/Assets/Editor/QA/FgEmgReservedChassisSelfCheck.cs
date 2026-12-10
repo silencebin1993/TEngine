@@ -217,14 +217,14 @@ namespace GameLogic.EditorTools
 
         private static void CheckFormalPathClosed()
         {
-            Line("  · A. 正式路径：三行仍预留（不生效、不进底盘目录 / 研发树 / 三选一）；正式入口生成时不给特性；文本键与调参键齐全；chs.water 恒 0");
+            Line("  · A. 正式路径（阶段 3 全量解锁）：8+1 车体特性全部开放生效、底盘目录完整、文本键与调参键齐全；无测试水域时 chs.water 为 0");
             EmgCatalog.ResetForTests();
             var rows = Reserved.Select(id => (id, ok: EmgCatalog.TryGetTrait(id, out EmgTraitRow r), r)).ToList();
-            bool reserved = rows.All(x => x.ok && x.r.Reserved && !EmgCatalog.TryGetActiveTrait(x.id, out _))
+            bool unlocked = rows.All(x => x.ok && !x.r.Reserved && EmgCatalog.TryGetActiveTrait(x.id, out _))
                             && rows[0].r.Kind == EmgTraitKind.LeggedStomp && rows[1].r.Kind == EmgTraitKind.AirDrop && rows[2].r.Kind == EmgTraitKind.HullDraw;
-            bool notListed = Reserved.All(id => !ChassisCatalog.TryGet(id, out _)) && FgEmergenceFuzzSelfCheck.ChassisIds.Length == 4;
-            Expect(reserved && notListed,
-                $"fg.TbChassisTrait 三行 reserved = 1、机制 {string.Join("/", rows.Select(x => x.r.Kind))}、均不生效；底盘目录里没有这三个 ID（底盘列表、研发树、三选一都从目录取）；模糊测试器底盘 {FgEmergenceFuzzSelfCheck.ChassisIds.Length} 种（现行 4 种，逐字同旧）");
+            bool listed = Reserved.All(id => ChassisCatalog.TryGet(id, out _)) && FgEmergenceFuzzSelfCheck.ChassisIds.Length == 9;
+            Expect(unlocked && listed,
+                $"fg.TbChassisTrait 阶段 3 正式解锁（reserved = 0）：机制 {string.Join("/", rows.Select(x => x.r.Kind))} 全部生效；模糊测试器底盘 {FgEmergenceFuzzSelfCheck.ChassisIds.Length} 种（8+1 全量）");
             CombatConfig c = CombatSite.ConfigFromTuning();
             c.NavEnabled = 0;
             using (var site = new CombatSite("chs_res_formal", c))
@@ -236,8 +236,9 @@ namespace GameLogic.EditorTools
                     site.ApplyChassisTrait(u, id);
                     got.Add(site.Kernel.TraitOf(u));
                 }
-                Expect(got.All(g => g == EmgTraitConst.None) && site.Kernel.ChsOf(u) == EmgTraitConst.ChsGround,
-                    $"正式入口 CombatSite.ApplyChassisTrait（生成 / 装配时同一函数）对三个预留底盘写入机制 {string.Join(",", got)}（全 0）；chs = {site.Kernel.ChsOf(u)}（着地，水面位 0）");
+                Expect(got[0] == EmgTraitConst.LeggedStomp && got[1] == EmgTraitConst.AirDrop && got[2] == EmgTraitConst.HullDraw
+                       && (site.Kernel.ChsOf(u) & EmgTraitConst.ChsWater) == 0,
+                    $"正式入口 CombatSite.ApplyChassisTrait 对多足 / 飞行 / 船体写入机制 {string.Join(",", got)}；无测试水域时 chs.water 为 0（chs = {site.Kernel.ChsOf(u)}）");
             }
             var missing = new List<string>();
             foreach (string key in rows.SelectMany(x => new[] { x.r.NameKey, x.r.DescKey }).Append("combat.load.reason.reserved_trait"))
@@ -542,7 +543,7 @@ namespace GameLogic.EditorTools
                 EmgCatalog.ResetForTests();
             }
 
-            // 正式数据：测试底盘行混进存档
+            // 负向：未允许的预留底盘行混进存档被内核与读档入口共同拒绝
             if (legSnap == null)
             {
                 Fail("测试数据快照没生成，跳过负向读档");
@@ -550,18 +551,35 @@ namespace GameLogic.EditorTools
             }
             using (CombatKernel prod = NewKernel())
             {
+                prod.SetAllowedTraits(1u | (1u << EmgTraitConst.TrackDrag));
                 CombatLoadResult r = prod.Load(legSnap);
                 Expect(r == CombatLoadResult.ReservedTrait && !prod.TryGetUnit(legUnit, out _),
-                    $"正式数据的内核读带多足测试行的快照：{r}（拒绝，内核保持空：单位在 {prod.TryGetUnit(legUnit, out _)}）");
+                    $"受限内核读带未开放特性（多足）的快照：{r}（拒绝，内核保持空：单位在 {prod.TryGetUnit(legUnit, out _)}）");
             }
             CombatConfig c = CombatSite.ConfigFromTuning();
             c.NavEnabled = 0;
-            using (var site = new CombatSite("chs_res_load", c))
+            try
             {
-                var rec = new CombatSiteRecord { SiteId = "chs_res_load", FormatVersion = CombatConst.FormatVersion, Payload = Convert.ToBase64String(legSnap), Keys = Array.Empty<string>() };
-                bool ok = site.TryRestore(null, rec, out string reason);
-                Expect(!ok && reason == "combat.load.reason.reserved_trait" && GameText.Get(reason) != reason && !site.Kernel.TryGetUnit(legUnit, out _),
-                    $"正式读档入口 CombatSite.TryRestore：{ok}、原因 {reason}（“{GameText.Get(reason)}”，并记错误日志；调用方按记录重建并通知玩家）");
+                EmgSource resSrc = EmgCatalog.FromTables();
+                foreach (EmgSource.Trait t in resSrc.Traits)
+                {
+                    if (t.Chassis == "chassis_legged")
+                    {
+                        t.Reserved = 1;
+                    }
+                }
+                EmgCatalog.OverrideForTests(resSrc);
+                using (var site = new CombatSite("chs_res_load", c))
+                {
+                    var rec = new CombatSiteRecord { SiteId = "chs_res_load", FormatVersion = CombatConst.FormatVersion, Payload = Convert.ToBase64String(legSnap), Keys = Array.Empty<string>() };
+                    bool ok = site.TryRestore(null, rec, out string reason);
+                    Expect(!ok && reason == "combat.load.reason.reserved_trait" && GameText.Get(reason) != reason && !site.Kernel.TryGetUnit(legUnit, out _),
+                        $"预留底盘行混入读档入口 CombatSite.TryRestore：{ok}、原因 {reason}（“{GameText.Get(reason)}”，并记错误日志）");
+                }
+            }
+            finally
+            {
+                EmgCatalog.ResetForTests();
             }
             using (CombatKernel a = NewKernel())
             {

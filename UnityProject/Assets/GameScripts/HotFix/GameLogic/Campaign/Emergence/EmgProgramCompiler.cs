@@ -289,9 +289,10 @@ namespace GameLogic.Campaign.Emergence
             }
             EmgCompiled c = EmgCatalog.Current;
             ushort Code(string id) => c.PortIndexById.TryGetValue(id, out int i) ? c.Ports[i].Code : (ushort)0;
-            ushort metaIf = Code("meta.if"), air = Code("chs.airborne"), marked = Code("evt.marked"), drift = Code("grm.mod.drift");
-            bool canAir = EmgCatalog.TryGetTrait(chassisId, out EmgTraitRow t) && !t.Reserved
-                          && BinGames.Sim.Combat.EmgTraitConst.IsAirborneKind((byte)t.Kind);
+            ushort metaIf = Code("meta.if"), air = Code("chs.airborne"), buried = Code("chs.buried"), marked = Code("evt.marked"), drift = Code("grm.mod.drift");
+            bool hasTrait = EmgCatalog.TryGetTrait(chassisId, out EmgTraitRow t) && !t.Reserved;
+            bool canAir = hasTrait && BinGames.Sim.Combat.EmgTraitConst.IsAirborneKind((byte)t.Kind);
+            bool canBurrow = hasTrait && t.Kind == EmgTraitKind.Burrow;
             var gates = new HashSet<int>();
             var driftOnly = new Dictionary<int, bool>();
             foreach (EmgInstr x in r.KernelInstrs)
@@ -309,7 +310,10 @@ namespace GameLogic.Campaign.Emergence
             foreach (EmgInstr x in r.KernelInstrs)
             {
                 if (gates.Contains(x.Ordinal) && x.Role >= EmgConst.RoleTrigger && x.Role <= EmgConst.RoleLastRead
-                    && ((x.Port == air && air != 0 && !canAir) || (x.Port == marked && marked != 0 && r.HealOnly)) && noted.Add(x.Ordinal))
+                    && ((x.Port == air && air != 0 && !canAir)
+                        || (x.Port == buried && buried != 0 && !canBurrow)
+                        || (x.Port == marked && marked != 0 && r.HealOnly))
+                    && noted.Add(x.Ordinal))
                 {
                     r.Notes.Add(new EmgCompileNote { Key = NoteGateNever, Ordinal = x.Ordinal, Node = -1 });
                 }
@@ -893,7 +897,7 @@ namespace GameLogic.Campaign.Emergence
             // DEBT-EMG3CHS01-02：读 chs.* condition 的程序同样记（内核入队时按出手者、按放出它的触发器门控子载荷，EmgQueueChildren）；现有正式固件只有元程序 [若离地] 读它，没有元程序 / 节拍 / chs 的程序逐字不变
             for (int i = 0; i < r.KernelInstrs.Count && !any; i++)
             {
-                any = r.KernelInstrs[i].Role == EmgConst.RoleCondition && r.KernelInstrs[i].Port >= EmgConst.PortChsGround && r.KernelInstrs[i].Port <= EmgConst.PortChsWater;
+                any = r.KernelInstrs[i].Role == EmgConst.RoleCondition && BinGames.Sim.Combat.CombatLogic.ChsBitOfPort(r.KernelInstrs[i].Port) != 0;
             }
             if (!any)
             {

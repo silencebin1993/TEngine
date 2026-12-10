@@ -3698,6 +3698,11 @@ namespace GameLogic.Campaign.Combat
             uint allowed = 1u;
             foreach (Emergence.EmgTraitRow t in Emergence.EmgCatalog.Current.Traits)
             {
+                if ((byte)t.Kind >= EmgTraitConst.Count)
+                {
+                    Log.Error($"[CombatSite] 底盘特性机制枚举 {(byte)t.Kind} ({t.Kind}) 超出内核 EmgTraitConst.Count={EmgTraitConst.Count}。");
+                    continue;
+                }
                 k.SetTraitParams((byte)t.Kind, new Unity.Mathematics.float4(t.P0, t.P1, t.P2, t.P3));
                 allowed |= t.Reserved ? 0u : 1u << (int)t.Kind; // 不看阶段：emg.stage 回滚对照时阶段 3 的旧档照常能读
             }
@@ -3713,7 +3718,10 @@ namespace GameLogic.Campaign.Combat
             byte kind = Emergence.EmgCatalog.TryGetActiveTrait(chassisId, out Emergence.EmgTraitRow row) ? (byte)row.Kind : EmgTraitConst.None;
             if (!IsDisposed && (kind != EmgTraitConst.None || Kernel.TraitOf(unit) != EmgTraitConst.None))
             {
-                Kernel.SetUnitTrait(unit, kind);
+                if (!Kernel.SetUnitTrait(unit, kind))
+                {
+                    Log.Error($"[CombatSite] SetUnitTrait 失败：unit={unit}, kind={kind}, chassis={chassisId}。");
+                }
             }
         }
 

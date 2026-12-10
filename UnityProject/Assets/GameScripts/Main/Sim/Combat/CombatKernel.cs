@@ -1606,7 +1606,7 @@ namespace BinGames.Sim.Combat
             float cosHalf = math.cos(math.radians(halfAngleDeg));
             for (int i = 0; i < _d.Count; i++)
             {
-                if (!_d.IsAlive(i) || _d.Faction[i] != (byte)faction || !_d.Has(i, CombatUnitFlags.Targetable) || _d.Has(i, CombatUnitFlags.Stealthed) || _d.Has(i, CombatUnitFlags.AreaOnly))
+                if (!_d.IsAlive(i) || _d.Faction[i] != (byte)faction || !CombatLogic.IsTargetableForFoe(ref _d, i) || _d.Has(i, CombatUnitFlags.Stealthed) || _d.Has(i, CombatUnitFlags.AreaOnly))
                 {
                     continue;
                 }
@@ -1631,7 +1631,7 @@ namespace BinGames.Sim.Combat
             double bestDist = radius;
             for (int i = 0; i < _d.Count; i++)
             {
-                if (!_d.IsAlive(i) || _d.Faction[i] != (byte)faction || !_d.Has(i, CombatUnitFlags.Targetable) || _d.Has(i, CombatUnitFlags.Stealthed) || _d.Has(i, CombatUnitFlags.AreaOnly))
+                if (!_d.IsAlive(i) || _d.Faction[i] != (byte)faction || !CombatLogic.IsTargetableForFoe(ref _d, i) || _d.Has(i, CombatUnitFlags.Stealthed) || _d.Has(i, CombatUnitFlags.AreaOnly))
                 {
                     continue;
                 }

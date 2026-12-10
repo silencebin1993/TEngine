@@ -77,6 +77,7 @@ namespace GameLogic.EditorTools
                 Step(CheckStakeConductor);
                 Step(CheckSaveLoad);
                 Step(CheckTiming);
+                Step(CheckPhase3Mechanisms);
                 Step(CheckPerformance);
             }
             catch (Exception e)
@@ -186,10 +187,10 @@ namespace GameLogic.EditorTools
 
         private static void CheckTables()
         {
-            Line("  · A. 表驱动：内核机制与热更枚举同值；4 条现行生效、3 条预留不生效；阶段 3 已开、未接通端口的 owner 仍走旧轨；文本键齐全");
+            Line("  · A. 表驱动：内核机制与热更枚举同值；9 条底盘特性全量生效；阶段 3 已开、未接通端口的 owner 仍走旧轨；文本键齐全");
             bool same = (byte)EmgTraitKind.TrackDrag == EmgTraitConst.TrackDrag && (byte)EmgTraitKind.WheelTow == EmgTraitConst.WheelTow && (byte)EmgTraitKind.HoverFloat == EmgTraitConst.HoverFloat
                         && (byte)EmgTraitKind.FixedAnchor == EmgTraitConst.FixedAnchor && (byte)EmgTraitKind.LeggedStomp == EmgTraitConst.LeggedStomp && (byte)EmgTraitKind.AirDrop == EmgTraitConst.AirDrop
-                        && (byte)EmgTraitKind.HullDraw == EmgTraitConst.HullDraw;
+                        && (byte)EmgTraitKind.HullDraw == EmgTraitConst.HullDraw && (byte)EmgTraitKind.BraceDeploy == EmgTraitConst.BraceDeploy && (byte)EmgTraitKind.Burrow == EmgTraitConst.Burrow;
             Expect(same, "EmgTraitKind（热更）与 EmgTraitConst（内核）逐个同值");
             Expect(EmgCatalog.ImplementedStage >= 3 && EmgCatalog.EffectiveStage >= 3 && CombatConst.FormatVersion >= 18, // EMG4-HIJ-01：阶段 4 起 ≥ 3
                 $"阶段 3：已实现 {EmgCatalog.ImplementedStage}、生效 {EmgCatalog.EffectiveStage}（emg.stage 缺省 ≥ 3）；快照格式 {CombatConst.FormatVersion}");
@@ -200,9 +201,9 @@ namespace GameLogic.EditorTools
             {
                 (EmgCatalog.TryGetActiveTrait(kv.Key, out _) ? active : reserved).Add(kv.Key + "→" + EmgCatalog.Current.Traits[kv.Value].Kind);
             }
-            Expect(active.Count == 4 && reserved.Count == 3 && EmgCatalog.TryGetActiveTrait("chassis_track", out _) && tr.Kind == EmgTraitKind.TrackDrag
+            Expect(active.Count == 9 && reserved.Count == 0 && EmgCatalog.TryGetActiveTrait("chassis_track", out _) && tr.Kind == EmgTraitKind.TrackDrag
                    && Mathf.Approximately(tr.P0, 1.5f) && Mathf.Approximately(tr.P1, 0.1f),
-                $"生效 {string.Join("、", active)}；预留 {string.Join("、", reserved)}（多足 / 飞行 / 船体归 EMG3-CHS-02）；履带参数取 emg.trait.track.*");
+                $"生效 {string.Join("、", active)}；预留 {reserved.Count} 个（8+1 车体已在阶段 3 全量开放）；履带参数取 emg.trait.track.*");
             // EMG3-TMP-01：节拍（evt.beat / tmp.*）已由内核执行者接通，fw_clock / fw_resonance 切到声明轨（口径变化，登记 M10-BASELINE 差异表）；
             // EMG3-SQD-01：协同（sqd.relay / evt.ping）已由内核跨机协同执行者接通，struct_relay 切到声明轨（口径变化：原断言“仍走旧轨”换成等价的“已接通”，L5）
             Expect(EmgCatalog.IsOwnerOnDeclTrack("fw_clock") && EmgCatalog.IsOwnerOnDeclTrack("fw_resonance") && EmgCatalog.IsOwnerOnDeclTrack("struct_relay")
@@ -227,10 +228,13 @@ namespace GameLogic.EditorTools
                 }
             }
             EmgCatalog.TryGetTrait("chassis_legged", out EmgTraitRow legged);
-            string tip = EmgCatalog.TraitTip(tr), off = EmgCatalog.TraitTip(legged);
+            var leggedOff = legged;
+            leggedOff.Reserved = true;
+            string tip = EmgCatalog.TraitTip(tr), off = EmgCatalog.TraitTip(leggedOff);
             Expect(missing.Count == 0 && tip.Contains(GameText.Get(tr.NameKey)) && off.Contains(GameText.Get("emg.trait.off_reserved"))
+                   && EmgCatalog.TraitTip(legged).Contains(GameText.Get(legged.NameKey))
                    && EmgCatalog.TraitOption("chassis_track", "履带").Contains(GameText.Get(tr.NameKey)) && EmgCatalog.TraitOption("comp_gun", "枪") == "枪",
-                $"特性名称 / 说明文本键齐全（缺 {missing.Count}）；蓝图编辑器选项与悬停文字：“{tip}”／预留：“{off}”");
+                $"特性名称 / 说明文本键齐全（缺 {missing.Count}）；蓝图编辑器选项与悬停文字：“{tip}”／预留口径：“{off}”");
         }
 
         /// <summary>审查 P0：正式入口 CombatSite.SpawnMachine 用机器记录的机型 ID（erc_001 / 002 / 003，不是底盘内容 ID）也要拿到特性，悬停写特性行。</summary>
@@ -729,6 +733,107 @@ namespace GameLogic.EditorTools
             ulong hp = RunAt(2, 40, out _, out float tp);
             Expect(h1 == h05 && h1 == h3 && h1 == hp && c1 > 0f && t1 > 0f && Mathf.Abs(tp - t1) < 1e-6f,
                 $"0.5x / 1x / 3x 同一模拟时间哈希一致（{h05 == h1}/{h3 == h1}）；随车途中暂停 100 帧再续跑，哈希与随车剩余时间都与不暂停相同（{hp == h1}，剩 {tp:0.##}/{t1:0.##} 秒）");
+        }
+
+        private static void CheckPhase3Mechanisms()
+        {
+            Line("  · I2. 阶段 3 新机制：悬浮气垫排液、飞行真 IsAir/近战禁打地面/防空 1.5x、船体泵水直冷 ×2.5/导电易伤、巨像展开驻锄与双掩体、掘进潜地");
+            // 1. 悬浮气垫排液（次拍生效）
+            using (CombatKernel k = NewKernel())
+            {
+                k.SpawnPatch(EmgMatterConst.Oil, new double2(0, 2), 1.5f, 4f, 60f);
+                int hv = Machine(k, new double2(0, 0), EmgTraitConst.HoverFloat);
+                StepN(k, 2);
+                Move(k, hv, new double2(0, 6));
+                StepN(k, 120);
+                var sidePatches = Matter(k, EmgMatterConst.Oil, p => math.abs(p.x) > 0.6f);
+                Expect(sidePatches.n >= 2 && sidePatches.sum > 0f,
+                    $"悬浮气垫排液：行进穿过中心油污后向两侧推开形成 {sidePatches.n} 块侧边油斑（共 {sidePatches.sum:0.##} 份）");
+            }
+            // 2. 飞行真 IsAir：近战禁打地面，打空中允许，受对空防空 1.5x 加成
+            using (CombatKernel k = NewKernel())
+            {
+                CombatWeapon mw = new CombatWeapon { Mode = CombatWeaponMode.Instant, HasOutput = 1, TargetMode = CombatTargetMode.Nearest, Range = 2.5f, Damage = 10f };
+                mw.Reading.Carrier = CombatCarrier.Melee;
+                mw.Reading.Area = 2.5f;
+                mw.Reading.Cone = 180f;
+                mw.Reading.Approach = 2.5f;
+                int melee = k.AddWeapon(mw);
+                int airFly = Machine(k, new double2(0, 0), EmgTraitConst.AirDrop, melee, 400f);
+                int groundFoe = Foe(k, new double2(0, 1.2), 400f);
+                int airFoe = Foe(k, new double2(1.2, 0), 400f, CombatBehavior.None, -1, AirProfile(k));
+                StepN(k, 1);
+                CombatFireResult hitGround = k.FireAt(airFly, groundFoe, k.Time);
+                CombatFireResult hitAir = k.FireAt(airFly, airFoe, k.Time);
+                int aaWpn = k.AddWeapon(new CombatWeapon { Mode = CombatWeaponMode.Instant, HasOutput = 1, Range = 30f, Damage = 10f, Cooldown = 1f });
+                int aaProf = k.AddProfile(new CombatBehaviorProfile { SenseRange = 30f, SalvoCount = 1f, SalvoWarn = 0.8f, SalvoGap = 0.2f, SalvoReload = 5f });
+                Foe(k, new double2(10, 0), 400f, CombatBehavior.Salvo, aaWpn, aaProf);
+                StepN(k, 90);
+                float dmgTaken = 400f - Hp(k, airFly);
+                Expect(hitGround == CombatFireResult.CannotHitAir && hitAir == CombatFireResult.Ok && Mathf.Abs(dmgTaken - 15f) < 0.01f,
+                    $"飞行真 IsAir：近战打地面 {hitGround}、打空中 {hitAir}、受对空拦截伤害 {dmgTaken:0.#}（基础 10 × 1.5）");
+            }
+            // 3. 船体泵水直冷散热 ×2.5 & 水域导电易伤
+            using (CombatKernel k = NewKernel())
+            {
+                k.SetWaterForTests(new double2(0, 0), 5f);
+                int wp = k.AddWeapon(new CombatWeapon { Mode = CombatWeaponMode.Instant, HasOutput = 1, Range = 10f, Damage = 1f, HeatPerShot = 10f, Dissipation = 10f, OverheatAt = 200f, RecoverBelow = 1f });
+                int hull = Machine(k, new double2(0, 0), EmgTraitConst.HullDraw, wp, 400f);
+                int plain = Machine(k, new double2(20, 0), EmgTraitConst.None, wp, 400f);
+                int fH = Foe(k, new double2(0, 5), 5000f);
+                int fP = Foe(k, new double2(20, 5), 5000f);
+                k.FireAt(hull, fH, k.Time);
+                k.FireAt(plain, fP, k.Time);
+                StepN(k, 60);
+                k.TryGetUnit(hull, out CombatUnitView vh);
+                k.TryGetUnit(plain, out CombatUnitView vp);
+                k.SpawnPatch(EmgMatterConst.Water, new double2(0, 0), 2f, 5f, 30f);
+                k.SpawnPatch(EmgMatterConst.Water, new double2(20, 0), 2f, 5f, 30f);
+                k.InjectPatchEnergy(new double2(0, 0), 0.5f, EmgConst.PortElec, 1f, 3);
+                k.InjectPatchEnergy(new double2(20, 0), 0.5f, EmgConst.PortElec, 1f, 3);
+                StepN(k, 30);
+                float dHull = 400f - Hp(k, hull), dPlain = 400f - Hp(k, plain);
+                Expect(vh.Heat < vp.Heat && dHull >= dPlain && dHull > 0f,
+                    $"船体水上散热 ×2.5（船体余热 {vh.Heat:0.##} < 对照 {vp.Heat:0.##}）且水域受电弧易伤（船体受电伤 {dHull:0.##} ≥ 对照 {dPlain:0.##}）");
+            }
+            // 4. 巨像静止 2s 展开驻锄免疫击退并拍出 2 块固态掩体
+            using (CombatKernel k = NewKernel())
+            {
+                int col = Machine(k, new double2(0, 0), EmgTraitConst.BraceDeploy, -1, 1000f);
+                StepN(k, 140); // > 2.0s
+                k.TryGetTraitRun(col, out EmgTraitRun run);
+                var covers = Matter(k, EmgMatterConst.Slag);
+                int ram = k.AddWeapon(new CombatWeapon { Mode = CombatWeaponMode.Instant, HasOutput = 1, TargetMode = CombatTargetMode.Nearest, Range = 0.5f, Damage = 4f });
+                int prof = k.AddProfile(new CombatBehaviorProfile { SenseRange = 20f, Speed = 2f, TurnRate = 360f, ChargeSpeed = 12f, ChargeWarn = 0.8f, ChargeSeconds = 1.5f, ChargeCooldown = 3f, ChargeKnock = 3f });
+                Foe(k, new double2(0, 6), 1000f, CombatBehavior.Charger, ram, prof);
+                double2 p0 = Pos(k, col);
+                StepN(k, 180);
+                Expect((run.Flags & EmgTraitConst.FlagBraced) != 0 && covers.n == 2 && math.distance(p0, Pos(k, col)) < 0.05,
+                    $"巨像静止展开驻锄：FlagBraced={(run.Flags & EmgTraitConst.FlagBraced) != 0}、身前固态掩体 {covers.n} 块、受冲锋位移 {math.distance(p0, Pos(k, col)):0.###} 米");
+            }
+            // 5. 掘进潜地：移动潜地对敌不可锁、友方可奶、不免 AOE，停下破土生成金属碎屑
+            using (CombatKernel k = NewKernel())
+            {
+                int bur = Machine(k, new double2(0, 0), EmgTraitConst.Burrow, -1, 400f);
+                int foeWpn = k.AddWeapon(new CombatWeapon { Mode = CombatWeaponMode.Instant, HasOutput = 1, TargetMode = CombatTargetMode.Nearest, Range = 20f, Damage = 10f });
+                int shooter = Foe(k, new double2(0, 5), 400f, CombatBehavior.None, foeWpn);
+                int repairWpn = k.AddWeapon(new CombatWeapon { Mode = CombatWeaponMode.Instant, HasOutput = CombatConst.OutputRepair, TargetMode = CombatTargetMode.Nearest, Range = 20f, Damage = 50f });
+                int medic = Machine(k, new double2(3, 0), EmgTraitConst.None, repairWpn, 400f);
+                k.Damage(bur, 100f, 0);
+                StepN(k, 1);
+                Move(k, bur, new double2(0, 12));
+                StepN(k, 5);
+                byte chsBuried = k.ChsOf(bur);
+                int foundFoe = k.FindNearest(new double2(0, 5), 30f, CombatFaction.Player);
+                CombatFireResult foeShot = k.FireAt(shooter, bur, k.Time);
+                CombatFireResult medHeal = k.FireAt(medic, bur, k.Time);
+                float hpAfterHeal = Hp(k, bur);
+                StepN(k, 220); // 走到终点停下破土
+                var debris = Matter(k, EmgMatterConst.Debris);
+                Expect((chsBuried & EmgTraitConst.ChsBuried) != 0 && foundFoe == medic && foeShot == CombatFireResult.Hidden
+                       && medHeal == CombatFireResult.Ok && hpAfterHeal > 340f && debris.n >= 1 && (k.ChsOf(bur) & EmgTraitConst.ChsBuried) == 0,
+                    $"掘进潜地：移动时 chs={chsBuried}（含 chs.buried）、敌 FindNearest 跳过转向友军({foundFoe == medic})、敌射击={foeShot}、友方维修={medHeal}（血={hpAfterHeal:0}）、停下破土碎屑={debris.n}");
+            }
         }
 
         // ── J 耗时 ──────────────────────────────────────────────────────────

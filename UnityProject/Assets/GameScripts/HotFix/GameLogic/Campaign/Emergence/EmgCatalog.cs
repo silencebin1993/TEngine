@@ -29,7 +29,7 @@ namespace GameLogic.Campaign.Emergence
     /// <summary>底盘特性的机制枚举（ADR-EMG-001 ⑫）：内核只认它 + 4 个参数，“哪种底盘用哪条特性”只在表里（FGR-EMG-141）。</summary>
     public enum EmgTraitKind : byte
     {
-        None = 0, TrackDrag, WheelTow, HoverFloat, FixedAnchor, LeggedStomp, AirDrop, HullDraw,
+        None = 0, TrackDrag, WheelTow, HoverFloat, FixedAnchor, LeggedStomp, AirDrop, HullDraw, BraceDeploy, Burrow,
     }
 
     /// <summary>端口行（内核整数形式）。</summary>

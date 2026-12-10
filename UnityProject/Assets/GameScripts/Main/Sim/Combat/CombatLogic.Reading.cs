@@ -190,7 +190,7 @@ namespace BinGames.Sim.Combat
             int n = d.Count;
             for (int k = 0; k < n; k++)
             {
-                if (k == primaryTarget || d.Faction[k] != want || !d.IsAlive(k) || !d.Has(k, CombatUnitFlags.Targetable))
+                if (k == primaryTarget || d.Faction[k] != want || !d.IsAlive(k) || !IsTargetableForFoe(ref d, k))
                 {
                     continue;
                 }
@@ -407,11 +407,12 @@ namespace BinGames.Sim.Combat
             }
             float cosHalf = cone >= 180f ? -2f : math.cos(math.radians(math.max(0f, cone)));
             int n = d.Count;
+            bool actorAir = IsAir(ref d, a);
             for (int k = 0; k < n; k++)
             {
-                if (k == t || k == a || d.Faction[k] != want || !d.IsAlive(k) || !d.Has(k, CombatUnitFlags.Targetable) || IsAir(ref d, k))
+                if (k == t || k == a || d.Faction[k] != want || !d.IsAlive(k) || !IsTargetableForFoe(ref d, k) || IsAir(ref d, k) != actorAir)
                 {
-                    continue; // FG10-FAC-01（FGR-AIR-010）：格斗扇形 / 力场一圈打不到空中单位
+                    continue; // FG10-FAC-01（FGR-AIR-010）：格斗扇形 / 力场一圈只能打同层（空中近战打不到地面，地面打不到空中）
                 }
                 double2 to = d.Pos[k] - origin;
                 double dist = math.length(to);
@@ -772,7 +773,7 @@ namespace BinGames.Sim.Combat
             int n = d.Count;
             for (int k = 0; k < n; k++)
             {
-                if (d.Faction[k] != want || !d.IsAlive(k) || !d.Has(k, CombatUnitFlags.Targetable) || Contains(ref hit, k))
+                if (d.Faction[k] != want || !d.IsAlive(k) || !IsTargetableForFoe(ref d, k) || Contains(ref hit, k))
                 {
                     continue;
                 }
@@ -830,9 +831,9 @@ namespace BinGames.Sim.Combat
         internal static bool CanDisplace(ref CombatData d, int k)
         {
             byte kind = d.Kind[k];
-            if (kind == (byte)CombatUnitKind.Structure || kind == (byte)CombatUnitKind.Turret || EmgTraitOf(ref d, k) == EmgTraitConst.FixedAnchor)
+            if (kind == (byte)CombatUnitKind.Structure || kind == (byte)CombatUnitKind.Turret || IsUnitAnchored(ref d, k))
             {
-                return false; // EMG3-CHS-01：锚定（固定底盘）不受场与击退位移，按机制判、不按底盘 ID
+                return false; // EMG3-CHS-01：锚定（固定底盘 / 展开驻锄巨像）不受场与击退位移，按机制判、不按底盘 ID
             }
             return !(d.Faction[k] == (byte)CombatFaction.Hostile && d.Priority[k] == 0);
         }
@@ -1667,7 +1668,7 @@ namespace BinGames.Sim.Combat
                     continue;
                 }
                 int t = d.SlotOf(echo.Target);
-                if (t < 0 || !d.IsAlive(t) || !d.Has(t, CombatUnitFlags.Targetable))
+                if (t < 0 || !d.IsAlive(t) || !IsTargetableForFoe(ref d, t))
                 {
                     continue;
                 }

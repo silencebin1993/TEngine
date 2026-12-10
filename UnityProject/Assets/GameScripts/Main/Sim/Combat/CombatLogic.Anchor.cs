@@ -94,7 +94,7 @@ namespace BinGames.Sim.Combat
             double bd = double.MaxValue;
             for (int u = 0; u < d.Count; u++)
             {
-                if (u == skip || !d.IsAlive(u) || d.Faction[u] == faction || !d.Has(u, CombatUnitFlags.Targetable))
+                if (u == skip || !d.IsAlive(u) || d.Faction[u] == faction || !IsTargetableForFoe(ref d, u))
                 {
                     continue;
                 }

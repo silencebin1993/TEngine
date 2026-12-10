@@ -125,8 +125,8 @@ namespace GameLogic.EditorTools
             EmgCompiled c = EmgCatalog.Current;
             Expect(c.Problems.Count == 0, $"真实表运行时校验 0 个问题（与 check_luban R37～R41 同一套判定）{(c.Problems.Count > 0 ? "：" + string.Join("；", c.Problems.Take(5)) : string.Empty)}");
             Expect(c.Ports.Length == t.TbChannelPort.DataList.Count && c.Decls.Length == t.TbChannelDecl.DataList.Count && c.PortCarriers.Length == t.TbPortCarrier.DataList.Count
-                   && c.SubForms.Length == 5 && c.Traits.Length == 7,
-                $"数组行数 = 表行数：端口 {c.Ports.Length}、声明 {c.Decls.Length}、端口 × 载体 {c.PortCarriers.Length}、子形态 {c.SubForms.Length}（= 5）、底盘特性 {c.Traits.Length}（= 7）");
+                   && c.SubForms.Length == 5 && c.Traits.Length == 9,
+                $"数组行数 = 表行数：端口 {c.Ports.Length}、声明 {c.Decls.Length}、端口 × 载体 {c.PortCarriers.Length}、子形态 {c.SubForms.Length}（= 5）、底盘特性 {c.Traits.Length}（= 9）");
             int segBad = c.Ports.Count(p => p.Code < EmgCatalog.SegmentBase(p.Family) || p.Code >= EmgCatalog.SegmentBase(p.Family) + 100);
             var evtBad = new List<string>();
             foreach (ChannelPort r in t.TbChannelPort.DataList)

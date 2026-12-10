@@ -418,7 +418,7 @@ namespace BinGames.Sim.Combat
                 }
                 int locked = d.SlotOf(cmd.Target);
                 d.Cycle[i] = UnitCooldown(ref d, i, wp);
-                if (locked >= 0 && d.IsAlive(locked) && d.Has(locked, CombatUnitFlags.Targetable)
+                if (locked >= 0 && d.IsAlive(locked) && IsTargetableForFoe(ref d, locked)
                     && math.distance(pos, d.Pos[locked]) <= EngageRange(ref d, i, wp) + d.Radius[locked] + 0.5f)
                 {
                     Cue(ref d, CombatEventKind.Telegraph, i, d.Id[locked], 0f, pos, 2);
@@ -500,7 +500,7 @@ namespace BinGames.Sim.Combat
                     for (int e = start; e < start + count; e++)
                     {
                         int k = grid.Slots[e];
-                        if (d.Faction[k] != (byte)CombatFaction.Player || !d.IsAlive(k) || !d.Has(k, CombatUnitFlags.Targetable)
+                        if (d.Faction[k] != (byte)CombatFaction.Player || !d.IsAlive(k) || !IsTargetableForFoe(ref d, k)
                             || d.Kind[k] != (byte)CombatUnitKind.Machine)
                         {
                             continue;

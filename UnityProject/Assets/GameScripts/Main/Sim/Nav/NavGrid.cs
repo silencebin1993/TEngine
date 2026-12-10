@@ -186,6 +186,59 @@ namespace BinGames.Sim.Nav
             g.Slots.Add(key, slot);
             s.Generated++;
             g.S[0] = s;
+            // 沿岸 1 格潮间浅滩：可通行的陆地格若 8 邻域紧贴纯水域格（可通 ClassNaval 但阻挡 ClassPlayer），放行 ClassNaval，保持内陆干地严格阻挡
+            for (int ly = 0; ly < size; ly++)
+            {
+                for (int lx = 0; lx < size; lx++)
+                {
+                    int idx = baseIndex + ly * size + lx;
+                    ushort c = g.Cell[idx];
+                    if (IsBlockedClass(c, NavConst.ClassPlayer) || !IsBlockedClass(c, NavConst.ClassNaval))
+                    {
+                        continue;
+                    }
+                    int x = bx + lx;
+                    int y = by + ly;
+                    bool adjWater = false;
+                    for (int dy = -1; dy <= 1 && !adjWater; dy++)
+                    {
+                        for (int dx = -1; dx <= 1; dx++)
+                        {
+                            if (dx == 0 && dy == 0)
+                            {
+                                continue;
+                            }
+                            int nx = x + dx;
+                            int ny = y + dy;
+                            if (s.CoordLimit > 0 && (nx < -s.CoordLimit || nx > s.CoordLimit || ny < -s.CoordLimit || ny > s.CoordLimit))
+                            {
+                                continue;
+                            }
+                            int nlx = lx + dx;
+                            int nly = ly + dy;
+                            ushort nb;
+                            if (nlx >= 0 && nlx < size && nly >= 0 && nly < size)
+                            {
+                                nb = g.Cell[baseIndex + nly * size + nlx];
+                            }
+                            else
+                            {
+                                WorldGenMath.Sample(in s.Gen, nx, ny, g.Rects, s.RectCount, g.Zones, s.ZoneCount, out byte nt, out _);
+                                nb = g.TerrainCell[nt];
+                            }
+                            if (!IsBlockedClass(nb, NavConst.ClassNaval) && IsBlockedClass(nb, NavConst.ClassPlayer))
+                            {
+                                adjWater = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (adjWater)
+                    {
+                        g.Cell[idx] = (ushort)(c & ~(1 << NavConst.ClassNaval));
+                    }
+                }
+            }
             return slot;
         }
 
@@ -279,6 +332,59 @@ namespace BinGames.Sim.Nav
                     c = (ushort)(c | bits);
                 }
                 outCells[i] = c;
+            }
+            // 沿岸 1 格潮间浅滩：无占用的可行陆地格紧贴无占用的纯水域格时放行 ClassNaval（仅限区块内 8 邻域，纯 Burst 无分配）
+            for (int ly = 0; ly < chunkSize; ly++)
+            {
+                for (int lx = 0; lx < chunkSize; lx++)
+                {
+                    int i = ly * chunkSize + lx;
+                    if (occupancy[i] > 0)
+                    {
+                        continue;
+                    }
+                    ushort c = outCells[i];
+                    if (IsBlockedClass(c, NavConst.ClassPlayer) || !IsBlockedClass(c, NavConst.ClassNaval))
+                    {
+                        continue;
+                    }
+                    bool adjWater = false;
+                    for (int dy = -1; dy <= 1 && !adjWater; dy++)
+                    {
+                        int nly = ly + dy;
+                        if (nly < 0 || nly >= chunkSize)
+                        {
+                            continue;
+                        }
+                        for (int dx = -1; dx <= 1; dx++)
+                        {
+                            if (dx == 0 && dy == 0)
+                            {
+                                continue;
+                            }
+                            int nlx = lx + dx;
+                            if (nlx < 0 || nlx >= chunkSize)
+                            {
+                                continue;
+                            }
+                            int ni = nly * chunkSize + nlx;
+                            if (occupancy[ni] > 0)
+                            {
+                                continue;
+                            }
+                            ushort nb = terrainCell[terrain[ni]];
+                            if (!IsBlockedClass(nb, NavConst.ClassNaval) && IsBlockedClass(nb, NavConst.ClassPlayer))
+                            {
+                                adjWater = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (adjWater)
+                    {
+                        outCells[i] = (ushort)(c & ~(1 << NavConst.ClassNaval));
+                    }
+                }
             }
         }
     }

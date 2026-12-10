@@ -1485,8 +1485,8 @@ namespace GameLogic.EditorTools
         private static List<string> ChsCondOwners()
         {
             EmgCompiled cat = EmgCatalog.Current;
-            var chs = new HashSet<ushort> { EmgConst.PortChsGround, EmgConst.PortChsAirborne, EmgConst.PortChsMoving, EmgConst.PortChsWater };
-            return cat.Decls.Where(x => x.Dir == EmgDirs.Read && x.Role == EmgRole.Condition && chs.Contains(x.Port)).Select(x => cat.OwnerIds[x.Owner]).Where(FirmwareCatalog.All.ContainsKey).Distinct().OrderBy(x => x, StringComparer.Ordinal).ToList();
+            return cat.Decls.Where(x => x.Dir == EmgDirs.Read && x.Role == EmgRole.Condition && CombatLogic.ChsBitOfPort(x.Port) != 0)
+                .Select(x => cat.OwnerIds[x.Owner]).Where(FirmwareCatalog.All.ContainsKey).Distinct().OrderBy(x => x, StringComparer.Ordinal).ToList();
         }
 
         /// <summary>每条固件 × 5 载体：装上它的旧读法（炮塔兼容轨口径）或根节点折叠结果与不装它不同 = 泄漏。</summary>
