@@ -117,17 +117,22 @@ namespace GameLogic.Campaign.Regions
 
         private static float Tuning(string id, float fallback) => GridContent.TryGetTuning(id, out float v) && v > 0f ? v : fallback;
 
-        /// <summary>底盘的行军速度（格/秒）：搬运轮式 6、维修悬浮 5、战斗履带 3.5（FG08 FGR-EXP-010 初值）；系统占位机（应急搬运机等）按最慢的 3.5。</summary>
+        /// <summary>底盘的行军速度（格/秒）：轮式 6、悬浮 5、履带 3.5（FG08 FGR-EXP-010 初值，扩展底盘读取 fg.TbChassis.marchSpeed）。</summary>
         public static float ChassisSpeed(string machineChassisId)
         {
-            switch (ChassisCatalog.ResolveArchetype(machineChassisId))
+            string arch = ChassisCatalog.ResolveArchetype(machineChassisId);
+            switch (arch)
             {
                 case ChassisCatalog.ChassisWheelId:
-                    return Tuning("expedition.march.speed.wheel", 6f);
+                    return Tuning("expedition.march.speed.wheel", ChassisCatalog.GetMarchSpeed(arch, 6f));
                 case ChassisCatalog.ChassisHoverId:
-                    return Tuning("expedition.march.speed.hover", 5f);
+                    return Tuning("expedition.march.speed.hover", ChassisCatalog.GetMarchSpeed(arch, 5f));
+                case ChassisCatalog.ChassisTrackId:
+                    return Tuning("expedition.march.speed.track", ChassisCatalog.GetMarchSpeed(arch, 3.5f));
                 default:
-                    return Tuning("expedition.march.speed.track", 3.5f);
+                    return arch != null
+                        ? ChassisCatalog.GetMarchSpeed(arch, Tuning("expedition.march.speed.track", 3.5f))
+                        : Tuning("expedition.march.speed.track", 3.5f);
             }
         }
 
@@ -1768,7 +1773,10 @@ namespace GameLogic.Campaign.Regions
             {
                 if (home.TryGetMachineUnit(id, out int unit))
                 {
-                    home.SetUnitSpeed(unit, HomeValleyMachineMarker.MoveSpeed);
+                    float baseSpeed = MachineRegistry.TryGetRecord(id, out MachineRecord rec) && rec != null
+                        ? ChassisCatalog.GetCombatSpeed(rec.ChassisId)
+                        : HomeValleyMachineMarker.MoveSpeed;
+                    home.SetUnitSpeed(unit, baseSpeed);
                     home.ClearCommand(unit);
                 }
                 home.SetMachineGuard(id, default, 0f); // 回到家园：不再按远征的自卫教义守点

@@ -1499,6 +1499,8 @@ namespace BinGames.Sim.Combat
         public float Ammo;
         /// <summary>FG6-DEF-05：攻城属性（突袭单位的职能 / 队伍、结构单位的目标类别 / 占地；全 0 = 不参与攻城）。</summary>
         public CombatSiegeUnit Siege;
+        /// <summary>移动底盘寻路类别（0 = 默认己方地面 <see cref="BinGames.Sim.Nav.NavConst.ClassPlayer"/>）。</summary>
+        public byte NavClass;
     }
 
     /// <summary>内核事件（40 字节）。</summary>

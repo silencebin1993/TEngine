@@ -1045,6 +1045,21 @@ namespace BinGames.Sim.Combat
             return true;
         }
 
+        /// <summary>设置单位寻路移动类别（不进战斗二进制快照，读档复挂由热更层同步写入）。</summary>
+        public void SetUnitNavClass(int unitId, byte navClass)
+        {
+            int i = _d.SlotOf(unitId);
+            if (i < 0 || navClass >= BinGames.Sim.Nav.NavConst.MaxClasses)
+            {
+                return;
+            }
+            if (_d.NavClass[i] != navClass)
+            {
+                _d.NavClass[i] = navClass;
+                Touch();
+            }
+        }
+
         /// <summary>FG-GAP-176：装 / 卸冲刺器（热更层按装配写）。不存在的单位拒绝。</summary>
         public bool SetUnitDash(int unitId, bool on)
         {

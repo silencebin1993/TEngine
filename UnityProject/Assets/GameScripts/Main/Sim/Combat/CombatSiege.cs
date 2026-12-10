@@ -701,7 +701,7 @@ namespace BinGames.Sim.Combat
                     {
                         for (int x = x0; x <= x1; x++)
                         {
-                            byte raw;
+                            ushort raw;
                             if (slot < 0 || !NavGridOps.InWorld(ref d.Nav, x, y))
                             {
                                 raw = NavConst.Solid;
@@ -710,7 +710,7 @@ namespace BinGames.Sim.Combat
                             {
                                 raw = d.Nav.Cell[slot * d.Nav.Cells + (y - by) * size + (x - bx)];
                             }
-                            byte b = (byte)((raw & 0xF0) | ((raw >> NavConst.ClassHostile) & 1));
+                            byte b = (byte)((((raw >> NavConst.CostShift) & 0x0F) << 4) | ((raw >> NavConst.ClassHostile) & 1));
                             int idx = (y - r.y) * w + (x - r.x);
                             CombatSiegeCell c = s.Cells[idx];
                             if (c.Nav != b)

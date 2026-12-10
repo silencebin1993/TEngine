@@ -187,6 +187,10 @@ public partial class Tables
     /// </summary>
     public fg.TbChannelRule TbChannelRule {get; }
     /// <summary>
+    /// 底盘车体
+    /// </summary>
+    public fg.TbChassis TbChassis {get; }
+    /// <summary>
     /// 底盘特性
     /// </summary>
     public fg.TbChassisTrait TbChassisTrait {get; }
@@ -609,6 +613,7 @@ public partial class Tables
         TbChannelDecl = new fg.TbChannelDecl(loader("fg_tbchanneldecl"));
         TbChannelPort = new fg.TbChannelPort(loader("fg_tbchannelport"));
         TbChannelRule = new fg.TbChannelRule(loader("fg_tbchannelrule"));
+        TbChassis = new fg.TbChassis(loader("fg_tbchassis"));
         TbChassisTrait = new fg.TbChassisTrait(loader("fg_tbchassistrait"));
         TbCodexEntry = new fg.TbCodexEntry(loader("fg_tbcodexentry"));
         TbCombatComponent = new fg.TbCombatComponent(loader("fg_tbcombatcomponent"));
@@ -752,6 +757,7 @@ public partial class Tables
         TbChannelDecl.ResolveRef(this);
         TbChannelPort.ResolveRef(this);
         TbChannelRule.ResolveRef(this);
+        TbChassis.ResolveRef(this);
         TbChassisTrait.ResolveRef(this);
         TbCodexEntry.ResolveRef(this);
         TbCombatComponent.ResolveRef(this);

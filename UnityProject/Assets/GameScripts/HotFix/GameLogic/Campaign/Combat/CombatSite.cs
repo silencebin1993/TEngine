@@ -597,10 +597,11 @@ namespace GameLogic.Campaign.Combat
                 Flags = flags,
                 Position = new double2(position.x, position.y),
                 Home = new double2(position.x, position.y),
-                Radius = 0.9f,
-                Speed = HomeValleyMachineMarker.MoveSpeed,
+                Radius = Content.ChassisCatalog.GetSimRadius(rec.ChassisId),
+                Speed = Math.Max(0f, Content.ChassisCatalog.GetCombatSpeed(rec.ChassisId)),
                 Health = rec.Health,
                 MaxHealth = rec.MaxHealth,
+                NavClass = Content.ChassisCatalog.GetNavClass(rec.ChassisId),
                 Weapon = info.WeaponIndex,
                 BehaviorProfile = flagProfile,
                 ArmorFraction = frontal,
@@ -622,6 +623,7 @@ namespace GameLogic.Campaign.Combat
             _machineUnit[rec.LogicId] = unit;
             _unitMachine[unit] = rec.LogicId;
             ApplyChassisTrait(unit, rec.ChassisId);
+            Kernel.SetUnitNavClass(unit, Content.ChassisCatalog.GetNavClass(rec.ChassisId));
             Kernel.SetHazardAvoid(unit, !rec.NoHazardAvoid); // DEBT-EMG2RULE01-04：名册教义开关随机器进任何地点（读档复挂同样按记录）
             var marker = new HomeValleyMachineMarker(rec.LogicId, rec.ChassisId, this, unit);
             _markerByUnit[unit] = marker;

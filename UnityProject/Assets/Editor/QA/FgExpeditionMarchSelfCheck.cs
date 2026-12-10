@@ -523,7 +523,7 @@ namespace GameLogic.EditorTools
                           && WorldView.Director.FlightCount == flightsBefore && WorldView.FlyCount == flyBefore && WorldView.ObserveSwitchCount == switchBefore
                           && !WorldView.Director.IsFollowing;
             bool speed = Mathf.Approximately(m.Speed, 3.5f) && Mathf.Approximately(home.UnitSpeed(Unit(home, a)), 3.5f) && Mathf.Approximately(home.UnitSpeed(Unit(home, b)), 3.5f)
-                         && Mathf.Approximately(home.UnitSpeed(Unit(home, c)), HomeValleyMachineMarker.MoveSpeed);
+                         && Mathf.Approximately(home.UnitSpeed(Unit(home, c)), ChassisCatalog.GetCombatSpeed(Rec(c).ChassisId));
             bool commands = CommandTowards(home, a, anchor, 6f) && CommandTowards(home, b, anchor, 6f);
             Expect(phase && noSite && camera && speed && commands && FeedbackCues.CountOf(FeedbackCueId.ExpeditionDepart) == departCues + 1,
                 $"M3 出发 = 开始行军（FGR-EXP-010）：成员留在星球上、没有载入远征地点（{noSite}）、镜头不动（{camera}）；行军速度取最慢的那台：轮式 + 履带 → {m.Speed} 格/秒，两台的内核速度都是它、队外机器不变（{speed}）；两台的内核命令都指向目的地锚点 ({anchor.x:0},{anchor.y:0})（{commands}）；出发提示一次");
@@ -569,7 +569,7 @@ namespace GameLogic.EditorTools
                           && dep.Reasons.Any(r => r.StartsWith("transaction-failed-rolled-back", StringComparison.Ordinal));
             bool clean = m.Phase == ExpeditionMarchService.PhaseNone && !ExpeditionMarchService.IsAway(now) && FracturedCityRegion.Find(now).ExpeditionCount == before
                          && !now.Stats.AwayReports.HasOpen && Rec(a)?.RegionId == HomeValleyLayout.RegionId && MachineRegistry.AllRecords.Count() == machines
-                         && home != null && Mathf.Approximately(home.UnitSpeed(Unit(home, a)), HomeValleyMachineMarker.MoveSpeed);
+                         && home != null && Mathf.Approximately(home.UnitSpeed(Unit(home, a)), ChassisCatalog.GetCombatSpeed(Rec(a).ChassisId));
             Expect(rolled && clean && ExpeditionChecklistService.DescribeHard(dep.Reasons[0]) == GameText.Get("exp.check.hard.transaction_failed"),
                 $"M4 出发事务里行军开到一半出错（{dep.Outcome}）：整体回滚到出发前档——没有行军、出击次数不变、离家报告没开、机器还在家园且速度正常、机器数不变（{clean}）；玩家看到“{GameText.Get("exp.check.hard.transaction_failed")}”");
         }
@@ -620,7 +620,7 @@ namespace GameLogic.EditorTools
             bool clean = !ReferenceEquals(now, s) && m.Phase == ExpeditionMarchService.PhaseNone && !ExpeditionMarchService.IsAway(now)
                          && FracturedCityRegion.Find(now).ExpeditionCount == before && !now.Stats.AwayReports.HasOpen
                          && Rec(a)?.RegionId == HomeValleyLayout.RegionId && MachineRegistry.AllRecords.Count() == machines
-                         && home != null && WorldSimulation.Home != null && WorldSimulation.Home.IsLoaded && Mathf.Approximately(home.UnitSpeed(Unit(home, a)), HomeValleyMachineMarker.MoveSpeed);
+                         && home != null && WorldSimulation.Home != null && WorldSimulation.Home.IsLoaded && Mathf.Approximately(home.UnitSpeed(Unit(home, a)), ChassisCatalog.GetCombatSpeed(Rec(a).ChassisId));
             bool told = ExpeditionDepartureService.AbortedAfterBaselineWriteFailure == aborted + 1 && FeedbackCues.CountOf(FeedbackCueId.Failure) >= failCues + 2;
             Expect(departed && clean && told,
                 $"M4b 出发前档后台写盘失败（主线程只拍快照、当场出发 {departed}）：写盘完成回调里中止出发——从内存快照读回出发前的世界，没有行军、出击次数不变、离家报告没开、机器在家园且速度正常、机器数不变（{clean}）；" +
@@ -892,7 +892,7 @@ namespace GameLogic.EditorTools
             AwayReportRecord rep = AwayReportService.Recent(now).FirstOrDefault();
             bool settled = home2 && !now.Stats.AwayReports.HasOpen && rep != null && rep.Outcome == AwayReportService.OutcomeEvacuated && AwayReportService.Recent(now).Count == reportsBefore + 1
                            && ExpeditionMarchService.StatusOf(now) == ExpeditionMarchService.TeamStatus.Returned && !ExpeditionMarchService.IsAway(now)
-                           && MachineRoster.IsHome(Rec(a)) && Mathf.Approximately(home.UnitSpeed(Unit(home, a)), HomeValleyMachineMarker.MoveSpeed)
+                           && MachineRoster.IsHome(Rec(a)) && Mathf.Approximately(home.UnitSpeed(Unit(home, a)), ChassisCatalog.GetCombatSpeed(Rec(a).ChassisId))
                            && FeedbackCues.CountOf(FeedbackCueId.ExpeditionMarchReturned) > 0;
             Expect(settled,
                 $"M8 走回家园 = 已返回（FGR-EXP-012）：离家报告按“返回”结算、远征不在外、机器回到家园（名册算在家）、速度恢复、返回提示（{settled}）");

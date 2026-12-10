@@ -108,7 +108,7 @@ namespace BinGames.Sim.Nav
         private NativeArray<byte> _tmpTerrain;
         private NativeArray<int> _tmpOcc;
         private NativeArray<byte> _tmpOccBlock;
-        private NativeArray<byte> _tmpCells;
+        private NativeArray<ushort> _tmpCells;
         private NavCounters _counters;
         private readonly System.Diagnostics.Stopwatch _watch = new System.Diagnostics.Stopwatch();
 
@@ -137,6 +137,28 @@ namespace BinGames.Sim.Nav
         public static int LiveKernels { get; private set; }
 
         public NavKernel(in NavConfig config, byte[] terrainCell, bool hasGen, in WorldGenParams gen, WorldGenRect[] rects, WorldGenZone[] zones)
+            : this(config, UpgradeLegacyTerrainTable(terrainCell), hasGen, gen, rects, zones)
+        {
+        }
+
+        private static ushort[] UpgradeLegacyTerrainTable(byte[] legacy)
+        {
+            if (legacy == null)
+            {
+                return null;
+            }
+            var t = new ushort[legacy.Length];
+            for (int i = 0; i < legacy.Length; i++)
+            {
+                byte b = legacy[i];
+                int cost = math.max(1, (b >> 4) & 0x0F);
+                int bits = (b & 0x0F) == 0x0F ? NavConst.BlockAll : (b & 0x0F);
+                t[i] = (ushort)((cost << NavConst.CostShift) | bits);
+            }
+            return t;
+        }
+
+        public NavKernel(in NavConfig config, ushort[] terrainCell, bool hasGen, in WorldGenParams gen, WorldGenRect[] rects, WorldGenZone[] zones)
         {
             NavConfig c = config;
             c.ChunkSize = math.max(4, c.ChunkSize);
@@ -156,7 +178,7 @@ namespace BinGames.Sim.Nav
             _tmpTerrain = new NativeArray<byte>(n, Allocator.Persistent);
             _tmpOcc = new NativeArray<int>(n, Allocator.Persistent);
             _tmpOccBlock = new NativeArray<byte>(64, Allocator.Persistent);
-            _tmpCells = new NativeArray<byte>(n, Allocator.Persistent);
+            _tmpCells = new NativeArray<ushort>(n, Allocator.Persistent);
             _bg = NavWork.Create(NavGrid.Create(c.ChunkSize, terrainCell, hasGen, gen, rects, zones, c.CoordLimit, 64));
             _bgReq = new NativeArray<NavRequest>(1, Allocator.Persistent);
             _bgRes = new NativeList<NavResult>(1, Allocator.Persistent);
@@ -267,15 +289,15 @@ namespace BinGames.Sim.Nav
             long key = NavGridOps.Key(cx, cy);
             if (_dynBlock.TryGetValue(key, out List<int> dyn))
             {
-                if (!_dynUnder.TryGetValue(key, out List<byte> under))
+                if (!_dynUnder.TryGetValue(key, out List<ushort> under))
                 {
-                    _dynUnder[key] = under = new List<byte>(dyn.Count);
+                    _dynUnder[key] = under = new List<ushort>(dyn.Count);
                 }
                 under.Clear();
                 for (int k = 0; k < dyn.Count; k++)
                 {
                     under.Add(_tmpCells[dyn[k]]);
-                    _tmpCells[dyn[k]] = (byte)(_tmpCells[dyn[k]] | NavConst.BlockAll); // EMG2-PERSIST-01：阻路斑块覆盖格（ADR ⑯）
+                    _tmpCells[dyn[k]] = (ushort)(_tmpCells[dyn[k]] | NavConst.BlockAll); // EMG2-PERSIST-01：阻路斑块覆盖格（ADR ⑯）
                 }
             }
             bool changed = NavGridOps.SetChunk(ref _mirror, key, _tmpCells, 0);
@@ -297,7 +319,7 @@ namespace BinGames.Sim.Nav
         // 区块键 → 区块内格下标。不进存档：覆盖格完全由战斗内核快照里的阻路斑块推出，读档后第一步重放。
         private readonly Dictionary<long, List<int>> _dynBlock = new Dictionary<long, List<int>>();
         // 同序的“盖上去之前的格值”：堵路归因要问“阻路斑块不在时走不走得通”，盖在地形 / 建筑上的格不能算通。
-        private readonly Dictionary<long, List<byte>> _dynUnder = new Dictionary<long, List<byte>>();
+        private readonly Dictionary<long, List<ushort>> _dynUnder = new Dictionary<long, List<ushort>>();
 
         /// <summary>
         /// EMG2-PERSIST-01（FG19 第 5.3 节，ADR ⑯）：换一整套阻路圆（x, y, 半径）。格中心离圆心 &lt; 半径 − 0.2 的格算挡路（生成时被推到圆外的单位不会落在挡路格上）。
@@ -362,7 +384,7 @@ namespace BinGames.Sim.Nav
 
         public bool Passable(int x, int y, int cls) => NavGridOps.Passable(ref _mirror, x, y, cls);
 
-        public byte CellAt(int x, int y) => NavGridOps.CellAt(ref _mirror, x, y);
+        public ushort CellAt(int x, int y) => NavGridOps.CellAt(ref _mirror, x, y);
 
         /// <summary>路线（从 <paramref name="start"/> 依次经过 <paramref name="pts"/>[from..]）在镜像上是否仍然畅通。</summary>
         public bool RouteClear(int2 start, IReadOnlyList<int2> pts, int from, int cls)
@@ -455,7 +477,7 @@ namespace BinGames.Sim.Nav
         {
             var open = new List<int2>(64);
             int size = Config.ChunkSize;
-            foreach (KeyValuePair<long, List<byte>> kv in _dynUnder)
+            foreach (KeyValuePair<long, List<ushort>> kv in _dynUnder)
             {
                 NavGridOps.Unkey(kv.Key, out int cx, out int cy);
                 List<int> dyn = _dynBlock[kv.Key];
@@ -1034,7 +1056,7 @@ namespace BinGames.Sim.Nav
                 return NavLoadResult.BadMagic;
             }
             int version = BitConverter.ToInt32(data, 4);
-            if (version != NavConst.FormatVersion && version != 1)
+            if (version < 1 || version > NavConst.FormatVersion)
             {
                 return NavLoadResult.UnknownFormat;
             }

@@ -175,6 +175,7 @@ namespace BinGames.Sim.Combat
         public NativeList<int> ExtKey;
         public NativeList<byte> Kind;
         public NativeList<byte> Faction;
+        public NativeList<byte> NavClass;
         public NativeList<byte> Behavior;
         public NativeList<byte> Priority;
         public NativeList<uint> Flags;
@@ -409,6 +410,7 @@ namespace BinGames.Sim.Combat
                 ExtKey = new NativeList<int>(capacity, Allocator.Persistent),
                 Kind = new NativeList<byte>(capacity, Allocator.Persistent),
                 Faction = new NativeList<byte>(capacity, Allocator.Persistent),
+                NavClass = new NativeList<byte>(capacity, Allocator.Persistent),
                 Behavior = new NativeList<byte>(capacity, Allocator.Persistent),
                 Priority = new NativeList<byte>(capacity, Allocator.Persistent),
                 Flags = new NativeList<uint>(capacity, Allocator.Persistent),
@@ -516,6 +518,7 @@ namespace BinGames.Sim.Combat
             ExtKey.Dispose();
             Kind.Dispose();
             Faction.Dispose();
+            NavClass.Dispose();
             Behavior.Dispose();
             Priority.Dispose();
             Flags.Dispose();
@@ -635,6 +638,7 @@ namespace BinGames.Sim.Combat
             ExtKey.Add(s.ExtKey);
             Kind.Add((byte)s.Kind);
             Faction.Add((byte)s.Faction);
+            NavClass.Add(s.Faction == CombatFaction.Hostile && s.NavClass == 0 ? BinGames.Sim.Nav.NavConst.ClassHostile : s.NavClass);
             Behavior.Add((byte)s.Behavior);
             Priority.Add(s.Priority);
             Flags.Add((uint)s.Flags);
@@ -762,6 +766,7 @@ namespace BinGames.Sim.Combat
             ExtKey[to] = ExtKey[from];
             Kind[to] = Kind[from];
             Faction[to] = Faction[from];
+            NavClass[to] = NavClass[from];
             Behavior[to] = Behavior[from];
             Priority[to] = Priority[from];
             Flags[to] = Flags[from];
@@ -819,6 +824,7 @@ namespace BinGames.Sim.Combat
             ExtKey.ResizeUninitialized(length);
             Kind.ResizeUninitialized(length);
             Faction.ResizeUninitialized(length);
+            NavClass.ResizeUninitialized(length);
             Behavior.ResizeUninitialized(length);
             Priority.ResizeUninitialized(length);
             Flags.ResizeUninitialized(length);

@@ -140,10 +140,27 @@ namespace GameLogic.Campaign.Content
             if (!IsFixedChassis(chassisId))
             {
                 // EMG4-LOOT-01（FGR-FAC-009 环形喷淋架“仅固定底盘”）：只能装在固定底盘的组件，移动底盘拒绝并给原因
-                if (TryGetComponent(componentId, out CombatComponent fixedRow) && fixedRow.FixedOnly == 1)
+                if (TryGetComponent(componentId, out CombatComponent fixedRow))
                 {
-                    reasonKey = "component.mount.fixed_only";
-                    return false;
+                    if (fixedRow.FixedOnly == 1)
+                    {
+                        reasonKey = "component.mount.fixed_only";
+                        return false;
+                    }
+                    if (!string.IsNullOrEmpty(chassisId) && ChassisCatalog.TryGetRow(chassisId, out GameConfig.fg.Chassis chRow, includeReserved: true))
+                    {
+                        if (fixedRow.Slot == "function" && chRow.AllowSideFunc == 0)
+                        {
+                            reasonKey = "component.mount.no_side_func";
+                            return false;
+                        }
+                        if (fixedRow.Slot == "main" && chRow.WeaponSlotTier == "S"
+                            && (fixedRow.Load >= 3 || fixedRow.SubtypeKey == "component.subtype.heavy"))
+                        {
+                            reasonKey = "component.mount.tier_s_only";
+                            return false;
+                        }
+                    }
                 }
                 return true;
             }

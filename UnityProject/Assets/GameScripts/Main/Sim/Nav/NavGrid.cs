@@ -32,16 +32,16 @@ namespace BinGames.Sim.Nav
         public int Cells;
         public NativeHashMap<long, int> Slots;
         public NativeList<long> SlotKeys;
-        public NativeList<byte> Cell;
-        /// <summary>地形码 → 通行字节（256 项）。</summary>
-        public NativeArray<byte> TerrainCell;
+        public NativeList<ushort> Cell;
+        /// <summary>地形码 → 通行编码（256 项，ushort：低 8 位类别阻挡 + bits 8..11 代价）。</summary>
+        public NativeArray<ushort> TerrainCell;
         public NativeArray<WorldGenRect> Rects;
         public NativeArray<WorldGenZone> Zones;
         public NativeArray<NavGridScalars> S;
 
         public bool IsCreated => Slots.IsCreated;
 
-        public static NavGrid Create(int chunkSize, byte[] terrainCell, bool hasGen, in WorldGenParams gen, WorldGenRect[] rects, WorldGenZone[] zones,
+        public static NavGrid Create(int chunkSize, ushort[] terrainCell, bool hasGen, in WorldGenParams gen, WorldGenRect[] rects, WorldGenZone[] zones,
             int coordLimit, int capacity)
         {
             int n = chunkSize * chunkSize;
@@ -51,8 +51,8 @@ namespace BinGames.Sim.Nav
                 Cells = n,
                 Slots = new NativeHashMap<long, int>(math.max(16, capacity), Allocator.Persistent),
                 SlotKeys = new NativeList<long>(math.max(16, capacity), Allocator.Persistent),
-                Cell = new NativeList<byte>(math.max(16, capacity) * n, Allocator.Persistent),
-                TerrainCell = new NativeArray<byte>(256, Allocator.Persistent),
+                Cell = new NativeList<ushort>(math.max(16, capacity) * n, Allocator.Persistent),
+                TerrainCell = new NativeArray<ushort>(256, Allocator.Persistent),
                 Rects = new NativeArray<WorldGenRect>(math.max(1, rects?.Length ?? 0), Allocator.Persistent),
                 Zones = new NativeArray<WorldGenZone>(math.max(1, zones?.Length ?? 0), Allocator.Persistent),
                 S = new NativeArray<NavGridScalars>(1, Allocator.Persistent),
@@ -134,9 +134,9 @@ namespace BinGames.Sim.Nav
 
         public static int FloorDiv(int a, int b) => a >= 0 ? a / b : -((-a + b - 1) / b);
 
-        public static bool IsBlockedClass(byte cell, int cls) => (cell & (1 << cls)) != 0;
+        public static bool IsBlockedClass(ushort cell, int cls) => (cell & (1 << cls)) != 0;
 
-        public static int CostOf(byte cell) => math.max(1, cell >> 4);
+        public static int CostOf(ushort cell) => math.max(1, (cell >> NavConst.CostShift) & 0x0F);
 
         public static bool InWorld(ref NavGrid g, int x, int y)
         {
@@ -170,7 +170,7 @@ namespace BinGames.Sim.Nav
                 {
                     int x = bx + lx;
                     int y = by + ly;
-                    byte c;
+                    ushort c;
                     if (s.CoordLimit > 0 && (x < -s.CoordLimit || x > s.CoordLimit || y < -s.CoordLimit || y > s.CoordLimit))
                     {
                         c = NavConst.Solid;
@@ -191,8 +191,8 @@ namespace BinGames.Sim.Nav
 
         public static bool IsKnown(ref NavGrid g, int cx, int cy) => g.Slots.ContainsKey(Key(cx, cy)) || g.S[0].HasGen != 0;
 
-        /// <summary>格子的通行字节（必要时生成区块）。超出世界 / 地形未知 = 完全不能走。</summary>
-        public static byte CellAt(ref NavGrid g, int x, int y)
+        /// <summary>格子的通行编码（必要时生成区块）。超出世界 / 地形未知 = 完全不能走。</summary>
+        public static ushort CellAt(ref NavGrid g, int x, int y)
         {
             if (!InWorld(ref g, x, y))
             {
@@ -214,7 +214,7 @@ namespace BinGames.Sim.Nav
         public static bool Passable(ref NavGrid g, int2 c, int cls) => Passable(ref g, c.x, c.y, cls);
 
         /// <summary>写入 / 覆盖一个区块（主线程推送或镜像 → 工作副本）。返回内容是否与原来不同（原来没有也算不同）。</summary>
-        public static bool SetChunk(ref NavGrid g, long key, NativeArray<byte> cells, int offset)
+        public static bool SetChunk(ref NavGrid g, long key, NativeArray<ushort> cells, int offset)
         {
             if (!g.Slots.TryGetValue(key, out int slot))
             {
@@ -232,7 +232,7 @@ namespace BinGames.Sim.Nav
             int b = slot * g.Cells;
             for (int i = 0; i < g.Cells; i++)
             {
-                byte v = cells[offset + i];
+                ushort v = cells[offset + i];
                 if (g.Cell[b + i] != v)
                 {
                     g.Cell[b + i] = v;
@@ -253,11 +253,11 @@ namespace BinGames.Sim.Nav
         }
 
         /// <summary>
-        /// 由格网区块的地形层 + 占用层算出通行字节（Burst）：地形码查表；有建筑占地的格子按占用者的挡路位追加（建筑挡住全部类别；
+        /// 由格网区块的地形层 + 占用层算出通行编码（Burst）：地形码查表；有建筑占地的格子按占用者的挡路位追加（建筑挡住全部类别；
         /// FG06 的闸门只挡敌方，由 <paramref name="occupantBlock"/> 的位区分）。超出世界坐标上限的格子完全不能走。
         /// </summary>
-        public static void ComputeChunkCells(NativeArray<byte> terrainCell, NativeArray<byte> terrain, NativeArray<int> occupancy, NativeArray<byte> occupantBlock,
-            int occupantCount, int chunkSize, int cx, int cy, int coordLimit, NativeArray<byte> outCells)
+        public static void ComputeChunkCells(NativeArray<ushort> terrainCell, NativeArray<byte> terrain, NativeArray<int> occupancy, NativeArray<byte> occupantBlock,
+            int occupantCount, int chunkSize, int cx, int cy, int coordLimit, NativeArray<ushort> outCells)
         {
             int n = chunkSize * chunkSize;
             int bx = cx * chunkSize;
@@ -271,12 +271,12 @@ namespace BinGames.Sim.Nav
                     outCells[i] = NavConst.Solid;
                     continue;
                 }
-                byte c = terrainCell[terrain[i]];
+                ushort c = terrainCell[terrain[i]];
                 int occ = occupancy[i];
                 if (occ > 0)
                 {
                     byte bits = occ <= occupantCount ? occupantBlock[occ - 1] : NavConst.BlockAll;
-                    c = (byte)(c | (bits & NavConst.BlockAll));
+                    c = (ushort)(c | bits);
                 }
                 outCells[i] = c;
             }
@@ -287,7 +287,7 @@ namespace BinGames.Sim.Nav
     [BurstCompile(CompileSynchronously = true)]
     public struct NavComputeChunkJob : IJob
     {
-        [ReadOnly] public NativeArray<byte> TerrainCell;
+        [ReadOnly] public NativeArray<ushort> TerrainCell;
         [ReadOnly] public NativeArray<byte> Terrain;
         [ReadOnly] public NativeArray<int> Occupancy;
         [ReadOnly] public NativeArray<byte> OccupantBlock;
@@ -296,7 +296,7 @@ namespace BinGames.Sim.Nav
         public int ChunkX;
         public int ChunkY;
         public int CoordLimit;
-        public NativeArray<byte> Out;
+        public NativeArray<ushort> Out;
 
         public void Execute()
         {

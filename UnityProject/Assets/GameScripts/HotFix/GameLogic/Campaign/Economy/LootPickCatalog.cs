@@ -150,9 +150,10 @@ namespace GameLogic.Campaign.Economy
                 return 0;
             }
             string arch = ChassisCatalog.ResolveArchetype(m.ChassisId);
-            float cap = arch == ChassisCatalog.ChassisWheelId ? Tuning("loot.cargo.cap.wheel", 12f)
-                : arch == ChassisCatalog.ChassisHoverId ? Tuning("loot.cargo.cap.hover", 6f)
-                : Tuning("loot.cargo.cap.track", 4f);
+            float cap = arch == ChassisCatalog.ChassisWheelId ? Tuning("loot.cargo.cap.wheel", ChassisCatalog.GetCargoCapacity(arch, 12))
+                : arch == ChassisCatalog.ChassisHoverId ? Tuning("loot.cargo.cap.hover", ChassisCatalog.GetCargoCapacity(arch, 6))
+                : arch == ChassisCatalog.ChassisTrackId ? Tuning("loot.cargo.cap.track", ChassisCatalog.GetCargoCapacity(arch, 4))
+                : (arch != null ? ChassisCatalog.GetCargoCapacity(arch, 4) : Tuning("loot.cargo.cap.track", 4f));
             BlueprintRecord bp = s != null && !string.IsNullOrEmpty(m.BlueprintId) ? BlueprintEditorService.Find(s, m.BlueprintId) : null;
             BlueprintVersionRecord v = bp?.Versions?.FirstOrDefault(x => x != null && x.Version == m.BlueprintVersion);
             if (v != null && v.StructureId == ComponentCatalog.StructCargoId)

@@ -98,22 +98,39 @@ namespace GameLogic.Campaign.Nav
 
         private static int TuningInt(string id, int fallback) => (int)Math.Round(Tuning(id, fallback));
 
-        /// <summary>地形码 → 通行字节（fg.TbGridTerrain.navCost：0 = 全部类别不可通行；否则代价倍率写进高 4 位）。表里没有的码 = 不可通行。</summary>
-        public static byte[] TerrainTable()
+        /// <summary>地形码 → 通行编码（fg.TbGridTerrain.navCost：0 = 默认全类别不可通行，其中 water 放行两栖/水路，cliff 放行攀爬；正常陆地挡住纯水路）。表里没有的码 = 不可通行。</summary>
+        public static ushort[] TerrainTable()
         {
-            var t = new byte[256];
+            var t = new ushort[256];
             for (int i = 0; i < 256; i++)
             {
                 t[i] = NavConst.Solid;
             }
+            ushort landAllow = (ushort)((1 << NavConst.ClassPlayer)
+                                        | (1 << NavConst.ClassHostile)
+                                        | (1 << NavConst.ClassAmphibious)
+                                        | (1 << NavConst.ClassClimb));
+            ushort landBlock = (ushort)(NavConst.BlockAll & ~landAllow);
+            ushort waterBlock = (ushort)(NavConst.BlockAll & ~((1 << NavConst.ClassAmphibious) | (1 << NavConst.ClassNaval)));
+            ushort cliffBlock = (ushort)(NavConst.BlockAll & ~(1 << NavConst.ClassClimb));
             foreach (GridTerrain row in GridContent.Terrains)
             {
                 if (row == null || row.Code < 0 || row.Code > 255)
                 {
                     continue;
                 }
+                if (row.Id == "water")
+                {
+                    t[row.Code] = (ushort)((2 << NavConst.CostShift) | waterBlock);
+                    continue;
+                }
+                if (row.Id == "cliff")
+                {
+                    t[row.Code] = (ushort)((3 << NavConst.CostShift) | cliffBlock);
+                    continue;
+                }
                 int cost = Math.Max(0, Math.Min(15, row.NavCost));
-                t[row.Code] = cost == 0 ? NavConst.Solid : (byte)(cost << 4);
+                t[row.Code] = cost == 0 ? NavConst.Solid : (ushort)((cost << NavConst.CostShift) | landBlock);
             }
             return t;
         }

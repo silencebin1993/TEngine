@@ -2732,7 +2732,10 @@ namespace BinGames.Sim.Combat
         /// <summary>世界坐标 → 格子（格心在整数处，四舍五入到最近格心）。与寻路内核、热更层的换算一致。</summary>
         public static int2 CellOf(double2 p) => new int2((int)math.floor(p.x + 0.5), (int)math.floor(p.y + 0.5));
 
-        public static byte ClassOf(ref CombatData d, int i) => d.Faction[i] == (byte)CombatFaction.Player ? NavConst.ClassPlayer : NavConst.ClassHostile;
+        public static byte ClassOf(ref CombatData d, int i) =>
+            d.Faction[i] == (byte)CombatFaction.Player
+                ? (d.NavClass.IsCreated && i >= 0 && i < d.Count ? d.NavClass[i] : NavConst.ClassPlayer)
+                : NavConst.ClassHostile;
 
         private static bool Walkable(ref CombatData d, int2 cell, int cls) => NavGridOps.Passable(ref d.Nav, cell, cls);
 

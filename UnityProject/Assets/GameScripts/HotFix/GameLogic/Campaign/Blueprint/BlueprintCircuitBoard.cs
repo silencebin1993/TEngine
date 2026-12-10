@@ -468,6 +468,10 @@ namespace GameLogic.Campaign.Blueprint
             {
                 return CircuitOpResult.Fail("structure_locked", GameText.Format("circuit.op.structure_0_is_locked", def.DisplayName, def.LockedHintText));
             }
+            if (IsTopOnlyStructure(structureId) && ChassisCatalog.IsAirChassis(ChassisId))
+            {
+                return CircuitOpResult.Fail(TurretIncompatibleCode, GameText.Format("component.mount.no_side_func", def.DisplayName));
+            }
             CaptureUndo();
             StructureId = structureId;
             CommitUndo();
@@ -955,6 +959,12 @@ namespace GameLogic.Campaign.Blueprint
             return result;
         }
 
+        private static bool IsTopOnlyStructure(string structureId) =>
+            structureId == ComponentCatalog.StructCargoId
+            || structureId == ComponentCatalog.StructRelayId
+            || structureId == ComponentCatalog.StructStealthCloakId
+            || structureId == ComponentCatalog.StructFinCrownId;
+
         /// <summary>FG2-FW-02：失败码——组件与固定底盘（炮塔）不兼容。</summary>
         public const string TurretIncompatibleCode = "turret_incompatible";
 
@@ -968,6 +978,10 @@ namespace GameLogic.Campaign.Blueprint
                 {
                     names.Add(MechanicalContentFacade.TryGet(comp, out MechanicalContentDef d) ? d.DisplayName : comp);
                 }
+            }
+            if (!string.IsNullOrEmpty(StructureId) && IsTopOnlyStructure(StructureId) && ChassisCatalog.IsAirChassis(chassisId))
+            {
+                names.Add(MechanicalContentFacade.TryGet(StructureId, out MechanicalContentDef d) ? d.DisplayName : StructureId);
             }
             return names.Count > 0 ? string.Join(GameText.Get("component.turret.list_sep"), names) : null;
         }

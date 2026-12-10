@@ -199,7 +199,7 @@ namespace BinGames.Sim.Nav
             return NavConst.Ortho * math.max(dx, dy) + (NavConst.Diag - NavConst.Ortho) * math.min(dx, dy);
         }
 
-        public static int StepCost(byte ca, byte cb, bool diag) =>
+        public static int StepCost(ushort ca, ushort cb, bool diag) =>
             (NavGridOps.CostOf(ca) + NavGridOps.CostOf(cb)) * (diag ? NavConst.Diag / 2 : NavConst.Ortho / 2);
 
         private static int2 ChunkOf(int2 c, int size) => new int2(NavGridOps.FloorDiv(c.x, size), NavGridOps.FloorDiv(c.y, size));
@@ -478,7 +478,7 @@ namespace BinGames.Sim.Nav
                 }
                 int x = i % size;
                 int y = i / size;
-                byte ci = w.Grid.Cell[baseI + i];
+                ushort ci = w.Grid.Cell[baseI + i];
                 for (int k = 0; k < 8; k++)
                 {
                     int2 d = Dir8(k);
@@ -488,7 +488,7 @@ namespace BinGames.Sim.Nav
                     {
                         continue;
                     }
-                    byte cj = w.Grid.Cell[baseI + ny * size + nx];
+                    ushort cj = w.Grid.Cell[baseI + ny * size + nx];
                     if (NavGridOps.IsBlockedClass(cj, cls))
                     {
                         continue;
@@ -558,7 +558,7 @@ namespace BinGames.Sim.Nav
                 }
                 int x = i % size;
                 int y = i / size;
-                byte ci = w.Grid.Cell[baseI + i];
+                ushort ci = w.Grid.Cell[baseI + i];
                 for (int k = 0; k < 8; k++)
                 {
                     int2 d = Dir8(k);
@@ -568,7 +568,7 @@ namespace BinGames.Sim.Nav
                     {
                         continue;
                     }
-                    byte cj = w.Grid.Cell[baseI + ny * size + nx];
+                    ushort cj = w.Grid.Cell[baseI + ny * size + nx];
                     if (NavGridOps.IsBlockedClass(cj, cls))
                     {
                         continue;
@@ -1034,8 +1034,8 @@ namespace BinGames.Sim.Nav
                         {
                             continue;
                         }
-                        byte ca = NavGridOps.CellAt(ref w.Grid, node.Cell.x, node.Cell.y);
-                        byte cc = NavGridOps.CellAt(ref w.Grid, c2.x, c2.y);
+                        ushort ca = NavGridOps.CellAt(ref w.Grid, node.Cell.x, node.Cell.y);
+                        ushort cc = NavGridOps.CellAt(ref w.Grid, c2.x, c2.y);
                         Relax(ref w, ref sc, id, m, g0 + StepCost(ca, cc, false), t);
                     }
                     if (goalOk && node.Slot == tSlot)
@@ -1721,7 +1721,7 @@ namespace BinGames.Sim.Nav
                 }
                 int x = idx % w;
                 int y = idx / w;
-                byte ca = NavGridOps.CellAt(ref g, min.x + x, min.y + y);
+                ushort ca = NavGridOps.CellAt(ref g, min.x + x, min.y + y);
                 for (int k = 0; k < 8; k++)
                 {
                     int2 d = Dir8(k);

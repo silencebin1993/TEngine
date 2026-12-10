@@ -45,8 +45,11 @@ namespace GameLogic.Campaign.Regions
     /// 断电、出口独占、FIFO、改造的目标核验都沿用原来的状态与转移。</summary>
     public static class HomeValleyFactory
     {
-        /// <summary>FG15-BAL-01（FGT-BAL-001 / 复审 P1）：装配站出厂机器的耐久（fg.TbHomeTuning factory.machine_health，初值 100；原为写死的 100）。节奏机器人与出厂同一来源。</summary>
+        /// <summary>FG15-BAL-01（FGT-BAL-001 / 复审 P1）：装配站出厂基准耐久（fg.TbHomeTuning factory.machine_health）。</summary>
         public static float ShippedHealth => Math.Max(1f, GameLogic.Core.GameClock.TuningOr("factory.machine_health", 100f));
+
+        /// <summary>按底盘 fg.TbChassis.hpScale 计算实际出厂耐久（履带保持 1.0× 基准值）。</summary>
+        public static float ShippedHealthOf(string chassisId) => Content.ChassisCatalog.GetMaxHealth(chassisId, ShippedHealth);
 
         public readonly struct FactoryOpResult
         {
@@ -872,8 +875,8 @@ namespace GameLogic.Campaign.Regions
                 regionId: HomeValleyLayout.RegionId,
                 // FG3-LOG-01（DEBT-FG0ARCH04-03）：出口随装配站旋转 / 搬迁——出厂位置与端口箭头、放置障碍同一个来源。
                 position: Grid.HomeGridService.ExitPosition(state, "assembly_exit"),
-                health: ShippedHealth,
-                maxHealth: ShippedHealth,
+                health: ShippedHealthOf(def.ChassisId),
+                maxHealth: ShippedHealthOf(def.ChassisId),
                 blueprintVersion: item.BlueprintVersion,
                 loadoutSignature: loadoutSignature);
             if (!spawn.Success)

@@ -210,15 +210,19 @@ namespace GameLogic.EditorTools
             Expect(cfg.ChunkSize == 32 && cfg.LatencySteps == 6 && cfg.GoalSearchRadius == 6 && cfg.CoordLimit == GridContent.TuningInt("world.coord_limit")
                    && Mathf.Approximately(NavService.Tuning("outpost.dormant_distance_cells", 0), 300f) && Mathf.Approximately(NavService.Tuning("nav.perf.budget_ms", 0), 20f),
                 $"寻路配置来自表：区块 {cfg.ChunkSize}、采纳延迟 {cfg.LatencySteps} 步、目标就近半径 {cfg.GoalSearchRadius}、坐标上限 {cfg.CoordLimit}；休眠距离 300 格、2,000 格路线预算 20 毫秒（规格初值）");
-            byte[] table = NavService.TerrainTable();
+            ushort[] table = NavService.TerrainTable();
             byte water = GridContent.TerrainCode("water");
             byte cliff = GridContent.TerrainCode("cliff");
             byte ruin = GridContent.TerrainCode("ruin");
             byte ground = GridContent.TerrainCode("buildable");
+            byte meltpit = GridContent.TerrainCode("meltpit");
             Expect(NavGridOps.IsBlockedClass(table[water], NavConst.ClassPlayer) && NavGridOps.IsBlockedClass(table[cliff], NavConst.ClassHostile)
+                   && !NavGridOps.IsBlockedClass(table[water], NavConst.ClassAmphibious) && !NavGridOps.IsBlockedClass(table[water], NavConst.ClassNaval)
+                   && NavGridOps.IsBlockedClass(table[ground], NavConst.ClassNaval)
+                   && !NavGridOps.IsBlockedClass(table[cliff], NavConst.ClassClimb) && NavGridOps.IsBlockedClass(table[meltpit], NavConst.ClassClimb)
                    && !NavGridOps.IsBlockedClass(table[ground], NavConst.ClassPlayer) && NavGridOps.CostOf(table[ruin]) == 2 && NavGridOps.CostOf(table[ground]) == 1
                    && NavGridOps.IsBlockedClass(table[250], NavConst.ClassPlayer),
-                "地形通行代价来自 fg.TbGridTerrain.navCost：水源、悬崖不可通行（两个类别），废墟代价 2，空地 1，表里没有的地形码不可通行");
+                "地形通行代价来自 fg.TbGridTerrain.navCost：水源放行两栖/水路、悬崖放行攀爬、熔坑全挡、普通陆地挡水路，废墟代价 2，空地 1，表里没有的地形码不可通行");
             string[] keys =
             {
                 "nav.fail.start_blocked", "nav.fail.goal_blocked", "nav.fail.unreachable", "nav.fail.search_limit", "nav.fail.out_of_world", "nav.fail.unknown_terrain",

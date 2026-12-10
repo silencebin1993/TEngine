@@ -7,31 +7,44 @@ namespace BinGames.Sim.Nav
     /// <summary>
     /// FG0-ARCH-06（FG14 FGR-ARC-015 层级寻路；FG15 长距离寻路 2,000 格 ≤ 20 毫秒、工作线程）：寻路内核的常量。
     ///
-    /// 内核只认格子（1 格 = 1 米，格 (X, Y) 的中心在世界 (X, Y)）、区块（与格网同边长，初值 32）与“移动类别”，
-    /// 不认识建筑、机器、突袭之类的玩法概念：热更层把地形码 → 通行字节的对照表、建筑占地是否挡路传进来。
-    /// 每格一个字节：高 4 位 = 通行代价倍率（1～15），低 4 位 = 各移动类别是否被挡（第 c 位 = 类别 c 被挡）。
-    /// </summary>
-    public static class NavConst
-    {
-        /// <summary>存档快照格式版本（<see cref="NavKernel.SerializePending"/>）。2 = 加“在飞期间地形变化”标志；1 仍可读（标志按 false）。</summary>
-        public const int FormatVersion = 2;
+        /// <summary>
+        /// 内核只认格子（1 格 = 1 米，格 (X, Y) 的中心在世界 (X, Y)）、区块（与格网同边长，初值 32）与“移动类别”，
+        /// 不认识建筑、机器、突袭之类的玩法概念：热更层把地形码 → 通行编码的对照表、建筑占地是否挡路传进来。
+        /// 每格一个 <see cref="ushort"/>：bits 8..11 = 通行代价倍率（1～15），低 8 位 = 各移动类别是否被挡（第 c 位 = 类别 c 被挡）。
+        /// </summary>
+        public static class NavConst
+        {
+            /// <summary>存档快照格式版本（<see cref="NavKernel.SerializePending"/>）。3 = 格网扩为 ushort 8 类别掩码；1/2 仍可读。</summary>
+            public const int FormatVersion = 3;
 
-        /// <summary>快照魔数 “NAV1”。</summary>
-        public const uint Magic = 0x3156414E;
+            /// <summary>快照魔数 “NAV1”。</summary>
+            public const uint Magic = 0x3156414E;
 
-        /// <summary>移动类别上限（低 4 位）。</summary>
-        public const int MaxClasses = 4;
+            /// <summary>移动类别上限（低 8 位）。</summary>
+            public const int MaxClasses = 8;
 
-        /// <summary>己方地面单位（机器、远征队）。</summary>
-        public const byte ClassPlayer = 0;
+            /// <summary>通行代价移位量（bits 8..11）。</summary>
+            public const int CostShift = 8;
 
-        /// <summary>敌方地面单位（突袭者、巡逻）。FG06 的闸门“己方可过、敌方等同屏障”靠两个类别区分。</summary>
-        public const byte ClassHostile = 1;
+            /// <summary>己方地面单位（普通陆地机器、远征队）。</summary>
+            public const byte ClassPlayer = 0;
 
-        public const byte BlockAll = 0x0F;
+            /// <summary>敌方地面单位（突袭者、巡逻）。FG06 的闸门“己方可过、敌方等同屏障”靠两个类别区分。</summary>
+            public const byte ClassHostile = 1;
 
-        /// <summary>完全不能走的格子（地形不可通行 / 超出世界 / 地形未知）。</summary>
-        public const byte Solid = (1 << 4) | BlockAll;
+            /// <summary>两栖单位（悬浮：陆地 + 浅水）。</summary>
+            public const byte ClassAmphibious = 2;
+
+            /// <summary>攀爬单位（六足：陆地 + 低崖/断层）。</summary>
+            public const byte ClassClimb = 3;
+
+            /// <summary>水路单位（船体：水域 + 沿岸浅滩，禁内陆干地）。</summary>
+            public const byte ClassNaval = 4;
+
+            public const byte BlockAll = 0xFF;
+
+            /// <summary>完全不能走的格子（地形不可通行 / 超出世界 / 地形未知）。</summary>
+            public const ushort Solid = (ushort)((1 << CostShift) | BlockAll);
 
         /// <summary>直走一格的基础代价（两格代价倍率的平均 × 10）；斜走 × 14。整数运算，结果与平台无关。</summary>
         public const int Ortho = 10;
