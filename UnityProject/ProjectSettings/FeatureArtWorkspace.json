@@ -5424,7 +5424,7 @@
         {
             "id": "mch_player_wheeled",
             "parentId": "chassis",
-            "title": "搬运轮式",
+            "title": "轮式",
             "kind": "概念与需求",
             "sourceId": "mch_player_wheeled",
             "slotId": "",
@@ -5443,7 +5443,7 @@
         {
             "id": "mch_player_wheeled_base",
             "parentId": "mch_player_wheeled",
-            "title": "搬运轮式 · 基础模型",
+            "title": "轮式 · 基础模型",
             "kind": "成品模型",
             "sourceId": "mch_player_wheeled_base",
             "slotId": "custom.mch_player_wheeled_base",
@@ -5462,7 +5462,7 @@
         {
             "id": "icn_mch_player_wheeled",
             "parentId": "mch_player_wheeled",
-            "title": "搬运轮式 · 图标",
+            "title": "轮式 · 图标",
             "kind": "图标",
             "sourceId": "icn_mch_player_wheeled",
             "slotId": "custom.icn_mch_player_wheeled",
@@ -5596,7 +5596,7 @@
         {
             "id": "mch_player_tracked",
             "parentId": "chassis",
-            "title": "战斗履带",
+            "title": "履带",
             "kind": "概念与需求",
             "sourceId": "mch_player_tracked",
             "slotId": "",
@@ -5616,7 +5616,7 @@
         {
             "id": "mch_player_tracked_base",
             "parentId": "mch_player_tracked",
-            "title": "战斗履带 · 基础模型",
+            "title": "履带 · 基础模型",
             "kind": "成品模型",
             "sourceId": "mch_player_tracked_base",
             "slotId": "custom.mch_player_tracked_base",
@@ -5636,7 +5636,7 @@
         {
             "id": "icn_mch_player_tracked",
             "parentId": "mch_player_tracked",
-            "title": "战斗履带 · 图标",
+            "title": "履带 · 图标",
             "kind": "图标",
             "sourceId": "icn_mch_player_tracked",
             "slotId": "custom.icn_mch_player_tracked",
@@ -5791,7 +5791,7 @@
         {
             "id": "mch_player_hover",
             "parentId": "chassis",
-            "title": "维修悬浮（两栖）",
+            "title": "悬浮",
             "kind": "概念与需求",
             "sourceId": "mch_player_hover",
             "slotId": "",
@@ -5810,7 +5810,7 @@
         {
             "id": "mch_player_hover_base",
             "parentId": "mch_player_hover",
-            "title": "维修悬浮（两栖） · 基础模型",
+            "title": "悬浮 · 基础模型",
             "kind": "成品模型",
             "sourceId": "mch_player_hover_base",
             "slotId": "custom.mch_player_hover_base",
@@ -5829,7 +5829,7 @@
         {
             "id": "icn_mch_player_hover",
             "parentId": "mch_player_hover",
-            "title": "维修悬浮 · 图标",
+            "title": "悬浮 · 图标",
             "kind": "图标",
             "sourceId": "icn_mch_player_hover",
             "slotId": "custom.icn_mch_player_hover",
@@ -6307,7 +6307,7 @@
         {
             "id": "mch_player_legged",
             "parentId": "chassis",
-            "title": "越野多足",
+            "title": "六足",
             "kind": "概念与需求",
             "sourceId": "mch_player_legged",
             "slotId": "",
@@ -6327,7 +6327,7 @@
         {
             "id": "mch_player_legged_base",
             "parentId": "mch_player_legged",
-            "title": "越野多足 · 基础模型",
+            "title": "六足 · 基础模型",
             "kind": "成品模型",
             "sourceId": "mch_player_legged_base",
             "slotId": "custom.mch_player_legged_base",
@@ -6347,7 +6347,7 @@
         {
             "id": "icn_mch_player_legged",
             "parentId": "mch_player_legged",
-            "title": "越野多足 · 图标",
+            "title": "六足 · 图标",
             "kind": "图标",
             "sourceId": "icn_mch_player_legged",
             "slotId": "custom.icn_mch_player_legged",
@@ -7210,7 +7210,7 @@
         {
             "id": "mch_player_dash_ram",
             "parentId": "components",
-            "title": "冲刺器",
+            "title": "相位推进器",
             "kind": "概念与需求",
             "sourceId": "mch_player_dash_ram",
             "slotId": "",
@@ -7229,7 +7229,7 @@
         {
             "id": "mch_player_dash_ram_base",
             "parentId": "mch_player_dash_ram",
-            "title": "冲刺器 · 基础模型",
+            "title": "相位推进器 · 基础模型",
             "kind": "成品模型",
             "sourceId": "mch_player_dash_ram_base",
             "slotId": "custom.mch_player_dash_ram_base",
@@ -7248,7 +7248,7 @@
         {
             "id": "icn_mch_player_dash_ram",
             "parentId": "mch_player_dash_ram",
-            "title": "冲刺器 · 图标",
+            "title": "相位推进器 · 图标",
             "kind": "图标",
             "sourceId": "icn_mch_player_dash_ram",
             "slotId": "custom.icn_mch_player_dash_ram",
@@ -7266,7 +7266,7 @@
         {
             "id": "mch_player_dash_ram_morph",
             "parentId": "mch_player_dash_ram",
-            "title": "冲刺器 · 形变态",
+            "title": "相位推进器 · 形变态",
             "kind": "成品模型",
             "sourceId": "mch_player_dash_ram_morph",
             "slotId": "custom.mch_player_dash_ram_morph",
@@ -7287,7 +7287,7 @@
         {
             "id": "mch_player_dash_ram_nozzle",
             "parentId": "mch_player_dash_ram",
-            "title": "冲刺器 · 喷口态",
+            "title": "相位推进器 · 喷口态",
             "kind": "成品模型",
             "sourceId": "mch_player_dash_ram_nozzle",
             "slotId": "custom.mch_player_dash_ram_nozzle",
@@ -7308,7 +7308,7 @@
         {
             "id": "mch_player_dash_ram_coil",
             "parentId": "mch_player_dash_ram",
-            "title": "冲刺器 · 线圈态",
+            "title": "相位推进器 · 线圈态",
             "kind": "成品模型",
             "sourceId": "mch_player_dash_ram_coil",
             "slotId": "custom.mch_player_dash_ram_coil",
@@ -7351,7 +7351,7 @@
         {
             "id": "mch_player_marker",
             "parentId": "components",
-            "title": "标记器",
+            "title": "全息锁定吊舱",
             "kind": "概念与需求",
             "sourceId": "mch_player_marker",
             "slotId": "",
@@ -7370,7 +7370,7 @@
         {
             "id": "mch_player_marker_base",
             "parentId": "mch_player_marker",
-            "title": "标记器 · 基础模型",
+            "title": "全息锁定吊舱 · 基础模型",
             "kind": "成品模型",
             "sourceId": "mch_player_marker_base",
             "slotId": "custom.mch_player_marker_base",
@@ -7389,7 +7389,7 @@
         {
             "id": "icn_mch_player_marker",
             "parentId": "mch_player_marker",
-            "title": "标记器 · 图标",
+            "title": "全息锁定吊舱 · 图标",
             "kind": "图标",
             "sourceId": "icn_mch_player_marker",
             "slotId": "custom.icn_mch_player_marker",
@@ -7407,7 +7407,7 @@
         {
             "id": "mch_player_marker_morph",
             "parentId": "mch_player_marker",
-            "title": "标记器 · 形变态",
+            "title": "全息锁定吊舱 · 形变态",
             "kind": "成品模型",
             "sourceId": "mch_player_marker_morph",
             "slotId": "custom.mch_player_marker_morph",
@@ -7428,7 +7428,7 @@
         {
             "id": "mch_player_marker_nozzle",
             "parentId": "mch_player_marker",
-            "title": "标记器 · 喷口态",
+            "title": "全息锁定吊舱 · 喷口态",
             "kind": "成品模型",
             "sourceId": "mch_player_marker_nozzle",
             "slotId": "custom.mch_player_marker_nozzle",
@@ -7449,7 +7449,7 @@
         {
             "id": "mch_player_marker_coil",
             "parentId": "mch_player_marker",
-            "title": "标记器 · 线圈态",
+            "title": "全息锁定吊舱 · 线圈态",
             "kind": "成品模型",
             "sourceId": "mch_player_marker_coil",
             "slotId": "custom.mch_player_marker_coil",
@@ -7492,7 +7492,7 @@
         {
             "id": "mch_player_hydraulic_hammer",
             "parentId": "components",
-            "title": "液压刺锤",
+            "title": "热熔打桩臂",
             "kind": "概念与需求",
             "sourceId": "mch_player_hydraulic_hammer",
             "slotId": "",
@@ -7511,7 +7511,7 @@
         {
             "id": "mch_player_hydraulic_hammer_base",
             "parentId": "mch_player_hydraulic_hammer",
-            "title": "液压刺锤 · 基础模型",
+            "title": "热熔打桩臂 · 基础模型",
             "kind": "成品模型",
             "sourceId": "mch_player_hydraulic_hammer_base",
             "slotId": "custom.mch_player_hydraulic_hammer_base",
@@ -7530,7 +7530,7 @@
         {
             "id": "icn_mch_player_hydraulic_hammer",
             "parentId": "mch_player_hydraulic_hammer",
-            "title": "液压刺锤 · 图标",
+            "title": "热熔打桩臂 · 图标",
             "kind": "图标",
             "sourceId": "icn_mch_player_hydraulic_hammer",
             "slotId": "custom.icn_mch_player_hydraulic_hammer",
@@ -7548,7 +7548,7 @@
         {
             "id": "mch_player_hydraulic_hammer_morph",
             "parentId": "mch_player_hydraulic_hammer",
-            "title": "液压刺锤 · 形变态",
+            "title": "热熔打桩臂 · 形变态",
             "kind": "成品模型",
             "sourceId": "mch_player_hydraulic_hammer_morph",
             "slotId": "custom.mch_player_hydraulic_hammer_morph",
@@ -7569,7 +7569,7 @@
         {
             "id": "mch_player_hydraulic_hammer_nozzle",
             "parentId": "mch_player_hydraulic_hammer",
-            "title": "液压刺锤 · 喷口态",
+            "title": "热熔打桩臂 · 喷口态",
             "kind": "成品模型",
             "sourceId": "mch_player_hydraulic_hammer_nozzle",
             "slotId": "custom.mch_player_hydraulic_hammer_nozzle",
@@ -7590,7 +7590,7 @@
         {
             "id": "mch_player_hydraulic_hammer_coil",
             "parentId": "mch_player_hydraulic_hammer",
-            "title": "液压刺锤 · 线圈态",
+            "title": "热熔打桩臂 · 线圈态",
             "kind": "成品模型",
             "sourceId": "mch_player_hydraulic_hammer_coil",
             "slotId": "custom.mch_player_hydraulic_hammer_coil",
@@ -7633,7 +7633,7 @@
         {
             "id": "mch_player_dozer",
             "parentId": "components",
-            "title": "推铲",
+            "title": "斥力震波炮",
             "kind": "概念与需求",
             "sourceId": "mch_player_dozer",
             "slotId": "",
@@ -7652,7 +7652,7 @@
         {
             "id": "mch_player_dozer_base",
             "parentId": "mch_player_dozer",
-            "title": "推铲 · 基础模型",
+            "title": "斥力震波炮 · 基础模型",
             "kind": "成品模型",
             "sourceId": "mch_player_dozer_base",
             "slotId": "custom.mch_player_dozer_base",
@@ -7671,7 +7671,7 @@
         {
             "id": "icn_mch_player_dozer",
             "parentId": "mch_player_dozer",
-            "title": "推铲 · 图标",
+            "title": "斥力震波炮 · 图标",
             "kind": "图标",
             "sourceId": "icn_mch_player_dozer",
             "slotId": "custom.icn_mch_player_dozer",
@@ -7689,7 +7689,7 @@
         {
             "id": "mch_player_dozer_morph",
             "parentId": "mch_player_dozer",
-            "title": "推铲 · 形变态",
+            "title": "斥力震波炮 · 形变态",
             "kind": "成品模型",
             "sourceId": "mch_player_dozer_morph",
             "slotId": "custom.mch_player_dozer_morph",
@@ -7710,7 +7710,7 @@
         {
             "id": "mch_player_dozer_nozzle",
             "parentId": "mch_player_dozer",
-            "title": "推铲 · 喷口态",
+            "title": "斥力震波炮 · 喷口态",
             "kind": "成品模型",
             "sourceId": "mch_player_dozer_nozzle",
             "slotId": "custom.mch_player_dozer_nozzle",
@@ -7731,7 +7731,7 @@
         {
             "id": "mch_player_dozer_coil",
             "parentId": "mch_player_dozer",
-            "title": "推铲 · 线圈态",
+            "title": "斥力震波炮 · 线圈态",
             "kind": "成品模型",
             "sourceId": "mch_player_dozer_coil",
             "slotId": "custom.mch_player_dozer_coil",
@@ -7774,7 +7774,7 @@
         {
             "id": "mch_player_blade_ring",
             "parentId": "components",
-            "title": "旋刃环",
+            "title": "磁浮飞刃阵",
             "kind": "概念与需求",
             "sourceId": "mch_player_blade_ring",
             "slotId": "",
@@ -7793,7 +7793,7 @@
         {
             "id": "mch_player_blade_ring_base",
             "parentId": "mch_player_blade_ring",
-            "title": "旋刃环 · 基础模型",
+            "title": "磁浮飞刃阵 · 基础模型",
             "kind": "成品模型",
             "sourceId": "mch_player_blade_ring_base",
             "slotId": "custom.mch_player_blade_ring_base",
@@ -7812,7 +7812,7 @@
         {
             "id": "icn_mch_player_blade_ring",
             "parentId": "mch_player_blade_ring",
-            "title": "旋刃环 · 图标",
+            "title": "磁浮飞刃阵 · 图标",
             "kind": "图标",
             "sourceId": "icn_mch_player_blade_ring",
             "slotId": "custom.icn_mch_player_blade_ring",
@@ -7830,7 +7830,7 @@
         {
             "id": "mch_player_blade_ring_morph",
             "parentId": "mch_player_blade_ring",
-            "title": "旋刃环 · 形变态",
+            "title": "磁浮飞刃阵 · 形变态",
             "kind": "成品模型",
             "sourceId": "mch_player_blade_ring_morph",
             "slotId": "custom.mch_player_blade_ring_morph",
@@ -7851,7 +7851,7 @@
         {
             "id": "mch_player_blade_ring_nozzle",
             "parentId": "mch_player_blade_ring",
-            "title": "旋刃环 · 喷口态",
+            "title": "磁浮飞刃阵 · 喷口态",
             "kind": "成品模型",
             "sourceId": "mch_player_blade_ring_nozzle",
             "slotId": "custom.mch_player_blade_ring_nozzle",
@@ -7872,7 +7872,7 @@
         {
             "id": "mch_player_blade_ring_coil",
             "parentId": "mch_player_blade_ring",
-            "title": "旋刃环 · 线圈态",
+            "title": "磁浮飞刃阵 · 线圈态",
             "kind": "成品模型",
             "sourceId": "mch_player_blade_ring_coil",
             "slotId": "custom.mch_player_blade_ring_coil",
@@ -7915,7 +7915,7 @@
         {
             "id": "mch_player_dismantling_clamp",
             "parentId": "components",
-            "title": "拆解钳",
+            "title": "磁力撕裂臂",
             "kind": "概念与需求",
             "sourceId": "mch_player_dismantling_clamp",
             "slotId": "",
@@ -7934,7 +7934,7 @@
         {
             "id": "mch_player_dismantling_clamp_base",
             "parentId": "mch_player_dismantling_clamp",
-            "title": "拆解钳 · 基础模型",
+            "title": "磁力撕裂臂 · 基础模型",
             "kind": "成品模型",
             "sourceId": "mch_player_dismantling_clamp_base",
             "slotId": "custom.mch_player_dismantling_clamp_base",
@@ -7953,7 +7953,7 @@
         {
             "id": "icn_mch_player_dismantling_clamp",
             "parentId": "mch_player_dismantling_clamp",
-            "title": "拆解钳 · 图标",
+            "title": "磁力撕裂臂 · 图标",
             "kind": "图标",
             "sourceId": "icn_mch_player_dismantling_clamp",
             "slotId": "custom.icn_mch_player_dismantling_clamp",
@@ -7971,7 +7971,7 @@
         {
             "id": "mch_player_dismantling_clamp_morph",
             "parentId": "mch_player_dismantling_clamp",
-            "title": "拆解钳 · 形变态",
+            "title": "磁力撕裂臂 · 形变态",
             "kind": "成品模型",
             "sourceId": "mch_player_dismantling_clamp_morph",
             "slotId": "custom.mch_player_dismantling_clamp_morph",
@@ -7992,7 +7992,7 @@
         {
             "id": "mch_player_dismantling_clamp_nozzle",
             "parentId": "mch_player_dismantling_clamp",
-            "title": "拆解钳 · 喷口态",
+            "title": "磁力撕裂臂 · 喷口态",
             "kind": "成品模型",
             "sourceId": "mch_player_dismantling_clamp_nozzle",
             "slotId": "custom.mch_player_dismantling_clamp_nozzle",
@@ -8013,7 +8013,7 @@
         {
             "id": "mch_player_dismantling_clamp_coil",
             "parentId": "mch_player_dismantling_clamp",
-            "title": "拆解钳 · 线圈态",
+            "title": "磁力撕裂臂 · 线圈态",
             "kind": "成品模型",
             "sourceId": "mch_player_dismantling_clamp_coil",
             "slotId": "custom.mch_player_dismantling_clamp_coil",
@@ -8056,7 +8056,7 @@
         {
             "id": "mch_player_spiked_armor",
             "parentId": "components",
-            "title": "爆炸反应装甲（原尖刺外装）",
+            "title": "主动防御装甲裙",
             "kind": "概念与需求",
             "sourceId": "mch_player_spiked_armor",
             "slotId": "",
@@ -8075,7 +8075,7 @@
         {
             "id": "mch_player_spiked_armor_base",
             "parentId": "mch_player_spiked_armor",
-            "title": "爆炸反应装甲（原尖刺外装） · 基础模型",
+            "title": "主动防御装甲裙 · 基础模型",
             "kind": "成品模型",
             "sourceId": "mch_player_spiked_armor_base",
             "slotId": "custom.mch_player_spiked_armor_base",
@@ -8094,7 +8094,7 @@
         {
             "id": "icn_mch_player_spiked_armor",
             "parentId": "mch_player_spiked_armor",
-            "title": "尖刺外装 · 图标",
+            "title": "主动防御装甲裙 · 图标",
             "kind": "图标",
             "sourceId": "icn_mch_player_spiked_armor",
             "slotId": "custom.icn_mch_player_spiked_armor",
@@ -8112,7 +8112,7 @@
         {
             "id": "mch_player_spiked_armor_morph",
             "parentId": "mch_player_spiked_armor",
-            "title": "爆炸反应装甲（原尖刺外装） · 形变态",
+            "title": "主动防御装甲裙 · 形变态",
             "kind": "成品模型",
             "sourceId": "mch_player_spiked_armor_morph",
             "slotId": "custom.mch_player_spiked_armor_morph",
@@ -8133,7 +8133,7 @@
         {
             "id": "mch_player_spiked_armor_nozzle",
             "parentId": "mch_player_spiked_armor",
-            "title": "爆炸反应装甲（原尖刺外装） · 喷口态",
+            "title": "主动防御装甲裙 · 喷口态",
             "kind": "成品模型",
             "sourceId": "mch_player_spiked_armor_nozzle",
             "slotId": "custom.mch_player_spiked_armor_nozzle",
@@ -8154,7 +8154,7 @@
         {
             "id": "mch_player_spiked_armor_coil",
             "parentId": "mch_player_spiked_armor",
-            "title": "爆炸反应装甲（原尖刺外装） · 线圈态",
+            "title": "主动防御装甲裙 · 线圈态",
             "kind": "成品模型",
             "sourceId": "mch_player_spiked_armor_coil",
             "slotId": "custom.mch_player_spiked_armor_coil",
@@ -8338,7 +8338,7 @@
         {
             "id": "mch_player_sentry_stake",
             "parentId": "components",
-            "title": "哨戒桩",
+            "title": "电弧信标桩",
             "kind": "概念与需求",
             "sourceId": "mch_player_sentry_stake",
             "slotId": "",
@@ -8357,7 +8357,7 @@
         {
             "id": "mch_player_sentry_stake_base",
             "parentId": "mch_player_sentry_stake",
-            "title": "哨戒桩 · 基础模型",
+            "title": "电弧信标桩 · 基础模型",
             "kind": "成品模型",
             "sourceId": "mch_player_sentry_stake_base",
             "slotId": "custom.mch_player_sentry_stake_base",
@@ -8376,7 +8376,7 @@
         {
             "id": "icn_mch_player_sentry_stake",
             "parentId": "mch_player_sentry_stake",
-            "title": "哨戒桩 · 图标",
+            "title": "电弧信标桩 · 图标",
             "kind": "图标",
             "sourceId": "icn_mch_player_sentry_stake",
             "slotId": "custom.icn_mch_player_sentry_stake",
@@ -8394,7 +8394,7 @@
         {
             "id": "mch_player_sentry_stake_morph",
             "parentId": "mch_player_sentry_stake",
-            "title": "哨戒桩 · 形变态",
+            "title": "电弧信标桩 · 形变态",
             "kind": "成品模型",
             "sourceId": "mch_player_sentry_stake_morph",
             "slotId": "custom.mch_player_sentry_stake_morph",
@@ -8415,7 +8415,7 @@
         {
             "id": "mch_player_sentry_stake_nozzle",
             "parentId": "mch_player_sentry_stake",
-            "title": "哨戒桩 · 喷口态",
+            "title": "电弧信标桩 · 喷口态",
             "kind": "成品模型",
             "sourceId": "mch_player_sentry_stake_nozzle",
             "slotId": "custom.mch_player_sentry_stake_nozzle",
@@ -8436,7 +8436,7 @@
         {
             "id": "mch_player_sentry_stake_coil",
             "parentId": "mch_player_sentry_stake",
-            "title": "哨戒桩 · 线圈态",
+            "title": "电弧信标桩 · 线圈态",
             "kind": "成品模型",
             "sourceId": "mch_player_sentry_stake_coil",
             "slotId": "custom.mch_player_sentry_stake_coil",
@@ -8620,7 +8620,7 @@
         {
             "id": "mch_player_sprayer",
             "parentId": "components",
-            "title": "罐弹抛洒器（原喷洒器）",
+            "title": "燃油迫击炮",
             "kind": "概念与需求",
             "sourceId": "mch_player_sprayer",
             "slotId": "",
@@ -8639,7 +8639,7 @@
         {
             "id": "mch_player_sprayer_base",
             "parentId": "mch_player_sprayer",
-            "title": "罐弹抛洒器（原喷洒器） · 基础模型",
+            "title": "燃油迫击炮 · 基础模型",
             "kind": "成品模型",
             "sourceId": "mch_player_sprayer_base",
             "slotId": "custom.mch_player_sprayer_base",
@@ -8658,7 +8658,7 @@
         {
             "id": "icn_mch_player_sprayer",
             "parentId": "mch_player_sprayer",
-            "title": "喷洒器 · 图标",
+            "title": "燃油迫击炮 · 图标",
             "kind": "图标",
             "sourceId": "icn_mch_player_sprayer",
             "slotId": "custom.icn_mch_player_sprayer",
@@ -8676,7 +8676,7 @@
         {
             "id": "mch_player_sprayer_morph",
             "parentId": "mch_player_sprayer",
-            "title": "罐弹抛洒器（原喷洒器） · 形变态",
+            "title": "燃油迫击炮 · 形变态",
             "kind": "成品模型",
             "sourceId": "mch_player_sprayer_morph",
             "slotId": "custom.mch_player_sprayer_morph",
@@ -8697,7 +8697,7 @@
         {
             "id": "mch_player_sprayer_nozzle",
             "parentId": "mch_player_sprayer",
-            "title": "罐弹抛洒器（原喷洒器） · 喷口态",
+            "title": "燃油迫击炮 · 喷口态",
             "kind": "成品模型",
             "sourceId": "mch_player_sprayer_nozzle",
             "slotId": "custom.mch_player_sprayer_nozzle",
@@ -8718,7 +8718,7 @@
         {
             "id": "mch_player_sprayer_coil",
             "parentId": "mch_player_sprayer",
-            "title": "罐弹抛洒器（原喷洒器） · 线圈态",
+            "title": "燃油迫击炮 · 线圈态",
             "kind": "成品模型",
             "sourceId": "mch_player_sprayer_coil",
             "slotId": "custom.mch_player_sprayer_coil",
@@ -8761,7 +8761,7 @@
         {
             "id": "mch_player_shock_pulse",
             "parentId": "components",
-            "title": "震荡脉冲器",
+            "title": "奇点内爆器",
             "kind": "概念与需求",
             "sourceId": "mch_player_shock_pulse",
             "slotId": "",
@@ -8780,7 +8780,7 @@
         {
             "id": "mch_player_shock_pulse_base",
             "parentId": "mch_player_shock_pulse",
-            "title": "震荡脉冲器 · 基础模型",
+            "title": "奇点内爆器 · 基础模型",
             "kind": "成品模型",
             "sourceId": "mch_player_shock_pulse_base",
             "slotId": "custom.mch_player_shock_pulse_base",
@@ -8799,7 +8799,7 @@
         {
             "id": "icn_mch_player_shock_pulse",
             "parentId": "mch_player_shock_pulse",
-            "title": "震荡脉冲器 · 图标",
+            "title": "奇点内爆器 · 图标",
             "kind": "图标",
             "sourceId": "icn_mch_player_shock_pulse",
             "slotId": "custom.icn_mch_player_shock_pulse",
@@ -8817,7 +8817,7 @@
         {
             "id": "mch_player_shock_pulse_morph",
             "parentId": "mch_player_shock_pulse",
-            "title": "震荡脉冲器 · 形变态",
+            "title": "奇点内爆器 · 形变态",
             "kind": "成品模型",
             "sourceId": "mch_player_shock_pulse_morph",
             "slotId": "custom.mch_player_shock_pulse_morph",
@@ -8838,7 +8838,7 @@
         {
             "id": "mch_player_shock_pulse_nozzle",
             "parentId": "mch_player_shock_pulse",
-            "title": "震荡脉冲器 · 喷口态",
+            "title": "奇点内爆器 · 喷口态",
             "kind": "成品模型",
             "sourceId": "mch_player_shock_pulse_nozzle",
             "slotId": "custom.mch_player_shock_pulse_nozzle",
@@ -8859,7 +8859,7 @@
         {
             "id": "mch_player_shock_pulse_coil",
             "parentId": "mch_player_shock_pulse",
-            "title": "震荡脉冲器 · 线圈态",
+            "title": "奇点内爆器 · 线圈态",
             "kind": "成品模型",
             "sourceId": "mch_player_shock_pulse_coil",
             "slotId": "custom.mch_player_shock_pulse_coil",
@@ -8902,7 +8902,7 @@
         {
             "id": "mch_player_module_heavy_armor",
             "parentId": "modules",
-            "title": "重甲",
+            "title": "复合重甲",
             "kind": "概念与需求",
             "sourceId": "mch_player_module_heavy_armor",
             "slotId": "",
@@ -8921,7 +8921,7 @@
         {
             "id": "mch_player_module_heavy_armor_base",
             "parentId": "mch_player_module_heavy_armor",
-            "title": "重甲 · 基础模型",
+            "title": "复合重甲 · 基础模型",
             "kind": "成品模型",
             "sourceId": "mch_player_module_heavy_armor_base",
             "slotId": "custom.mch_player_module_heavy_armor_base",
@@ -8940,7 +8940,7 @@
         {
             "id": "icn_mch_player_module_heavy_armor",
             "parentId": "mch_player_module_heavy_armor",
-            "title": "重甲 · 图标",
+            "title": "复合重甲 · 图标",
             "kind": "图标",
             "sourceId": "icn_mch_player_module_heavy_armor",
             "slotId": "custom.icn_mch_player_module_heavy_armor",
@@ -8958,7 +8958,7 @@
         {
             "id": "mch_player_module_cooling_fin",
             "parentId": "modules",
-            "title": "散热鳍",
+            "title": "过载液冷排",
             "kind": "概念与需求",
             "sourceId": "mch_player_module_cooling_fin",
             "slotId": "",
@@ -8977,7 +8977,7 @@
         {
             "id": "mch_player_module_cooling_fin_base",
             "parentId": "mch_player_module_cooling_fin",
-            "title": "散热鳍 · 基础模型",
+            "title": "过载液冷排 · 基础模型",
             "kind": "成品模型",
             "sourceId": "mch_player_module_cooling_fin_base",
             "slotId": "custom.mch_player_module_cooling_fin_base",
@@ -8996,7 +8996,7 @@
         {
             "id": "icn_mch_player_module_cooling_fin",
             "parentId": "mch_player_module_cooling_fin",
-            "title": "散热鳍 · 图标",
+            "title": "过载液冷排 · 图标",
             "kind": "图标",
             "sourceId": "icn_mch_player_module_cooling_fin",
             "slotId": "custom.icn_mch_player_module_cooling_fin",
@@ -9014,7 +9014,7 @@
         {
             "id": "mch_player_module_cargo",
             "parentId": "modules",
-            "title": "货舱",
+            "title": "磁吸货舱",
             "kind": "概念与需求",
             "sourceId": "mch_player_module_cargo",
             "slotId": "",
@@ -9033,7 +9033,7 @@
         {
             "id": "mch_player_module_cargo_base",
             "parentId": "mch_player_module_cargo",
-            "title": "货舱 · 基础模型",
+            "title": "磁吸货舱 · 基础模型",
             "kind": "成品模型",
             "sourceId": "mch_player_module_cargo_base",
             "slotId": "custom.mch_player_module_cargo_base",
@@ -9052,7 +9052,7 @@
         {
             "id": "icn_mch_player_module_cargo",
             "parentId": "mch_player_module_cargo",
-            "title": "货舱 · 图标",
+            "title": "磁吸货舱 · 图标",
             "kind": "图标",
             "sourceId": "icn_mch_player_module_cargo",
             "slotId": "custom.icn_mch_player_module_cargo",
@@ -9070,7 +9070,7 @@
         {
             "id": "mch_player_module_signal_relay",
             "parentId": "modules",
-            "title": "信号中继",
+            "title": "折叠信号中继",
             "kind": "概念与需求",
             "sourceId": "mch_player_module_signal_relay",
             "slotId": "",
@@ -9089,7 +9089,7 @@
         {
             "id": "mch_player_module_signal_relay_base",
             "parentId": "mch_player_module_signal_relay",
-            "title": "信号中继 · 基础模型",
+            "title": "折叠信号中继 · 基础模型",
             "kind": "成品模型",
             "sourceId": "mch_player_module_signal_relay_base",
             "slotId": "custom.mch_player_module_signal_relay_base",
@@ -9108,7 +9108,7 @@
         {
             "id": "icn_mch_player_module_signal_relay",
             "parentId": "mch_player_module_signal_relay",
-            "title": "信号中继 · 图标",
+            "title": "折叠信号中继 · 图标",
             "kind": "图标",
             "sourceId": "icn_mch_player_module_signal_relay",
             "slotId": "custom.icn_mch_player_module_signal_relay",
@@ -25231,7 +25231,7 @@
         {
             "id": "mch_player_ring_sprinkler",
             "parentId": "components",
-            "title": "环形喷淋架",
+            "title": "导电水幕",
             "kind": "概念与需求",
             "sourceId": "mch_player_ring_sprinkler",
             "slotId": "",
@@ -25248,7 +25248,7 @@
         {
             "id": "mch_player_ring_sprinkler_base",
             "parentId": "mch_player_ring_sprinkler",
-            "title": "环形喷淋架 · 基础模型",
+            "title": "导电水幕 · 基础模型",
             "kind": "成品模型",
             "sourceId": "mch_player_ring_sprinkler_base",
             "slotId": "custom.mch_player_ring_sprinkler_base",
@@ -25299,7 +25299,7 @@
         {
             "id": "mch_player_worm_drill",
             "parentId": "components",
-            "title": "掘进钻头",
+            "title": "震地裂岩炮",
             "kind": "概念与需求",
             "sourceId": "mch_player_worm_drill",
             "slotId": "",
@@ -25316,7 +25316,7 @@
         {
             "id": "mch_player_worm_drill_base",
             "parentId": "mch_player_worm_drill",
-            "title": "掘进钻头 · 基础模型",
+            "title": "震地裂岩炮 · 基础模型",
             "kind": "成品模型",
             "sourceId": "mch_player_worm_drill_base",
             "slotId": "custom.mch_player_worm_drill_base",
@@ -25469,7 +25469,7 @@
         {
             "id": "mch_player_module_armor_skirt",
             "parentId": "modules",
-            "title": "装甲裙板",
+            "title": "铸造偏转侧盾",
             "kind": "概念与需求",
             "sourceId": "mch_player_module_armor_skirt",
             "slotId": "",
@@ -25486,7 +25486,7 @@
         {
             "id": "mch_player_module_armor_skirt_base",
             "parentId": "mch_player_module_armor_skirt",
-            "title": "装甲裙板 · 基础模型",
+            "title": "铸造偏转侧盾 · 基础模型",
             "kind": "成品模型",
             "sourceId": "mch_player_module_armor_skirt_base",
             "slotId": "custom.mch_player_module_armor_skirt_base",
@@ -27791,6 +27791,108 @@
             "requirementStatus": "待制作",
             "designSources": [
                 "production/design/art-rules/06-提示词-环境与地形.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "mch_player_colossus",
+            "parentId": "chassis",
+            "title": "巨像",
+            "kind": "概念与需求",
+            "sourceId": "mch_player_colossus",
+            "slotId": "",
+            "notes": "",
+            "designId": "mch_player_colossus",
+            "faction": "玩家",
+            "requirementStatus": "已绑定",
+            "designSources": [
+                "production/design/art-rules/20-Midjourney与Gemini出图口径.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "mch_player_colossus_base",
+            "parentId": "mch_player_colossus",
+            "title": "巨像 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "mch_player_colossus_base",
+            "slotId": "custom.mch_player_colossus_base",
+            "notes": "",
+            "designId": "mch_player_colossus_base",
+            "faction": "玩家",
+            "requirementStatus": "已绑定",
+            "designSources": [
+                "production/design/art-rules/20-Midjourney与Gemini出图口径.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "icn_mch_player_colossus",
+            "parentId": "mch_player_colossus",
+            "title": "巨像 · 图标",
+            "kind": "图标",
+            "sourceId": "icn_mch_player_colossus",
+            "slotId": "custom.icn_mch_player_colossus",
+            "notes": "巨像对象图标（按 2026-10-11 清晰细线结构图标约定，与 production/design/art-rules/20-Midjourney与Gemini出图口径.md 同步）。",
+            "designId": "icn_mch_player_colossus",
+            "faction": "玩家",
+            "requirementStatus": "待验收",
+            "designSources": [
+                "production/design/art-rules/20-Midjourney与Gemini出图口径.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "mch_player_burrow",
+            "parentId": "chassis",
+            "title": "掘进",
+            "kind": "概念与需求",
+            "sourceId": "mch_player_burrow",
+            "slotId": "",
+            "notes": "",
+            "designId": "mch_player_burrow",
+            "faction": "玩家",
+            "requirementStatus": "已绑定",
+            "designSources": [
+                "production/design/art-rules/20-Midjourney与Gemini出图口径.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "mch_player_burrow_base",
+            "parentId": "mch_player_burrow",
+            "title": "掘进 · 基础模型",
+            "kind": "成品模型",
+            "sourceId": "mch_player_burrow_base",
+            "slotId": "custom.mch_player_burrow_base",
+            "notes": "",
+            "designId": "mch_player_burrow_base",
+            "faction": "玩家",
+            "requirementStatus": "已绑定",
+            "designSources": [
+                "production/design/art-rules/20-Midjourney与Gemini出图口径.md"
+            ],
+            "dependencyIds": [],
+            "archived": false
+        },
+        {
+            "id": "icn_mch_player_burrow",
+            "parentId": "mch_player_burrow",
+            "title": "掘进 · 图标",
+            "kind": "图标",
+            "sourceId": "icn_mch_player_burrow",
+            "slotId": "custom.icn_mch_player_burrow",
+            "notes": "掘进对象图标（按 2026-10-11 清晰细线结构图标约定，与 production/design/art-rules/20-Midjourney与Gemini出图口径.md 同步）。",
+            "designId": "icn_mch_player_burrow",
+            "faction": "玩家",
+            "requirementStatus": "待验收",
+            "designSources": [
+                "production/design/art-rules/20-Midjourney与Gemini出图口径.md"
             ],
             "dependencyIds": [],
             "archived": false
