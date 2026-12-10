@@ -2134,6 +2134,7 @@ namespace BinGames.Sim.Combat
             }
             // FG10-FAC-01（FGR-AIR-010）：格斗 / 力场 / 布区（以及地面专属行为，groundOnly）不选空中目标。
             bool hitsAir = !groundOnly && CanHitAir(ref d, i);
+            bool blockGround = IsAir(ref d, i) && !CanHitGroundFromAir(ref d, i);
             byte want = d.Faction[i] == (byte)CombatFaction.Player ? (byte)CombatFaction.Hostile : (byte)CombatFaction.Player;
             double2 pos = d.Pos[i];
             int best = -1;
@@ -2158,7 +2159,7 @@ namespace BinGames.Sim.Combat
                     {
                         int k = grid.Slots[e];
                         if (k == i || d.Faction[k] != want || !d.IsAlive(k) || !IsTargetableForFoe(ref d, k) || d.Has(k, CombatUnitFlags.Stealthed)
-                            || d.Has(k, CombatUnitFlags.AreaOnly) || (!hitsAir && IsAir(ref d, k)) || (IsAir(ref d, i) && !IsAir(ref d, k) && !CanHitGroundFromAir(ref d, i)))
+                            || d.Has(k, CombatUnitFlags.AreaOnly) || (!hitsAir && IsAir(ref d, k)) || (blockGround && !IsAir(ref d, k)))
                         {
                             continue;
                         }

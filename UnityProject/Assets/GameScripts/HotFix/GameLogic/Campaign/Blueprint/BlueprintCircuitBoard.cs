@@ -960,10 +960,7 @@ namespace GameLogic.Campaign.Blueprint
         }
 
         private static bool IsTopOnlyStructure(string structureId) =>
-            structureId == ComponentCatalog.StructCargoId
-            || structureId == ComponentCatalog.StructRelayId
-            || structureId == ComponentCatalog.StructStealthCloakId
-            || structureId == ComponentCatalog.StructFinCrownId;
+            ComponentCatalog.TryGet(structureId, out MechanicalContentDef def) && def.IsTopMount;
 
         /// <summary>FG2-FW-02：失败码——组件与固定底盘（炮塔）不兼容。</summary>
         public const string TurretIncompatibleCode = "turret_incompatible";

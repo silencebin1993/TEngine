@@ -4,10 +4,12 @@ using System.Diagnostics;
 using System.Linq;
 using System.Text;
 using BinGames.Sim.Combat;
+using BinGames.Sim.Nav;
 using GameLogic.Campaign.Combat;
 using GameLogic.Campaign.Content;
 using GameLogic.Campaign.Emergence;
 using GameLogic.Campaign.Grid;
+using GameLogic.Campaign.Nav;
 using GameLogic.Campaign.Signal;
 using GameLogic.Core;
 using GameLogic.Localization;
@@ -619,17 +621,50 @@ namespace GameLogic.EditorTools
                     $"移动命令触发 + 单次穿怪仅撞 1 次（Impacts={kp.EmgBusStats.Impacts}，敌掉血 {e1Lost:0.##}）+ 瞬发震波场 {pushFields} 个（终位置 y={endY:0.##}）");
             }
 
-            // WASD 直控触发 + 静态障碍圆阻挡防穿墙
-            using (CombatKernel kw = NewKernel())
+            // WASD 直控触发 + 格网墙体与静态障碍圆阻挡防穿墙
+            NavConfig navCfg = NavService.ConfigFromTuning();
+            using (var nav = new NavKernel(navCfg, NavService.TerrainTable(), false, default, null, null))
             {
-                int me = Machine(kw, new double2(0, 0), EmgTraitConst.None, -1, 1000f);
-                kw.SetUnitDash(me, true);
-                kw.SetObstacles(new[] { new float3(0f, 3f, 0.5f) });
-                kw.SetFlag(me, CombatUnitFlags.Possessed, true);
-                kw.SetDirectInput(me, new float2(0f, 1f));
-                StepN(kw, 30);
-                double wallY = Pos(kw, me).y;
-                Expect(wallY > 1.0 && wallY <= 2.1, $"WASD 直控触发 + 墙体阻挡防穿墙：停在 y={wallY:0.##}（≤ 障碍边 2.05 米）");
+                int cs = nav.Config.ChunkSize;
+                byte cliff = GridContent.TerrainCode("cliff");
+                var terrain = new byte[cs * cs];
+                var occ = new int[cs * cs];
+                for (int cy = -1; cy <= 0; cy++)
+                {
+                    for (int cx = -1; cx <= 0; cx++)
+                    {
+                        for (int idx = 0; idx < cs * cs; idx++)
+                        {
+                            int gx = cx * cs + idx % cs;
+                            int gy = cy * cs + idx / cs;
+                            terrain[idx] = gy == 3 && gx >= -2 && gx <= 2 ? cliff : (byte)0;
+                        }
+                        nav.PushChunk(cx, cy, terrain, occ, null, 0, false);
+                    }
+                }
+                CombatConfig wcfg = CombatSite.ConfigFromTuning();
+                wcfg.NavEnabled = 1;
+                wcfg.EmgEntity = 1;
+                using (var kw = new CombatKernel(wcfg, 64))
+                {
+                    try
+                    {
+                        CombatSite.ApplyContent(kw);
+                        kw.BindNav(nav.Mirror);
+                        int me = Machine(kw, new double2(0, 0), EmgTraitConst.None, -1, 1000f);
+                        kw.SetUnitDash(me, true);
+                        kw.SetObstacles(new[] { new float3(-1.0f, 3f, 0.6f), new float3(0f, 3f, 0.6f), new float3(1.0f, 3f, 0.6f) });
+                        kw.SetFlag(me, CombatUnitFlags.Possessed, true);
+                        kw.SetDirectInput(me, new float2(0f, 1f));
+                        StepN(kw, 30);
+                        double wallY = Pos(kw, me).y;
+                        Expect(wallY > 1.0 && wallY <= 2.55, $"WASD 直控触发 + 墙体阻挡防穿墙：停在 y={wallY:0.##}（≤ 格墙边 2.5 米）");
+                    }
+                    finally
+                    {
+                        kw.UnbindNav();
+                    }
+                }
             }
 
             // struct_fin 过载液冷排（HeatSink 标志）：过热触顶次拍在脚下排放冷却液斑块
@@ -841,7 +876,7 @@ namespace GameLogic.EditorTools
             using (CombatKernel k = NewKernel())
             {
                 k.SetWaterForTests(new double2(0, 0), 5f);
-                int wp = k.AddWeapon(new CombatWeapon { Mode = CombatWeaponMode.Instant, HasOutput = 1, Range = 10f, Damage = 1f, HeatPerShot = 10f, Dissipation = 10f, OverheatAt = 200f, RecoverBelow = 1f });
+                int wp = k.AddWeapon(new CombatWeapon { Mode = CombatWeaponMode.Instant, HasOutput = 1, Range = 10f, Damage = 1f, HeatPerShot = 50f, Dissipation = 10f, OverheatAt = 200f, RecoverBelow = 1f });
                 int hull = Machine(k, new double2(0, 0), EmgTraitConst.HullDraw, wp, 400f);
                 int plain = Machine(k, new double2(20, 0), EmgTraitConst.None, wp, 400f);
                 int fH = Foe(k, new double2(0, 5), 5000f);

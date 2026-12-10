@@ -239,6 +239,7 @@ namespace GameLogic.Campaign.Content
                 SilhouetteNote = "背部箱体剪影（真实货位机制已生效，几何体表现待美术）。",
                 LegacyFacadeId = null,
                 DebtId = null,
+                IsTopMount = true,
             },
             [StructRelayId] = new MechanicalContentDef
             {
@@ -264,6 +265,7 @@ namespace GameLogic.Campaign.Content
                 SilhouetteNote = "顶部天线杆剪影（全新内容，无 legacy 参照）。",
                 LegacyFacadeId = null,
                 DebtId = null, // DEBT-ER4CONTENT01-07（中继装到机身无个体加成）由 FG1-SIG-07 关闭：中继模块是移动覆盖源。
+                IsTopMount = true,
             },
             [StructArmorId] = new MechanicalContentDef
             {
@@ -342,6 +344,7 @@ namespace GameLogic.Campaign.Content
                 LegacyFacadeId = null,
                 DebtId = "DEBT-EMG4LOOT01-01",
                 Faction = "silent",
+                IsTopMount = true,
             },
             // EMG4-LOOT-01（FGR-FAC-009，承接 FG-GAP-150）：foundry 阵营标志组件，重甲的阵营变体（不新增载体类型）；专属行为来自 fg.TbChannelDecl 声明（ComponentCatalog 不写行为）
             [StructArmorSkirtId] = new MechanicalContentDef
@@ -397,6 +400,7 @@ namespace GameLogic.Campaign.Content
                 LegacyFacadeId = null,
                 DebtId = "DEBT-FG11FAC01-01",
                 Faction = "overclock",
+                IsTopMount = true,
             },
         };
 

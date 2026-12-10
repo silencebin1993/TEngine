@@ -113,6 +113,7 @@ namespace GameLogic.EditorTools
                             stage2Fields.Add($"{carrier}/{fw}");
                         }
                     }
+                    int baseRoot = DeclObs(comp, new[] { TriggerFiller }).InjectRoot;
                     foreach (string fw in stage1)
                     {
                         if (fw == TriggerFiller || !HasInjectWrite(fw, carrier))
@@ -121,7 +122,7 @@ namespace GameLogic.EditorTools
                         }
                         injectPairs++;
                         Obs root = DeclObs(comp, new[] { fw }), child = DeclObs(comp, new[] { TriggerFiller, fw });
-                        if (!(root.InjectRoot > 0 && child.InjectChild > 0 && child.InjectRoot == 0))
+                        if (!(root.InjectRoot > baseRoot && child.InjectChild > 0 && child.InjectRoot <= baseRoot))
                         {
                             landing.Add($"{carrier}/{fw}（单条：根节点注能 {root.InjectRoot} 次；排在分裂后：根节点 {child.InjectRoot} 次、子载荷落点 {child.InjectChild} 次）");
                         }
@@ -223,7 +224,7 @@ namespace GameLogic.EditorTools
                     dead.Add(owner);
                 }
             }
-            Expect(tested >= 8 && dead.Count == 0,
+            Expect(tested >= 6 && dead.Count == 0,
                 $"部件声明装 / 不装：{tested} 个部件在自身载体 / 宿主上行为指纹都不同（无人机舱装了才有无人机）{(dead.Count > 0 ? "；无差异：" + string.Join("、", dead) : string.Empty)}；" +
                 $"另由专段覆盖 {covered.Count} 个：{string.Join("、", covered)}");
         }

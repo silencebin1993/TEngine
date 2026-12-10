@@ -314,12 +314,12 @@ namespace GameLogic.EditorTools
                     $"对照：8 米外低伤即时射击（10 < 15）不引爆（块仍 {Intact(k, me)}，受全额 10 伤害至 {Lost(k, me):0.##}，攻击者未吃破片）");
                 CombatWeapon heavyGun = Gun;
                 heavyGun.Damage = 20f;
-                int hHigh = k.Spawn(Hostile(new double2(-8, 0), k.AddWeapon(heavyGun)));
+                int hHigh = k.Spawn(Hostile(new double2(-3.5, 0), k.AddWeapon(heavyGun)));
                 float beforeHigh = Lost(k, me);
                 k.FireAt(hHigh, me, k.Time);
                 Run(k, 0.6f);
                 Expect(Intact(k, me) == 10 && Mathf.Abs((Lost(k, me) - beforeHigh) - 10f) < 0.05f && Lost(k, hHigh) > 0f,
-                    $"8 米外高伤即时射击（20 ≥ 15）：引爆 1 块（剩 {Intact(k, me)}）、减伤一半（只掉 {Lost(k, me) - beforeHigh:0.##}）并反击破片（攻击者掉 {Lost(k, hHigh):0.##}）");
+                    $"3.5 米外高伤即时射击（20 ≥ 15）：引爆 1 块（剩 {Intact(k, me)}）、减伤一半（只掉 {Lost(k, me) - beforeHigh:0.##}）并反击破片（攻击者掉 {Lost(k, hHigh):0.##}）");
             }
             using (CombatKernel k = NewKernel(64))
             {

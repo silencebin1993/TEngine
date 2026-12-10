@@ -155,6 +155,9 @@ namespace GameLogic.Campaign.Content
 
         /// <summary>EMG4-LOOT-01（FGR-FAC-009）：阵营标志组件的阵营键（silent / foundry / clarity / overclock）；普通内容 null。蓝图阵营标签与标志组件上限读它。</summary>
         public string Faction;
+
+        /// <summary>仅限顶后/顶部平台挂载的结构模块（飞行车体无顶部平台故禁装）；数据属性驱动，避免编排逻辑按内容 ID 硬编码分支。</summary>
+        public bool IsTopMount;
     }
 
     /// <summary>供审计/测试遍历用的只读集合别名。</summary>

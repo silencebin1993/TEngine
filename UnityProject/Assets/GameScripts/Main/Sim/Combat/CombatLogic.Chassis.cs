@@ -165,7 +165,7 @@ namespace BinGames.Sim.Combat
         /// <summary>掘进底盘此刻是否处于潜地不可锁定状态（存放于稀疏表 EmgTraitRun，不占 EmgUnitState / CombatUnitFlags）。</summary>
         internal static bool IsUnitBuried(ref CombatData d, int i)
         {
-            if (i < 0 || i >= d.Count || EmgTraitOf(ref d, i) != EmgTraitConst.Burrow || d.TraitRun.Length == 0)
+            if (d.TraitRun.Length == 0 || i < 0 || i >= d.Count || EmgTraitOf(ref d, i) != EmgTraitConst.Burrow)
             {
                 return false;
             }
@@ -193,6 +193,17 @@ namespace BinGames.Sim.Combat
             return r >= 0 && (d.TraitRun[r].Flags & EmgTraitConst.FlagBraced) != 0;
         }
 
+        /// <summary>单位此刻是否正处于相位推进器冲刺位移中（穿怪折跃期间免于被场反推碰撞）。</summary>
+        internal static bool IsDashing(ref CombatData d, int u)
+        {
+            if (u < 0 || u >= d.Count || d.TraitRun.Length == 0)
+            {
+                return false;
+            }
+            int r = TraitRunOf(ref d, d.Id[u]);
+            return r >= 0 && (d.TraitRun[r].Flags & EmgTraitConst.FlagDash) != 0 && d.TraitRun[r].DashT > 0f;
+        }
+
         /// <summary>chs.* 状态位（内核派生，O(1)，按需读、不存）：着地 / 离地 / 移动 / 水面 / 潜地。</summary>
         internal static byte ChsMask(ref CombatData d, int i)
         {
@@ -218,7 +229,8 @@ namespace BinGames.Sim.Combat
 
         /// <summary>EMG3-CHS-02 取水（FGR-EMG-140 trait.hull.draw）：带取水特性、此刻在水面上（chs.water）。离水立即为假（按需派生，不存状态）。</summary>
         internal static bool HullDrawing(ref CombatData d, int i) =>
-            i >= 0 && i < d.Count && EmgTraitOf(ref d, i) == EmgTraitConst.HullDraw && (ChsMask(ref d, i) & EmgTraitConst.ChsWater) != 0;
+            (d.WaterTest.z > 0f || (d.Config.NavEnabled != 0 && d.Nav.IsCreated))
+            && i >= 0 && i < d.Count && EmgTraitOf(ref d, i) == EmgTraitConst.HullDraw && (ChsMask(ref d, i) & EmgTraitConst.ChsWater) != 0;
 
         /// <summary>EMG3-CHS-02 空投（trait.air.drop）：出手者带空投特性。</summary>
         internal static bool AirDropping(ref CombatData d, int i) => i >= 0 && i < d.Count && EmgTraitOf(ref d, i) == EmgTraitConst.AirDrop;
@@ -332,6 +344,13 @@ namespace BinGames.Sim.Combat
             EmgUnitState st = d.EmgUnit[i];
             st.Trait = kind;
             d.EmgUnit[i] = st;
+            if (d.Clarity.IsCreated && i < d.Clarity.Length)
+            {
+                CombatClarityUnit cu = d.Clarity[i];
+                int bp = d.BProfile[i];
+                cu.Air = (byte)(kind == EmgTraitConst.AirDrop || (bp >= 0 && bp < d.Profiles.Length && d.Profiles[bp].Airborne > 0f) ? 1 : 0);
+                d.Clarity[i] = cu;
+            }
             int r = TraitRunOf(ref d, d.Id[i]);
             byte flags = r >= 0 ? d.TraitRun[r].Flags : (byte)0;
             SyncRun(ref d, i, r, kind, flags);
@@ -886,8 +905,30 @@ namespace BinGames.Sim.Combat
                 CombatScalars s = d.Scalars[0];
                 want.y = math.clamp(want.y, s.DirectMinY, s.DirectMaxY);
             }
-            double2 actual = MoveCollide(ref d, u, from, want);
-            hitWall = math.distancesq(actual, want) > 1e-6;
+            double2 actual = want;
+            hitWall = false;
+            if (d.Config.NavEnabled != 0 && d.Nav.IsCreated)
+            {
+                byte cls = d.NavClass.IsCreated && u >= 0 && u < d.NavClass.Length ? d.NavClass[u] : NavConst.ClassPlayer;
+                double totalDist = math.distance(from, want);
+                if (totalDist > 1e-6)
+                {
+                    int steps = math.max(1, (int)math.ceil(totalDist / 0.25));
+                    double2 lastSafe = from;
+                    for (int s = 1; s <= steps; s++)
+                    {
+                        double2 probe = from + (want - from) * ((double)s / steps);
+                        int2 c = CellOf(probe);
+                        if (!NavGridOps.Passable(ref d.Nav, c.x, c.y, cls))
+                        {
+                            actual = lastSafe;
+                            hitWall = true;
+                            break;
+                        }
+                        lastSafe = probe;
+                    }
+                }
+            }
             float r = d.Radius[u];
             double bestWall = 2.0;
             for (int o = 0; o < d.Obstacles.Length; o++)

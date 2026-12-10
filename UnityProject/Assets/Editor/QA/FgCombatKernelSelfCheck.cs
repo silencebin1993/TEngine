@@ -1029,8 +1029,9 @@ namespace GameLogic.EditorTools
             Expect(r1.Success && !r2.Success && r2.Failure == RegionControlFailure.AlreadyControlled && city.PossessedMachineLogicId == a && possessedFlag,
                 $"接管机器 #{a} 成功，内核里标为“正在接入”；重复接管同一台拒绝（{r2.Failure}）");
 
-            // 直控移动：输入交给内核，6 米/秒；暂停时不动。
+            // 直控移动：输入交给内核，按履带底盘移速（fg.TbChassis = 5 米/秒）；暂停时不动。
             HomeValleyMachineMarker ma = FindMarker(city, a);
+            float expectedSpeed = ChassisCatalog.GetCombatSpeed(ChassisCatalog.ChassisTrackId);
             Vector2 p0 = ma.Position;
             ma.SetDirectInput(new Vector2(1f, 0f));
             WorldSimulation.StepMany(60);
@@ -1041,8 +1042,8 @@ namespace GameLogic.EditorTools
             GameClock.SetPaused(false);
             InputRouter.SetGameplayPaused(false); // 暂停态按帧同步给输入；自检用无头步进，这里手动复位。
             ma.SetDirectInput(Vector2.zero);
-            Expect(Mathf.Abs(p1.x - p0.x - 6f) < 0.01f && Mathf.Abs(p1.y - p0.y) < 1e-4f && (p2 - p1).sqrMagnitude < 1e-8f,
-                $"直控移动在内核的模拟步里执行：1 秒位移 {p1.x - p0.x:F3} 米（6 米/秒），暂停时不动");
+            Expect(Mathf.Abs(p1.x - p0.x - expectedSpeed) < 0.01f && Mathf.Abs(p1.y - p0.y) < 1e-4f && (p2 - p1).sqrMagnitude < 1e-8f,
+                $"直控移动在内核的模拟步里执行：1 秒位移 {p1.x - p0.x:F3} 米（{expectedSpeed:0.#} 米/秒），暂停时不动");
 
             // 接管 b（守备中）→ 守备冻结；Tab 切到 c（移动中）→ b 释放后守备恢复；c 释放时移动被取消。
             RegionControlSwitchResult r3 = control.TrySwitchControlledUnit(b);

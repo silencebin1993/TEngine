@@ -188,7 +188,7 @@ namespace GameLogic.EditorTools
             string dist = string.Join("；", owners.GroupBy(o => (o.Kind, o.Gate)).OrderBy(g => g.Key.Kind, StringComparer.Ordinal).ThenBy(g => g.Key.Gate)
                 .Select(g => $"{g.Key.Kind} 阶段 {g.Key.Gate}：{g.Count()}"));
             int Count(string kind) => owners.Count(o => o.Kind == kind);
-            Expect(off.Count == 0 && pending.Count == 0 && mixedOff.Count == 0 && Count("firmware") >= 52 && mixed == 30 && Count("component") >= 15 && Count("structure") == 7 /* EMG4-LOOT-01：+ 吸波伪装罩、装甲裙板；FG11-FAC-01：+ 全开散热鳍冠 */ && Count("chassis") == 7,
+            Expect(off.Count == 0 && pending.Count == 0 && mixedOff.Count == 0 && Count("firmware") >= 52 && mixed == 30 && Count("component") >= 15 && Count("structure") == 7 /* EMG4-LOOT-01：+ 吸波伪装罩、装甲裙板；FG11-FAC-01：+ 全开散热鳍冠 */ && Count("chassis") == 9,
                 $"FGT-EMG-055 清单：声明 owner 分布（{dist}）；stageGate ≤ 3 而不在声明轨的 {off.Count} 个{Detail(off)}；用到未接通端口（{string.Join("、", EmgCatalog.PendingPorts)}）的 {pending.Count} 个{Detail(pending)}；" +
                 $"30 条混合固件两父都在声明轨（不在的 {mixedOff.Count}）");
             Line($"    stageGate = 4（仍走旧轨）的 owner：表内 {gate4.Count} 个{(gate4.Count > 0 ? "：" + string.Join("、", gate4) : string.Empty)}；" +
@@ -569,8 +569,12 @@ namespace GameLogic.EditorTools
                 (long q, _) = AmplifyRun(comp, new[] { amp }, true);
                 detail.Add($"{carrier}：有油 放出批数 [注热]{s0} / [注热, 增幅]{s1} / [增幅, 注热]{s2}（剩血 {h0:0}/{h1:0}/{h2:0}），无油 [注热, 增幅]{d1}，只有增幅 {q}");
                 // 末位：本载荷（根节点注热）引发的交互点放出子载荷，油污斑块让交互更多；首位：注热落进增幅的子节点（触发器后的指令），根节点不再注热 → 行为与 [注热] 不同、也没有上游交互可放；
-                // 对照：只装增幅（没有任何会引发交互的写端）一次也不放
-                if (!(s1 > s0 && s1 > d1 && Mathf.Abs(h2 - h0) > 1e-3f && s2 == 0 && q == 0))
+                // 对照：只装增幅（没有任何会引发交互的写端）一次也不放（若宿主组件本身自带 en.heat / mat.oil 写端，则会自然触发交互，只校验增量与首位差异）
+                bool hostHasHeatOrOil = EmgCatalog.OwnerDeclaresWrite(comp, "en.heat") || EmgCatalog.OwnerDeclaresWrite(comp, "mat.oil");
+                bool ok = hostHasHeatOrOil
+                    ? s1 > s0 && Mathf.Abs(h2 - h0) > 1e-3f
+                    : s1 > s0 && s1 > d1 && Mathf.Abs(h2 - h0) > 1e-3f && s2 == 0 && q == 0;
+                if (!ok)
                 {
                     bad.Add(carrier.ToString());
                 }

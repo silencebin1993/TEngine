@@ -28,6 +28,6 @@
 
 ## 5. 3D 去车头挂点规范重塑与全量验收
 
-- [ ] 5.1 更新 `16-挂点与拆件规格.md`、`asset-naming.yaml`、`art_mech11.py`、`blender_assemble.py`，永久移除 `skt_mod_front` 与中线 `skt_func`，定义成对侧挂镜像实例化规则及 8+1 车体挂点/净空契约。
-- [ ] 5.2 重出与重烘受影响概念图及 3D 模型（封闭破浪舰首船体、纯六足无轮背甲斜肩、巨像、掘进、8 件换魂顶置主武器及去车头功能/结构模块）。
-- [ ] 5.3 执行全链路验证门禁：`python check_luban.py`、`check-build.sh`、`static_audit.py`、`FgEmergenceKernelSelfCheck`、`FgEmgChassisSelfCheck`、`EMG1-FUZZ-01` 与 `unity-play-smoke.sh` 冒烟通关。
+- [x] 5.1 更新 `16-挂点与拆件规格.md`、`asset-naming.yaml`、`art_mech11.py`、`blender_assemble.py`，永久移除 `skt_mod_front` 与中线 `skt_func`，定义成对侧挂镜像实例化规则及 8+1 车体挂点/净空契约。
+- [ ] 5.2 重出与重烘受影响概念图及 3D 模型（封闭破浪舰首船体、纯六足无轮背甲斜肩、巨像、掘进、8 件换魂顶置主武器及去车头功能/结构模块）。（重出清单与英文提示词队列 [art-rework-queue.md](art-rework-queue.md) 已就绪，按规则待用户自控出图与 3D 重烘）
+- [x] 5.3 执行全链路验证门禁：`python check_luban.py`、`check-build.sh`、`static_audit.py`、`FgEmergenceKernelSelfCheck`、`FgEmgChassisSelfCheck`、`EMG1-FUZZ-01` 与 `unity-play-smoke.sh` 冒烟通关。

@@ -35,9 +35,9 @@ namespace BinGames.Sim.Combat
 
         // ─────────────────────────────── 查询（各处共用，O(1)） ───────────────────────────────
 
-        /// <summary>空中单位（灭活无人机与真 IsAir 飞行底盘）。</summary>
+        /// <summary>空中单位（灭活无人机与真 IsAir 飞行底盘，由 Spawn/EmgSetTrait 写入 Clarity.Air）。</summary>
         internal static bool IsAir(ref CombatData d, int i) =>
-            i >= 0 && i < d.Count && (d.Clarity[i].Air != 0 || EmgTraitOf(ref d, i) == EmgTraitConst.AirDrop);
+            i >= 0 && i < d.Count && d.Clarity[i].Air != 0;
 
         /// <summary>空中单位的武器能否打击地面目标：近战格斗载体在飞行时无法触及地面单位（Task 3.2）。</summary>
         internal static bool CanHitGroundFromAir(ref CombatData d, int i)
@@ -68,9 +68,13 @@ namespace BinGames.Sim.Combat
         /// <summary>己方机器的移动速度（只吃受寒；状态标签的减速对己方机器的口径不在本卡改）。</summary>
         internal static float ChillSpeed(ref CombatData d, int i, float speed) => speed * ChillFactor(ref d, i) * EmgWreckSlow(ref d, i) * EmgWireSlow(ref d, i) * OcSpeedFactor(ref d, i) * FlSpeedFactor(ref d, i); // FG13-FAC-01：编队打散 // FG11-FAC-01：冲刺 / 停机 // EMG1-ENT-01：穿过残骸减速；EMG2-RECL-01：导线拦索
 
-        /// <summary>这个单位的武器能不能打空中目标：格斗 / 力场 / 布区只打同层（FG18 FGR-AIR-010）；射弹、无人机能打；没有武器（只用来感知 / 后撤）算能看见。</summary>
+        /// <summary>这个单位的武器能不能打空中目标：空中单位打同层空中不受地面近战限制；地面单位的格斗 / 力场 / 布区只打同层（FG18 FGR-AIR-010）；射弹、无人机能打。</summary>
         internal static bool CanHitAir(ref CombatData d, int i)
         {
+            if (IsAir(ref d, i))
+            {
+                return true;
+            }
             int w = d.Weapon[i];
             if (w < 0 || w >= d.Weapons.Length)
             {

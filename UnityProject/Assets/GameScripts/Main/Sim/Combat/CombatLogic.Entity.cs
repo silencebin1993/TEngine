@@ -679,7 +679,7 @@ namespace BinGames.Sim.Combat
                 }
                 for (int u = 0; u < d.Count; u++)
                 {
-                    if (u == k || !d.IsAlive(u) || IsAir(ref d, u) || math.distance(from, d.Pos[u]) <= d.Radius[u] + r)
+                    if (u == k || !d.IsAlive(u) || IsAir(ref d, u) || IsDashing(ref d, u) || math.distance(from, d.Pos[u]) <= d.Radius[u] + r)
                     {
                         continue;
                     }

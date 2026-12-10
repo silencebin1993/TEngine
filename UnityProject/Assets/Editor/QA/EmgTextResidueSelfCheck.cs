@@ -225,7 +225,7 @@ namespace GameLogic.EditorTools
             string sprayName = sprayerEn?.DisplayName ?? string.Empty;
             int longestName = ConfigSystem.Instance.Tables.TbLocText.DataList.Where(t => t.Key.EndsWith(".name", StringComparison.Ordinal) && !t.Key.StartsWith("component.", StringComparison.Ordinal))
                 .Max(t => (t.En ?? string.Empty).Length);
-            Expect(enName == SpikesEn && sprayName == "Canister Lobber" && enName.Length <= longestName && enDesc.Length <= 200 && !Regex.IsMatch(enName + enDesc + sprayName, @"\p{IsCJKUnifiedIdeographs}")
+            Expect(enName == SpikesEn && sprayName == "Incendiary Mortar" && enName.Length <= longestName && enDesc.Length <= 200 && !Regex.IsMatch(enName + enDesc + sprayName, @"\p{IsCJKUnifiedIdeographs}")
                    && !GameText.ContainsMarker(enName + enDesc + sprayName),
                 $"英文：“{enName}”（{enName.Length} 字符 ≤ 现有最长名 {longestName}）、“{sprayName}”；说明 {enDesc.Length} 字符 ≤ 200，不夹中文、不缺键");
         }

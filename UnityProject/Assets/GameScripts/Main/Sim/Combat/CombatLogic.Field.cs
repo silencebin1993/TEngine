@@ -299,11 +299,15 @@ namespace BinGames.Sim.Combat
                 return;
             }
             double2 at = d.Pos[a];
-            if (wp.Reading.Carrier == CombatCarrier.Melee && t >= 0)
+            if (wp.FieldPort == EmgFieldConst.PortPush)
+            {
+                at = d.Pos[a];
+            }
+            else if (wp.Reading.Carrier == CombatCarrier.Melee && t >= 0)
             {
                 double2 to = d.Pos[t] - d.Pos[a];
                 double len = math.length(to);
-                at += len > 1e-6 ? to / len * (wp.FieldRadius * 0.5) : double2.zero;
+                at += len > 1e-6 ? to / len * math.min(len, wp.FieldRadius * 0.5) : double2.zero;
             }
             else if (wp.Reading.Carrier == CombatCarrier.Field && wp.Reading.FieldPlacement == CombatZonePlacement.Attacker)
             {

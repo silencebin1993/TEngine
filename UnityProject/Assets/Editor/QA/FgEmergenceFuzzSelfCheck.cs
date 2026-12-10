@@ -890,9 +890,14 @@ namespace GameLogic.EditorTools
                 // EMG4-FUZZ-01（DEBT-EMG4FUZZ01-02，#197 实测）先造条件：读“反弹”的射弹载体——重炮弹体半径大，主目标露在 0.8 米场外的那半边先被弹体碰到、弹体中心进不了场，全程 0 次反弹；
                 // 场半径放到 1.6 米（罩住主目标全身，场边离本机仍 &gt; 1 米；格斗 / 无人机贴近目标出手，不放大）。按端口 + 载体判
                 AddWorldSources(a, c.Site, sw.Reading.Carrier == CombatCarrier.Projectile && ProgramReads(sp, EmgEventKind.Bounce) ? 1.6f : 0.8f, markMain: !ProgramWrites(sp, EmgEventKind.Marked));
+                if (a.Airborne && (ProgramReads(sp, EmgEventKind.Enter) || ProgramReads(sp, EmgEventKind.Leave)))
+                {
+                    // 离地单位不受地面层斑块影响，补放气体层常驻斑块（粉尘无失锁副作用）满足 evt.enter/leave 先造条件
+                    k.SpawnPatch(EmgMatterConst.Dust, double2.zero, 1.5f, 1f, 0f, 0, true);
+                }
             }
             // EMG4-FUZZ-01（DEBT-EMG4FUZZ01-02）先造条件，按载体 / 端口（场景按原用例的程序定，去掉重跑时不变）：
-            // ① 格斗：基础扇形（推铲半角 60°）外、加宽后（寻的 +24° × 幅度、侧偏、体积）够得着的侧翼敌人——主目标方向偏 70°、2.2 米
+            // ① 格斗：按当前武器基础半角外推（+8° 起每 15° 一个），确保未加宽时够不着、加宽后（寻的 +24° × 幅度）总有侧翼靶可命中
             // ② 写穿透的格斗：主目标身后 1.8 米、侧偏 1 米（PierceBehind 横向 ≤ 半径 + 0.6）的敌人，避开主目标后面那块残骸
             // ③ 写穿透的力场 / 布区：本机与主目标之间一块小残骸（掩体），不穿透时脉冲打不到 / 布区落在残骸前（EmgPulseBlocked / EmgDropPoint）
             // ④ 写破甲的程序：随机敌人带正面装甲（50%），破甲才有东西可破
@@ -900,8 +905,9 @@ namespace GameLogic.EditorTools
             double2 mainDir = math.normalizesafe(a.MainAt, new double2(1.0, 0.0));
             if (sw.Reading.Carrier == CombatCarrier.Melee && !childTimer)
             {
-                // 一侧每 15° 一个（70°～160°）：加宽量（寻的 +24° × 0.85 ≈ 20°）大于间隔，不论基础扇形已被别的固件加宽到多少，总有一个只在加宽后才够得着
-                for (int deg = 70; deg <= 160; deg += 15)
+                // 从基础半角 + 8° 起每 15° 放一个（至 160°）：加宽量（寻的 +24° × 0.85 ≈ 20°）大于间隔，适配窄扇形（20°/25°）与宽扇形（60°）
+                int startDeg = Mathf.Clamp(Mathf.CeilToInt(sw.Reading.Cone) + 8, 25, 70);
+                for (int deg = startDeg; deg <= 160; deg += 15)
                 {
                     double ang = -math.radians(deg);
                     a.Hostiles.Add(k.Spawn(Hostile(new double2(mainDir.x * math.cos(ang) - mainDir.y * math.sin(ang), mainDir.x * math.sin(ang) + mainDir.y * math.cos(ang)) * 2.2, 5000f, 0.4f, -1)));
@@ -941,13 +947,19 @@ namespace GameLogic.EditorTools
             bool repairCarrier = w.HasOutput == CombatConst.OutputRepair && w.Mode != CombatWeaponMode.Cannon;
             if (ProgramReadsPort(sp, EmgConst.PortHijacked) && !repairCarrier)
             {
-                // 格斗一次挥击可多段命中（实测 #295 环刃两击打死 2.5 发耐久的碎靶），击杀那一击的入侵度在阵亡判定之后才记（CombatLogic.Kill → EmgTryHijack 只看已有累积）：格斗按 4.5 发
-                float baitShots = sw.Reading.Carrier == CombatCarrier.Melee ? 4.5f : 2.5f;
+                // 格斗一次挥击多段命中按 4.5 发；布区按 3.5 发设耐久（第 1 发打不死、第 2 发留余血攒满入侵度后再由跳伤/第 3 发击杀）；
+                // 保持无武器（不误触本机 func_spikes 反伤破片提前炸死），仅带 WeaponEnabled 以便劫持刷写母机武器后可向敌开火
+                float baitShots = sw.Reading.Carrier == CombatCarrier.Melee ? 4.5f : sw.Reading.Carrier == CombatCarrier.Field ? 3.5f : 2.5f;
                 // 上限耐久放高：劫持成立后按上限 × 劫持耐久比（0.3）重启为己方，旁边的敌人当步就会打它——原先上限 = 当前耐久（约 8 点），
                 // 重启后被身旁持枪的敌人一枪打死、劫持当步解除（#295 实测：CombatLogic.Kill ← StepHostileUnit），改刷来不及留下任何行为
                 CombatSpawn bait = Hostile(a.MainAt + new double2(-1.0, 0.6), Mathf.Max(1f, sw.Damage) * baitShots + 0.05f, 0.4f, -1);
+                bait.Flags |= CombatUnitFlags.WeaponEnabled;
                 bait.MaxHealth = 2000f;
                 a.HijackBait = k.Spawn(bait);
+                if (sw.FieldPort == EmgFieldConst.PortVortex || sw.FieldPort == EmgFieldConst.PortPush)
+                {
+                    k.SetUnitTrait(a.HijackBait, EmgTraitConst.FixedAnchor); // 锚定免位移但不改 Priority（保持可劫持），防止第 1 发涡旋/推斥场将诱饵甩撞秒杀或推出射程
+                }
                 a.Hostiles.Add(a.HijackBait);
             }
             if (ProgramReads(sp, EmgEventKind.Bounce))
@@ -1488,6 +1500,12 @@ namespace GameLogic.EditorTools
                 {
                     r.CondFw.Add(s.FirmwareId);
                     r.CondZero.Add($"{s.FirmwareId}（第 {s.Ordinal + 1} 位，{r.Case.Carrier}；{RowsOf(prog, s.Ordinal)}）");
+                    continue;
+                }
+                if (!on && ConstFalseGate(a, s.Ordinal) is string gate && prog.Notes.Any(n => n.Key == EmgProgramCompiler.NoteGateNever && n.Ordinal < s.Ordinal))
+                {
+                    r.CondFw.Add(s.FirmwareId);
+                    r.CondZero.Add($"{s.FirmwareId}（第 {s.Ordinal + 1} 位，{r.Case.Carrier}；{gate}——预览已提示 emg.compile.gate_never）");
                     continue;
                 }
                 r.Ordinals.Add((s.FirmwareId, r.Case.Carrier, s.Ordinal, on));

@@ -170,10 +170,10 @@ namespace GameLogic.EditorTools
             ComponentCatalog.TryGet(ComponentCatalog.CompSentryId, out MechanicalContentDef sentryDef);
             ComponentCatalog.TryGet(ComponentCatalog.CompClawId, out MechanicalContentDef clawDef);
             Expect(spikesDef != null && spikesDef.Description.Contains(spikes.Damage.ToString("0.#", CultureInfo.InvariantCulture)) && Mathf.Approximately(spikes.Thorns, 0.5f) && spikesDef.Description.Contains("一半")
-                   && pulserDef != null && pulserDef.Description.Contains(pulser.Knockback.ToString("0.#", CultureInfo.InvariantCulture))
+                   && pulserDef != null && pulserDef.Description.Contains("涡旋")
                    && sentryDef != null && sentryDef.Description.Contains(sentry.DroneLeash.ToString("0.#", CultureInfo.InvariantCulture))
                    && clawDef != null && clawDef.Description.Contains(claw.EchoCount.ToString(CultureInfo.InvariantCulture)),
-                $"说明里的数就是表里的数：尖刺外装反伤 {spikes?.Damage} + 一半、脉冲推开 {pulser?.Knockback} 米、哨戒桩射程 {sentry?.DroneLeash} 米、拆解钳再拆 {claw?.EchoCount} 次");
+                $"说明里的数就是表里的数：尖刺外装反伤 {spikes?.Damage} + 一半、脉冲 4.5m 涡旋、哨戒桩射程 {sentry?.DroneLeash} 米、拆解钳再拆 {claw?.EchoCount} 次");
 
             var compileBad = new List<string>();
             foreach (string id in NewComponents.Where(x => x != ComponentCatalog.FuncSpikesId))
