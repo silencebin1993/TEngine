@@ -914,6 +914,27 @@ namespace BinGames.Sim.Combat
             d.Armor[i] = new float4(a.x, a.y, f.x, f.y);
         }
 
+        /// <summary>己方机器装配定向正面装甲（半角 &lt; 180°，区别于全向重甲）时，在瞄准/交火时刻朝向目标。O(1)。</summary>
+        private static void FaceAttack(ref CombatData d, int i, double2 target)
+        {
+            if (i < 0 || i >= d.Count || d.Kind[i] != (byte)CombatUnitKind.Machine)
+            {
+                return;
+            }
+            float4 a = d.Armor[i];
+            if (a.x <= 0f || a.y <= -1.5f)
+            {
+                return;
+            }
+            double2 to = target - d.Pos[i];
+            if (math.lengthsq(to) <= 1e-8)
+            {
+                return;
+            }
+            float2 f = (float2)math.normalize(to);
+            d.Armor[i] = new float4(a.x, a.y, f.x, f.y);
+        }
+
         /// <summary>
         /// FG6-DEF-01（FGR-DEF-002“默认 360° 旋转，转速由组件决定”）：把单位的朝向（装甲朝向）朝 <paramref name="target"/> 转至多 <paramref name="maxDeg"/> 度。
         /// 返回转完后夹角是否在 <see cref="CombatConfig.TurretAimToleranceDeg"/> 以内（对准了）。O(1)，确定性（只用单精度向量旋转）。
@@ -1379,6 +1400,7 @@ namespace BinGames.Sim.Combat
             {
                 return;
             }
+            FaceAttack(ref d, i, d.Pos[t]);
             EmgShotBegin(ref d, i, t, wp); // EMG1-BUS-01：一次出手（evt.fire；带程序的武器开一条因果链）
             OcOnFired(ref d, i); // FG11-FAC-01：蓄热连射积热（没有超频记录 O(1)）
             FlOnFired(ref d, i, t); // FG13-FAC-01：灭活光束扫过的格变成灭活焦土（没有白潮记录 O(1)）
@@ -1672,6 +1694,10 @@ namespace BinGames.Sim.Combat
                 // FG6-DEF-01（FGR-DEF-005）：被接入的炮塔由玩家亲自瞄准开火——炮口朝向跟着这一发转过去（画面读它）。
                 TurnToward(ref d, a, d.Pos[t], 360f);
             }
+            else
+            {
+                FaceAttack(ref d, a, d.Pos[t]);
+            }
             // FG2-E2E-01（FG-GAP-043）：引信类固件的弹迹与炮口装定闪光（弹体武器只闪光，弹体自己飞）。
             PushTrace(ref d, a, t, wp, wp.Mode == CombatWeaponMode.Projectile || EmgFlightOn(wp));
             if (IsCharged(wp))
@@ -1745,12 +1771,14 @@ namespace BinGames.Sim.Combat
             }
             if (d.AimReadyAt[a] <= 0)
             {
+                FaceAttack(ref d, a, d.Pos[t]);
                 d.AimReadyAt[a] = now + wp.AimSeconds;
                 Cue(ref d, CombatEventKind.CannonCharge, a, d.Id[t], 0f, d.Pos[a], 0);
                 return CombatFireResult.StillAiming;
             }
             if (now < d.AimReadyAt[a])
             {
+                FaceAttack(ref d, a, d.Pos[t]);
                 return CombatFireResult.StillAiming;
             }
             if (!d.IsAlive(t))
@@ -1758,6 +1786,7 @@ namespace BinGames.Sim.Combat
                 d.AimReadyAt[a] = 0;
                 return CombatFireResult.TargetDead;
             }
+            FaceAttack(ref d, a, d.Pos[t]);
             d.AimReadyAt[a] = 0;
             d.NextFireAt[a] = now + UnitCooldown(ref d, a, wp);
             ConsumeShotAmmo(ref d, a, wp); // FG6-DEF-01 审查修复：真的开火这一刻扣一发补给（与 AddShotHeat 同一口径）

@@ -7,10 +7,10 @@
 
 ## 2. 存量真 Bug 修复与 `FGR-EMG-013` 盲区清理
 
-- [ ] 2.1 修复 `CombatSite.cs:2128-2133` 对 `subtype.heavy` 强制写死 `Damage=55` / `Range` / `Cooldown` 的覆盖逻辑，改读配置表 `fg.TbCombatComponent`。
-- [ ] 2.2 在 `CombatLogic.Reading.cs:153`（`DeliverInstant`）与 `CombatSite.cs:2160` 读取 `param2` 范围半径，实装 `func_marker`（全息锁定吊舱）6 米群体标记，并处理好 `CombatKernel.cs:4131` 序列化门控。
-- [ ] 2.3 修复 `struct_armor` 仅加重量不减伤问题（接入 `CombatData.cs:650` 全向 20% 减伤），并在内核移动步实时更新 `struct_armor_skirt` 的 `ArmorFacing` 跟随车体朝向。
-- [ ] 2.4 将 `FieldLootService.cs:504`、`LootPickCatalog.cs:158`、`SignalCoverageService.cs:558,572` 的硬编码 ID 判断替换为静态 `EmgCatalog` 端口查询（共享 `stageGate`），并增加 3 槽零 GC 重载消除热路径 `new HashSet` 分配。
+- [x] 2.1 修复 `CombatSite.cs:2128-2133` 对 `subtype.heavy` 强制写死 `Damage=55` / `Range` / `Cooldown` 的覆盖逻辑，改读配置表 `fg.TbCombatComponent`。
+- [x] 2.2 在 `CombatLogic.Reading.cs:153`（`DeliverInstant`）与 `CombatSite.cs:2160` 读取 `param2` 范围半径，实装 `func_marker`（全息锁定吊舱）6 米群体标记，并处理好 `CombatKernel.cs:4131` 序列化门控。
+- [x] 2.3 修复 `struct_armor` 仅加重量不减伤问题（接入 `CombatData.cs:650` 全向 20% 减伤），并在内核移动步实时更新 `struct_armor_skirt` 的 `ArmorFacing` 跟随车体朝向。
+- [x] 2.4 将 `FieldLootService.cs:504`、`LootPickCatalog.cs:158`、`SignalCoverageService.cs:558,572` 的硬编码 ID 判断替换为静态 `EmgCatalog` 端口查询（共享 `stageGate`），并增加 3 槽零 GC 重载消除热路径 `new HashSet` 分配。
 
 ## 3. 8+1 车体新机制实现（AOT `Main/Sim` 与水陆空兜底）
 

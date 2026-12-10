@@ -555,7 +555,7 @@ namespace GameLogic.Campaign.Signal
                 return;
             }
             bool relay = MachineLoadoutRegistry.TryGetStructureId(CampaignSession.Current, logicId, out string structure)
-                         && structure == ComponentCatalog.StructRelayId;
+                         && Emergence.EmgCatalog.IsRelayStructure(structure, respectStageGate: false);
             bool changed = relay ? RelayMachines.Add(logicId) : RelayMachines.Remove(logicId);
             if (changed)
             {
@@ -569,7 +569,8 @@ namespace GameLogic.Campaign.Signal
             CampaignState s = CampaignSession.Current;
             foreach (int id in MachineLoadoutRegistry.RegisteredMachines)
             {
-                if (MachineLoadoutRegistry.TryGetStructureId(s, id, out string structure) && structure == ComponentCatalog.StructRelayId)
+                if (MachineLoadoutRegistry.TryGetStructureId(s, id, out string structure)
+                    && Emergence.EmgCatalog.IsRelayStructure(structure, respectStageGate: false))
                 {
                     RelayMachines.Add(id);
                 }

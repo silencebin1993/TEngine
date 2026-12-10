@@ -280,7 +280,7 @@ namespace GameLogic.Campaign.Content
                 AiPermission = MechanicalContentAiPermission.PlayerAndAllyAi,
                 IconId = "icon_struct_armor",
                 ModelId = "primitive:capsule",
-                ActionId = "回厂改造装配 StatModifier 管线未接线",
+                ActionId = "CombatSite.FlagFrontalArmor（读 evt.hurt trigger → 全向 20% 减伤）+ EmgCatalog.PartPropModify（prop.mass +50%）",
                 VfxId = "vfx_none_placeholder",
                 SfxId = "",
                 PreviewId = "preview_struct_armor",
@@ -288,7 +288,7 @@ namespace GameLogic.Campaign.Content
                 LockedHintText = GameText.Get("component.demo.get_the_matching_tech"),
                 SilhouetteNote = "加厚装甲板剪影（全新内容，无 legacy 参照）。",
                 LegacyFacadeId = null,
-                DebtId = "DEBT-ER4CONTENT01-08",
+                DebtId = null,
             },
             [StructFinId] = new MechanicalContentDef
             {

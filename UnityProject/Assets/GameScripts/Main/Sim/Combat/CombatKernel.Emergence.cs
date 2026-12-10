@@ -1241,6 +1241,7 @@ namespace BinGames.Sim.Combat
             bool v17 = format >= 17;
             bool v18 = format >= 18; // EMG3-CHS-01：段 22～24、单位段 + 特性、无人机段 + 电荷
             bool v20 = format >= 20; // EMG4-HIJ-01：段 27 信号劫持
+            bool v27 = format >= 27; // 群体标记半径 MarkRadius（段 5 武器尾追加）
             // EMG1-FLASH-01：+ 段 14（刷写变体表）；EMG1-CHAIN-01：+ 段 15 / 16（可靠计数）；EMG2-MAT-01（格式 17）：+ 段 17～19（斑块 / 活跃场 / 档案稳定键）
             bool half = v20 && ClueHalfState(); // EMG4-FUSE-02：段 32 只在有在途线索登记时写
             bool tallyOut = v20 && !hash && !_preTallyForTests; // EMGR-TALLY-01：标量段第 28 字段 TallyFloor + 段 33 计数表（不进哈希；测试可模拟本卡之前的旧档）
@@ -1315,7 +1316,7 @@ namespace BinGames.Sim.Combat
             }
             sw.End();
 
-            sw.Begin(EmgConst.SegWeapons, (v17 ? WeaponFields + 6 : WeaponFields + 3) + (v18 ? 1 : 0), _d.Weapons.Length);
+            sw.Begin(EmgConst.SegWeapons, (v17 ? WeaponFields + 6 : WeaponFields + 3) + (v18 ? 1 : 0) + (v27 ? 1 : 0), _d.Weapons.Length);
             for (int i = 0; i < _d.Weapons.Length; i++)
             {
                 WriteWeaponEmg(w, _d.Weapons[i], sw);
@@ -1333,6 +1334,10 @@ namespace BinGames.Sim.Combat
                 if (v18)
                 {
                     if (sw.F()) w.Write(_d.Weapons[i].DrawHeat); // EMG3-CHS-02：取水不计的那份积热（尾部追加，短段读到取 0 = 没有）
+                }
+                if (v27)
+                {
+                    if (sw.F()) w.Write(_d.Weapons[i].MarkRadius); // 群体标记半径（尾部追加，短段读到取 0 = 仅主目标）
                 }
                 sw.EndRecord();
             }
@@ -1948,8 +1953,10 @@ namespace BinGames.Sim.Combat
                         if (sr.F()) cw.FieldRadius = r.ReadSingle();
                         if (sr.F()) cw.ClawSalvage = r.ReadByte(); // EMG2-RECL-01
                         if (sr.F()) cw.DrawHeat = r.ReadSingle(); // EMG3-CHS-02
+                        if (sr.F()) cw.MarkRadius = r.ReadSingle(); // 群体标记半径
                         if (!(cw.FieldRadius >= 0f) || (cw.FieldPort != 0 && !EmgFieldConst.IsFieldPort(cw.FieldPort)) || cw.ClawSalvage > 1
-                            || !(cw.DrawHeat >= 0f) || float.IsInfinity(cw.DrawHeat))
+                            || !(cw.DrawHeat >= 0f) || float.IsInfinity(cw.DrawHeat)
+                            || !(cw.MarkRadius >= 0f) || float.IsInfinity(cw.MarkRadius))
                         {
                             return CombatLoadResult.InvalidValue;
                         }
@@ -3260,7 +3267,9 @@ namespace BinGames.Sim.Combat
             && e.Prog >= -1 && e.Prog < d.EmgPrograms.Length && (e.Prog < 0 || e.Node < d.EmgPrograms[e.Prog].NodeCount)
             && e.Chain >= 0 && Finite(e.Value) && Finite(e.Value2) && IsFinite(e.Pos);
 
-        private static bool WeaponEmgValid(in CombatWeapon w, int programs) => w.ProgramRef >= 0 && w.ProgramRef <= programs && w.SpawnFlight <= 1;
+        private static bool WeaponEmgValid(in CombatWeapon w, int programs) =>
+            w.ProgramRef >= 0 && w.ProgramRef <= programs && w.SpawnFlight <= 1
+            && w.MarkRadius >= 0f && !float.IsInfinity(w.MarkRadius);
 
         private static bool UnitEmgValid(short profile, in EmgUnitState u) => profile >= -1 && u.LastHitBy >= 0 && u.LastHitChain >= 0 && u.HeatLatch <= 1
             && Finite(u.Mass) && u.Mass >= 0f && u.DeathFlags <= EmgConst.DeathNoWreck

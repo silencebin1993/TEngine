@@ -1119,6 +1119,8 @@ namespace BinGames.Sim.Combat
         public byte ClawSalvage;
         /// <summary>EMG3-CHS-02（FGR-EMG-140 取水）：<see cref="HeatPerShot"/> 里写 mat.water / mat.coolant 的指令那一份（编译期算好，≤ HeatPerShot）；在水面上的取水单位出手时不计。Emg 武器段尾部追加（格式 18 内，短段取 0 = 没有）。</summary>
         public float DrawHeat;
+        /// <summary>群体标记半径（米；0 = 仅标记主目标，&gt;0 = 同时标记命中点半径内的敌对可锁定目标，读自 evt.marked emit param2）。</summary>
+        public float MarkRadius;
 
         /// <summary>程序下标（−1 = 没有程序）。</summary>
         public int Program

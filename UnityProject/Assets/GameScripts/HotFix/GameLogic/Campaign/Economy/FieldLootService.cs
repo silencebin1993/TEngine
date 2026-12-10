@@ -494,14 +494,16 @@ namespace GameLogic.Campaign.Economy
 
         // ── 拆解钳（DEBT-FG2VFX02-04）─────────────────────────────────────────────
 
-        /// <summary>致命一击来源单位是主组件为拆解钳的己方机器时返回 1 + loot.claw_bonus，否则 1。O(该蓝图版本数)，只在击毁事件里调用。</summary>
+        /// <summary>致命一击来源单位是主组件声明写 <c>ent.wreck</c>（如拆解钳）的己方机器时返回 1 + loot.claw_bonus，否则 1。按端口判定（FGR-EMG-013），只在击毁事件里调用。</summary>
         public static float ClawMultiplier(CampaignState s, CombatSite site, int killerUnit)
         {
             if (s == null || site == null || killerUnit <= 0 || !site.TryGetMachineOfUnit(killerUnit, out int logic))
             {
                 return 1f;
             }
-            return MachineLoadoutRegistry.TryGetPrimaryId(s, logic, out string primary) && primary == ComponentCatalog.CompClawId ? 1f + LootCatalog.ClawBonus : 1f;
+            return MachineLoadoutRegistry.TryGetPrimaryId(s, logic, out string primary)
+                   && Emergence.EmgCatalog.OwnerDeclaresWrite(primary, "ent.wreck")
+                ? 1f + LootCatalog.ClawBonus : 1f;
         }
 
         /// <summary>按拆解钳倍率放大一份废料 / 残骸（向上取整）。</summary>

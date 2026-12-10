@@ -404,32 +404,71 @@ namespace GameLogic.Campaign.Emergence
             return Math.Min(raw, Math.Max(0f, cap));
         }
 
+        /// <summary>零 GC 重载（最多 3 个槽位）：避免装配结算/热路径构造数组与哈希集合。</summary>
+        public static float PartPropModify(string port, string p0, string p1, string p2, out float raw)
+        {
+            raw = PartWriteAmount(port, EmgRole.Modify, p0, p1, p2);
+            float cap = GridContent.TryGetTuning(PartPropCapKey, out float v) ? v : 1f;
+            return Math.Min(raw, Math.Max(0f, cap));
+        }
+
         /// <summary>部件声明里（端口, 角色）写端的幅度合计：声明已生效（stageGate ≤ 当前阶段）、同名部件只算一次、不封顶。只认声明，不认部件 ID。</summary>
         public static float PartWriteAmount(string port, EmgRole role, IReadOnlyList<string> partIds)
         {
-            float raw = 0f;
             EmgCompiled c = Current;
             if (port == null || partIds == null || !c.PortIndexById.TryGetValue(port, out int pi))
             {
                 return 0f;
             }
             ushort code = c.Ports[pi].Code;
+            float raw = 0f;
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (string part in partIds)
             {
-                if (string.IsNullOrEmpty(part) || !seen.Add(part) || !c.OwnerIndex.TryGetValue(part, out int oi))
+                if (!string.IsNullOrEmpty(part) && seen.Add(part))
                 {
-                    continue;
-                }
-                foreach (EmgDeclRow d in c.Decls)
-                {
-                    if (d.Owner == oi && d.Dir == EmgDirs.Write && d.Role == role && d.Port == code && c.OwnerActive(oi))
-                    {
-                        raw += d.Amount;
-                    }
+                    raw += PartWriteOne(c, code, role, part);
                 }
             }
             return raw;
+        }
+
+        /// <summary>零 GC 重载（1～3 个部件槽位）：按值去重累加写端幅度，不分配集合与数组。</summary>
+        public static float PartWriteAmount(string port, EmgRole role, string p0, string p1 = null, string p2 = null)
+        {
+            EmgCompiled c = Current;
+            if (port == null || !c.PortIndexById.TryGetValue(port, out int pi))
+            {
+                return 0f;
+            }
+            ushort code = c.Ports[pi].Code;
+            float raw = !string.IsNullOrEmpty(p0) ? PartWriteOne(c, code, role, p0) : 0f;
+            if (!string.IsNullOrEmpty(p1) && !string.Equals(p1, p0, StringComparison.Ordinal))
+            {
+                raw += PartWriteOne(c, code, role, p1);
+            }
+            if (!string.IsNullOrEmpty(p2) && !string.Equals(p2, p0, StringComparison.Ordinal) && !string.Equals(p2, p1, StringComparison.Ordinal))
+            {
+                raw += PartWriteOne(c, code, role, p2);
+            }
+            return raw;
+        }
+
+        private static float PartWriteOne(EmgCompiled c, ushort code, EmgRole role, string part)
+        {
+            if (!c.OwnerIndex.TryGetValue(part, out int oi) || !c.OwnerActive(oi))
+            {
+                return 0f;
+            }
+            float sum = 0f;
+            foreach (EmgDeclRow d in c.Decls)
+            {
+                if (d.Owner == oi && d.Dir == EmgDirs.Write && d.Role == role && d.Port == code)
+                {
+                    sum += d.Amount;
+                }
+            }
+            return sum;
         }
 
         /// <summary>
@@ -438,7 +477,7 @@ namespace GameLogic.Campaign.Emergence
         /// </summary>
         public static float HeatSinkBonus(string structureId, float legacy)
         {
-            float v = string.IsNullOrEmpty(structureId) ? 0f : PartWriteAmount("prop.heat", EmgRole.Modify, new[] { structureId });
+            float v = string.IsNullOrEmpty(structureId) ? 0f : PartWriteAmount("prop.heat", EmgRole.Modify, structureId);
             return v > 0f ? v : legacy;
         }
 
@@ -485,6 +524,30 @@ namespace GameLogic.Campaign.Emergence
 
         /// <summary>FG-GAP-169（EMG3 出口补缺口）：这个部件有没有声明“读 <paramref name="port"/>”（任何角色）。同样不看是否生效（回滚到阶段 0 时中继仍算中继）。</summary>
         public static bool OwnerDeclaresRead(string owner, string port) => OwnerDeclares(owner, port, EmgDirs.Read);
+
+        /// <summary>静态声明检查（不看 stageGate）：精确匹配（端口, 方向, 角色），供回滚阶段与结构模块端口语义判定共用。</summary>
+        public static bool OwnerDeclares(string owner, string port, EmgDirs dir, EmgRole role)
+        {
+            EmgCompiled c = Current;
+            if (string.IsNullOrEmpty(owner) || string.IsNullOrEmpty(port) || !c.OwnerIndex.TryGetValue(owner, out int oi) || !c.PortIndexById.TryGetValue(port, out int pi))
+            {
+                return false;
+            }
+            ushort code = c.Ports[pi].Code;
+            foreach (EmgDeclRow d in c.Decls)
+            {
+                if (d.Owner == oi && d.Dir == dir && d.Role == role && d.Port == code)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>结构模块是否声明为信号中继（读 <c>sqd.relay scope</c>，不认部件 ID）；<paramref name="respectStageGate"/> 为 false 时仅看静态声明（回滚兼容）。</summary>
+        public static bool IsRelayStructure(string structureId, bool respectStageGate) =>
+            !string.IsNullOrEmpty(structureId)
+            && (respectStageGate ? PartReads("sqd.relay", EmgRole.Scope, structureId) : OwnerDeclares(structureId, "sqd.relay", EmgDirs.Read, EmgRole.Scope));
 
         /// <summary>
         /// EMG4-LOOT-01：<paramref name="owner"/> 已生效声明里（端口, 方向, 角色）这一行的幅度与参数 2（没有 / 未生效返回 false）。
@@ -544,16 +607,39 @@ namespace GameLogic.Campaign.Emergence
             ushort code = c.Ports[pi].Code;
             foreach (string part in partIds)
             {
-                if (string.IsNullOrEmpty(part) || !c.OwnerIndex.TryGetValue(part, out int oi) || !c.OwnerActive(oi))
+                if (PartReadsOne(c, code, role, part))
                 {
-                    continue;
+                    return true;
                 }
-                foreach (EmgDeclRow d in c.Decls)
+            }
+            return false;
+        }
+
+        /// <summary>零 GC 重载（1～3 个部件槽位）：热路径专用，不分配数组。</summary>
+        public static bool PartReads(string port, EmgRole role, string p0, string p1 = null, string p2 = null)
+        {
+            EmgCompiled c = Current;
+            if (port == null || !c.PortIndexById.TryGetValue(port, out int pi))
+            {
+                return false;
+            }
+            ushort code = c.Ports[pi].Code;
+            return PartReadsOne(c, code, role, p0)
+                   || PartReadsOne(c, code, role, p1)
+                   || PartReadsOne(c, code, role, p2);
+        }
+
+        private static bool PartReadsOne(EmgCompiled c, ushort code, EmgRole role, string part)
+        {
+            if (string.IsNullOrEmpty(part) || !c.OwnerIndex.TryGetValue(part, out int oi) || !c.OwnerActive(oi))
+            {
+                return false;
+            }
+            foreach (EmgDeclRow d in c.Decls)
+            {
+                if (d.Owner == oi && d.Dir == EmgDirs.Read && d.Role == role && d.Port == code)
                 {
-                    if (d.Owner == oi && d.Dir == EmgDirs.Read && d.Role == role && d.Port == code)
-                    {
-                        return true;
-                    }
+                    return true;
                 }
             }
             return false;

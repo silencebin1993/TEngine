@@ -150,16 +150,7 @@ namespace BinGames.Sim.Combat
                 }
             }
 
-            if (wp.MarkSeconds > 0f && d.IsAlive(t))
-            {
-                d.MarkedUntil[t] = now + wp.MarkSeconds;
-                EmgShotEvent(ref d, EmgEventKind.Marked, d.Id[t], wp.MarkSeconds, 0f, 0, d.Pos[t]); // EMG1-BUS-01：evt.marked（宿主 = 打上标记的这次出手）
-                if (EmgRootWriterMask(ref d, d.EmgCtx.Prog, EmgRuleConst.PortMarked) == 0UL)
-                {
-                    // EMG4-CLEAN-01（DEBT-EMG4FUSE02-06）：这是功能组件的标记；根节点有写 evt.marked 的固件时，那条固件的标记在命中处按自己的序号落点（EmgRootMarkWrite），组件标记不再连带执行它的 B
-                    EmgAnchorAt(ref d, EmgAnchorConst.Marked, d.EmgCtx, d.Pos[t], t); // EMG4-FUSE-02
-                }
-            }
+            ApplyWeaponMark(ref d, a, t, primaryPos, wp);
             Anchored(ref d, a, t, primaryPos, dealt, baseDamage, gw, wasMarked, d.Pos[a], false);
             if (r.EscortDrones > 0)
             {
@@ -167,6 +158,56 @@ namespace BinGames.Sim.Combat
                 EmgAnchorAt(ref d, EmgAnchorConst.Drone, d.EmgCtx, d.Pos[a], t, -1, EmgRootWriterMask(ref d, d.EmgCtx.Prog, EmgRuleConst.PortDrone)); // EMG4-FUSE-02：放出的伴飞是落点；EMG4-CLEAN-01：按来源序号筛
             }
             return CombatFireResult.Ok;
+        }
+
+        /// <summary>武器自带标记结算（主目标 + 命中点 <see cref="CombatWeapon.MarkRadius"/> 米内敌对可锁定目标）。</summary>
+        internal static void ApplyWeaponMark(ref CombatData d, int attacker, int primaryTarget, double2 center, in CombatWeapon wp)
+        {
+            if (wp.MarkSeconds <= 0f)
+            {
+                return;
+            }
+            double until = d.Scalars[0].Time + wp.MarkSeconds;
+            bool anchorAllowed = EmgRootWriterMask(ref d, d.EmgCtx.Prog, EmgRuleConst.PortMarked) == 0UL;
+            if (primaryTarget >= 0 && d.IsAlive(primaryTarget))
+            {
+                if (until > d.MarkedUntil[primaryTarget])
+                {
+                    d.MarkedUntil[primaryTarget] = until;
+                }
+                EmgShotEvent(ref d, EmgEventKind.Marked, d.Id[primaryTarget], wp.MarkSeconds, 0f, 0, d.Pos[primaryTarget]); // EMG1-BUS-01：evt.marked（宿主 = 打上标记的这次出手）
+                if (anchorAllowed)
+                {
+                    // EMG4-CLEAN-01（DEBT-EMG4FUSE02-06）：这是功能组件的标记；根节点有写 evt.marked 的固件时，那条固件的标记在命中处按自己的序号落点（EmgRootMarkWrite），组件标记不再连带执行它的 B
+                    EmgAnchorAt(ref d, EmgAnchorConst.Marked, d.EmgCtx, d.Pos[primaryTarget], primaryTarget); // EMG4-FUSE-02
+                }
+            }
+            if (!(wp.MarkRadius > 0f))
+            {
+                return;
+            }
+            byte want = WantOf(ref d, attacker);
+            int n = d.Count;
+            for (int k = 0; k < n; k++)
+            {
+                if (k == primaryTarget || d.Faction[k] != want || !d.IsAlive(k) || !d.Has(k, CombatUnitFlags.Targetable))
+                {
+                    continue;
+                }
+                if (math.distance(d.Pos[k], center) > wp.MarkRadius + d.Radius[k])
+                {
+                    continue;
+                }
+                if (until > d.MarkedUntil[k])
+                {
+                    d.MarkedUntil[k] = until;
+                }
+                EmgShotEvent(ref d, EmgEventKind.Marked, d.Id[k], wp.MarkSeconds, 0f, 0, d.Pos[k]);
+                if (anchorAllowed)
+                {
+                    EmgAnchorAt(ref d, EmgAnchorConst.Marked, d.EmgCtx, d.Pos[k], k);
+                }
+            }
         }
 
         /// <summary>出手间隔 = 武器冷却 × 读法的出手间隔倍率（电容蓄力 / 乱流 · 力场；0 视为 1）。重炮冷却、驻守开火 / 瞄准线 / 突袭者、直控蓄力门槛共用
@@ -631,6 +672,7 @@ namespace BinGames.Sim.Combat
         /// <summary>重炮命中后的读法（逐目标 + 锚定；投送固定是射弹）。</summary>
         internal static void CannonReadingHit(ref CombatData d, int a, int t, double2 hitPos, float dealt, in CombatWeapon wp, bool wasMarked)
         {
+            ApplyWeaponMark(ref d, a, t, hitPos, wp);
             if (!wp.Reading.HasFirmwareReading)
             {
                 return;

@@ -156,9 +156,11 @@ namespace GameLogic.Campaign.Economy
                 : (arch != null ? ChassisCatalog.GetCargoCapacity(arch, 4) : Tuning("loot.cargo.cap.track", 4f));
             BlueprintRecord bp = s != null && !string.IsNullOrEmpty(m.BlueprintId) ? BlueprintEditorService.Find(s, m.BlueprintId) : null;
             BlueprintVersionRecord v = bp?.Versions?.FirstOrDefault(x => x != null && x.Version == m.BlueprintVersion);
-            if (v != null && v.StructureId == ComponentCatalog.StructCargoId)
+            if (v != null && Emergence.EmgCatalog.OwnerDeclares(v.StructureId, "evt.pickup", Emergence.EmgDirs.Read, Emergence.EmgRole.Trigger))
             {
-                cap += Tuning("loot.cargo.cap.module", 6f);
+                float fallback = Emergence.EmgCatalog.PartDeclAmount(v.StructureId, "evt.pickup", Emergence.EmgDirs.Read, Emergence.EmgRole.Trigger, out float declAmt, out _)
+                                 && declAmt > 0f ? declAmt : 6f;
+                cap += Tuning("loot.cargo.cap.module", fallback);
             }
             // FG15-BAL-01（DEBT-FG5RND01-01）：研发“货舱扩容 I / II”各 +25%（ResearchService 效果合计，O(1) 缓存）。
             return Math.Max(0, ResearchService.ScaleCapacity(s, "cargo", (int)Math.Round(cap)));

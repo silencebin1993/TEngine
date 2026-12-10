@@ -4336,6 +4336,10 @@ namespace BinGames.Sim.Combat
             {
                 bw.Write(w.DrawHeat); // EMG3-CHS-02：取水不计的那份积热不同的武器各自成行（没有时键逐字同旧）
             }
+            if (w.MarkRadius != 0f)
+            {
+                bw.Write(w.MarkRadius); // 群体标记半径不同的武器各自成行（0 时键逐字同旧）
+            }
             bw.Flush();
             return Convert.ToBase64String(ms.GetBuffer(), 0, (int)ms.Length);
         }

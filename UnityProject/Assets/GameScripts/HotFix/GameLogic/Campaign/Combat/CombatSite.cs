@@ -1237,7 +1237,7 @@ namespace GameLogic.Campaign.Combat
             info.PrimaryId = p.PrimaryId;
             info.UtilityId = p.UtilityId;
             info.StructureId = p.StructureId;
-            info.MassBonus = Emergence.EmgCatalog.PartPropModify("prop.mass", new[] { p.UtilityId, p.StructureId }, out _);
+            info.MassBonus = Emergence.EmgCatalog.PartPropModify("prop.mass", p.UtilityId, p.StructureId, null, out _);
             info.ChassisProfileRef = (short)(Emergence.EmgEntityProfiles.ForChassis(p.ChassisId) + 1);
             info.Morph = MachineMorph.MaskOf(p); // FG1-VFX-01：机身状态 = 本次编译结果里生效固件的类别集合。
             info.FirmwareIds = p.FirmwareIds ?? Array.Empty<string>();
@@ -1853,11 +1853,11 @@ namespace GameLogic.Campaign.Combat
                 return w;
             }
             // EMG2-RECL-01（FG19A comp_claw 行）：部件声明写 ent.wreck（拆解钳）：击毁后拆走残骸（只拆不修，内核 EmgPartSalvage），与回收修复共用同一条拆解规则
-            w.ClawSalvage = (byte)(Emergence.EmgCatalog.PartWriteAmount("ent.wreck", Emergence.EmgRole.Modify, new[] { partId }) > 0f ? 1 : 0);
+            w.ClawSalvage = (byte)(Emergence.EmgCatalog.PartWriteAmount("ent.wreck", Emergence.EmgRole.Modify, partId) > 0f ? 1 : 0);
             Emergence.EmgCompiled c = Emergence.EmgCatalog.Current;
             foreach (string port in FieldPorts)
             {
-                float a = Emergence.EmgCatalog.PartWriteAmount(port, Emergence.EmgRole.Spawn, new[] { partId });
+                float a = Emergence.EmgCatalog.PartWriteAmount(port, Emergence.EmgRole.Spawn, partId);
                 if (!(a > 0f) || !c.PortIndexById.TryGetValue(port, out int pi))
                 {
                     continue;
@@ -2131,9 +2131,11 @@ namespace GameLogic.Campaign.Combat
             {
                 w.Mode = CombatWeaponMode.Cannon;
                 w.Range = FracturedCityLayout.CannonRange;
-                w.Damage = FracturedCityLayout.CannonBaseDamage;
+                bool hasHeavy = CarrierReadings.TryGetComponent(p.PrimaryId, out GameConfig.fg.CombatComponent heavyComp);
+                w.Damage = hasHeavy && heavyComp.Damage > 0f ? heavyComp.Damage : FracturedCityLayout.CannonBaseDamage;
                 w.Cooldown = FracturedCityLayout.CannonCooldownSeconds;
                 w.AimSeconds = FracturedCityLayout.CannonAimSeconds;
+                ApplyMarkerSpec(p, ref w);
                 // FG1-SIG-06（FGR-SIG-061）：信号裸跑未破解固件时积热 ×1.5（编译结果里的倍率，与双态预览的热量预算同一个数）。
                 float rawHeat = p.RawHeatMultiplier > 0f ? p.RawHeatMultiplier : 1f;
                 // FG2-FW-01（FGR-FW-001“热量”）：生效固件自己的每发积热（表 heat 列）叠在基础积热上，与热量预算同一规则。
@@ -2144,7 +2146,7 @@ namespace GameLogic.Campaign.Combat
                     ? (costHeat - replacedHeat) * rawHeat : 0f;
                 w.PierceBonus = 0f;
                 w.Reaction = !suppressReaction && p.ReactionId == MechanicalReactionCatalog.ReactionMeltOverloadId ? CombatReaction.MeltOverload : CombatReaction.None;
-                // FG2-FW-02：重炮是射弹载体；伤害是固定值（不经电路编译），“伤害倍率”读法（电容蓄力）按表乘上。
+                // FG2-FW-02：重炮是射弹载体；基础伤害按组件表（表值为 0 则沿用重炮默认 55，不经电路编译），“伤害倍率”读法（电容蓄力）按表乘上。
                 w.BeamHit = (byte)(Emergence.EmgRuleCatalog.IsBeam(p.PrimaryId) ? 1 : 0);
                 w.Reading = CarrierReadings.Build(p.PrimaryId, p.UtilityId, p.ChassisId, ReadingFirmware(p), false, null, fieldsOf);
                 w.FuseTrace = FuseTraceOf(p);
@@ -2157,11 +2159,7 @@ namespace GameLogic.Campaign.Combat
             w.Range = FracturedCityLayout.DirectAttackRange;
             // FG2-FW-02：即时命中武器也有自己的冷却（与编队攻击间隔同一个数）——驻守开火的炮塔按它出手，蓄力读法（电容蓄力）按它 × 倍率蓄满。
             w.Cooldown = MachineAttackInterval;
-            // EMG1-FW-01 审查修复（第 1 轮，FGR-EMG-019 单轨）：功能组件写 evt.marked emit 的声明已生效时按声明（秒数 = 幅度，FG19A func_marker 6 秒），不按组件 ID；
-            // 声明未生效（emg.stage = 0）走旧轨（装了静默标记器 = 10 秒）。
-            float markDecl = Emergence.EmgCatalog.PartWriteAmount("evt.marked", Emergence.EmgRole.Emit, new[] { p.UtilityId });
-            w.MarkSeconds = markDecl > 0f ? markDecl
-                : p.HasMarkerFunction && !Emergence.EmgCatalog.IsOwnerOnDeclTrack(p.UtilityId) ? FracturedCityLayout.EnemyMarkDurationSeconds : 0f;
+            ApplyMarkerSpec(p, ref w);
             // DEBT-FG1SIG06-02：即时命中武器也按生效固件积热（与热量预算同一个数；裸跑 ×1.5），过热停火、降到恢复线以下再开火。
             float rawHeatI = p.RawHeatMultiplier > 0f ? p.RawHeatMultiplier : 1f;
             w.HeatPerShot = Mathf.Max(0f, p.FirmwareHeatPerShot) * rawHeatI;
@@ -2175,7 +2173,7 @@ namespace GameLogic.Campaign.Combat
             // 按声明（端口 + 角色 + 幅度，声明已生效）判，不按组件 ID；emg.stage = 0 时声明不生效，逐字同旧（没有出口）。
             if (!p.HasCombatOutput && !string.IsNullOrEmpty(p.PrimaryId))
             {
-                Emergence.EmgCatalog.PartPropModify("prop.integrity", new[] { p.PrimaryId }, out float heal); // 取未封顶的声明幅度（prop.* 合计上限只管装配加成，不截修复量）
+                Emergence.EmgCatalog.PartPropModify("prop.integrity", p.PrimaryId, null, null, out float heal); // 取未封顶的声明幅度（prop.* 合计上限只管装配加成，不截修复量）
                 if (heal > 0f)
                 {
                     w.HasOutput = CombatConst.OutputRepair;
@@ -2194,6 +2192,23 @@ namespace GameLogic.Campaign.Combat
             }
             w.FuseTrace = FuseTraceOf(p);
             return w;
+        }
+
+        /// <summary>按功能组件写 <c>evt.marked emit</c> 声明配置标记时长与群体半径（param2）；声明未生效（emg.stage = 0）时回退旧轨。</summary>
+        private static void ApplyMarkerSpec(BlueprintCircuitPreview p, ref CombatWeapon w)
+        {
+            if (Emergence.EmgCatalog.PartDeclAmount(p.UtilityId, "evt.marked", Emergence.EmgDirs.Write, Emergence.EmgRole.Emit, out float markDecl, out float markRadius)
+                && markDecl > 0f)
+            {
+                w.MarkSeconds = markDecl;
+                w.MarkRadius = Mathf.Max(0f, markRadius);
+                return;
+            }
+            if (p.HasMarkerFunction && !Emergence.EmgCatalog.IsOwnerOnDeclTrack(p.UtilityId))
+            {
+                w.MarkSeconds = FracturedCityLayout.EnemyMarkDurationSeconds;
+                w.MarkRadius = 0f;
+            }
         }
 
         /// <summary>FG2-E2E-01（FG-GAP-043）：这套装配的生效固件里有引信类（按表 category 列，不按 ID 写特例）→ 开火带引信弹迹与炮口装定闪光。
@@ -3712,8 +3727,7 @@ namespace GameLogic.Campaign.Combat
         /// </summary>
         public void ApplyRelay(int unit, string structureId)
         {
-            bool on = !string.IsNullOrEmpty(structureId)
-                      && Emergence.EmgCatalog.PartReads("sqd.relay", Emergence.EmgRole.Scope, new[] { structureId });
+            bool on = Emergence.EmgCatalog.IsRelayStructure(structureId, respectStageGate: true);
             if (!IsDisposed && (on || Kernel.TryGetRelay(unit, out _)))
             {
                 Kernel.SetUnitRelay(unit, on);

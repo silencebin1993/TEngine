@@ -1451,16 +1451,7 @@ namespace BinGames.Sim.Combat
                 return;
             }
             PerTarget(ref d, owner, hit, dealt, r, d.Pos[owner]);
-            if (wp.MarkSeconds > 0f && d.IsAlive(hit))
-            {
-                d.MarkedUntil[hit] = now + wp.MarkSeconds;
-                EmgShotEvent(ref d, EmgEventKind.Marked, d.Id[hit], wp.MarkSeconds, 0f, 0, d.Pos[hit]);
-                if (EmgRootWriterMask(ref d, d.EmgCtx.Prog, EmgRuleConst.PortMarked) == 0UL)
-                {
-                    // EMG4-CLEAN-01（DEBT-EMG4FUSE02-06）：这是功能组件的标记；根节点有写 evt.marked 的固件时，那条固件的标记在命中处按自己的序号落点（EmgRootMarkWrite），组件标记不再连带执行它的 B
-                    EmgAnchorAt(ref d, EmgAnchorConst.Marked, d.EmgCtx, d.Pos[hit], hit); // EMG4-FUSE-02
-                }
-            }
+            ApplyWeaponMark(ref d, owner, hit, hitPos, wp);
             Anchored(ref d, owner, hit, hitPos, dealt, wp.Damage, wp, wasMarked, d.Pos[owner], false);
         }
 
