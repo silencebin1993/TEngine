@@ -49,7 +49,9 @@ TEngine 基于 HybridCLR + YooAsset + UniTask + Luban 构建。
 
 | 场景 | 必须查询主题 |
 |------|------------|
-| UI 开发 | ui-lifecycle.md — UIWindow 生命周期、UIWidget 规范 |
+| UI 开发（新面板：战斗/经营，UI Toolkit） | ui-toolkit.md — UXML/USS/UIDocument 规范；先读 `Docs/UI/UI_PIPELINE.md` |
+| UI 开发（旧链：登录/启动/热更，uGUI 生命周期 API） | ui-lifecycle.md — UIWindow 生命周期、UIWidget 规范 |
+| UI 开发（旧链：uGUI 布局/LayoutGroup/多分辨率/Canvas 缩放） | ui-ugui-layout.md — LayoutGroup 陷阱、Button Label 陷阱、嵌套 Canvas 缩放陷阱 |
 | 资源加载 | resource-api.md — LoadAssetAsync API、释放时机 |
 | 热更代码 | hotfix-workflow.md — 程序集划分、GameApp 入口、热更边界 |
 | 事件系统 | event-system.md — GameEvent 用法、AddUIEvent 规范 |
@@ -62,6 +64,14 @@ TEngine 基于 HybridCLR + YooAsset + UniTask + Luban 构建。
 ### 第二步：输出代码/方案
 
 基于 tengine-dev skill 返回的规范编写实现。
+
+若任务涉及 ProjectA 玩法、AI、模拟、UI 或验收，在写代码前还必须：
+
+1. 从 `DesignDocs/README.md` 定位权威入口：产品 = `ProjectA_GDD.md`（0.2），阶段 = `ProjectA_FullGame_Milestones.md`，逐项需求 = `DesignDocs/fullgame/` 的 `FGxx` 需求 ID，完整性基线 = `DesignDocs/fullgame/FG00_Completeness_Addendum.md` 与 `DesignDocs/detailed/00_Implementation_Completeness_Contract.md`；
+2. FG Story 用 `python tools/fg_card.py <StoryID>` 只读本卡片（勿整本通读 `FG-STORY-CARDS.md`），核对点名的 `FGxx` 需求 ID 并过 FG00 基线；Demo 0.1（`earth-reclamation/`）已冻结，只在 Demo 回归时查；
+3. 任务卡补齐正常旅程、负向矩阵、正式入口 E2E 和需求覆盖矩阵；
+4. 不把里程碑标题、示例、占位、深层直调或“非目标”当作省略正常玩家功能的依据；
+5. 历史 Demo / M1–M4 的返工与复验只作考古；现行功能按 0.2 FG Story 施工，不把历史 Done 视为新产品完成。
 
 **当 references 规范与代码实际 API 冲突时**：
 1. 使用 Grep 搜索实际方法签名验证（例：`Grep "ForceUnloadUnusedAssets"` 确认参数名）
@@ -86,13 +96,15 @@ TEngine 基于 HybridCLR + YooAsset + UniTask + Luban 构建。
 
 | 文档 | 内容 | 层级 |
 |-----|------|------|
-| architecture.md | 项目结构/启动流程 | 核心 |
+| architecture.md | 项目结构/启动流程（含 **GameRes** 目录） | 核心 |
 | modules.md | 模块 API（Timer/Scene/Audio/Fsm）| 核心 |
-| ui-lifecycle.md | UI 开发（生命周期/层级/属性）| 核心 |
+| ui-lifecycle.md | UI 开发-旧链（uGUI 生命周期/层级/属性）| 核心 |
+| ui-ugui-layout.md | UI 开发-旧链（uGUI LayoutGroup/Canvas 缩放/多分辨率）| 核心 |
+| ui-toolkit.md | UI 开发-新面板（UI Toolkit：UXML/USS/UIDocument）| 核心 |
 | event-system.md | 事件系统（两种模式/核心接口）| 核心 |
-| resource-api.md | 资源加载/卸载 | 核心 |
+| resource-api.md | 资源加载/卸载（**路径 = GameRes/Raw**）| 核心 |
 | hotfix-workflow.md | 热更代码（HybridCLR/程序集划分/热更包）| 核心 |
-| luban-config.md | 配置表 | 核心 |
+| luban-config.md | 配置表（bytes → `GameRes/Raw/Configs/bytes`）| 核心 |
 | naming-rules.md | 代码规范/命名约定/节点前缀 | 核心 |
 | ui-patterns.md | UI 进阶（Widget 模板/节点绑定）| 进阶 |
 | event-antipatterns.md | 事件避坑（内存泄漏/接口无响应/风暴）| 进阶 |
@@ -100,6 +112,19 @@ TEngine 基于 HybridCLR + YooAsset + UniTask + Luban 构建。
 | mcp-tools.md | MCP 场景/GameObject/UI Prefab/脚本/Editor/测试 | MCP |
 | mcp-visual.md | MCP 材质/Shader/VFX/动画 | MCP |
 | troubleshooting.md | 问题排查 | 排障 |
+
+### 内容仓（跨会话必知）
+
+运行时/美术资源在 **`Assets/GameRes/`** submodule（`Art/` 源 + `Raw/` 热更），**不上 GitHub**。 
+**禁止**再使用已删除的 `Assets/AssetRaw`、`Assets/AssetArt`。 
+完整说明：`DesignDocs/Art_Repo_And_HotUpdate.md`。
+
+### 验收落点 / 仓库污染（硬禁止）
+
+- 留证只写到仓库根 **`production/qa/evidence/`**（短 md + 必要 png）；证据里勿引用 `Assets/Screenshots/`。
+- **禁止**把 Play / UnityMCP / 验收截图写入或提交到 `Assets/Screenshots/`（已 gitignore，勿 `git add -f`）。
+- **禁止**再建仓库根 `qa/`；禁止把测试图打进 `Assets/`、`GameRes/`、热更包、仓库根。
+- 本地若已生成 `Assets/Screenshots/`，可整夹删除；勿打进 YooAsset / 热更包。
 
 ---
 

@@ -54,11 +54,8 @@ public class EventInterfaceGenerator : ISourceGenerator
             }  
         }  
         
-        if (classNameList.Count > 0)
-        {
-            string uniqueFileName = $"GameEventHelper.g.cs";
-            context.AddSource(uniqueFileName, GenerateGameEventHelper(classNameList));
-        }
+        string uniqueFileName = $"GameEventHelper.g.cs";
+        context.AddSource(uniqueFileName, GenerateGameEventHelper(classNameList));
     }  
     
     private string GenerateGameEventHelper(List<string> classNameList)

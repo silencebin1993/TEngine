@@ -6,28 +6,10 @@
 
 **执行方式**：
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas <command>
+python scripts/luban_helper.py <command> --data-dir Configs/GameConfig/Datas
 ```
 
-**注意**：`--data-dir` 必须放在子命令之前。PowerShell 中使用分号 `;` 作为命令分隔符，不要使用 `&&`。
-
-### 参数类型说明
-
-本工具参数分为两类：
-
-| 类型 | 格式 | 说明 | 示例 |
-|------|------|------|------|
-| **位置参数** | 大写显示（如 `NAME`、`TABLE`） | 不带 `--` 前缀，按位置顺序传值 | `table get test.TbItem` |
-| **可选参数** | `--参数名 值` | 带 `--` 前缀，可省略 | `--comment "道具表"` |
-
-**常见错误**：
-```bash
-# 错误 — 位置参数不能加 -- 前缀
-python luban_helper.py table get --name test.TbItem
-
-# 正确 — 位置参数直接传值
-python luban_helper.py table get test.TbItem
-```
+**注意**：PowerShell 中使用分号 `;` 作为命令分隔符，不要使用 `&&`。
 
 ---
 
@@ -35,47 +17,40 @@ python luban_helper.py table get test.TbItem
 
 ### enum list - 列出所有枚举
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas enum list
+python scripts/luban_helper.py enum list --data-dir Configs/GameConfig/Datas
 ```
 
 ### enum get - 查询枚举详情
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas enum get test.ETestQuality
+python scripts/luban_helper.py enum get test.ETestQuality --data-dir Configs/GameConfig/Datas
 ```
-
-**参数**：`name`（位置参数）— 枚举名称
 
 ### enum add - 新增枚举
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas enum add test.EWeaponType --values "SWORD=1:剑,BOW=2:弓,STAFF=3:法杖" --comment "武器类型"
+python scripts/luban_helper.py enum add test.EWeaponType --values "SWORD=1:剑,BOW=2:弓,STAFF=3:法杖" --comment "武器类型" --data-dir Configs/GameConfig/Datas
 ```
 
 **参数**：
-- `name`（位置参数）— 枚举全名（包含模块，如 `test.EWeaponType`）
+- `name`: 枚举全名（包含模块，如 `test.EWeaponType`）
 - `--values`: 枚举值，格式 `name=value:alias,name2=value2:alias2`
 - `--comment`: 枚举注释
 - `--flags`: 是否为标志枚举（可选）
 
 ### enum delete - 删除枚举
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas enum delete test.EWeaponType
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas enum delete test.EWeaponType --force  # 强制删除
+python scripts/luban_helper.py enum delete test.EWeaponType --data-dir Configs/GameConfig/Datas
+python scripts/luban_helper.py enum delete test.EWeaponType --force --data-dir Configs/GameConfig/Datas  # 强制删除
 ```
 
 **参数**：
-- `name`（位置参数）— 枚举名称
+- `name`: 枚举名称
 - `--force`: 强制删除，忽略引用检查
 
 ### enum update - 更新枚举属性
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas enum update test.EWeaponType --comment "武器类型枚举"
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas enum update test.EWeaponType --flags
+python scripts/luban_helper.py enum update test.EWeaponType --comment "武器类型枚举" --data-dir Configs/GameConfig/Datas
+python scripts/luban_helper.py enum update test.EWeaponType --flags --data-dir Configs/GameConfig/Datas
 ```
-
-**参数**：
-- `name`（位置参数）— 枚举名称
-- `--comment`: 注释
-- `--flags`: 是否为标志枚举
 
 ---
 
@@ -83,53 +58,42 @@ python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas enum update t
 
 ### bean list - 列出所有 Bean
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas bean list
+python scripts/luban_helper.py bean list --data-dir Configs/GameConfig/Datas
 ```
 
 ### bean get - 查询 Bean 详情
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas bean get test.TestBean1
+python scripts/luban_helper.py bean get test.TestBean1 --data-dir Configs/GameConfig/Datas
 ```
-
-**参数**：`name`（位置参数）— Bean 名称
 
 ### bean add - 新增 Bean
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas bean add test.Weapon --fields "attack:int:攻击力,speed:float:攻击速度" --parent Item --comment "武器"
+python scripts/luban_helper.py bean add test.Weapon --fields "attack:int:攻击力,speed:float:攻击速度" --parent Item --comment "武器" --data-dir Configs/GameConfig/Datas
 ```
 
 **参数**：
-- `name`（位置参数）— Bean 全名（包含模块）
-- `--fields`: 字段定义，格式 `name:type:comment,name2:type2:comment2` 或 JSON 数组
-- `--file`: 从 JSON 文件读取字段定义
+- `name`: Bean 全名（包含模块）
+- `--fields`: 字段定义，格式 `name:type:comment,name2:type2:comment2`
 - `--parent`: 父类名称（可选）
 - `--comment`: Bean 注释（可选）
-- `--value-type`: 是否为值类型（0=普通类，1=值类型/struct）
-- `--sep`: 分隔符（用于 list 类型元素分隔）
 
 ### bean delete - 删除 Bean
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas bean delete test.Weapon
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas bean delete test.Weapon --force  # 强制删除
+python scripts/luban_helper.py bean delete test.Weapon --data-dir Configs/GameConfig/Datas
+python scripts/luban_helper.py bean delete test.Weapon --force --data-dir Configs/GameConfig/Datas  # 强制删除
 ```
-
-**参数**：
-- `name`（位置参数）— Bean 名称
-- `--force`: 强制删除，忽略引用检查
 
 ### bean update - 更新 Bean 属性
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas bean update test.ItemList --sep "|"
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas bean update test.ItemList --comment "道具列表"
+python scripts/luban_helper.py bean update test.ItemList --sep "|" --data-dir Configs/GameConfig/Datas
+python scripts/luban_helper.py bean update test.ItemList --comment "道具列表" --data-dir Configs/GameConfig/Datas
 ```
 
 **参数**：
-- `name`（位置参数）— Bean 名称
 - `--sep`: 分隔符（用于 list 类型元素分隔）
 - `--comment`: 注释
 - `--alias`: 别名
 - `--parent`: 父类名称
-- `--value-type`: 是否为值类型
 
 **分隔符说明**：
 
@@ -145,86 +109,53 @@ python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas bean update t
 
 ### table list - 列出所有表
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas table list
+python scripts/luban_helper.py table list --data-dir Configs/GameConfig/Datas
 ```
 
 ### table get - 查询表详情
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas table get test.TbItem
+python scripts/luban_helper.py table get test.TbItem --data-dir Configs/GameConfig/Datas
 ```
-
-**参数**：`name`（位置参数）— 表名称
 
 ### table add - 新增配置表
 ```bash
-# 默认在 __tables__.xlsx 中正式注册
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas table add test.TbItem --fields "id:int:道具ID,name:string:道具名称" --comment "道具表"
+# 默认创建自动导入格式：#Item-道具表.xlsx
+python scripts/luban_helper.py table add test.TbItem --fields "id:int:道具ID,name:string:道具名称" --comment "道具表" --data-dir Configs/GameConfig/Datas
 
-# 使用 # 前缀自动导入格式（不推荐）
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas table add test.TbItem --fields "id:int:道具ID,name:string:道具名称" --auto-import
+# 使用传统方式（注册到 __tables__.xlsx）
+python scripts/luban_helper.py table add test.TbItem --fields "id:int:道具ID,name:string:道具名称" --input "item.xlsx" --no-auto-import --data-dir Configs/GameConfig/Datas
 ```
 
 **参数**：
-- `name`（位置参数）— 表全名（包含模块，如 `test.TbItem`）
+- `name`: 表全名（包含模块，如 `test.TbItem`）
 - `--fields`: 字段定义，格式 `name:type:comment:group`（group 可选）
-- `--value-type`: 值类型
+- `--comment`: 表注释
+- `--no-auto-import`: 使用传统方式
+- `--vertical`: 使用纵表模式
 - `--input`: 数据文件名
 - `--sheet`: Sheet名称
-- `--mode`: 模式
-- `--comment`: 表注释
-- `--index`: 主键定义（如 `id` 或 `id1+id2`）
-- `--groups`: 分组列表（如 `c,s`），启用 `##group` 行
-- `--auto-import`: 使用 `#` 前缀自动导入格式（不推荐，默认在 `__tables__.xlsx` 正式注册）
-- `--vertical`: 使用纵表模式
+- `--index`: 主键定义
+- `--groups`: 分组列表
 
-**正式注册方式**（默认）：
-- 在 `__tables__.xlsx` 中添加表定义行
-- 创建对应的数据 xlsx 文件
-- 所有表统一管理，结构清晰
-
-**自动导入格式**（`--auto-import`，不推荐）：
+**自动导入格式**：
 - 文件名格式：`#表名-注释.xlsx`
 - Luban 自动识别，无需在 `__tables__.xlsx` 中声明
 
 ### table delete - 删除配置表
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas table delete test.TbItem
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas table delete test.TbItem --delete-data  # 同时删除数据文件
+python scripts/luban_helper.py table delete test.TbItem --data-dir Configs/GameConfig/Datas
+python scripts/luban_helper.py table delete test.TbItem --delete-data --data-dir Configs/GameConfig/Datas  # 同时删除数据文件
 ```
-
-**参数**：
-- `name`（位置参数）— 表名称
-- `--delete-data`: 同时删除数据文件
 
 ### table update - 更新表属性
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas table update test.TbItem --comment "道具配置表"
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas table update test.TbItem --input "item_v2.xlsx"
+python scripts/luban_helper.py table update test.TbItem --comment "道具配置表" --data-dir Configs/GameConfig/Datas
+python scripts/luban_helper.py table update test.TbItem --input "item_v2.xlsx" --data-dir Configs/GameConfig/Datas
 ```
-
-**参数**：
-- `name`（位置参数）— 表名称
-- `--comment`: 注释
-- `--input`: 输入文件名
-- `--mode`: 模式
-- `--value-type`: 值类型
-
-### table check-legacy - 检查仍在使用 # 自动导入格式的表（建议迁移到 __tables__.xlsx 注册）
-```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas table check-legacy
-```
-
-### table migrate-auto - 迁移表到自动导入格式（不推荐，建议反向操作：将 # 前缀表迁移到 __tables__.xlsx 注册）
-```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas table migrate-auto
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas table migrate-auto test.TbItem  # 迁移指定表
-```
-
-**参数**：`name`（位置参数，可选）— 表名称，不指定则迁移所有
 
 ### 纵表（单例表）
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas table add test.TbGlobalConfig --fields "guild_open_level:int:公会开启等级,bag_init_size:int:初始格子数" --comment "全局配置" --vertical
+python scripts/luban_helper.py table add test.TbGlobalConfig --fields "guild_open_level:int:公会开启等级,bag_init_size:int:初始格子数" --comment "全局配置" --vertical --data-dir Configs/GameConfig/Datas
 ```
 
 **纵表结构**：
@@ -241,19 +172,17 @@ python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas table add tes
 
 ### field list - 列出表的所有字段
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas field list test.TbItem
+python scripts/luban_helper.py field list test.TbItem --data-dir Configs/GameConfig/Datas
 ```
-
-**参数**：`table`（位置参数）— 表名称
 
 ### field add - 添加字段
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas field add test.TbItem desc --type "string" --comment "道具描述"
+python scripts/luban_helper.py field add test.TbItem desc --type "string" --comment "道具描述" --data-dir Configs/GameConfig/Datas
 ```
 
 **参数**：
-- `table`（位置参数）— 表名称
-- `name`（位置参数）— 字段名
+- `table`: 表名称
+- `name`: 字段名
 - `--type`: 字段类型
 - `--comment`: 字段注释（支持多行，用 `|` 分隔）
 - `--group`: 字段分组（可选，不指定时自动推断）
@@ -267,12 +196,12 @@ python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas field add tes
 
 ### field update - 修改字段
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas field update test.TbItem desc --new-name "description" --comment "详细描述"
+python scripts/luban_helper.py field update test.TbItem desc --new-name "description" --comment "详细描述" --data-dir Configs/GameConfig/Datas
 ```
 
 **参数**：
-- `table`（位置参数）— 表名称
-- `name`（位置参数）— 原字段名
+- `table`: 表名称
+- `name`: 原字段名
 - `--new-name`: 新字段名
 - `--type`: 新类型
 - `--comment`: 新注释
@@ -281,27 +210,19 @@ python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas field update 
 
 ### field delete - 删除字段（危险操作）
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas field delete test.TbItem desc
+python scripts/luban_helper.py field delete test.TbItem desc --data-dir Configs/GameConfig/Datas
 ```
 
 **参数**：
-- `table`（位置参数）— 表名称
-- `name`（位置参数）— 字段名
-- `--sheet`: Sheet名称
 - `--force`: 强制删除，跳过确认
 
 **警告**：删除字段会同时删除该字段的所有数据。
 
 ### field disable / enable - 禁用/启用字段
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas field disable test.TbItem desc
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas field enable test.TbItem desc
+python scripts/luban_helper.py field disable test.TbItem desc --data-dir Configs/GameConfig/Datas
+python scripts/luban_helper.py field enable test.TbItem desc --data-dir Configs/GameConfig/Datas
 ```
-
-**参数**：
-- `table`（位置参数）— 表名称
-- `name`（位置参数）— 字段名
-- `--sheet`: Sheet名称
 
 禁用字段通过在字段名前添加 `##` 前缀实现，Luban 导表时会忽略该字段，但数据保留。
 
@@ -311,23 +232,15 @@ python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas field enable 
 
 ### row list - 列出数据行
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas row list test.TbItem
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas row list test.TbItem --start 10 --limit 20
+python scripts/luban_helper.py row list test.TbItem --data-dir Configs/GameConfig/Datas
+python scripts/luban_helper.py row list test.TbItem --start 10 --limit 20 --data-dir Configs/GameConfig/Datas
 ```
-
-**参数**：`table`（位置参数）— 表名称
 
 ### row get - 按字段值查询数据行
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas row get TbItem --field id --value 1004
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas row get TbItem --field name --value "屠龙刀"
+python scripts/luban_helper.py row get TbItem --field id --value 1004 --data-dir Configs/GameConfig/Datas
+python scripts/luban_helper.py row get TbItem --field name --value "屠龙刀" --data-dir Configs/GameConfig/Datas
 ```
-
-**参数**：
-- `table`（位置参数）— 表名称
-- `--field`: 字段名
-- `--value`: 字段值
-- `--sheet`: Sheet名称
 
 **返回示例**：
 ```json
@@ -336,26 +249,14 @@ python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas row get TbIte
 
 ### row query - 多条件查询
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas row query TbItem --conditions '{"type":"Weapon","quality":5}'
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas row query TbItem --conditions '{"type":"Consumable"}' --limit 10
+python scripts/luban_helper.py row query TbItem --conditions '{"type":"Weapon","quality":5}' --data-dir Configs/GameConfig/Datas
+python scripts/luban_helper.py row query TbItem --conditions '{"type":"Consumable"}' --limit 10 --data-dir Configs/GameConfig/Datas
 ```
-
-**参数**：
-- `table`（位置参数）— 表名称
-- `--conditions`: 查询条件 JSON
-- `--sheet`: Sheet名称
-- `--limit`: 返回行数限制
 
 ### row add - 添加数据行
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas row add test.TbItem --data '{"id":1001,"name":"宝剑","count":1}'
+python scripts/luban_helper.py row add test.TbItem --data '{"id":1001,"name":"宝剑","count":1}' --data-dir Configs/GameConfig/Datas
 ```
-
-**参数**：
-- `table`（位置参数）— 表名称
-- `--data`: 数据 JSON 格式
-- `--file`: 从 JSON 文件读取数据（推荐用于 PowerShell）
-- `--sheet`: Sheet名称
 
 **智能插入**：添加数据行时自动按 ID 顺序插入到合适位置，而非追加到末尾。
 - ID 最大 → 追加到末尾
@@ -363,27 +264,14 @@ python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas row add test.
 
 ### row update - 更新数据行
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas row update test.TbItem 0 --data '{"name":"神剑"}'
+python scripts/luban_helper.py row update test.TbItem 0 --data '{"name":"神剑"}' --data-dir Configs/GameConfig/Datas
 ```
-
-**参数**：
-- `table`（位置参数）— 表名称
-- `index`（位置参数）— 行索引（从0开始）
-- `--data`: 更新数据 JSON 格式
-- `--file`: 从 JSON 文件读取数据
-- `--sheet`: Sheet名称
 
 ### row delete - 删除数据行
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas row delete test.TbItem 0
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas row delete test.TbItem 0 --force
+python scripts/luban_helper.py row delete test.TbItem 0 --data-dir Configs/GameConfig/Datas
+python scripts/luban_helper.py row delete test.TbItem 0 --force --data-dir Configs/GameConfig/Datas
 ```
-
-**参数**：
-- `table`（位置参数）— 表名称
-- `index`（位置参数）— 行索引（从0开始）
-- `--sheet`: Sheet名称
-- `--force`: 强制删除，跳过确认
 
 ---
 
@@ -391,18 +279,13 @@ python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas row delete te
 
 ### batch fields - 批量添加字段
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas batch fields test.TbItem --data '[{"name":"price","type":"int","comment":"价格"},{"name":"quality","type":"int","comment":"品质"}]'
+python scripts/luban_helper.py batch fields test.TbItem --data '[{"name":"price","type":"int","comment":"价格"},{"name":"quality","type":"int","comment":"品质"}]' --data-dir Configs/GameConfig/Datas
 ```
 
 ### batch rows - 批量添加数据行
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas batch rows test.TbItem --data '[{"id":1001,"name":"宝剑"},{"id":1002,"name":"铁剑"}]'
+python scripts/luban_helper.py batch rows test.TbItem --data '[{"id":1001,"name":"宝剑"},{"id":1002,"name":"铁剑"}]' --data-dir Configs/GameConfig/Datas
 ```
-
-**参数**：
-- `table`（位置参数）— 表名称
-- `--data`: JSON 数组数据
-- `--sheet`: Sheet名称
 
 ---
 
@@ -410,24 +293,16 @@ python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas batch rows te
 
 ### export - 导出表数据为 JSON
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas export test.TbItem
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas export test.TbItem --output item_backup.json
+python scripts/luban_helper.py export test.TbItem --data-dir Configs/GameConfig/Datas
+python scripts/luban_helper.py export test.TbItem --output item_backup.json --data-dir Configs/GameConfig/Datas
 ```
-
-**参数**：
-- `table`（位置参数）— 表名称
-- `--output`: 输出文件路径（默认打印到控制台）
-- `--sheet`: Sheet名称
 
 ### import - 从 JSON 导入数据
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas import test.TbItem item_backup.json
+python scripts/luban_helper.py import test.TbItem item_backup.json --data-dir Configs/GameConfig/Datas
 ```
 
 **参数**：
-- `table`（位置参数）— 表名称
-- `file`（位置参数）— 输入 JSON 文件路径
-- `--sheet`: Sheet名称
 - `--mode`: 导入模式（`append` 追加，`replace` 替换）
 
 ---
@@ -436,14 +311,9 @@ python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas import test.T
 
 ### validate - 验证表数据
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas validate test.TbItem
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas validate --all
+python scripts/luban_helper.py validate test.TbItem --data-dir Configs/GameConfig/Datas
+python scripts/luban_helper.py validate --all --data-dir Configs/GameConfig/Datas
 ```
-
-**参数**：
-- `table`（位置参数，可选）— 表名称，不指定则验证所有表
-- `--sheet`: Sheet名称
-- `--all`: 验证所有表
 
 **验证内容**：
 - 表结构完整性（##var、##type 行）
@@ -456,118 +326,41 @@ python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas validate --al
 
 ### ref - 引用完整性检查
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas ref test.RewardItem
+python scripts/luban_helper.py ref test.RewardItem --data-dir Configs/GameConfig/Datas
 ```
-
-**参数**：`type`（位置参数）— 类型名称（枚举或 Bean）
 
 ### template - 配置模板
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas template list
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas template create item TbEquip --module test
+python scripts/luban_helper.py template list --data-dir Configs/GameConfig/Datas
+python scripts/luban_helper.py template create item TbEquip --module test --data-dir Configs/GameConfig/Datas
 ```
-
-**参数**（template create）：
-- `template`（位置参数）— 模板名称
-- `table`（位置参数）— 表名称（不含模块）
-- `--module`: 模块名
-- `--input`: 输入文件名
 
 ### rename - 重命名表
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas rename test.TbItem test.TbItemNew
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas rename test.TbItem test.TbItemNew --migrate-data
+python scripts/luban_helper.py rename test.TbItem test.TbItemNew --data-dir Configs/GameConfig/Datas
+python scripts/luban_helper.py rename test.TbItem test.TbItemNew --migrate-data --data-dir Configs/GameConfig/Datas
 ```
-
-**参数**：
-- `old_name`（位置参数）— 原表名
-- `new_name`（位置参数）— 新表名
-- `--migrate-data`: 迁移数据文件
 
 ### copy - 复制表
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas copy test.TbItem test.TbItemCopy
+python scripts/luban_helper.py copy test.TbItem test.TbItemCopy --data-dir Configs/GameConfig/Datas
 ```
-
-**参数**：
-- `source`（位置参数）— 源表名
-- `target`（位置参数）— 目标表名
-- `--copy-data`: 复制数据文件
 
 ### diff - 差异对比
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas diff test.TbItem test.TbItemV2
+python scripts/luban_helper.py diff test.TbItem test.TbItemV2 --data-dir Configs/GameConfig/Datas
 ```
 
-**参数**：
-- `table1`（位置参数）— 表1名称
-- `table2`（位置参数）— 表2名称或 JSON 文件
-- `--json`: table2 是 JSON 文件路径
-
-### auto - 自动导入表操作（不推荐，建议在 __tables__.xlsx 正式注册）
+### auto - 自动导入表操作
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas auto list
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas auto create #Item --fields "id:int:ID,name:string:名称"
+python scripts/luban_helper.py auto list --data-dir Configs/GameConfig/Datas
+python scripts/luban_helper.py auto create #Item --fields "id:int:ID,name:string:名称" --data-dir Configs/GameConfig/Datas
 ```
-
-**参数**（auto create）：
-- `name`（位置参数）— 表名（如 `#Item` 或 `#Item-道具表`）
-- `--fields`: 字段定义，格式 `name:type:comment`
-
-### alias - 常量别名操作
-```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas alias list
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas alias add MAX_LEVEL 100 --comment "最大等级"
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas alias delete MAX_LEVEL
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas alias resolve MAX_LEVEL
-```
-
-**参数**（alias add）：
-- `name`（位置参数）— 别名名
-- `value`（位置参数）— 别名值
-- `--comment`: 注释
-
-### tag - 数据标签操作
-```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas tag list test.TbItem
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas tag add test.TbItem 0 TEST_TAG
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas tag remove test.TbItem 0
-```
-
-**参数**（tag add）：
-- `table`（位置参数）— 表名称
-- `index`（位置参数）— 行索引
-- `tag`（位置参数）— 标签名
-- `--sheet`: Sheet名称
-
-### variant - 字段变体操作
-```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas variant list test.TbItem name
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas variant add test.TbItem name zh
-```
-
-**参数**（variant add）：
-- `table`（位置参数）— 表名称
-- `field`（位置参数）— 字段名
-- `variant`（位置参数）— 变体名（如 zh, en）
-- `--sheet`: Sheet名称
-
-### multirow - 多行结构列表操作
-```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas multirow test.TbItem rewards
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas multirow test.TbItem rewards --disable
-```
-
-**参数**：
-- `table`（位置参数）— 表名称
-- `field`（位置参数）— 字段名
-- `--disable`: 禁用多行结构
-- `--sheet`: Sheet名称
 
 ### cache - 缓存操作
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas cache build
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas cache clear
+python scripts/luban_helper.py cache build --data-dir Configs/GameConfig/Datas
+python scripts/luban_helper.py cache clear --data-dir Configs/GameConfig/Datas
 ```
 
 ---

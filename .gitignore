@@ -1,7 +1,6 @@
 
-UnityProject/UserSettings/Layouts/default-2021.dwlt
+UnityProject/UserSettings/Layouts/
 UnityProject/UserSettings/Search.settings
-
 #Luban
 Tools/Luban/
 Tools/Luban.ClientServer/
@@ -13,6 +12,11 @@ Tools/FileServer/AssetRoot
 
 UnityProject/ProjectSettings/CommonBurstAotSettings.json
 UnityProject/ProjectSettings/BurstAotSettings_StandaloneWindows.json
+UnityProject/Assets/TextMesh Pro
+
+# 测试截图禁止进工程（证据在 BinGames/production/qa/evidence/）
+UnityProject/Assets/Screenshots/
+UnityProject/Assets/Screenshots.meta
 
 #GameEventSourceGenerator
 Tools/GameEventSourceGenerator/.idea
@@ -21,5 +25,12 @@ Tools/GameEventSourceGenerator/GameEventAnalyzer/obj
 Tools/GameEventSourceGenerator/SourceGenerator/bin
 Tools/GameEventSourceGenerator/SourceGenerator/obj
 
-#openspec
-openspec/
+# OpenSpec 数据在 UnityProject/openspec，应入库（根 BinGames 用 junction 镜像）
+
+# IDE 生成的解决方案、Unity AI 生成器的个人设置：每次打开都会变，不入库（MCP 日志目录见 UnityProject/.gitignore）
+UnityProject/*.slnx
+UnityProject/UserSettings/AI.*/
+
+# Art-Hub 步骤预览临时缓存（每次可一键重导，不入库）
+UnityProject/Assets/PresentationLab/ArtPreview/_StepPreview/
+UnityProject/Assets/PresentationLab/ArtPreview/_StepPreview.meta

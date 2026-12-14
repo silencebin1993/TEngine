@@ -11,7 +11,7 @@ description: Luban 游戏配置全栈工具，支持枚举/Bean/数据表的增�
 - **命名空间**：`GameConfig`（非默认 `cfg`）
 - **数据加载**：`ConfigSystem.Instance.Tables` 懒加载，底层走 YooAsset
 - **代码位置**：`GameScripts/HotFix/GameProto/GameConfig/`（热更程序集）
-- **数据位置**：`AssetRaw/Configs/bytes/`（YooAsset 管理）
+- **数据位置**：`GameRes/Raw/Configs/bytes/`（YooAsset 管理）
 - **表定义**：Excel（`__tables__.xlsx`/`__beans__.xlsx`/`__enums__.xlsx`）+ XML Schema（`Defines/`）
 - **导出数据 → 使用导出脚本，不要手动拼 dotnet 命令**
 
@@ -29,9 +29,10 @@ description: Luban 游戏配置全栈工具，支持枚举/Bean/数据表的增�
 
 根据操作系统选择对应扩展名：
 
-**Windows：**
-```bash
-cmd //c "set AI_MODE=1 && Configs\GameConfig\gen_code_bin_to_project_lazyload.bat"
+**Windows（管理员 PowerShell，会 UAC；勿用 cmd）：**
+```powershell
+$env:AI_MODE = '1'
+powershell -NoProfile -ExecutionPolicy Bypass -File Configs/GameConfig/gen_code_bin_to_project_lazyload.ps1
 ```
 
 **macOS/Linux：**
@@ -41,7 +42,7 @@ bash Configs/GameConfig/gen_code_bin_to_project_lazyload.sh
 
 ### 新增配置表流程
 
-1. 在 `Datas/__tables__.xlsx` 注册新表
+1. 在 `Datas/__tables__.xlsx` 注册新表（或使用 `#` 前缀自动导入）
 2. 创建 `Datas/xxx.xlsx` 数据表
 3. 在 `__beans__.xlsx` / `__enums__.xlsx` 定义复合类型/枚举（可选）
 4. 运行导出脚本生成代码和数据
@@ -66,12 +67,10 @@ Python 3.8+，`pip install openpyxl`
 ### 执行方式
 
 ```bash
-python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas <command>
+python scripts/luban_helper.py <command> --data-dir Configs/GameConfig/Datas
 ```
 
-`--data-dir` 必须放在子命令之前。PowerShell 中用 `;` 分隔命令，JSON 参数推荐用 `--file` 从文件读取。
-
-**参数类型**：位置参数（大写，如 `NAME`、`TABLE`）直接传值，不加 `--` 前缀；可选参数带 `--` 前缀。例如 `table get test.TbItem`（正确）而非 `table get --name test.TbItem`（错误）。
+PowerShell 中用 `;` 分隔命令，JSON 参数推荐用 `--file` 从文件读取。
 
 ### 命令速查
 
@@ -86,7 +85,7 @@ python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas <command>
 | 导入导出 | `export/import` | JSON 导入导出 |
 | 验证 | `validate` / `ref` | 数据验证 / 引用检查 |
 | 类型 | `type list/validate/suggest/search/guide/info` | 类型系统 |
-| 自动 | `auto list/create` | 自动导入表（`#` 前缀，不推荐） |
+| 自动 | `auto list/create` | 自动导入表 |
 | 管理 | `rename/copy/diff/template` | 表管理工具 |
 
 ### 操作规范
@@ -112,14 +111,14 @@ python scripts/luban_helper.py --data-dir Configs/GameConfig/Datas <command>
 |------|------|------|
 | TEngine 集成 / ConfigSystem / 生成脚本 / 兼容性 | [tengine-integration.md](references/tengine-integration.md) | 项目结构、加载器、导出脚本、Excel规范 |
 | 操作工具命令详解 / Excel结构 / 数据填写格式 | [operating-guide.md](references/operating-guide.md) | luban_helper.py 完整命令参考 |
-| 类型系统和语法 | [type-system.md](references/type-system.md) | 基础/容器/自定义/可空类型、Mapper、constalias |
-| Schema 定义（XML/Excel）/ 多态规范 | [schema.md](references/schema.md) | enum/bean/table 定义、字段属性、多态bean、flags约束 |
-| luban.conf 配置 | [luban-conf.md](references/luban-conf.md) | 完整配置项、分组策略、级联选项、topModule |
-| 校验器类型和用法 / ref行为 | [validators.md](references/validators.md) | ref/range/path/size/set/index/!、Ref字段命名、ResolveRef |
+| 类型系统和语法 | [type-system.md](references/type-system.md) | 基础/容器/自定义/可空类型、Mapper |
+| Schema 定义（XML/Excel） | [schema.md](references/schema.md) | enum/bean/table 定义、字段属性 |
+| luban.conf 配置 | [luban-conf.md](references/luban-conf.md) | 完整配置项、分组策略、级联选项 |
+| 校验器类型和用法 | [validators.md](references/validators.md) | ref/range/path/size/set/index/! |
 | Excel 数据格式 | [excel-format.md](references/excel-format.md) | 标题行、容器格式、多态、标签 |
-| CLI 命令行参数 | [command-reference.md](references/command-reference.md) | 完整参数列表、代码/数据目标、--variant/--timeZone |
-| JSON/XML/YAML/Lua 数据源 | [data-sources.md](references/data-sources.md) | 非Excel数据源格式、多态鉴别符 |
-| 运行时加载 / 类型映射 / 本地化工作流 | [runtime.md](references/runtime.md) | Unity加载、代码风格、本地化完整流程 |
+| CLI 命令行参数 | [command-reference.md](references/command-reference.md) | 完整参数列表、代码/数据目标 |
+| JSON/XML/YAML/Lua 数据源 | [data-sources.md](references/data-sources.md) | 非Excel数据源格式 |
+| 运行时加载 / 类型映射 / 本地化 | [runtime.md](references/runtime.md) | Unity加载、代码风格、l10n |
 
 示例：`examples/tengine-project/`（TEngine 完整示例）、`examples/item-system/`（CSV+XML）、`examples/skill-system/`（JSON+多态）
 
