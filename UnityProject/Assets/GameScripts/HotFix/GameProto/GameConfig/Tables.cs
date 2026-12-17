@@ -123,6 +123,10 @@ public partial class Tables
     /// </summary>
     public fg.TbBeltFilterPreset TbBeltFilterPreset {get; }
     /// <summary>
+    /// 生态规则
+    /// </summary>
+    public fg.TbBiome TbBiome {get; }
+    /// <summary>
     /// 建造菜单分类
     /// </summary>
     public fg.TbBuildCategory TbBuildCategory {get; }
@@ -239,6 +243,18 @@ public partial class Tables
     /// </summary>
     public fg.TbFusionRecipe TbFusionRecipe {get; }
     /// <summary>
+    /// 生成约束规则
+    /// </summary>
+    public fg.TbGenConstraint TbGenConstraint {get; }
+    /// <summary>
+    /// 生成Pass步骤
+    /// </summary>
+    public fg.TbGenPass TbGenPass {get; }
+    /// <summary>
+    /// 生成管线
+    /// </summary>
+    public fg.TbGenPipeline TbGenPipeline {get; }
+    /// <summary>
     /// 地形类型
     /// </summary>
     public fg.TbGridTerrain TbGridTerrain {get; }
@@ -322,6 +338,14 @@ public partial class Tables
     /// 相态规则
     /// </summary>
     public fg.TbPhaseRule TbPhaseRule {get; }
+    /// <summary>
+    /// 星球总控
+    /// </summary>
+    public fg.TbPlanet TbPlanet {get; }
+    /// <summary>
+    /// 星球地形调色
+    /// </summary>
+    public fg.TbPlanetTerrainPalette TbPlanetTerrainPalette {get; }
     /// <summary>
     /// 端口载体实现
     /// </summary>
@@ -597,6 +621,7 @@ public partial class Tables
         TbAnchorTemplatePoint = new fg.TbAnchorTemplatePoint(loader("fg_tbanchortemplatepoint"));
         TbAssemblyMaterial = new fg.TbAssemblyMaterial(loader("fg_tbassemblymaterial"));
         TbBeltFilterPreset = new fg.TbBeltFilterPreset(loader("fg_tbbeltfilterpreset"));
+        TbBiome = new fg.TbBiome(loader("fg_tbbiome"));
         TbBuildCategory = new fg.TbBuildCategory(loader("fg_tbbuildcategory"));
         TbBuilding = new fg.TbBuilding(loader("fg_tbbuilding"));
         TbBuildingFluidPort = new fg.TbBuildingFluidPort(loader("fg_tbbuildingfluidport"));
@@ -626,6 +651,9 @@ public partial class Tables
         TbFluidLeak = new fg.TbFluidLeak(loader("fg_tbfluidleak"));
         TbFusionMerge = new fg.TbFusionMerge(loader("fg_tbfusionmerge"));
         TbFusionRecipe = new fg.TbFusionRecipe(loader("fg_tbfusionrecipe"));
+        TbGenConstraint = new fg.TbGenConstraint(loader("fg_tbgenconstraint"));
+        TbGenPass = new fg.TbGenPass(loader("fg_tbgenpass"));
+        TbGenPipeline = new fg.TbGenPipeline(loader("fg_tbgenpipeline"));
         TbGridTerrain = new fg.TbGridTerrain(loader("fg_tbgridterrain"));
         TbHazard = new fg.TbHazard(loader("fg_tbhazard"));
         TbHeritage = new fg.TbHeritage(loader("fg_tbheritage"));
@@ -647,6 +675,8 @@ public partial class Tables
         TbNotifyTier = new fg.TbNotifyTier(loader("fg_tbnotifytier"));
         TbNotifyType = new fg.TbNotifyType(loader("fg_tbnotifytype"));
         TbPhaseRule = new fg.TbPhaseRule(loader("fg_tbphaserule"));
+        TbPlanet = new fg.TbPlanet(loader("fg_tbplanet"));
+        TbPlanetTerrainPalette = new fg.TbPlanetTerrainPalette(loader("fg_tbplanetterrainpalette"));
         TbPortCarrier = new fg.TbPortCarrier(loader("fg_tbportcarrier"));
         TbPowerNode = new fg.TbPowerNode(loader("fg_tbpowernode"));
         TbPowerSource = new fg.TbPowerSource(loader("fg_tbpowersource"));
@@ -741,6 +771,7 @@ public partial class Tables
         TbAnchorTemplatePoint.ResolveRef(this);
         TbAssemblyMaterial.ResolveRef(this);
         TbBeltFilterPreset.ResolveRef(this);
+        TbBiome.ResolveRef(this);
         TbBuildCategory.ResolveRef(this);
         TbBuilding.ResolveRef(this);
         TbBuildingFluidPort.ResolveRef(this);
@@ -770,6 +801,9 @@ public partial class Tables
         TbFluidLeak.ResolveRef(this);
         TbFusionMerge.ResolveRef(this);
         TbFusionRecipe.ResolveRef(this);
+        TbGenConstraint.ResolveRef(this);
+        TbGenPass.ResolveRef(this);
+        TbGenPipeline.ResolveRef(this);
         TbGridTerrain.ResolveRef(this);
         TbHazard.ResolveRef(this);
         TbHeritage.ResolveRef(this);
@@ -791,6 +825,8 @@ public partial class Tables
         TbNotifyTier.ResolveRef(this);
         TbNotifyType.ResolveRef(this);
         TbPhaseRule.ResolveRef(this);
+        TbPlanet.ResolveRef(this);
+        TbPlanetTerrainPalette.ResolveRef(this);
         TbPortCarrier.ResolveRef(this);
         TbPowerNode.ResolveRef(this);
         TbPowerSource.ResolveRef(this);

@@ -1,0 +1,171 @@
+using System;
+using System.Collections.Generic;
+using BinGames.Sim.TerrainGenV6;
+using BinGames.TerrainVisual.GenV6;
+using TEngine;
+
+namespace GameLogic.Terrain
+{
+    /// <summary>
+    /// 单个星球运行时上下文（解耦原 EarthSurfaceId 单星硬编码，每颗星球独立管理配置、生成源与视觉主题）。
+    /// </summary>
+    public sealed class PlanetRuntimeContext : IDisposable
+    {
+        public readonly string PlanetId;
+        public CompiledPlanetGenData PlanetData { get; private set; }
+        public TerrainV6GridSource Source { get; private set; }
+        public ITerrainVisualTheme VisualTheme { get; private set; }
+        public bool WhiteTideActivated { get; private set; }
+        public int Revision { get; private set; }
+
+        public PlanetRuntimeContext(CompiledPlanetGenData data, ITerrainVisualTheme theme = null)
+        {
+            PlanetId = data.PlanetId;
+            PlanetData = data;
+            Source = new TerrainV6GridSource(data);
+            VisualTheme = theme ?? new TerrainVisualThemeResolver(PlanetId, null, TerrainVisualMode.Whitebox);
+            Revision = TerrainV6Config.Revision;
+        }
+
+        public void BindVisualTheme(ITerrainVisualTheme theme)
+        {
+            VisualTheme = theme ?? new TerrainVisualThemeResolver(PlanetId, null, TerrainVisualMode.Whitebox);
+        }
+
+        /// <summary>
+        /// 第三幕白潮着陆激活事件（严守 FGR-GEN-041：激活前生成期绝不出现 BiomeId=5）。
+        /// </summary>
+        public void ActivateWhiteTideBeachhead()
+        {
+            if (WhiteTideActivated) return;
+            if (Source.Plan.TryGetWhiteTideReserve(out int cx, out int cy, out int r))
+            {
+                WhiteTideActivated = true;
+                Source.Plan.SetWhiteTideActive(true, cx, cy, r);
+                Source.ClearChunkCache();
+                Revision++;
+            }
+        }
+
+        /// <summary>
+        /// FG19 I-07 防软锁写回门禁：核心保护环(R12)与唯一主干道禁止写入破坏性熔坑/阻塞地形。
+        /// </summary>
+        public bool CanModifyTerrainCell(int wx, int wy, byte newTerrainCode)
+        {
+            long dx = wx - PlanetData.Config.CoreX;
+            long dy = wy - PlanetData.Config.CoreY;
+            if (dx * dx + dy * dy <= 12L * 12L)
+            {
+                // 核心 R12 保护环禁止被熔坑/悬崖软锁
+                if (newTerrainCode == TerrainCodeV6.Meltpit || newTerrainCode == TerrainCodeV6.Cliff)
+                {
+                    return false;
+                }
+            }
+
+            if (Source.SampleSemantic(wx, wy, out byte currentCode, out ChunkSemanticCell sem))
+            {
+                if (currentCode == TerrainCodeV6.Road && newTerrainCode == TerrainCodeV6.Meltpit)
+                {
+                    return false;
+                }
+                if ((sem.TacticalFlags & TacticalFlagBits.MainCorridor) != 0 &&
+                    (newTerrainCode == TerrainCodeV6.Meltpit || newTerrainCode == TerrainCodeV6.Cliff))
+                {
+                    return false;
+                }
+                if (newTerrainCode == TerrainCodeV6.Meltpit && !TerrainV6NavMeta.IsMeltable(currentCode))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        public void Rebuild(CompiledPlanetGenData newData)
+        {
+            bool wasWt = WhiteTideActivated;
+            Source?.Dispose();
+            PlanetData = newData;
+            Source = new TerrainV6GridSource(newData);
+            WhiteTideActivated = false;
+            if (wasWt)
+            {
+                ActivateWhiteTideBeachhead();
+            }
+            Revision = TerrainV6Config.Revision;
+        }
+
+        public void Dispose()
+        {
+            Source?.Dispose();
+            Source = null;
+        }
+    }
+
+    /// <summary>
+    /// 多星球动态地形运行时注册表（完全独立于旧 EarthSurfaceId 单例链路）。
+    /// </summary>
+    public static class PlanetRuntimeRegistry
+    {
+        private static readonly Dictionary<string, PlanetRuntimeContext> _contexts =
+            new Dictionary<string, PlanetRuntimeContext>(StringComparer.OrdinalIgnoreCase);
+
+        public static string ActivePlanetId { get; private set; } = "earth";
+
+        public static PlanetRuntimeContext GetOrCreate(string planetId, uint worldSeed, int coreX = 0, int coreY = 0, bool startGuarantee = true)
+        {
+            string pid = string.IsNullOrEmpty(planetId) ? "earth" : planetId;
+            if (_contexts.TryGetValue(pid, out PlanetRuntimeContext ctx))
+            {
+                if (ctx.PlanetData.Config.WorldSeed == worldSeed &&
+                    ctx.PlanetData.Config.CoreX == coreX &&
+                    ctx.PlanetData.Config.CoreY == coreY &&
+                    ctx.Revision == TerrainV6Config.Revision)
+                {
+                    return ctx;
+                }
+                ctx.Rebuild(TerrainV6Config.LoadOrBuildDefault(pid, worldSeed, coreX, coreY, startGuarantee));
+                return ctx;
+            }
+
+            CompiledPlanetGenData data = TerrainV6Config.LoadOrBuildDefault(pid, worldSeed, coreX, coreY, startGuarantee);
+            ctx = new PlanetRuntimeContext(data);
+            _contexts[pid] = ctx;
+            return ctx;
+        }
+
+        public static void SetActivePlanet(string planetId)
+        {
+            if (!string.IsNullOrEmpty(planetId))
+            {
+                ActivePlanetId = planetId;
+            }
+        }
+
+        public static void InvalidateAll()
+        {
+            TerrainV6Config.BumpRevision();
+            foreach (var kv in _contexts)
+            {
+                CompiledPlanetGenData fresh = TerrainV6Config.LoadOrBuildDefault(
+                    kv.Key,
+                    kv.Value.PlanetData.Config.WorldSeed,
+                    kv.Value.PlanetData.Config.CoreX,
+                    kv.Value.PlanetData.Config.CoreY,
+                    kv.Value.PlanetData.Config.StartGuaranteeEnabled != 0);
+                kv.Value.Rebuild(fresh);
+            }
+            Log.Info($"[PlanetRuntimeRegistry] Invalidated all planet contexts (Revision={TerrainV6Config.Revision}).");
+        }
+
+        public static void DisposeAll()
+        {
+            foreach (var kv in _contexts)
+            {
+                kv.Value.Dispose();
+            }
+            _contexts.Clear();
+        }
+    }
+}
