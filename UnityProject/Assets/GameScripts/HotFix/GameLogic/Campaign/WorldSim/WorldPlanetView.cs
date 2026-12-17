@@ -48,13 +48,25 @@ namespace GameLogic.Campaign.WorldSim
         private static TerrainProfile _pcgProfile;
         private static int _pcgLoadEpoch;
 
+        // GenV6 正式战役 3D URP 独立渲染器挂载（受 TerrainV6CampaignBridge.EnableGenV6VisualInCampaign 控制）
+        private static GameObject _genV6Root;
+        private static GameLogic.Terrain.TerrainV6WorldPresenter _genV6Presenter;
+        private static int _genV6Seed;
+        private static int _genV6CoreX;
+        private static int _genV6CoreY;
+        private static string _genV6SourceId;
+        private static bool _genV6Logged;
+        private static Light _cachedSunLight;
+
         /// <summary>FG0-ARCH-06：当前画出来的据点 / 巡逻标记数（自检：迷雾外不画、休眠的也按“此刻”位置画）。</summary>
         public static int VisibleOutpostMarkerCount { get; private set; }
 
         public static bool Visible => _root != null && _root.activeSelf;
         public static WorldTerrainOverlay Terrain => _terrain;
-        public static bool PcgReady => _pcgProfile != null && _terrain != null && _terrain.PcgEnabled;
-        public static bool TerrainShown => _terrainRoot != null && _terrainRoot.activeInHierarchy;
+        public static bool GenV6Active => _genV6Presenter != null && _genV6Root != null && _genV6Root.activeInHierarchy;
+        public static GameLogic.Terrain.TerrainV6WorldPresenter GenV6Presenter => _genV6Presenter;
+        public static bool PcgReady => (_pcgProfile != null && _terrain != null && _terrain.PcgEnabled) || GenV6Active;
+        public static bool TerrainShown => (_genV6Root != null && _genV6Root.activeInHierarchy) || (_terrainRoot != null && _terrainRoot.activeInHierarchy);
         public static int MarkerCount => Markers.Count;
         public static int VisibleMarkerCount
         {
@@ -104,22 +116,42 @@ namespace GameLogic.Campaign.WorldSim
                 return;
             }
             EnsureRoot();
+            _root.transform.position = BinGames.Sim.ViewOrigin.ToView(Vector3.zero);
             HomeGridService.Streamer(state).Tick(focus);
 
-            if (_terrain != null)
+            if (GameLogic.Terrain.TerrainV6CampaignBridge.EnableGenV6VisualInCampaign)
             {
-                // FG3-GEN-01（FG-GAP-021）：地貌是不透明的起伏网格，建造模式也保留（建造叠加层是它上面的半透明地格参考线），
-                // 不再让位——否则一开建造模式山脊就被压平。
-                if (!_terrainRoot.activeSelf)
+                if (_terrainRoot != null && _terrainRoot.activeSelf)
                 {
-                    _terrainRoot.SetActive(true);
+                    _terrainRoot.SetActive(false);
                 }
-                if (HomeGridService.MapFor(state).TerrainSource is WorldGen.WorldTerrainSource src)
+                if (_genV6Root != null && !_genV6Root.activeSelf)
                 {
-                    _terrain.SetReliefSeed(src.Params.SurfaceSeed);
+                    _genV6Root.SetActive(true);
                 }
-                _terrain.PollutionView = GameLogic.View.OverlayService.Active == GameLogic.View.OverlayKind.Pollution; // FG3-LOG-08：污染叠加层（普通视角同样按等级强调）。
-                _terrain.Update(state, focus);
+                TickGenV6(state, focus);
+            }
+            else
+            {
+                if (_genV6Root != null && _genV6Root.activeSelf)
+                {
+                    _genV6Root.SetActive(false);
+                }
+                if (_terrain != null)
+                {
+                    // FG3-GEN-01（FG-GAP-021）：地貌是不透明的起伏网格，建造模式也保留（建造叠加层是它上面的半透明地格参考线），
+                    // 不再让位——否则一开建造模式山脊就被压平。
+                    if (!_terrainRoot.activeSelf)
+                    {
+                        _terrainRoot.SetActive(true);
+                    }
+                    if (HomeGridService.MapFor(state).TerrainSource is WorldGen.WorldTerrainSource src)
+                    {
+                        _terrain.SetReliefSeed(src.Params.SurfaceSeed);
+                    }
+                    _terrain.PollutionView = GameLogic.View.OverlayService.Active == GameLogic.View.OverlayKind.Pollution; // FG3-LOG-08：污染叠加层（普通视角同样按等级强调）。
+                    _terrain.Update(state, focus);
+                }
             }
             TickMarkers(state, focus);
             // FG0-ARCH-02：传送带（近景逐物品实例化 / 远景流动贴图），每帧一次 O(1) 调用，逐物品工作在 AOT。
@@ -592,7 +624,16 @@ namespace GameLogic.Campaign.WorldSim
             _terrainRoot = new GameObject("Terrain");
             _terrainRoot.transform.SetParent(_root.transform, false);
             _terrain = new WorldTerrainOverlay(_terrainRoot.transform, alpha: 0.4f, height: -0.05f, terrainView: true);
-            if (Application.isPlaying) LoadPcgProfileAsync(++_pcgLoadEpoch).Forget();
+            _genV6Root = new GameObject("GenV6Terrain");
+            _genV6Root.transform.SetParent(_root.transform, false);
+            if (GameLogic.Terrain.TerrainV6CampaignBridge.EnableGenV6VisualInCampaign)
+            {
+                _terrainRoot.SetActive(false);
+            }
+            else if (Application.isPlaying)
+            {
+                LoadPcgProfileAsync(++_pcgLoadEpoch).Forget();
+            }
             Shader shader = BinGames.Presentation.PresentationMaterials.FindShader(BinGames.Presentation.PresentationMaterialUse.Lit); // PL-RP-02：随管线
             _raidMaterial = new Material(shader) { color = new Color(0.85f, 0.18f, 0.12f) };
             _arrivedMaterial = new Material(shader) { color = new Color(1f, 0.55f, 0.1f) };
@@ -635,6 +676,11 @@ namespace GameLogic.Campaign.WorldSim
         public static void Shutdown()
         {
             _pcgLoadEpoch++;
+            _genV6Presenter?.Dispose();
+            _genV6Presenter = null;
+            _genV6Root = null;
+            _genV6Logged = false;
+            _cachedSunLight = null;
             _terrain?.Dispose();
             _terrain = null;
             if (_pcgProfile != null)
@@ -695,6 +741,58 @@ namespace GameLogic.Campaign.WorldSim
             RelicIds.Clear();
             _relicState = null;
             VisibleOutpostMarkerCount = 0;
+        }
+
+        private static void TickGenV6(CampaignState state, GridCell focus)
+        {
+            if (_genV6Root == null || state == null) return;
+            HomeGridMap map = HomeGridService.MapFor(state);
+            int seed = state.World != null ? state.World.WorldSeed : state.RandomSeed;
+            GridCell core = HomeGridService.CorePivot(state);
+            string sourceId = state.Grid?.TerrainSourceId ?? string.Empty;
+
+            if (_genV6Presenter == null || _genV6Seed != seed || _genV6CoreX != core.X || _genV6CoreY != core.Y ||
+                !string.Equals(_genV6SourceId, sourceId, StringComparison.Ordinal))
+            {
+                _genV6Presenter?.Dispose();
+                var ctx = GameLogic.Terrain.TerrainV6CampaignBridge.GetOrCreateCampaignContext(state);
+                _genV6Presenter = new GameLogic.Terrain.TerrainV6WorldPresenter(ctx, _genV6Root.transform);
+                _genV6Seed = seed;
+                _genV6CoreX = core.X;
+                _genV6CoreY = core.Y;
+                _genV6SourceId = sourceId;
+                _genV6Logged = false;
+            }
+
+            int radius = Math.Max(1, GridContent.TuningInt("world.view_radius_chunks"));
+            double gameSec = state.Clock != null ? state.Clock.GameSeconds : GameClock.GameSeconds;
+            float normalizedTime01 = (float)(GameClock.HourOfDay(gameSec) / 24.0);
+            bool pollutionView = GameLogic.View.OverlayService.Active == GameLogic.View.OverlayKind.Pollution;
+            bool whiteTideRevealed = Endgame.BeachheadService.Landed(state) || _genV6Presenter.Context.WhiteTideActivated;
+
+            if (_cachedSunLight == null)
+            {
+                _cachedSunLight = RenderSettings.sun;
+            }
+
+            _genV6Presenter.SyncCampaignWindow(
+                state,
+                map,
+                focus,
+                radius,
+                normalizedTime01,
+                Time.deltaTime,
+                pollutionView,
+                whiteTideRevealed,
+                _root.transform,
+                _cachedSunLight,
+                buildAllImmediate: !Application.isPlaying);
+
+            if (!_genV6Logged)
+            {
+                _genV6Logged = true;
+                TEngine.Log.Info($"[GenV6Terrain] Active: seed={seed}, source={sourceId}, groundShader={_genV6Presenter.Renderer.GroundShaderNameLoaded}, waterShader={_genV6Presenter.Renderer.WaterShaderNameLoaded}, activeChunks={_genV6Presenter.ActiveChunkCount}");
+            }
         }
     }
 }

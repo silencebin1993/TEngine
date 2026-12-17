@@ -365,8 +365,8 @@ namespace BinGames.Sim.TerrainGenV6
             {
                 return baseH + 1.0f;
             }
-            // 普通平地微起伏上限 <= 0.12m
-            return baseH + ((low5 - 15) / 16.0f) * 0.08f;
+            // 普通平地微起伏仅向 [-0.08m, 0] 压低，绝不高于 y=0，确保建筑底座、传送带与建造格线不穿模
+            return baseH - (low5 / 31.0f) * 0.08f;
         }
     }
 

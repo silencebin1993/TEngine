@@ -90,8 +90,8 @@ namespace GameLogic.Campaign.WorldGen
         public double TotalIntegrateMs { get; private set; }
         public int FocusChunkX => _focusCx;
         public int FocusChunkY => _focusCy;
-        /// <summary>本流式加载器用内核（工作线程）生成；false = 旧版本原型地形，主线程生成。</summary>
-        public bool UsesKernel => _kernelSource != null;
+        /// <summary>本流式加载器用内核（工作线程 / GenV6 Burst）生成；false = 旧版本原型地形。</summary>
+        public bool UsesKernel => _kernelSource != null || (_map != null && _map.TerrainSource is Terrain.TerrainV6GridSource);
 
         /// <summary>FG0-ARCH-01（FGR-GEN-052 第 1、2 条）：世界模拟的活跃区块（有己方实体 / 行进中的队伍 / 被观察）一律常驻，不参与回收。
         /// 由 <see cref="WorldSim.WorldSimulation"/> 注入（键 = <see cref="HomeGridMap.Key"/>）；未注入时沿用原条件。</summary>

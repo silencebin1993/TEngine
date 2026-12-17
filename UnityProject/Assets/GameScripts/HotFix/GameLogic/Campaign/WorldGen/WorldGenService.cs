@@ -104,7 +104,7 @@ namespace GameLogic.Campaign.WorldGen
 
         /// <summary>这份战役的格网是否用世界生成器（而不是旧版本原型地形）。</summary>
         public static bool UsesWorldGen(CampaignState state) =>
-            state?.Grid != null && state.Grid.TerrainSourceId == WorldTerrainSource.Id;
+            state?.Grid != null && (state.Grid.TerrainSourceId == WorldTerrainSource.Id || state.Grid.TerrainSourceId == Terrain.TerrainV6GridSource.Id);
 
         /// <summary>v1 战役的世界设置预设（v2 起是分项设置，返回 null——用 <see cref="SettingsFor"/>）。</summary>
         public static WorldPreset PresetFor(CampaignState state) => SettingsFor(state).Preset;

@@ -1532,6 +1532,10 @@ namespace GameLogic
         {
             string campaignId = Guid.NewGuid().ToString("N");
             CampaignState state = BuildNewCampaignState(campaignId, seed, settings, difficulty, sandbox, noStartGuarantee);
+            if (Terrain.TerrainV6CampaignBridge.EnableGenV6ForPlayerNewGame && state?.Grid != null)
+            {
+                state.Grid.TerrainSourceId = Terrain.TerrainV6GridSource.Id;
+            }
 
             SaveResult result = CampaignSaveService.Save(slotIndex, state, SaveReason.NewCampaign);
             if (!result.Success)

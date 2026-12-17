@@ -240,6 +240,19 @@ namespace GameLogic.Campaign.Emergence
                     {
                         continue;
                     }
+                    if (map.TerrainSource is Terrain.TerrainV6GridSource v6Source)
+                    {
+                        var v6Ctx = Terrain.PlanetRuntimeRegistry.GetOrCreate(
+                            v6Source.PlanetData.PlanetId,
+                            v6Source.PlanetData.Config.WorldSeed,
+                            v6Source.PlanetData.Config.CoreX,
+                            v6Source.PlanetData.Config.CoreY,
+                            v6Source.PlanetData.Config.StartGuaranteeEnabled != 0);
+                        if (!v6Ctx.CanModifyTerrainCell(cell.X, cell.Y, code))
+                        {
+                            continue;
+                        }
+                    }
                     map.SetTerrain(cell, code);
                     CellsWritten++;
                     n++;

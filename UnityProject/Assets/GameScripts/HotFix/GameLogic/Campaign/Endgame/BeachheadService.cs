@@ -391,6 +391,10 @@ namespace GameLogic.Campaign.Endgame
                 Spawn(s, site, rec);
             }
             Scorch(s, site);
+            if (Terrain.TerrainV6CampaignBridge.EnableGenV6VisualInCampaign)
+            {
+                Terrain.TerrainV6CampaignBridge.GetOrCreateCampaignContext(s)?.ActivateWhiteTideBeachhead();
+            }
             st.LandedTick = tick;
             st.NextDropTick = tick + GameClock.TicksFor(DropFirstSeconds);
             RaidDirectorService.CapPendingLevels(s, HarassCapLevel);

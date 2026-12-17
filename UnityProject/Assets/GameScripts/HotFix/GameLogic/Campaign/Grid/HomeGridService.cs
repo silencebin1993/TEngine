@@ -172,6 +172,21 @@ namespace GameLogic.Campaign.Grid
 
         private static IGridTerrainSource CreateTerrainSource(CampaignState state)
         {
+            if (Terrain.TerrainV6CampaignBridge.ShouldUseGenV6Terrain(state))
+            {
+                if (string.IsNullOrEmpty(state.Grid.TerrainSourceId))
+                {
+                    state.Grid.TerrainSourceId = Terrain.TerrainV6GridSource.Id;
+                }
+                GridCell core = CorePivot(state);
+                bool startGuarantee = state.World == null || !state.World.NoStartGuarantee;
+                return Terrain.TerrainV6CampaignBridge.CreateSourceForPlanet(
+                    SurfaceId,
+                    state.World != null ? state.World.WorldSeed : state.RandomSeed,
+                    core.X,
+                    core.Y,
+                    startGuarantee);
+            }
             // FG0-ARCH-05（FGR-GEN-061）：按存档记录的来源选择——worldgen = 世界生成器（按 WorldGenState.GeneratorVersion 的参数行）；
             // prototype-v1 = FG0-ARCH-05 之前存档的原型地形（生成器版本 0 的旧路径，保留不改）。
             if (string.IsNullOrEmpty(state.Grid.TerrainSourceId))
@@ -259,8 +274,12 @@ namespace GameLogic.Campaign.Grid
             state.Grid.CorePivotX = 0;
             state.Grid.CorePivotY = 0;
             EnsureStartExplored(state);
-            // FG0-ARCH-05：新战役（WorldGenState.GeneratorVersion >= 1）的地形来自世界生成器；版本 0 的战役沿用原型来源。
-            if (state.World != null && state.World.GeneratorVersion >= 1)
+            // FG0-ARCH-05：新战役（WorldGenState.GeneratorVersion >= 1）的地形来自世界生成器；版本 0 的战役沿用原型来源；GenV6 保留源标识。
+            if (string.Equals(state.Grid.TerrainSourceId, Terrain.TerrainV6GridSource.Id, StringComparison.Ordinal))
+            {
+                WorldGenService.SettingsFor(state);
+            }
+            else if (state.World != null && state.World.GeneratorVersion >= 1)
             {
                 WorldGenService.SettingsFor(state); // 世界设置不存在时回退 default（只可能发生在从没生成过地形的战役上）
                 state.Grid.TerrainSourceId = WorldTerrainSource.Id;

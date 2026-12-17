@@ -63,11 +63,16 @@ namespace BinGames.TerrainVisual.GenV6
         private Bounds _propBounds = new Bounds(Vector3.zero, new Vector3(4096f, 128f, 4096f));
         private bool _disposed;
 
+        /// <summary>区块原点相对格心整数坐标的全局对齐偏移（与现网格角 ±0.5m 及地表基准略低于 y=0 对齐）。</summary>
+        public Vector3 OriginOffset { get; set; } = new Vector3(-0.5f, -0.04f, -0.5f);
+
         public int ActiveChunkCount => _active.Count;
         public int ActivePropCount => _activePropCount;
         public TerrainV6ControlTexPool ControlPool => _controlPool;
         public Material ActiveGroundMaterial => _activeGroundMat;
         public Material ActiveWaterMaterial => _activeWaterMat;
+        public string GroundShaderNameLoaded => _activeGroundMat != null && _activeGroundMat.shader != null ? _activeGroundMat.shader.name : string.Empty;
+        public string WaterShaderNameLoaded => _activeWaterMat != null && _activeWaterMat.shader != null ? _activeWaterMat.shader.name : string.Empty;
 
         public TerrainV6ChunkRenderer(Transform parent, int controlPoolCapacity = TerrainV6ControlTexPool.DefaultSliceCapacity)
         {
@@ -128,7 +133,7 @@ namespace BinGames.TerrainVisual.GenV6
             if (slot.RootGo != null)
             {
                 slot.RootGo.name = $"TerrainV6_{cx}_{cy}_LOD{lodLevel}";
-                slot.RootGo.transform.localPosition = new Vector3(cx * 32f, 0f, cy * 32f);
+                slot.RootGo.transform.localPosition = new Vector3(cx * 32f + OriginOffset.x, OriginOffset.y, cy * 32f + OriginOffset.z);
                 if (!slot.RootGo.activeSelf) slot.RootGo.SetActive(true);
             }
 
@@ -199,11 +204,24 @@ namespace BinGames.TerrainVisual.GenV6
             Graphics.RenderMeshIndirect(rp, _activePropMesh, _indirectArgsBuffer);
         }
 
+        /// <summary>当父节点因 ViewOrigin 浮动原点重置位置时，刷新全部活跃区块的控制图世界坐标参数。</summary>
+        public void RefreshAllChunkControlParams()
+        {
+            if (_disposed) return;
+            foreach (var kv in _active)
+            {
+                ApplyChunkControlProperty(kv.Value);
+            }
+        }
+
         private void ApplyChunkControlProperty(RenderSlot slot)
         {
             if (slot.GroundRenderer == null) return;
             _mpb.Clear();
-            _mpb.SetVector(PropChunkControlParams, new Vector4(slot.ChunkX * 32f, slot.ChunkY * 32f, 1f / 32f, slot.ControlSlice));
+            Vector3 worldPos = slot.RootGo != null
+                ? slot.RootGo.transform.position
+                : new Vector3(slot.ChunkX * 32f + OriginOffset.x, OriginOffset.y, slot.ChunkY * 32f + OriginOffset.z);
+            _mpb.SetVector(PropChunkControlParams, new Vector4(worldPos.x, worldPos.z, 1f / 32f, slot.ControlSlice));
             slot.GroundRenderer.SetPropertyBlock(_mpb);
         }
 

@@ -1369,11 +1369,15 @@ namespace GameLogic.EditorTools
                 $"点地图：地图关闭、镜头飞到 {CameraFocus()}（目标 {target}）");
             MinimapHudUIToolkit mini = MinimapHudUIToolkit.Instance;
             bool shown = mini != null && mini.Visible;
-            Check(shown && mini.Model.Items.Any(i => i.Kind == WorldMapItemKind.Home) && WorldPlanetView.Terrain != null && WorldPlanetView.Terrain.IsRelief
-                  && WorldPlanetView.Terrain.ReliefTileCount > 0,
-                $"小地图显示（右下角，{mini?.VisibleIconCount} 个图标）；普通视角地貌是起伏网格（{WorldPlanetView.Terrain?.ReliefTileCount}/{WorldPlanetView.Terrain?.TileCount} 块）");
-            Check(WorldPlanetView.PcgReady && WorldPlanetView.Terrain.GroundMaterial.shader.name == "BinGames/Terrain/ContinuousGround",
-                "从主菜单新建的正式战役已加载 PCG 地貌配置，普通视角使用 PCG 连续地表材质");
+            Check(shown && mini.Model.Items.Any(i => i.Kind == WorldMapItemKind.Home) && WorldPlanetView.TerrainShown
+                  && (WorldPlanetView.GenV6Active || (WorldPlanetView.Terrain != null && WorldPlanetView.Terrain.IsRelief && WorldPlanetView.Terrain.ReliefTileCount > 0)),
+                $"小地图显示（右下角，{mini?.VisibleIconCount} 个图标）；普通视角地貌就绪（GenV6={WorldPlanetView.GenV6Active}, chunks={(WorldPlanetView.GenV6Active ? WorldPlanetView.GenV6Presenter.ActiveChunkCount : WorldPlanetView.Terrain?.ReliefTileCount ?? 0)} 块）");
+            Check(WorldPlanetView.GenV6Active
+                    ? WorldPlanetView.GenV6Presenter?.Renderer?.GroundShaderNameLoaded == "BinGames/Terrain/PlanetGroundV6"
+                    : (WorldPlanetView.PcgReady && WorldPlanetView.Terrain.GroundMaterial.shader.name == "BinGames/Terrain/ContinuousGround"),
+                WorldPlanetView.GenV6Active
+                    ? "从主菜单新建的正式战役已激活 GenV6 3D URP 地貌着色器 (PlanetGroundV6)"
+                    : "从主菜单新建的正式战役已加载 PCG 地貌配置，普通视角使用 PCG 连续地表材质");
             if (!shown)
             {
                 Finish("小地图没有显示");
@@ -2737,15 +2741,21 @@ namespace GameLogic.EditorTools
             Campaign.WorldGen.WorldChunkStreamer streamer = state != null ? Campaign.Grid.HomeGridService.Streamer(state) : null;
             int r = Campaign.Grid.GridContent.TuningInt("world.view_radius_chunks");
             int tiles = (2 * r + 1) * (2 * r + 1);
-            Check(WorldPlanetView.TerrainShown && ov != null && ov.TileCount == tiles && ov.PlaceholderCount == 0
+            bool terrainOk = WorldPlanetView.GenV6Active
+                ? (WorldPlanetView.GenV6Presenter != null && WorldPlanetView.GenV6Presenter.ActiveChunkCount > 0)
+                : (ov != null && ov.TileCount == tiles && ov.PlaceholderCount == 0);
+            Check(WorldPlanetView.TerrainShown && terrainOk
                   && mode?.TerrainOverlay != null && mode.TerrainOverlay.TileCount == 0
                   && mode.TryGetOverlayPixel(mode.HoverCell, 0, 3, out Color32 gridLine) && gridLine.a > 0
                   && mode.TryGetOverlayPixel(mode.HoverCell, 3, 3, out Color32 gridInner) && gridInner.a == 0
                   && !mode.TryGetOverlayPixel(new Campaign.Grid.GridCell(mode.HoverCell.X + 5, mode.HoverCell.Y), 0, 3, out _)
                   && BuildModeHudUIToolkit.Instance != null && !BuildModeHudUIToolkit.Instance.GeneratingVisible
                   && streamer != null && streamer.UsesKernel && streamer.TotalIntegrated > 0,
-                $"建造中保留原地貌 {ov?.TileCount}/{tiles} 块；鼠标附近叠加透明网格，远处没有网格；世界生成器 = {state?.Grid?.TerrainSourceId} v{state?.World?.GeneratorVersion}");
-            SessionState.SetInt(K + "PanStartChunk", ov != null ? ov.WindowChunkX : int.MinValue);
+                $"建造中保留原地貌（{(WorldPlanetView.GenV6Active ? WorldPlanetView.GenV6Presenter?.ActiveChunkCount : ov?.TileCount)}/{tiles} 块）；鼠标附近叠加透明网格，远处没有网格；世界生成器 = {state?.Grid?.TerrainSourceId} v{state?.World?.GeneratorVersion}");
+            int panStart = WorldPlanetView.GenV6Active
+                ? (WorldPlanetView.GenV6Presenter?.WindowChunkX ?? int.MinValue)
+                : (ov != null ? ov.WindowChunkX : int.MinValue);
+            SessionState.SetInt(K + "PanStartChunk", panStart);
             streamer?.ResetMetrics();
             InputRouter.DebugSetReader(new HeldReader { Held = GameSettings.KeyBindings.GetKey(GameActionId.StrategyPanRight), Mouse = _buildMouse });
             Next(111, "按住镜头右移键（默认 →）平移镜头");
@@ -2772,9 +2782,13 @@ namespace GameLogic.EditorTools
             Campaign.Regions.WorldTerrainOverlay ov = WorldPlanetView.Terrain;
             Campaign.WorldGen.WorldChunkStreamer streamer = state != null ? Campaign.Grid.HomeGridService.Streamer(state) : null;
             int startChunk = SessionState.GetInt(K + "PanStartChunk", int.MinValue);
+            int curChunk = WorldPlanetView.GenV6Active
+                ? (WorldPlanetView.GenV6Presenter?.WindowChunkX ?? int.MinValue)
+                : (ov != null ? ov.WindowChunkX : int.MinValue);
             Camera cam = Camera.main;
-            Check(ov != null && ov.WindowChunkX > startChunk && ov.PlaceholderCount == 0 && BuildModeHudUIToolkit.Instance != null && !BuildModeHudUIToolkit.Instance.GeneratingVisible,
-                $"镜头右移（x = {cam?.transform.position.x:F1}）跨过区块边界：原地貌窗口从区块 {startChunk} 跟到 {ov?.WindowChunkX}，新露出的区块已补齐、没有残留占位");
+            Check(curChunk > startChunk && (WorldPlanetView.GenV6Active || (ov != null && ov.PlaceholderCount == 0))
+                  && BuildModeHudUIToolkit.Instance != null && !BuildModeHudUIToolkit.Instance.GeneratingVisible,
+                $"镜头右移（x = {cam?.transform.position.x:F1}）跨过区块边界：原地貌窗口从区块 {startChunk} 跟到 {curChunk}，新露出的区块已补齐、没有残留占位");
             CheckPerf(streamer != null,
                 $"平移期间流式加载主线程每帧最多 {streamer?.MaxTickMs:F3} ms（真实 Play，影子工程 batchmode）",
                 PerfGate.Lt(streamer?.MaxTickMs ?? double.NaN, 16.0, "流式加载每帧最多 ms"));
@@ -2932,7 +2946,7 @@ namespace GameLogic.EditorTools
             }
             Campaign.Regions.HomeValleyBuildMode mode = Campaign.Regions.HomeValleyBuildMode.Current;
             Check(mode != null && mode.IsOpen && mode.SelectedTypeId == null && !mode.DemolishMode, "建造模式打开（未选建筑、不在拆除模式）");
-            Check(WorldPlanetView.TerrainShown && WorldPlanetView.Terrain != null && WorldPlanetView.Terrain.IsRelief,
+            Check(WorldPlanetView.TerrainShown && (WorldPlanetView.GenV6Active || (WorldPlanetView.Terrain != null && WorldPlanetView.Terrain.IsRelief)),
                 "建造模式里地貌起伏网格照常显示（半透明地格参考线叠在它上面，FG-GAP-021）");
             Transform core = FindNamed("Building_" + Campaign.Regions.HomeValleyLayout.BuildingTypeCore);
             RightClickWorld(core != null ? BinGames.Sim.ViewOrigin.ToWorld(core.position) + new Vector3(6f, 0f, 6f) : Vector3.zero);

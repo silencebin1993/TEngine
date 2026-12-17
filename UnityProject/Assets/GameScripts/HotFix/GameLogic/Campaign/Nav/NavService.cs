@@ -153,6 +153,7 @@ namespace GameLogic.Campaign.Nav
             SurfaceId = _map.SurfaceId;
             BoundState = state;
             NavConfig cfg = ConfigFromTuning();
+            bool isGenV6 = _map.TerrainSource is Terrain.TerrainV6GridSource;
             bool hasGen = _map.TerrainSource is WorldTerrainSource;
             WorldGenParams gen = default;
             WorldGenRect[] rects = null;
@@ -164,7 +165,8 @@ namespace GameLogic.Campaign.Nav
                 rects = src.Rects;
                 zones = src.Zones;
             }
-            Kernel = new NavKernel(cfg, TerrainTable(), hasGen, gen, rects, zones);
+            ushort[] navTable = isGenV6 ? Terrain.TerrainV6CampaignBridge.BuildNavTableForGenV6() : TerrainTable();
+            Kernel = new NavKernel(cfg, navTable, hasGen, gen, rects, zones);
 
             // 读档差异所在的区块：同步载入（套上差异），镜像以它为准（否则内核会按种子生成出“没被修改过”的样子）。
             foreach (ChunkDiffRecord r in state.World?.ChunkDiffs ?? Array.Empty<ChunkDiffRecord>())
@@ -176,12 +178,13 @@ namespace GameLogic.Campaign.Nav
             }
             if (!hasGen)
             {
-                // 旧原型地形：内核不会就地生成，核心附近固定范围的区块同步生成后全部推送（与镜头无关）。
+                // 旧原型地形 / GenV6：由热更地形源生成的区块同步生成核心周边窗口并推给寻路内核。
+                int preloadRadius = isGenV6 ? Math.Max(PrototypeRadiusChunks, 4) : PrototypeRadiusChunks;
                 GridCell core = HomeGridService.CorePivot(state);
                 ChunkAddress a = GridMath.Address(core, _map.ChunkSize);
-                for (int dy = -PrototypeRadiusChunks; dy <= PrototypeRadiusChunks; dy++)
+                for (int dy = -preloadRadius; dy <= preloadRadius; dy++)
                 {
-                    for (int dx = -PrototypeRadiusChunks; dx <= PrototypeRadiusChunks; dx++)
+                    for (int dx = -preloadRadius; dx <= preloadRadius; dx++)
                     {
                         _map.ChunkAt(new GridCell((a.ChunkX + dx) * _map.ChunkSize, (a.ChunkY + dy) * _map.ChunkSize), out _);
                     }
