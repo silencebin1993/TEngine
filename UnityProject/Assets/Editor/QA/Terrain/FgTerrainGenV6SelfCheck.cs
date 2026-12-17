@@ -5,15 +5,18 @@ using System.Runtime.InteropServices;
 using BinGames.Sim.TerrainGenV6;
 using BinGames.TerrainVisual.GenV6;
 using GameLogic.Terrain;
+using Unity.Collections;
 using UnityEditor;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
+using Object = UnityEngine.Object;
 
 namespace BinGames.Editor.QA.Terrain
 {
     /// <summary>
     /// GenV6 商业化多星球动态地形全量自检（独立目录 Assets/Editor/QA/Terrain/）。
-    /// 覆盖：二进制对齐契约、50 种子 I-01~I-10 红线、访问顺序无关、FGR-GEN-041 防剧透、FG19 防软锁、异星零代码与白盒自动降级。
+    /// 覆盖 Phase 1~3 全链路：二进制对齐、50 种子 I-01~I-10、FGR-GEN-041 防剧透、I-07 防软锁、
+    /// 异星零代码、白盒降级、3 级 Chunk LOD 网格、水体网格、32B 实例避让与上限、URP Shader 编译与 0 MeshCollider。
     /// </summary>
     public static class FgTerrainGenV6SelfCheck
     {
@@ -104,7 +107,6 @@ namespace BinGames.Editor.QA.Terrain
                 if (!sum.StartReport.AllPassed(true)) failures.Add($"Seed {seed}: StartGuarantee 5-level failed");
                 if (sum.L3FallbackCount > 0) failures.Add($"Seed {seed}: L3FallbackCount={sum.L3FallbackCount} > 0");
 
-                // 抽样生成原点与阵营/船坞区块检查单块耗时、形态学碎点/窄缝与 FGR-GEN-041 防剧透
                 var swChunk = Stopwatch.StartNew();
                 TerrainV6GridSource.ChunkData originChunk = source.GetOrGenerateChunk(0, 0);
                 swChunk.Stop();
@@ -112,7 +114,6 @@ namespace BinGames.Editor.QA.Terrain
                 sumChunkMs += chunkMs;
                 if (chunkMs > maxChunkMs) maxChunkMs = chunkMs;
 
-                // R12 内不得出现 Cliff/Water/Meltpit
                 for (int ly = 0; ly < 32; ly++)
                 {
                     for (int lx = 0; lx < 32; lx++)
@@ -178,7 +179,7 @@ namespace BinGames.Editor.QA.Terrain
                 failures.Add("I-07 failed: allowed Meltpit inside core R12 protection");
             }
 
-            // 7. 零代码异星 vulcan_forge + 100% 缺失资产白盒降级与控制图池测试
+            // 7. 零代码异星 vulcan_forge + 白盒降级 + 控制图池校验
             PlanetRuntimeContext ctxVulcan = PlanetRuntimeRegistry.GetOrCreate("vulcan_forge", 777777u);
             var resolver = new TerrainVisualThemeResolver("vulcan_forge", null, TerrainVisualMode.Formal);
             if (resolver.Mode != TerrainVisualMode.Whitebox)
@@ -188,23 +189,117 @@ namespace BinGames.Editor.QA.Terrain
             resolver.TryResolveTrim((byte)TrimEdgeClass.Cliff, 5, 123u, out TrimRenderEntry trimFallback);
             if (!trimFallback.IsWhiteboxFallback) failures.Add("Trim fallback flag invalid");
 
-            using (var pool = new TerrainV6ControlTexPool(16))
+            // 8. Phase 2+3：URP 正式着色器真编译校验
+            Shader groundShader = Shader.Find(TerrainV6ChunkRenderer.GroundShaderName);
+            Shader waterShader = Shader.Find(TerrainV6ChunkRenderer.WaterShaderName);
+            if (groundShader == null || !groundShader.isSupported)
             {
-                var c = ctxVulcan.Source.GetOrGenerateChunk(0, 0);
-                if (!pool.TryAcquireOrUpdate(0L, c.ControlPixels34, out int slice) || slice < 0)
+                failures.Add($"URP shader missing or unsupported: {TerrainV6ChunkRenderer.GroundShaderName}");
+            }
+            if (waterShader == null || !waterShader.isSupported)
+            {
+                failures.Add($"URP shader missing or unsupported: {TerrainV6ChunkRenderer.WaterShaderName}");
+            }
+
+            // 9. Phase 2：Burst 3 级 LOD 网格、水体网格与 32B 实例红线校验
+            var testMesh = new Mesh();
+            TerrainV6GridSource.ChunkData sampleChunk = ctxEarth.Source.GetOrGenerateChunk(0, 0);
+            TerrainV6MeshBuilder.BuildChunkTerrainMesh(sampleChunk.Terrain, sampleChunk.Semantic, TerrainV6LodLevel.Lod0_Full32, testMesh);
+            int tris0 = testMesh.triangles.Length / 3;
+            TerrainV6MeshBuilder.BuildChunkTerrainMesh(sampleChunk.Terrain, sampleChunk.Semantic, TerrainV6LodLevel.Lod1_Half16, testMesh);
+            int tris1 = testMesh.triangles.Length / 3;
+            TerrainV6MeshBuilder.BuildChunkTerrainMesh(sampleChunk.Terrain, sampleChunk.Semantic, TerrainV6LodLevel.Lod2_Coarse8, testMesh);
+            int tris2 = testMesh.triangles.Length / 3;
+
+            if (tris0 != 2048 || tris1 != 512 || tris2 != 128)
+            {
+                failures.Add($"LOD triangle counts mismatch: {tris0}/{tris1}/{tris2} != 2048/512/128");
+            }
+            // 400 块极限缩远场景三角面预算校验（25*LOD0 + 96*LOD1 + 279*LOD2 <= 450,000）
+            int zoom400Tris = 25 * tris0 + 96 * tris1 + 279 * tris2;
+            if (zoom400Tris > 450000)
+            {
+                failures.Add($"400-chunk zoom-out tris {zoom400Tris} > 450000");
+            }
+
+            // 水体网格：全干地 0 顶点；含水域区块 > 0 顶点
+            var dryCode = new byte[TerrainV6Const.ChunkCells];
+            bool hasDryWater = TerrainV6MeshBuilder.BuildChunkWaterMesh(dryCode, TerrainV6LodLevel.Lod0_Full32, testMesh);
+            if (hasDryWater || testMesh.vertexCount != 0)
+            {
+                failures.Add("Dry chunk should produce 0 water vertices");
+            }
+            var wetCode = new byte[TerrainV6Const.ChunkCells];
+            wetCode[0] = TerrainCodeV6.Water;
+            wetCode[1] = TerrainCodeV6.DeepWater;
+            bool hasWetWater = TerrainV6MeshBuilder.BuildChunkWaterMesh(wetCode, TerrainV6LodLevel.Lod0_Full32, testMesh);
+            if (!hasWetWater || testMesh.vertexCount != 8)
+            {
+                failures.Add($"Wet chunk water mesh vertexCount {testMesh.vertexCount} != 8");
+            }
+            Object.DestroyImmediate(testMesh);
+
+            // 实例数量上限 & 0 侵占红线
+            var instList = new NativeList<TerrainPropInstance>(128, Allocator.TempJob);
+            TerrainV6MeshBuilder.EmitChunkInstances(ctxEarth.Source.Plan.PlanetSeed, 1, 1, TerrainV6LodLevel.Lod0_Full32, 0,
+                sampleChunk.Terrain, sampleChunk.Hazard, sampleChunk.Semantic, instList);
+            if (instList.Length > 96) failures.Add($"LOD0 instances {instList.Length} > 96");
+            TerrainV6MeshBuilder.EmitChunkInstances(ctxEarth.Source.Plan.PlanetSeed, 1, 1, TerrainV6LodLevel.Lod1_Half16, 0,
+                sampleChunk.Terrain, sampleChunk.Hazard, sampleChunk.Semantic, instList);
+            if (instList.Length > 16) failures.Add($"LOD1 instances {instList.Length} > 16");
+            TerrainV6MeshBuilder.EmitChunkInstances(ctxEarth.Source.Plan.PlanetSeed, 1, 1, TerrainV6LodLevel.Lod2_Coarse8, 0,
+                sampleChunk.Terrain, sampleChunk.Hazard, sampleChunk.Semantic, instList);
+            if (instList.Length != 0) failures.Add($"LOD2 instances {instList.Length} != 0");
+            instList.Dispose();
+
+            // 10. Phase 2+3：真实驱动 TerrainV6WorldPresenter + 0 MeshCollider + Whitebox/Formal 零 Sim 漂移
+            var testRoot = new GameObject("_TerrainV6SelfCheckRoot");
+            try
+            {
+                using var presenter = new TerrainV6WorldPresenter(ctxVulcan, testRoot.transform, 64);
+                presenter.SyncWindow(Vector3.zero, 2, 0.35f, 0.016f, buildAllImmediate: true);
+                if (presenter.Renderer.ActiveChunkCount != 25)
                 {
-                    failures.Add("TerrainV6ControlTexPool upload failed");
+                    failures.Add($"Presenter active chunk count {presenter.Renderer.ActiveChunkCount} != 25");
                 }
-                if (pool.ControlArray.filterMode != FilterMode.Point)
+                if (presenter.Renderer.ControlPool.ControlArray.filterMode != FilterMode.Point)
                 {
-                    failures.Add("TerrainV6ControlTexPool filterMode must be Point");
+                    failures.Add("ControlTexPool filterMode must be Point");
                 }
+                Collider[] colliders = testRoot.GetComponentsInChildren<Collider>(true);
+                if (colliders != null && colliders.Length > 0)
+                {
+                    failures.Add($"Found {colliders.Length} unexpected Collider(s) on TerrainV6 render tree");
+                }
+                if (presenter.Atmosphere.EffectiveEmissionPreservation < 0.90f)
+                {
+                    failures.Add($"Night emission preservation {presenter.Atmosphere.EffectiveEmissionPreservation} < 0.90");
+                }
+
+                // 切换视觉模式前后 Sim 区块数据逐字节一致
+                byte[] beforeSwitch = new byte[TerrainV6Const.ChunkCells];
+                Array.Copy(ctxVulcan.Source.GetOrGenerateChunk(0, 0).Terrain, beforeSwitch, TerrainV6Const.ChunkCells);
+                presenter.SetVisualMode(TerrainVisualMode.Formal);
+                presenter.SyncWindow(Vector3.zero, 2, 0.85f, 0.016f, buildAllImmediate: true);
+                byte[] afterSwitch = ctxVulcan.Source.GetOrGenerateChunk(0, 0).Terrain;
+                for (int k = 0; k < TerrainV6Const.ChunkCells; k++)
+                {
+                    if (beforeSwitch[k] != afterSwitch[k])
+                    {
+                        failures.Add($"Sim drift after visual mode switch at cell {k}");
+                        break;
+                    }
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(testRoot);
             }
 
             swAll.Stop();
             report = $"[FgTerrainGenV6SelfCheck] 完成 ({swAll.Elapsed.TotalMilliseconds:F1}ms) | " +
                      $"50种子: maxMacro={maxMacroMs:F2}ms, avgChunk={avgChunkMs:F2}ms, maxChunk={maxChunkMs:F2}ms, L3={totalL3} | " +
-                     $"failures={failures.Count}" +
+                     $"LOD={tris0}/{tris1}/{tris2} (400块={zoom400Tris}) | failures={failures.Count}" +
                      (failures.Count > 0 ? "\n - " + string.Join("\n - ", failures) : " (ALL GREEN)");
             return failures.Count == 0;
         }

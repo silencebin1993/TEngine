@@ -6,8 +6,8 @@ using UnityEngine;
 namespace BinGames.Editor.QA.Terrain
 {
     /// <summary>
-    /// GenV6 同源白盒与语义热力图预览窗（独立目录 Assets/Editor/QA/Terrain/）。
-    /// 直接调用 Main/Sim 的 TerrainV6Kernel，终结 TerrainLab 与正式战役双轨割裂。
+    /// GenV6 同源白盒热力图与 3D 实时场景预览窗（独立目录 Assets/Editor/QA/Terrain/）。
+    /// 直接调用 Main/Sim 的 TerrainV6Kernel 与 URP PlanetGroundV6/PlanetWaterV6，支持一键在 Scene 视图实时漫游。
     /// </summary>
     public sealed class TerrainV6PreviewWindow : EditorWindow
     {
@@ -25,10 +25,15 @@ namespace BinGames.Editor.QA.Terrain
         private int _seed = 12345;
         private int _centerChunkX;
         private int _centerChunkY;
+        private int _sceneRadiusChunks = 3;
+        private float _timeOfDay01 = 0.35f;
         private bool _activateWhiteTide;
         private PreviewLayer _layer = PreviewLayer.Terrain;
         private Texture2D _previewTex;
         private string _summaryLine = string.Empty;
+
+        private GameObject _scenePreviewRoot;
+        private TerrainV6WorldPresenter _scenePresenter;
 
         [MenuItem("QA/Terrain/GenV6 语义热力图预览窗", false, 311)]
         public static void Open()
@@ -38,6 +43,7 @@ namespace BinGames.Editor.QA.Terrain
 
         private void OnDisable()
         {
+            ClearScenePreview();
             if (_previewTex != null)
             {
                 DestroyImmediate(_previewTex);
@@ -53,12 +59,28 @@ namespace BinGames.Editor.QA.Terrain
             _centerChunkX = EditorGUILayout.IntField("Center Chunk X", _centerChunkX);
             _centerChunkY = EditorGUILayout.IntField("Center Chunk Y", _centerChunkY);
             _activateWhiteTide = EditorGUILayout.Toggle("Simulate Act3 White Tide", _activateWhiteTide);
-            _layer = (PreviewLayer)EditorGUILayout.EnumPopup("Semantic Layer", _layer);
+            _layer = (PreviewLayer)EditorGUILayout.EnumPopup("2D Heatmap Layer", _layer);
 
-            if (GUILayout.Button("生成并刷新 4x4 Chunk 预览 (128x128m)") || _previewTex == null)
+            if (GUILayout.Button("生成并刷新 4x4 Chunk 2D 语义热力图 (128x128m)") || _previewTex == null)
             {
                 RebuildPreview();
             }
+
+            EditorGUILayout.Space(8);
+            EditorGUILayout.LabelField("3D URP 实时场景预览 (PlanetGroundV6 + PlanetWaterV6 + 3-LOD)", EditorStyles.boldLabel);
+            _sceneRadiusChunks = EditorGUILayout.IntSlider("Scene Radius (Chunks)", _sceneRadiusChunks, 1, 6);
+            _timeOfDay01 = EditorGUILayout.Slider("Time Of Day (0..1)", _timeOfDay01, 0f, 1f);
+
+            EditorGUILayout.BeginHorizontal();
+            if (GUILayout.Button("在 Scene 中生成 / 刷新 3D 地形"))
+            {
+                RebuildScenePreview();
+            }
+            if (GUILayout.Button("清理 3D 预览"))
+            {
+                ClearScenePreview();
+            }
+            EditorGUILayout.EndHorizontal();
 
             if (!string.IsNullOrEmpty(_summaryLine))
             {
@@ -72,9 +94,36 @@ namespace BinGames.Editor.QA.Terrain
             }
         }
 
+        private void RebuildScenePreview()
+        {
+            ClearScenePreview();
+            _scenePreviewRoot = new GameObject($"_TerrainV6ScenePreview_{_planetId}_{_seed}");
+            PlanetRuntimeContext ctx = PlanetRuntimeRegistry.GetOrCreate(_planetId, unchecked((uint)_seed));
+            if (_activateWhiteTide)
+            {
+                ctx.ActivateWhiteTideBeachhead();
+            }
+            _scenePresenter = new TerrainV6WorldPresenter(ctx, _scenePreviewRoot.transform, 256);
+            Vector3 focusPos = new Vector3(_centerChunkX * 32f + 16f, 0f, _centerChunkY * 32f + 16f);
+            _scenePresenter.SyncWindow(focusPos, _sceneRadiusChunks, _timeOfDay01, 0.016f, buildAllImmediate: true);
+            SceneView.RepaintAll();
+            _summaryLine = $"3D Scene Preview Active: Planet={_planetId}, Chunks={_scenePresenter.Renderer.ActiveChunkCount}, Shader={_scenePresenter.Renderer.ActiveGroundMaterial?.shader?.name}";
+        }
+
+        private void ClearScenePreview()
+        {
+            _scenePresenter?.Dispose();
+            _scenePresenter = null;
+            if (_scenePreviewRoot != null)
+            {
+                DestroyImmediate(_scenePreviewRoot);
+                _scenePreviewRoot = null;
+            }
+        }
+
         private void RebuildPreview()
         {
-            const int span = 4; // 4x4 chunks = 128x128
+            const int span = 4;
             const int px = span * TerrainV6Const.ChunkSize;
             if (_previewTex == null)
             {
