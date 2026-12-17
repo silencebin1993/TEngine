@@ -62,8 +62,7 @@ namespace GameLogic.EditorTools
         /// </summary>
         private static readonly Dictionary<string, string> KnownRegisteredPrefabBrokenGuids = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            ["Assets/GameRes/Raw/Actor/Player/player_chassis/player_chassis.prefab|0c53fd3b36655bc46a098665c6635d1e"] =
-                "GAP-NEW-P1-01：旧细胞/混元产物 player_chassis.prefab 的 m_Mesh 断链 GUID，已上报待清理/重绑",
+            // FG-GAP-273（player_chassis.prefab）已彻底拆除闭环，当前无已知断链 Prefab 基线。
         };
 
         private static readonly Dictionary<string, string> KnownRegisteredArtCatalogGaps = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)

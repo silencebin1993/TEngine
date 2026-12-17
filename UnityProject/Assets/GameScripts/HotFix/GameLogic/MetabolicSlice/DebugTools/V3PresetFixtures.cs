@@ -10,7 +10,7 @@ namespace GameLogic.MetabolicSlice.DebugTools
     /// （与 <see cref="Carrier.CarrierCompiler"/> 固定头尾同一口径），不手写 HitEvent）。取
     /// <see cref="EmergenceSmoke"/> 20 爽点中覆盖 5 类底盘 + 6 个新 Module（Ripple/Rhythm/Catalyst/
     /// Weave + Composite 降级的 Magnet）+ Tag 涌现管道最有代表性的 10 条，预设按钮只加载 A 侧
-    /// （<see cref="BattleSandboxUIToolkit"/> 沿用既有 <c>SandboxAssembler.OverridesFromEvent(fixture.A)</c>
+    /// （原 <c>BattleSandboxUIToolkit</c> 沿用既有 <c>SandboxAssembler.OverridesFromEvent(fixture.A)</c>
     /// 单值口径，B 侧留同值占位，不引入第二套面板协议）。
     /// </summary>
     public static class V3PresetFixtures

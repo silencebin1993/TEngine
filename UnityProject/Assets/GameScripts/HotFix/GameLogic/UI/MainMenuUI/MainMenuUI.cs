@@ -1554,9 +1554,7 @@ namespace GameLogic
             GameLogic.Campaign.Act1PacingService.OnCampaignEntered(state); // FG9-ACT1-01：第一幕节奏台账（新游戏记 0:00；旧档按事实补记）
             Log.Info($"[MainMenuUI] 新战役已创建：campaignId={campaignId} slot={slotIndex} phase={state.CampaignPhase}");
 
-            // ER2-SCENE-01：新战役进入归还谷地正式场景。GameApp.MountGameplayUi() 幂等，
-            // 首次开局才真正挂载常驻 UI 壳层（战斗 HUD 等），与归还谷地自身的场景构建互不相关。
-            GameApp.MountGameplayUi();
+            // ER2-SCENE-01：新战役进入归还谷地正式场景。
             Close();
             GameLogic.Stage.GameRoot.StartHomeValley();
         }
@@ -1604,7 +1602,6 @@ namespace GameLogic
             // ER2-SCENE-01："继续"与"读取"都走恢复语义（不是新局）——Controller 内部按已有
             // RegionRecord/MachineRecord 复用，不重复播种。DEBT-ER6REGION01-01：按存档所在区域恢复，
             // 在远征区域存档退出的玩家不再被送回归还谷地。
-            GameApp.MountGameplayUi();
             Close();
             GameLogic.Stage.GameRoot.ResumeCampaign();
 

@@ -623,7 +623,7 @@ namespace GameLogic.EditorTools
             var unmapped = panels.Keys.Where(p => !UiPanelHelp.CodexByPanel.ContainsKey(p) && !UiPanelHelp.Exempt.Contains(p)).ToList();
             var both = panels.Keys.Where(p => UiPanelHelp.CodexByPanel.ContainsKey(p) && UiPanelHelp.Exempt.Contains(p)).ToList();
             var stale = UiPanelHelp.CodexByPanel.Keys.Concat(UiPanelHelp.Exempt).Where(p => !panels.ContainsKey(p)).ToList();
-            Expect(hostCount >= 55 && panels.Count >= hostCount + 15 && directMissing.Count == 0 && unmapped.Count == 0 && both.Count == 0 && stale.Count == 0,
+            Expect(hostCount >= 55 && panels.Count >= hostCount + 11 && directMissing.Count == 0 && unmapped.Count == 0 && both.Count == 0 && stale.Count == 0,
                 $"G1 面板清单：UiKitPanelHost {hostCount} 个 + 直接持有 UIDocument 的界面 {panels.Count - hostCount} 个 = 有“?” {UiPanelHelp.CodexByPanel.Count} + 豁免 {UiPanelHelp.Exempt.Count}；电路编辑 / 解析台 / 远征准备等 {direct.Length} 个正式版面板缺映射：{string.Join(",", directMissing)}；未归类 {string.Join(",", unmapped)}；两边都写 {string.Join(",", both)}；表里多余 {string.Join(",", stale)}");
             // 直接持有 UIDocument 的面板要在生产代码里自己调 Attach（UiKitPanelHost 子类由基类统一调）。
             string allSrc = string.Join("\n", Directory.GetFiles(LogicRoot, "*.cs", SearchOption.AllDirectories).Select(File.ReadAllText));

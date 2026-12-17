@@ -162,12 +162,8 @@ namespace GameLogic.UI.Battle
                     : SkinTier.Cell;
             }
 
-            // story-002 D9⑩：新 HUD（BattleHudToolkit）默认显示时已接管这两块摘要，避免同屏重复。
-            if (!BattleHudToolkit.NewHudActive)
-            {
-                DrawChainSummary();
-                DrawAxisTouchSummary(cell);
-            }
+            DrawChainSummary();
+            DrawAxisTouchSummary(cell);
 
         }
 

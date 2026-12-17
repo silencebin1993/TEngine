@@ -99,10 +99,6 @@ namespace GameLogic.UI.Kit
             "WorkOrderPanel", // HUD 层（sortingOrder 0）只读工单条，没有关闭按钮；图鉴入口在对应建筑面板
             "VictoryPage", // 胜利页：一次性全屏结算，只有“继续”，不是机制面板
             "HomeValleyFailure", // 家园失守页：一次性全屏阻断页（读档 / 回主菜单），不是机制面板
-            "BattleCarrierUI", // Demo 0.1 细胞战斗旧界面（GameApp 保壳挂载），0.2 正式流程不打开
-            "BattleGerminationUI", // 同上（Demo 0.1 萌生腔）
-            "BattleOverlays", // 同上（Demo 0.1 卡组 / 商店 / 旧图鉴）
-            "BattleResultUI", // 同上（Demo 0.1 结算回顾）
         };
 
         public static int AttachedCount { get; private set; }

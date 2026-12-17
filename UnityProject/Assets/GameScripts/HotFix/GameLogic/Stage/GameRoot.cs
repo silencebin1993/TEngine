@@ -668,10 +668,6 @@ namespace GameLogic.Stage
             Object.DontDestroyOnLoad(feedbackVfxHost);
             feedbackVfxHost.AddComponent<View.FeedbackVfxPresenter>();
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-            // 已被 UI Toolkit 覆盖的旧 IMGUI 调试 HUD 不得默认盖在玩家界面上；
-            // 如需做历史对照，可在运行时显式启用该组件。
-            UI.Battle.CellDebugHud debugHud = _hudHost.AddComponent<UI.Battle.CellDebugHud>();
-            debugHud.enabled = false;
             _hudHost.AddComponent<Battle.StressTestToggle>();
 #endif
         }

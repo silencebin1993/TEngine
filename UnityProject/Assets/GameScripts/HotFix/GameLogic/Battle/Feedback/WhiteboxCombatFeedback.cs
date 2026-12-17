@@ -73,7 +73,7 @@ namespace GameLogic.Battle.Feedback
 
         /// <summary>
         /// <see cref="ICombatFeedback"/> 是纯 C# 类没有 OnGUI 入口，飘字用 IMGUI 世界坐标投影渲染
-        /// （与 <see cref="GameLogic.UI.Battle.CellDebugHud"/> 同款 IMGUI 风格，不引入 TMP/prefab 依赖）。
+        /// （与历史 IMGUI 调试面板同款风格，不引入 TMP/prefab 依赖）。
         /// 数据入口仍是 <see cref="WhiteboxCombatFeedback.OnHit"/>，本类只负责池化 + 绘制。
         /// </summary>
         private sealed class DamageNumberGUI : MonoBehaviour

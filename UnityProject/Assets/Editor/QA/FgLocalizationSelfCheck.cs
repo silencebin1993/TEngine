@@ -46,7 +46,7 @@ namespace BinGames.EditorTools
         /// <summary>0.2 正式流程可达、含静态文本的 UXML（细胞原型期 UXML 见 tools/loc_scan.py EXEMPT_FILES）。</summary>
         internal static readonly string[] PlayerUxml =
         {
-            "BattleHud", "BeaconLaunchPanel", "CircuitBoardPanel", "CoreBossHud", "ExpeditionReturnPanel", "FactoryPanel", "GameShellUI",
+            "BattleHud", "BeaconLaunchPanel", "CircuitBoardPanel", "CoreBossHud", "ExpeditionReturnPanel", "FactoryPanel",
             "PrimitiveCraftPanel", "RegionCommandBar", "SkillSlot", "TagChip", "VictoryPage", "WorkOrderPanel",
         };
 
@@ -621,18 +621,6 @@ namespace BinGames.EditorTools
         {
             { "UiKit/", "UI 基础件面板（FG 新面板）：DEBT-FG0UX01-05 原文把它列在已有提示一侧（“新面板必须使用”），提示由面板代码按实时数值挂，覆盖由各卡自检（FgUiKitSelfCheck H / M 段等）核" },
             { "UiDemo/", "UI 基础件样例页（开发者检查用，玩家入口不可达）" },
-            { "GameShell/GameShellUI.uxml", "细胞原型期运行中枢：首页永久隐藏，运行导航与设置浮层只在细胞原型阶段出现，0.2 不可达（FG-GAP-268）" },
-            { "LineageWorkshop/", "细胞原型期遗留（模板版本与回巢改造，FG-GAP-268）" },
-            { "BattleUI/BattleOverlays.uxml", "细胞原型期遗留（卡组 / 商店 / 图鉴，FG-GAP-268）" },
-            { "BattleUI/BattleSandboxUI.uxml", "细胞原型期遗留（LookDev 沙盒，FG-GAP-268）" },
-            { "BattleUI/BattleCarrierUI.uxml", "细胞原型期遗留（器官栏，FG-GAP-268）" },
-            { "BattleUI/BattleGerminationUI.uxml", "细胞原型期遗留（萌生腔，FG-GAP-268）" },
-            { "BattleUI/BattleResultUI.uxml", "细胞原型期遗留（局结算，FG-GAP-268）" },
-            { "BattleUI/BattleDraftUI.uxml", "细胞原型期遗留（进化选卡，FG-GAP-268）" },
-            { "BattleUI/templates/DraftCard.uxml", "细胞原型期遗留（进化选卡卡面，FG-GAP-268）" },
-            { "BattleUI/templates/ShopSlot.uxml", "细胞原型期遗留（局内商店格，FG-GAP-268）" },
-            { "BattleUI/templates/SlotCell.uxml", "细胞原型期遗留（旧装配格，运行时代码无引用）" },
-            { "BattleUI/templates/BagItem.uxml", "细胞原型期遗留（旧背包格，运行时代码无引用）" },
         };
 
         /// <summary>GameRes/Raw/UI 下全部 UXML（相对路径），减去 <see cref="TooltipExempt"/>。</summary>
