@@ -468,7 +468,7 @@ namespace GameLogic.EditorTools
             }
             using (CombatKernel k = NewKernel())
             {
-                // 待用户复核的决策 1（FG-GAP-196）：“谁能被打到”仍读云端空中单位，悬浮不因离地免疫只打地面的格斗；云端空中单位照旧打不到
+                // FG-GAP-196（ADR-OVR-001 定案）：“谁能被打到”只读 IsAir（云端空中单位 + 真飞行底盘 AirDrop），悬浮仅在地面层物质与 chs.airborne 算离地，不免疫只打地面的格斗（避免近战卡死 B11）
                 CombatWeapon mw = new CombatWeapon { Mode = CombatWeaponMode.Instant, HasOutput = 1, TargetMode = CombatTargetMode.Nearest, Range = 2.5f, Damage = 5f };
                 mw.Reading.Carrier = CombatCarrier.Melee;
                 mw.Reading.Area = 2.5f;
@@ -859,18 +859,19 @@ namespace GameLogic.EditorTools
                 mw.Reading.Approach = 2.5f;
                 int melee = k.AddWeapon(mw);
                 int airFly = Machine(k, new double2(0, 0), EmgTraitConst.AirDrop, melee, 400f);
-                int groundFoe = Foe(k, new double2(0, 1.2), 400f);
+                int groundFoe = Foe(k, new double2(0, 1.2), 400f, CombatBehavior.None, melee);
                 int airFoe = Foe(k, new double2(1.2, 0), 400f, CombatBehavior.None, -1, AirProfile(k));
                 StepN(k, 1);
                 CombatFireResult hitGround = k.FireAt(airFly, groundFoe, k.Time);
                 CombatFireResult hitAir = k.FireAt(airFly, airFoe, k.Time);
+                CombatFireResult groundHitAirFly = k.FireAt(groundFoe, airFly, k.Time);
                 int aaWpn = k.AddWeapon(new CombatWeapon { Mode = CombatWeaponMode.Instant, HasOutput = 1, Range = 30f, Damage = 10f, Cooldown = 1f });
                 int aaProf = k.AddProfile(new CombatBehaviorProfile { SenseRange = 30f, SalvoCount = 1f, SalvoWarn = 0.8f, SalvoGap = 0.2f, SalvoReload = 5f });
                 Foe(k, new double2(10, 0), 400f, CombatBehavior.Salvo, aaWpn, aaProf);
                 StepN(k, 90);
                 float dmgTaken = 400f - Hp(k, airFly);
-                Expect(hitGround == CombatFireResult.CannotHitAir && hitAir == CombatFireResult.Ok && Mathf.Abs(dmgTaken - 15f) < 0.01f,
-                    $"飞行真 IsAir：近战打地面 {hitGround}、打空中 {hitAir}、受对空拦截伤害 {dmgTaken:0.#}（基础 10 × 1.5）");
+                Expect(hitGround == CombatFireResult.CannotHitAir && hitAir == CombatFireResult.Ok && groundHitAirFly == CombatFireResult.CannotHitAir && Mathf.Abs(dmgTaken - 15f) < 0.01f,
+                    $"飞行真 IsAir（FG-GAP-196 对照）：飞行近战打地面 {hitGround}、打空中 {hitAir}、地面近战打飞行底盘 {groundHitAirFly}、受对空拦截伤害 {dmgTaken:0.#}（基础 10 × 1.5）");
             }
             // 3. 船体泵水直冷散热 ×2.5 & 水域导电易伤
             using (CombatKernel k = NewKernel())

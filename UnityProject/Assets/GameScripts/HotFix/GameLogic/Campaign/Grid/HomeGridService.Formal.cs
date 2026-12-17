@@ -365,6 +365,10 @@ namespace GameLogic.Campaign.Grid
             }
             MapFor(state);
             ClaimFootprint(state, check.Cells);
+            if (CreativeModeService.IsCreativeInstantBuild(state))
+            {
+                CreativeModeService.CompleteBuildingInstantly(state, ghostId, order.WorkOrderId);
+            }
             Core.GuidanceHooks.Raise(Core.GuidanceHooks.BuildFirstRelocate);
             return new GridOpResult(GridOpResult.Kind.RelocationPlanned, ghostId, check);
         }
@@ -909,6 +913,11 @@ namespace GameLogic.Campaign.Grid
                 return GridOpResult.Fail(new GridReason(GridBlockReason.Busy, "logistics.pipe.reason.save_preserved"));
             }
             LastPlanId = HomeValleyConstruction.PlanBelts(state, plan);
+            if (CreativeModeService.IsCreativeInstantBuild(state))
+            {
+                // FG-GAP-253（FGR-SBX-012）：创造模式传送带 / 节点 / 管线规划瞬间建成入内核。
+                CreativeModeService.CompleteBeltPlanInstantly(state, LastPlanId);
+            }
             if (plan.Cells.Count > 1)
             {
                 Core.GuidanceHooks.Raise(Core.GuidanceHooks.BuildFirstDrag);

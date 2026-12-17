@@ -7,18 +7,18 @@ using UnityEngine;
 namespace GameLogic.View
 {
     /// <summary>
-    /// FG1-VFX-01 机身形变部件库（FGR-FW-020、022；美术规则 02 §3、05 §4）——占位低模，程序生成，**正式美术到位前的占位**（B22，DEBT-FG2VFX02-01；FG2-VFX-02 扩到名表 16 个组件）。
+    /// FG1-VFX-01 机身形变部件库（FGR-FW-020、022；美术规则 02 §3、05 §4）——占位低模，程序生成，**正式美术到位前的占位**（B22，DEBT-FG2VFX02-01；FG2-VFX-02 扩到名表 16 个，DEBT-EMG4E2E01-02 补齐至全量 25 个作战组件）。
     ///
     /// ── 结构 ──
     /// 每类状态（形变态 / 喷口态 / 线圈态）一个独立挂点组，组里两类部件：
     /// - 底盘件：与组件无关的整机轮廓变化（形变态＝两侧散热鳍扇形展开；喷口态＝尾部两具喷口 + 两侧外露管线；线圈态＝环绕机身的电磁线圈环）；
-    /// - 组件件：每个作战组件在这一类状态下自己的变化（连射器炮管发红 / 重炮长管发红 / 冲刺器撞角发红 / 标记器天线升起 / 旋刃环刀片外伸 / 拆解钳钳颚张开……共 16 组件 × 3 状态）。
+    /// - 组件件：每个作战组件在这一类状态下自己的变化（连射器炮管发红 / 重炮长管发红 / 冲刺器撞角发红 / 标记器天线升起 / 旋刃环刀片外伸 / 拆解钳钳颚张开 / 阵营标志与旧时代独特组件……共 25 组件 × 3 状态）。
     /// 每个部件又分“实体”（金属，Standard）与“发光”（自发光色，无光照）两件，上帝视角下靠轮廓变化 + 自发光辨认（FGR-FW-022）。
     ///
     /// ── 实例化（FGR-FW-022 / FG02 第 7 章）──
     /// 每个部件 = **一个 GameObject、一个 MeshFilter、一张网格、一份材质**（外形槽只取第一个 MeshFilter 的已知坑不会踩：每件本来就只有一个）。
     /// 网格按（组件, 类别, 件）缓存、所有机器共用同一个 Mesh 实例；材质按（类别, 件）共用、全部开 GPU Instancing——同屏 N 台机器的同一部件
-    /// 由引擎合批为实例化绘制，不给每台机器生成独立网格或材质。数量上限：网格 ≤ 3 类 × (1 底盘 + 16 组件) × 2 件 + 1 信号光柱 = 103，材质 = 1 实体 + 3 发光（光柱共用线圈态的青蓝发光材质）。
+    /// 由引擎合批为实例化绘制，不给每台机器生成独立网格或材质。数量上限：网格 ≤ 3 类 × (1 底盘 + 25 组件) × 2 件 + 1 信号光柱 = 157，材质 = 1 实体 + 3 发光（光柱共用线圈态的青蓝发光材质）。
     ///
     /// ── 坐标 ──
     /// 部件挂在机器命中盒（胶囊，中心在原点、高 2、半径 0.5）下面，与 <see cref="PlaceholderSilhouette"/> 同一局部坐标：+Z 朝前、地面 y = -1。
@@ -232,6 +232,15 @@ namespace GameLogic.View
                 case ComponentCatalog.CompPulserId: BuildPulser(b, cat, solid); break;
                 case ComponentCatalog.CompClawId: BuildClaw(b, cat, solid); break;
                 case ComponentCatalog.FuncSpikesId: BuildSpikes(b, cat, solid); break;
+                case MachineMorph.CompJammerId: BuildJammer(b, cat, solid); break;
+                case MachineMorph.CompBraceMortarId: BuildBraceMortar(b, cat, solid); break;
+                case MachineMorph.CompSprayArmId: BuildSprayArm(b, cat, solid); break;
+                case MachineMorph.CompRingSprinklerId: BuildRingSprinkler(b, cat, solid); break;
+                case MachineMorph.CompHeatRepeaterId: BuildHeatRepeater(b, cat, solid); break;
+                case MachineMorph.CompWormDrillId: BuildWormDrill(b, cat, solid); break;
+                case MachineMorph.CompHeritageHowitzerId: BuildHeritageHowitzer(b, cat, solid); break;
+                case MachineMorph.CompHeritageRailgunId: BuildHeritageRailgun(b, cat, solid); break;
+                case MachineMorph.CompHeritageDomeId: BuildHeritageDome(b, cat, solid); break;
             }
         }
 
@@ -962,6 +971,404 @@ namespace GameLogic.View
                         {
                             b.Box(new Vector3(side * (BodyHalfX + 0.02f), -0.42f, 0.05f), new Vector3(0.05f, 0.05f, 1.3f), 0f); // 侧板放电条
                         }
+                    }
+                    break;
+            }
+        }
+
+        // ── DEBT-EMG4E2E01-02：阵营标志（5）与独特（4）共 9 个作战组件的三套状态（占位低模，一件一网格，与上述 16 个同规范）──
+
+        /// <summary>干扰发射器（静默·力场）：车顶三向干扰棱柱天线阵。</summary>
+        private static void BuildJammer(Builder b, MorphMask cat, bool solid)
+        {
+            switch (cat)
+            {
+                case MorphMask.Limiter:
+                    for (int i = 0; i < 3; i++)
+                    {
+                        float deg = i * 120f;
+                        float a = deg * Mathf.Deg2Rad;
+                        var dir = new Vector3(Mathf.Sin(a), 0f, Mathf.Cos(a));
+                        if (solid)
+                        {
+                            b.Box(new Vector3(dir.x * 0.34f, -0.02f, dir.z * 0.34f + 0.05f), new Vector3(0.08f, 0.68f, 0.12f), deg, -18f); // 三向干扰天线展开
+                        }
+                        else
+                        {
+                            b.Box(new Vector3(dir.x * 0.44f, 0.32f, dir.z * 0.44f + 0.05f), new Vector3(0.12f, 0.12f, 0.12f), deg); // 天线顶端红热晶核
+                        }
+                    }
+                    break;
+                case MorphMask.Fluid:
+                    foreach (float side in new[] { -1f, 1f })
+                    {
+                        if (solid)
+                        {
+                            b.Box(new Vector3(side * 0.32f, -0.22f, -0.35f), new Vector3(0.14f, 0.14f, 0.56f), 0f); // 顶部冷却管束
+                        }
+                        else
+                        {
+                            b.Box(new Vector3(side * 0.32f, -0.22f, -0.68f), new Vector3(0.12f, 0.1f, 0.12f), 0f); // 后端热排口
+                        }
+                    }
+                    break;
+                case MorphMask.Electromagnetic:
+                    if (!solid)
+                    {
+                        b.Ring(new Vector3(0f, 0.12f, 0.05f), 0.32f, 0.42f, 0.03f, 14); // 干扰天线外围谐振环
+                        b.Ring(new Vector3(0f, -0.14f, 0.05f), 0.54f, 0.64f, 0.03f, 14);
+                    }
+                    break;
+            }
+        }
+
+        /// <summary>驻锄曲射炮（铸造·射弹重炮）：大仰角短粗曲射炮管 + 车尾双侧驻锄。</summary>
+        private static void BuildBraceMortar(Builder b, MorphMask cat, bool solid)
+        {
+            switch (cat)
+            {
+                case MorphMask.Limiter:
+                    if (solid)
+                    {
+                        b.Box(new Vector3(0f, 0.04f, 0.72f), new Vector3(0.28f, 0.28f, 0.85f), 0f, -35f); // 大仰角曲射炮管
+                        foreach (float side in new[] { -1f, 1f })
+                        {
+                            b.Box(new Vector3(side * 0.58f, -0.68f, -BodyHalfZ - 0.18f), new Vector3(0.18f, 0.26f, 0.36f), side * 18f); // 尾部驻锄展开
+                        }
+                    }
+                    else
+                    {
+                        b.Box(new Vector3(0f, 0.3f, 1.06f), new Vector3(0.24f, 0.24f, 0.12f), 0f, -35f); // 炮口内膛红热
+                    }
+                    break;
+                case MorphMask.Fluid:
+                    foreach (float side in new[] { -1f, 1f })
+                    {
+                        if (solid)
+                        {
+                            b.Cylinder(new Vector3(side * 0.28f, -0.12f, 0.38f), Vector3.forward, 0.09f, 0.56f, 8); // 两侧液压复进缸
+                        }
+                        else
+                        {
+                            b.Box(new Vector3(side * 0.28f, -0.12f, 0.04f), new Vector3(0.12f, 0.1f, 0.12f), 0f); // 复进缸尾泄压热光
+                        }
+                    }
+                    break;
+                case MorphMask.Electromagnetic:
+                    if (!solid)
+                    {
+                        b.Ring(new Vector3(0f, 0.02f, 0.64f), 0.22f, 0.32f, 0.04f, 12, new Vector3(0f, 0.57f, 0.82f)); // 沿曲射管助推线圈
+                        b.Ring(new Vector3(0f, 0.2f, 0.9f), 0.22f, 0.32f, 0.04f, 12, new Vector3(0f, 0.57f, 0.82f));
+                    }
+                    break;
+            }
+        }
+
+        /// <summary>喷淋臂（澄净·布区）：车顶双节折叠酸液喷淋臂。</summary>
+        private static void BuildSprayArm(Builder b, MorphMask cat, bool solid)
+        {
+            switch (cat)
+            {
+                case MorphMask.Limiter:
+                    if (solid)
+                    {
+                        b.Box(new Vector3(0f, 0.02f, 0.65f), new Vector3(0.14f, 0.12f, 0.72f), 0f, -16f); // 伸展主臂
+                        b.Box(new Vector3(0f, 0.08f, 1.24f), new Vector3(0.46f, 0.1f, 0.18f), 0f);        // 扁宽雾化横喷头
+                    }
+                    else
+                    {
+                        b.Box(new Vector3(0f, 0.08f, 1.38f), new Vector3(0.42f, 0.08f, 0.08f), 0f);       // 喷头前沿红热
+                    }
+                    break;
+                case MorphMask.Fluid:
+                    foreach (float side in new[] { -1f, 1f })
+                    {
+                        if (solid)
+                        {
+                            b.Cylinder(new Vector3(side * 0.24f, -0.18f, -0.15f), Vector3.forward, 0.14f, 0.68f, 8); // 背部双联药罐
+                        }
+                        else
+                        {
+                            b.Box(new Vector3(side * 0.16f, 0.04f, 1.48f), new Vector3(0.1f, 0.08f, 0.22f), 0f); // 双股加压喷流热光
+                        }
+                    }
+                    break;
+                case MorphMask.Electromagnetic:
+                    if (!solid)
+                    {
+                        b.Ring(new Vector3(0f, 0.04f, 0.82f), 0.14f, 0.23f, 0.03f, 12, Vector3.forward); // 喷臂静电导流环
+                        b.Ring(new Vector3(0f, 0.08f, 1.1f), 0.14f, 0.23f, 0.03f, 12, Vector3.forward);
+                    }
+                    break;
+            }
+        }
+
+        /// <summary>环形喷淋架（澄净·固定底盘专属布区）：中心转轴立柱 + 两侧对称长喷淋横臂。</summary>
+        private static void BuildRingSprinkler(Builder b, MorphMask cat, bool solid)
+        {
+            switch (cat)
+            {
+                case MorphMask.Limiter:
+                    if (solid)
+                    {
+                        b.Cylinder(new Vector3(0f, -0.02f, 0f), Vector3.up, 0.16f, 0.64f, 10); // 中心旋转立柱升起
+                        b.Box(new Vector3(0f, 0.22f, 0f), new Vector3(1.88f, 0.08f, 0.12f), 0f); // 双侧长喷淋横臂
+                    }
+                    else
+                    {
+                        foreach (float side in new[] { -1f, 1f })
+                        {
+                            b.Box(new Vector3(side * 0.96f, 0.22f, 0f), new Vector3(0.14f, 0.14f, 0.18f), 0f); // 双臂端喷头红热
+                        }
+                    }
+                    break;
+                case MorphMask.Fluid:
+                    foreach (float side in new[] { -1f, 1f })
+                    {
+                        if (solid)
+                        {
+                            b.Cylinder(new Vector3(side * 0.42f, -0.22f, 0f), Vector3.up, 0.14f, 0.34f, 8); // 底座两侧加压水箱
+                        }
+                        else
+                        {
+                            b.Box(new Vector3(side * 0.78f, 0.14f, 0.14f), new Vector3(0.18f, 0.08f, 0.14f), 0f); // 旋转喷口橙热
+                            b.Box(new Vector3(side * 0.78f, 0.14f, -0.14f), new Vector3(0.18f, 0.08f, 0.14f), 0f);
+                        }
+                    }
+                    break;
+                case MorphMask.Electromagnetic:
+                    if (!solid)
+                    {
+                        b.Ring(new Vector3(0f, 0.16f, 0f), 0.32f, 0.42f, 0.03f, 14); // 立柱中心导电引导环
+                        foreach (float side in new[] { -1f, 1f })
+                        {
+                            b.Ring(new Vector3(side * 0.86f, 0.22f, 0f), 0.12f, 0.2f, 0.03f, 10); // 臂端雾化磁环
+                        }
+                    }
+                    break;
+            }
+        }
+
+        /// <summary>蓄热连射枪（超频·射弹）：四管旋转加特林枪束 + 双侧高压排气栅。</summary>
+        private static void BuildHeatRepeater(Builder b, MorphMask cat, bool solid)
+        {
+            switch (cat)
+            {
+                case MorphMask.Limiter:
+                    foreach (float x in new[] { -0.14f, 0.14f })
+                    {
+                        foreach (float y in new[] { -0.2f, -0.02f })
+                        {
+                            if (solid)
+                            {
+                                b.Box(new Vector3(x, y, 0.92f), new Vector3(0.08f, 0.08f, 0.68f), 0f); // 四管旋转枪束前伸
+                            }
+                            else
+                            {
+                                b.Box(new Vector3(x, y, 1.06f), new Vector3(0.09f, 0.09f, 0.46f), 0f); // 蓄热枪管发红
+                            }
+                        }
+                    }
+                    break;
+                case MorphMask.Fluid:
+                    foreach (float side in new[] { -1f, 1f })
+                    {
+                        if (solid)
+                        {
+                            b.Box(new Vector3(side * 0.34f, -0.12f, 0.48f), new Vector3(0.14f, 0.2f, 0.48f), side * 12f); // 双侧超频排气罩
+                        }
+                        else
+                        {
+                            b.Box(new Vector3(side * 0.44f, -0.12f, 0.46f), new Vector3(0.1f, 0.12f, 0.34f), side * 12f); // 高压泄热橙光
+                        }
+                    }
+                    break;
+                case MorphMask.Electromagnetic:
+                    if (!solid)
+                    {
+                        b.Ring(new Vector3(0f, -0.11f, 0.78f), 0.22f, 0.32f, 0.04f, 14, Vector3.forward); // 多管枪束加速环
+                        b.Ring(new Vector3(0f, -0.11f, 1.14f), 0.22f, 0.32f, 0.04f, 14, Vector3.forward);
+                    }
+                    break;
+            }
+        }
+
+        /// <summary>震地裂岩炮 / 掘进钻头（独特·格斗破甲）：车头前伸三阶钻锥裂岩头。</summary>
+        private static void BuildWormDrill(Builder b, MorphMask cat, bool solid)
+        {
+            switch (cat)
+            {
+                case MorphMask.Limiter:
+                    if (solid)
+                    {
+                        b.Box(new Vector3(0f, -0.28f, 1.06f), new Vector3(0.42f, 0.36f, 0.34f), 0f); // 钻体基阶
+                        b.Box(new Vector3(0f, -0.28f, 1.38f), new Vector3(0.3f, 0.26f, 0.3f), 0f);   // 钻体中阶
+                        b.Box(new Vector3(0f, -0.28f, 1.66f), new Vector3(0.16f, 0.16f, 0.26f), 0f); // 钻尖前阶
+                    }
+                    else
+                    {
+                        b.Box(new Vector3(0f, -0.28f, 1.78f), new Vector3(0.2f, 0.2f, 0.16f), 0f);   // 钻尖红热
+                        foreach (float side in new[] { -1f, 1f })
+                        {
+                            b.Box(new Vector3(side * 0.22f, -0.28f, 1.32f), new Vector3(0.06f, 0.1f, 0.44f), side * -12f); // 螺旋切削刃红热
+                        }
+                    }
+                    break;
+                case MorphMask.Fluid:
+                    foreach (float side in new[] { -1f, 1f })
+                    {
+                        if (solid)
+                        {
+                            b.Cylinder(new Vector3(side * 0.3f, -0.26f, 0.88f), Vector3.forward, 0.1f, 0.5f, 8); // 驱动液压马达缸
+                        }
+                        else
+                        {
+                            b.Box(new Vector3(side * 0.3f, -0.26f, 0.56f), new Vector3(0.12f, 0.12f, 0.14f), 0f); // 排渣泄压口
+                        }
+                    }
+                    break;
+                case MorphMask.Electromagnetic:
+                    if (!solid)
+                    {
+                        b.Ring(new Vector3(0f, -0.28f, 1.08f), 0.24f, 0.34f, 0.04f, 12, Vector3.forward); // 同轴冲击加速环
+                        b.Ring(new Vector3(0f, -0.28f, 1.42f), 0.18f, 0.27f, 0.04f, 12, Vector3.forward);
+                    }
+                    break;
+            }
+        }
+
+        /// <summary>旧时代重型榴弹炮（独特·射弹重炮）：厚重炮盾 + 超长榴弹炮管。</summary>
+        private static void BuildHeritageHowitzer(Builder b, MorphMask cat, bool solid)
+        {
+            switch (cat)
+            {
+                case MorphMask.Limiter:
+                    if (solid)
+                    {
+                        b.Box(new Vector3(0f, -0.06f, 0.96f), new Vector3(0.26f, 0.26f, 1.1f), 0f, -14f); // 超长榴弹炮管
+                        b.Box(new Vector3(0f, 0.08f, 1.56f), new Vector3(0.36f, 0.32f, 0.24f), 0f, -14f); // 重型炮口制退器
+                        foreach (float side in new[] { -1f, 1f })
+                        {
+                            b.Box(new Vector3(side * 0.36f, -0.14f, 0.42f), new Vector3(0.18f, 0.34f, 0.14f), side * -15f); // 炮盾侧翼外展
+                        }
+                    }
+                    else
+                    {
+                        b.Box(new Vector3(0f, 0.0f, 1.18f), new Vector3(0.24f, 0.24f, 0.64f), 0f, -14f); // 炮管膛壁红热
+                    }
+                    break;
+                case MorphMask.Fluid:
+                    foreach (float side in new[] { -1f, 1f })
+                    {
+                        if (solid)
+                        {
+                            b.Cylinder(new Vector3(side * 0.26f, -0.12f, 0.62f), Vector3.forward, 0.11f, 0.56f, 8); // 双腔液气缓冲罐
+                        }
+                        else
+                        {
+                            b.Box(new Vector3(side * 0.32f, 0.08f, 1.54f), new Vector3(0.16f, 0.12f, 0.16f), 0f); // 制退器侧向排焰
+                        }
+                    }
+                    break;
+                case MorphMask.Electromagnetic:
+                    if (!solid)
+                    {
+                        b.Ring(new Vector3(0f, -0.08f, 0.72f), 0.22f, 0.32f, 0.04f, 12, Vector3.forward); // 三道膛压稳定线圈
+                        b.Ring(new Vector3(0f, -0.02f, 1.06f), 0.22f, 0.32f, 0.04f, 12, Vector3.forward);
+                        b.Ring(new Vector3(0f, 0.05f, 1.38f), 0.22f, 0.32f, 0.04f, 12, Vector3.forward);
+                    }
+                    break;
+            }
+        }
+
+        /// <summary>旧时代电磁轨道炮（独特·射弹光束）：平行双导轨长炮身 + 后端电容舱。</summary>
+        private static void BuildHeritageRailgun(Builder b, MorphMask cat, bool solid)
+        {
+            switch (cat)
+            {
+                case MorphMask.Limiter:
+                    foreach (float side in new[] { -1f, 1f })
+                    {
+                        if (solid)
+                        {
+                            b.Box(new Vector3(side * 0.18f, -0.08f, 1.02f), new Vector3(0.1f, 0.16f, 1.24f), 0f); // 平行双导轨前伸
+                            b.Box(new Vector3(side * 0.34f, -0.14f, 0.18f), new Vector3(0.18f, 0.24f, 0.44f), 0f); // 后端电容舱展开
+                        }
+                        else
+                        {
+                            b.Box(new Vector3(side * 0.11f, -0.08f, 1.1f), new Vector3(0.05f, 0.1f, 1.06f), 0f); // 双导轨内槽红热
+                        }
+                    }
+                    break;
+                case MorphMask.Fluid:
+                    if (solid)
+                    {
+                        b.Box(new Vector3(0f, -0.22f, 0.72f), new Vector3(0.18f, 0.1f, 1.05f), 0f); // 导轨下方超导液冷管
+                    }
+                    else
+                    {
+                        foreach (float side in new[] { -1f, 1f })
+                        {
+                            b.Box(new Vector3(side * 0.22f, -0.22f, 0.14f), new Vector3(0.12f, 0.1f, 0.22f), 0f); // 后端双排冷口
+                        }
+                    }
+                    break;
+                case MorphMask.Electromagnetic:
+                    if (!solid)
+                    {
+                        foreach (float z in new[] { 0.68f, 1.04f, 1.4f })
+                        {
+                            b.Ring(new Vector3(0f, -0.08f, z), 0.24f, 0.34f, 0.04f, 12, Vector3.forward); // 三组磁加速箍
+                        }
+                        b.Box(new Vector3(0f, -0.08f, 1.12f), new Vector3(0.06f, 0.06f, 0.96f), 0f); // 导轨间电弧核心条
+                    }
+                    break;
+            }
+        }
+
+        /// <summary>穹顶护盾发生器（独特·力场偏折）：四瓣外张穹顶骨架 + 双层穹顶投影环。</summary>
+        private static void BuildHeritageDome(Builder b, MorphMask cat, bool solid)
+        {
+            switch (cat)
+            {
+                case MorphMask.Limiter:
+                    if (solid)
+                    {
+                        b.Cylinder(new Vector3(0f, -0.04f, 0f), Vector3.up, 0.22f, 0.44f, 10); // 中心穹顶投射柱
+                        for (int i = 0; i < 4; i++)
+                        {
+                            float deg = 45f + i * 90f;
+                            float a = deg * Mathf.Deg2Rad;
+                            var dir = new Vector3(Mathf.Sin(a), 0f, Mathf.Cos(a));
+                            b.Box(new Vector3(dir.x * 0.46f, -0.04f, dir.z * 0.46f), new Vector3(0.16f, 0.36f, 0.1f), deg, 24f); // 四瓣花萼外张
+                        }
+                    }
+                    else
+                    {
+                        b.Box(new Vector3(0f, 0.24f, 0f), new Vector3(0.24f, 0.14f, 0.24f), 0f); // 投射核心红热
+                    }
+                    break;
+                case MorphMask.Fluid:
+                    for (int i = 0; i < 4; i++)
+                    {
+                        float deg = i * 90f;
+                        float a = deg * Mathf.Deg2Rad;
+                        var dir = new Vector3(Mathf.Sin(a), 0f, Mathf.Cos(a));
+                        if (solid)
+                        {
+                            b.Cylinder(new Vector3(dir.x * 0.42f, -0.22f, dir.z * 0.42f), Vector3.up, 0.08f, 0.28f, 8); // 四组稳压冷却阀
+                        }
+                        else
+                        {
+                            b.Box(new Vector3(dir.x * 0.54f, -0.2f, dir.z * 0.54f), new Vector3(0.1f, 0.1f, 0.1f), deg); // 阀口泄压热光
+                        }
+                    }
+                    break;
+                case MorphMask.Electromagnetic:
+                    if (!solid)
+                    {
+                        b.Ring(new Vector3(0f, 0.02f, 0f), 0.52f, 0.64f, 0.03f, 16); // 下层穹顶投影环
+                        b.Ring(new Vector3(0f, 0.22f, 0f), 0.26f, 0.36f, 0.03f, 14); // 上层穹顶收束环
                     }
                     break;
             }

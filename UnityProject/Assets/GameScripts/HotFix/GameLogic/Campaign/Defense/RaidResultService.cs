@@ -590,7 +590,9 @@ namespace GameLogic.Campaign.Defense
             {
                 return;
             }
-            Env.DecoyTerminalService.OnGroupLoss(s, (int)Math.Round(e.Value)); // FG12-EVT-05：诱饵伏击组减员（全灭 = 打退伏击）；击毁 / 自毁都算
+            int groupKey = (int)Math.Round(e.Value);
+            Env.DecoyTerminalService.OnGroupLoss(s, groupKey); // FG12-EVT-05：诱饵伏击组减员（全灭 = 打退伏击）；击毁 / 自毁都算
+            Env.FactionClashService.OnGroupLoss(s, groupKey, e.Other); // FG-GAP-272：阵营交战组减员（区分阵营互耗与玩家介入击杀）
             RaidResultState st = EnsureState(s);
             if (st == null || st.CoreLost)
             {

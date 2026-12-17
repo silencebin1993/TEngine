@@ -2126,6 +2126,7 @@ namespace GameLogic.Campaign.Regions
             Defense.DefenseService.RestoreAfterLoad(state, _combat); // FG6-DEF-02：防御结构单位的阵亡事件交给防御服务（单位与护盾随快照恢复）
             Defense.SiegeService.RestoreAfterLoad(state, _combat); // FG6-DEF-05：按存档重设攻城剧场 / 职能表 / 集结点（内核快照不存这些配置），第一步之前
             Env.DecoyTerminalService.RestoreAfterLoad(state, _combat); // FG12-EVT-05：进行中的诱饵伏击（内核重建、伏击组不在了按剩余台数补回）
+            Env.FactionClashService.RestoreAfterLoad(state, _combat); // FG-GAP-272：进行中的阵营交战（内核重建时按剩余台数补回两阵营实体）
             Env.EmNoiseService.RestoreAfterLoad(state, _combat); // FG9-FAC-01：静默领地的噪声发射器（没被摧毁的补上，已摧毁的移除）
             Env.SlagHeatService.RestoreAfterLoad(state, _combat); // FG9-FAC-02：铸造领地的熔渣热区（区内散热 -30%，派生量不进快照）与子母雷上限
             Env.HeatRadiationService.RestoreAfterLoad(state, _combat); // FG11-FAC-01：超频的高温辐射（热量上限 -25%、散热 -20%，派生量不进快照）
@@ -2650,8 +2651,10 @@ namespace GameLogic.Campaign.Regions
             Ray ray = _camera.ScreenPointToRay(pointer);
             if (!Physics.Raycast(ray, out RaycastHit hit, 500f))
             {
-                // FG7-ENV-05（FGR-ENV-051）：遗迹点标记没有碰撞体、远处地面也可能没有——按 0 高度平面取点，点中已探索的遗迹点 = 派这台机器回收。
-                return TryContextRelic(moving, state, BinGames.Sim.ViewOrigin.ToWorld(ray));
+                // FG7-ENV-05（FGR-ENV-051）：遗迹点标记没有碰撞体、远处地面也可能没有——按 0 高度平面取点，点中已探索的遗迹点 = 派这台机器回收；
+                // FG-GAP-246：未点中遗迹点时，再检查是否点中内核残骸 / 固态斑块（派这台机器清除拆解）。
+                Ray worldRay = BinGames.Sim.ViewOrigin.ToWorld(ray);
+                return TryContextRelic(moving, state, worldRay) || TryContextSitePersistRay(moving, state, worldRay);
             }
             Vector3 destination = BinGames.Sim.ViewOrigin.ToWorld(hit.point); // FG15-SYS-02：物理命中点是画面坐标，加回原点
 
@@ -2675,8 +2678,13 @@ namespace GameLogic.Campaign.Regions
                           || buildSiteId != null || wreckageNodeId != null || groundItemId != null;
             if (!isWork)
             {
-                // FG7-ENV-05：没点中建筑 / 残骸 / 地面物时，再看点中的是不是可回收的遗迹点（按射线打到的地面点找，与悬停同一个点）。
-                return clicked == null && buildingTypeIdHit == null && TryContextRelicAt(moving, state, new Vector2(BinGames.Sim.ViewOrigin.ToWorld(hit.point).x, BinGames.Sim.ViewOrigin.ToWorld(hit.point).z));
+                // FG7-ENV-05：没点中建筑 / 残骸 / 地面物时，再看点中的是不是可回收的遗迹点或内核残骸 / 固态斑块（FG-GAP-246）。
+                if (clicked != null || buildingTypeIdHit != null)
+                {
+                    return false;
+                }
+                Vector2 groundPt = new Vector2(destination.x, destination.z);
+                return TryContextRelicAt(moving, state, groundPt) || TryContextSitePersistAt(moving, state, groundPt);
             }
 
             // FG1-SIG-07（FGR-SIG-053）：覆盖外的机器收不到派工（也是远程命令），继续执行最后的命令；点中的是工作目标所以不再按“移动”处理。
@@ -2829,6 +2837,61 @@ namespace GameLogic.Campaign.Regions
 
         /// <summary>FG7-ENV-05：自检入口——与右键同一条路径（射线 = 镜头到遗迹点的连线）。</summary>
         public bool ContextRelicForTests(HomeValleyMachineMarker moving, Ray ray) => TryContextRelic(moving, CampaignSession.Current, ray);
+
+        /// <summary>FG-GAP-246：射线未命中物理碰撞体时，按 0 高度平面交点检测内核残骸 / 固态斑块并派工。</summary>
+        private bool TryContextSitePersistRay(HomeValleyMachineMarker moving, CampaignState state, Ray worldRay)
+        {
+            if (moving == null || state == null || Mathf.Abs(worldRay.direction.y) < 1e-4f)
+            {
+                return false;
+            }
+            float t = -worldRay.origin.y / worldRay.direction.y;
+            if (t <= 0f)
+            {
+                return false;
+            }
+            Vector3 p = worldRay.origin + worldRay.direction * t;
+            return TryContextSitePersistAt(moving, state, new Vector2(p.x, p.z));
+        }
+
+        /// <summary>FG-GAP-246（FGR-EMG-113 右键情境命令）：右键内核残骸 / 固态斑块 / 熔坑时，
+        /// 派当前选中的机器前往清除拆解并按比例回收废料；非场地物目标不吞右键移动。</summary>
+        private bool TryContextSitePersistAt(HomeValleyMachineMarker moving, CampaignState state, Vector2 point)
+        {
+            if (moving == null || state == null)
+            {
+                return false;
+            }
+            if (!Emergence.SitePersistService.TryPickClearableAt(state, point, out BinGames.Sim.Combat.EmgPersistItem item))
+            {
+                return false;
+            }
+            string targetId = Emergence.SitePersistService.TargetOf(item.Kind, item.Id);
+            WorkOrderRecord existing = Emergence.SitePersistService.ActiveOrder(state, targetId);
+            if (existing != null && existing.AssignedMachineLogicId == moving.LogicId)
+            {
+                return true;
+            }
+            if (!Signal.SignalCoverageService.CanReceiveCommand(moving.LogicId))
+            {
+                SquadCommands.ReportOutOfCoverage(new[] { moving.LogicId });
+                return true;
+            }
+            SquadCommands.CancelCommandFor(moving.LogicId);
+            if (MachineRegistry.TryGetRecord(moving.LogicId, out MachineRecord rec) && rec.IsInFactory)
+            {
+                HomeValleyFactory.ReleaseFromFactory(moving.LogicId);
+            }
+            Vector2 workPos = Emergence.SitePersistService.WorkPosition(targetId);
+            CommandWork(moving, new Vector3(workPos.x, 0f, workPos.y), targetId,
+                () => Emergence.SitePersistService.OrderClearAssigned(state, targetId, moving.LogicId),
+                GameText.Get("emg.persist.work_kind"));
+            return true;
+        }
+
+        /// <summary>FG-GAP-246：自检入口——与玩家右键残骸 / 固态斑块完全同一路径。</summary>
+        public bool ContextSitePersistForTests(HomeValleyMachineMarker moving, Vector2 point) =>
+            TryContextSitePersistAt(moving, CampaignSession.Current, point);
 
         /// <summary>FG7-ENV-05：自检读——家园机器句柄（与模拟步里机器探索用的是同一份）。</summary>
         public IReadOnlyList<HomeValleyMachineMarker> MachineMarkersForTests => _machineMarkers;

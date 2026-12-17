@@ -230,6 +230,7 @@ namespace GameLogic.Campaign.Regions
             }
             if (reason.StartsWith("order-already-active", StringComparison.Ordinal)) return GameText.Get("home.wo.a_machine_is_already");
             if (reason == Env.SilentNightService.HoldReason) return Env.SilentNightService.HoldText(CampaignSession.Current);
+            if (reason == HomeValleyConstruction.PersistBlockedReason) return GameText.Get("build.status.blocked_persist");
             if (reason.StartsWith("not-damaged", StringComparison.Ordinal)) return GameText.Get("home.wo.this_building_is_not");
             if (reason.StartsWith("no-repair-profile", StringComparison.Ordinal)) return GameText.Get("home.wo.this_building_cannot_be");
             if (reason.StartsWith("no-build-profile", StringComparison.Ordinal)) return GameText.Get("home.wo.cannot_build_here");
@@ -237,6 +238,7 @@ namespace GameLogic.Campaign.Regions
             if (reason.StartsWith("building-not-found", StringComparison.Ordinal)
                 || reason.StartsWith("ground-item-not-found", StringComparison.Ordinal)
                 || reason.StartsWith("not-a-wreckage-node", StringComparison.Ordinal)
+                || reason == "sitepersist-not-found"
                 || reason == "region-not-found")
             {
                 return GameText.Get("quest.fail.target_gone");
@@ -1193,6 +1195,52 @@ namespace GameLogic.Campaign.Regions
             return WorkOrderOpResult.Ok(workOrderId);
         }
 
+        /// <summary>FG-GAP-246：右键残骸 / 固态斑块直接指派某台家园机器去清除。校验机器能力，复用已有待分配清除单或新建并立即派给该机。</summary>
+        public static WorkOrderOpResult TryAssignSiteClear(CampaignState state, string targetId, float duration, int scrap, int machineLogicId)
+        {
+            if (state == null || string.IsNullOrEmpty(targetId))
+            {
+                return WorkOrderOpResult.Fail("sitepersist-not-found");
+            }
+            MachineCheck check = CheckMachine(machineLogicId, WorkOrderKind.Salvage);
+            if (!check.Ok)
+            {
+                return WorkOrderOpResult.Fail(check.FailureReason);
+            }
+            WorkOrderRecord order = FindActiveByTarget(state, WorkOrderKind.Salvage, targetId);
+            if (order == null)
+            {
+                WorkOrderOpResult created = TryCreateSiteClear(state, targetId, duration, scrap);
+                if (!created.Success)
+                {
+                    return created;
+                }
+                order = Find(state, created.WorkOrderId);
+                if (order == null)
+                {
+                    return WorkOrderOpResult.Fail("sitepersist-not-found");
+                }
+            }
+            if (order.AssignedMachineLogicId == machineLogicId)
+            {
+                return WorkOrderOpResult.Ok(order.WorkOrderId);
+            }
+            if (order.AssignedMachineLogicId > 0 && order.State != WorkOrderState.Ready)
+            {
+                return WorkOrderOpResult.Fail($"order-already-active:{order.State}");
+            }
+            PathWatch.Remove(order.WorkOrderId);
+            WaitingWatch.Remove(order.WorkOrderId);
+            order.FailureReason = null;
+            WorkOrderOpResult r = ReassignExisting(state, order, machineLogicId);
+            if (r.Success)
+            {
+                MarkAssignmentDirty();
+                HomeValleyConstruction.Touch();
+            }
+            return r;
+        }
+
         // ── Haul（地面物两阶段搬运，复用 HomeValleyCargo 的票据 API）──────────────────
 
         public static WorkOrderOpResult TryCreateHaul(CampaignState state, string groundItemId, int machineLogicId)
@@ -1779,6 +1827,10 @@ namespace GameLogic.Campaign.Regions
             if (Env.SilentNightService.IsConstructionHeld(state, order))
             {
                 return WorkOrderOpResult.Fail(Env.SilentNightService.HoldReason); // FG7-ENV-02：静默夜期间新放的规划等结束后开工。
+            }
+            if (HomeValleyConstruction.IsNextBeltCellBlockedByPersist(state, order, out _))
+            {
+                return WorkOrderOpResult.Fail(HomeValleyConstruction.PersistBlockedReason); // FG-GAP-270：规划格被场地物占据，先清除场地物。
             }
             int need = HomeValleyConstruction.MaterialsStillNeeded(state, order);
             // FG4-ECO-11：还缺的材料里有一种有货就能去取（废料以外的材料同样算）；都没货才拒绝，原因写卡住的那种。
@@ -2584,6 +2636,50 @@ namespace GameLogic.Campaign.Regions
             return true;
         }
 
+        /// <summary>FG-GAP-100：机器主动报废前清理其手上全部未终结工单——个人单（充电/送修/驻防）直接取消，
+        /// 公共劳动单（施工/搬运/维修/拆解/补给）安全退回待分配池并妥善返还/落地货舱物料，避免孤儿工单与丢料。</summary>
+        public static void ReleaseForScrap(CampaignState state, int machineLogicId, Vector2 position)
+        {
+            if (state?.WorkOrders == null || machineLogicId <= 0)
+            {
+                return;
+            }
+            foreach (WorkOrderRecord order in state.WorkOrders)
+            {
+                if (order == null || order.AssignedMachineLogicId != machineLogicId || IsTerminal(order.State))
+                {
+                    continue;
+                }
+                if (IsRuleSelfKind(order.Kind))
+                {
+                    EndSelfOrder(order, "machine-scrapped");
+                }
+                else if (order.Kind == WorkOrderKind.Recharge)
+                {
+                    CancelOrder(state, order.WorkOrderId, position);
+                }
+                else if (order.Kind == WorkOrderKind.Haul)
+                {
+                    ReleaseHaulForReassign(state, order, machineLogicId, position);
+                }
+                else
+                {
+                    PathWatch.Remove(order.WorkOrderId);
+                    WaitingWatch.Remove(order.WorkOrderId);
+                    ReleaseBuildMachine(state, order, dropOnly: false);
+                    if (order.Kind == WorkOrderKind.Build && HomeValleyConstruction.MaterialsStillNeeded(state, order) > 0 && order.State != WorkOrderState.InProgress)
+                    {
+                        order.Leg = 1;
+                    }
+                    order.State = WorkOrderState.Ready;
+                    order.AssignedMachineLogicId = 0;
+                }
+            }
+            PendingMovementRelease.Add(machineLogicId);
+            MarkAssignmentDirty();
+            HomeValleyConstruction.Touch();
+        }
+
         /// <summary>规则收工 / 撤回：驻防 = 完成（机器回到闲置）；送修 / 补给 = 取消（补给预留的物品全额退回）。已经结束的不动。</summary>
         public static void EndRuleOrder(CampaignState state, string workOrderId)
         {
@@ -3273,6 +3369,19 @@ namespace GameLogic.Campaign.Regions
                 }
                 return;
             }
+            // FG-GAP-270：传送带 / 管线规划格因固态斑块 / 残骸 / 熔坑挂起——场地物清除后自动回到待分配池恢复施工。
+            if (order.Kind == WorkOrderKind.Build && order.FailureReason == HomeValleyConstruction.PersistBlockedReason)
+            {
+                if (!HomeValleyConstruction.IsNextBeltCellBlockedByPersist(state, order, out _))
+                {
+                    order.State = WorkOrderState.Ready;
+                    order.FailureReason = null;
+                    order.Leg = HomeValleyConstruction.MaterialsStillNeeded(state, order) > 0 ? 1 : 0;
+                    MarkAssignmentDirty();
+                    HomeValleyConstruction.Touch();
+                }
+                return;
+            }
             if (order.FailureReason == "path-blocked" || IsUnreachableReason(order.FailureReason))
             {
                 float waited = (WaitingWatch.TryGetValue(order.WorkOrderId, out float w) ? w : 0f) + dt;
@@ -3402,6 +3511,22 @@ namespace GameLogic.Campaign.Regions
                     PathWatch.Remove(order.WorkOrderId);
                     QueueNextLeg(order);
                     HomeValleyConstruction.Touch();
+                    break;
+                case HomeValleyConstruction.ProgressResult.BlockedByPersist:
+                    // FG-GAP-270：规划格被固态斑块 / 残骸 / 熔坑占据——挂起该施工单并释放机器（不作废格子、不丢材料），待场地物清除后自动恢复。
+                    PathWatch.Remove(order.WorkOrderId);
+                    WaitingWatch.Remove(order.WorkOrderId);
+                    bool newlyPersistBlocked = order.FailureReason != HomeValleyConstruction.PersistBlockedReason;
+                    order.State = WorkOrderState.Waiting;
+                    order.FailureReason = HomeValleyConstruction.PersistBlockedReason;
+                    order.AssignedMachineLogicId = 0;
+                    order.Leg = 0;
+                    MarkAssignmentDirty();
+                    HomeValleyConstruction.Touch();
+                    if (newlyPersistBlocked && HomeValleyConstruction.IsNextBeltCellBlockedByPersist(state, order, out Grid.GridCell persistCell))
+                    {
+                        HomeValleyConstruction.NotifyBlockedByPersist(state, order, persistCell);
+                    }
                     break;
                 case HomeValleyConstruction.ProgressResult.NeedMaterials:
                     order.Leg = 1;
@@ -3681,15 +3806,22 @@ namespace GameLogic.Campaign.Regions
             CompleteDemolish(state, order);
         }
 
-        /// <summary>EMG2-PERSIST-01：清除完工——目标还在就移除并消耗预留废料；目标先没了全额返还（不白扣）。</summary>
+        /// <summary>EMG2-PERSIST-01 / FG-GAP-246：清除完工——目标还在就移除、消耗预留废料，并按比例掉落可回收废料（自动排系统搬运单，仓满不丢）；目标先没了全额返还。</summary>
         private static void CompleteSiteClear(CampaignState state, WorkOrderRecord order)
         {
+            Emergence.SitePersistService.ComputeSalvageYield(state, order.TargetId, out Vector2 dropPos, out int scrapYield);
             if (Emergence.SitePersistService.TryClearTarget(state, order.TargetId))
             {
                 if (!string.IsNullOrEmpty(order.ReservedItemId) && order.ReservedItemAmount > 0)
                 {
                     Economy.ProductionStats.RecordUnits(state, Economy.ItemCatalog.Find(order.ReservedItemId), order.ReservedItemAmount, produced: false);
                     order.ReservedItemAmount = 0;
+                }
+                if (scrapYield > 0)
+                {
+                    HomeValleyConstruction.DropForHaul(state, dropPos, CampaignEconomyLedger.ResourceScrap, scrapYield,
+                        order.WorkOrderId + ":salvage-yield");
+                    Economy.ProductionStats.RecordResource(state, CampaignEconomyLedger.ResourceScrap, scrapYield, produced: true);
                 }
             }
             else

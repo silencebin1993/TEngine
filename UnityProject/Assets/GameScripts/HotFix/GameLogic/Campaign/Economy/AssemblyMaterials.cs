@@ -574,6 +574,17 @@ namespace GameLogic.Campaign.Economy
         public static TakeResult TryTake(CampaignState state, FactoryQueueItemRecord item, out string routeText)
         {
             routeText = null;
+            if (CreativeModeService.IsCreativeInfiniteResources(state))
+            {
+                // FG-GAP-253（FGR-SBX-012）：创造模式装配不缺料、不消耗库存与废料。
+                item.Taken = Array.Empty<ItemStackRecord>();
+                item.MaterialsTaken = true;
+                item.SubstituteScrap = 0;
+                item.Shortfall = null;
+                item.ScrapShortNeed = 0;
+                item.ScrapShortHave = 0;
+                return TakeResult.Taken;
+            }
             if (state.Economy?.AssemblyBuffer == null)
             {
                 CampaignFgStateDomains.EnsureAll(state);

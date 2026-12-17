@@ -431,15 +431,16 @@ namespace GameLogic.Campaign.Economy
                 return fail;
             }
             int cost = FusionCatalog.SimTech;
+            bool creative = CreativeModeService.IsCreativeInfiniteResources(s);
             int have = HomeInventory.Stock(s, TechItem);
-            if (have < cost)
+            if (!creative && have < cost)
             {
                 return FusionOpResult.Fail(FusionFailure.Tech, GameText.Format("fusion.reason.tech", cost, have));
             }
-            if (cost > 0)
+            if (cost > 0 && !creative)
             {
                 HomeInventory.RemoveUpTo(s, TechItem, cost);
-                ProductionStats.RecordUnits(s, TechItem, cost, produced: false);
+                ProductionStats.RecordUnitsAt(s, synth, TechItem, cost, produced: false);
                 TechDataFlow.Spend(s, TechDataFlow.FusionSim, cost); // FG5-E2E-01：统计面板“技术数据支出 · 模拟熔合”
             }
             FusionState f = StateOf(s);
@@ -616,8 +617,9 @@ namespace GameLogic.Campaign.Economy
             {
                 return check;
             }
-            int tech = FusionCatalog.FormalTech;
-            int sub = FusionCatalog.FormalSubstrate;
+            bool creative = CreativeModeService.IsCreativeInfiniteResources(s);
+            int tech = creative ? 0 : FusionCatalog.FormalTech;
+            int sub = creative ? 0 : FusionCatalog.FormalSubstrate;
             int haveTech = HomeInventory.Stock(s, TechItem);
             int serial = NextSerial(f);
             string jobId = "fusion:" + serial.ToString(CultureInfo.InvariantCulture);
@@ -697,15 +699,19 @@ namespace GameLogic.Campaign.Economy
             {
                 return FusionOpResult.Fail(FusionFailure.QueueFull, GameText.Format("fusion.reason.queue_full", FusionCatalog.QueueMax));
             }
-            int haveTech = HomeInventory.Stock(s, TechItem);
-            if (haveTech < FusionCatalog.FormalTech)
+            bool creative = CreativeModeService.IsCreativeInfiniteResources(s);
+            if (!creative)
             {
-                return FusionOpResult.Fail(FusionFailure.Tech, GameText.Format("fusion.reason.tech", FusionCatalog.FormalTech, haveTech));
-            }
-            int haveSub = HomeInventory.Stock(s, SubstrateItem);
-            if (haveSub < FusionCatalog.FormalSubstrate)
-            {
-                return FusionOpResult.Fail(FusionFailure.Substrate, GameText.Format("fusion.reason.substrate", FusionCatalog.FormalSubstrate, haveSub));
+                int haveTech = HomeInventory.Stock(s, TechItem);
+                if (haveTech < FusionCatalog.FormalTech)
+                {
+                    return FusionOpResult.Fail(FusionFailure.Tech, GameText.Format("fusion.reason.tech", FusionCatalog.FormalTech, haveTech));
+                }
+                int haveSub = HomeInventory.Stock(s, SubstrateItem);
+                if (haveSub < FusionCatalog.FormalSubstrate)
+                {
+                    return FusionOpResult.Fail(FusionFailure.Substrate, GameText.Format("fusion.reason.substrate", FusionCatalog.FormalSubstrate, haveSub));
+                }
             }
             return FusionOpResult.Ok(string.Empty, recipe.Id);
         }
@@ -924,8 +930,8 @@ namespace GameLogic.Campaign.Economy
             }
             PrimitiveInventory.ConsumeReservedMaterial(s, j.PartA, j.JobId);
             PrimitiveInventory.ConsumeReservedMaterial(s, j.PartB, j.JobId);
-            ProductionStats.RecordUnits(s, TechItem, j.Tech, produced: false);
-            ProductionStats.RecordUnits(s, SubstrateItem, j.Substrate, produced: false);
+            ProductionStats.RecordUnitsAt(s, synth, TechItem, j.Tech, produced: false);
+            ProductionStats.RecordUnitsAt(s, synth, SubstrateItem, j.Substrate, produced: false);
             FusionState f = StateOf(s);
             f.TechSpent += j.Tech;
             j.Tech = 0;

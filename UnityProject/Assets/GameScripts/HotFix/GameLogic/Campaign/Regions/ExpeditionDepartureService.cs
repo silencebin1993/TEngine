@@ -785,8 +785,11 @@ namespace GameLogic.Campaign.Regions
                 }
 
                 InputRouter.SetModalUi(false);
-                // ER8-CONTENT-01：出发事务提交成功的唯一出口。
-                Feedback.FeedbackCues.Raise(Feedback.FeedbackCueId.ExpeditionDepart, GameText.Format("camera.follow.group", selectedLogicIds.Count));
+                // ER8-CONTENT-01 & DEBT-FG0UX01-12：出发事务提交成功的唯一出口，带上远征队当前位置（点击通知可定位）。
+                Vector2 departPos = ExpeditionMarchService.TryTeamCenter(state, out Vector2 teamCenter, out _)
+                    ? teamCenter
+                    : (ExpeditionSiteAnchors.TryGet(state, targetSiteId, out Vector2 siteAnchor) ? siteAnchor : Signal.SignalUplinkService.CorePosition(state));
+                Feedback.FeedbackCues.RaiseLocated(Feedback.FeedbackCueId.ExpeditionDepart, departPos, GameText.Format("camera.follow.group", selectedLogicIds.Count));
                 // 第一次派遣的引导钩子（内容在 FG15-UX-04）：出发这一刻（行军前原先在载入地点时发）。
                 GuidanceHooks.Raise(GuidanceHooks.WorldFirstDispatch);
                 return new DepartureResult(DepartureOutcome.Success, null, null);
@@ -854,7 +857,8 @@ namespace GameLogic.Campaign.Regions
                 return;
             }
             EnterRestored(slotIndex, restore.State);
-            Feedback.FeedbackCues.Raise(Feedback.FeedbackCueId.Failure, GameText.Get("exp.check.hard.autosave_failed"));
+            Feedback.FeedbackCues.RaiseLocated(Feedback.FeedbackCueId.Failure, Signal.SignalUplinkService.CorePosition(restore.State),
+                GameText.Get("exp.check.hard.autosave_failed"));
         }
 
         private static void EnterRestored(int slotIndex, CampaignState restored)

@@ -464,6 +464,28 @@ namespace GameLogic.Campaign.Primitive
             }
         }
 
+        /// <summary>FG-GAP-100：机器报废时把装在蓝图草稿里的物理芯片安全返还到固件库——仓有空位入仓（Bag），
+        /// 仓满转入待领取队列（Pending），确保任何情况下都不丢件。返回是否实际迁移了该实例。</summary>
+        public static bool ReturnDraftChipSafe(CampaignState state, string partId, out bool wentPending)
+        {
+            wentPending = false;
+            if (state == null || string.IsNullOrEmpty(partId))
+            {
+                return false;
+            }
+            PrimitiveChipRecord record = Find(state, partId);
+            if (record == null || record.State != PrimitiveChipState.Draft || !string.IsNullOrEmpty(record.ReservedByTransactionId))
+            {
+                return false;
+            }
+            wentPending = IsFull(state);
+            record.State = wentPending ? PrimitiveChipState.Pending : PrimitiveChipState.Bag;
+            record.DraftBlueprintId = null;
+            record.DraftSlot = -1;
+            Revision++;
+            return true;
+        }
+
         // ── FG1-SIG-01：信号核（FGR-SIG-011 原子装卸）──────────────────────────────
         // 信号核槽位的真相在 SignalCoreState.SlotPartIds（唯一写入口 Signal.SignalCoreService）；这里只做实例状态的
         // 原子转移，保证“仓 / 草稿 / 待领取 / 信号核”四态恰一，实例不复制、不丢失。

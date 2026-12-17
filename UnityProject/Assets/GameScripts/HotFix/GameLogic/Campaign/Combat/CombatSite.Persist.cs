@@ -12,6 +12,25 @@ namespace GameLogic.Campaign.Combat
 
         public bool TryGetPersist(byte kind, int id, out EmgPersistItem item) => Kernel.TryGetPersist(kind, id, out item);
 
+        /// <summary>FG-GAP-246：读取残骸的质量与最大耐久（清除拆解按比例回收废料用；不在内核时返回 false）。</summary>
+        public bool TryGetWreckMetrics(int id, out float mass, out float maxHp)
+        {
+            mass = 0f;
+            maxHp = 0f;
+            if (IsDisposed)
+            {
+                return false;
+            }
+            int idx = Kernel.WreckIndexOf(id);
+            if (idx < 0 || !Kernel.TryGetWreck(idx, out EmgWreck w))
+            {
+                return false;
+            }
+            mass = w.Mass;
+            maxHp = w.MaxHp;
+            return true;
+        }
+
         public void CollectPersist(List<EmgPersistItem> into) => Kernel.CollectPersist(into);
 
         public bool ClearPersist(byte kind, int id) => Kernel.ClearPersist(kind, id);

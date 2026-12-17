@@ -47,7 +47,7 @@ namespace GameLogic.UI.Kit
         private DropdownField _sort, _filterRole, _filterChassis, _filterStatus, _batchRole;
         private VisualElement _pageList, _pageDetail;
         private ScrollView _list;
-        private Button _detailBack, _detailJump, _rename, _resetName;
+        private Button _detailBack, _detailJump, _detailScrap, _rename, _resetName;
         private Label _detailTitle, _detailMessage, _nameLabel, _detailRoleLabel, _detailRoleNote, _detailPointLabel, _detailInfo;
         private TextField _nameField;
         private DropdownField _detailRole, _detailPoint;
@@ -165,6 +165,8 @@ namespace GameLogic.UI.Kit
         private Button _composeExpedition;
         public Button DetailBackButton => _detailBack;
         public Button DetailJumpButton => _detailJump;
+        /// <summary>FG-GAP-100：名册详情页的“报废拆解”按钮（自检读点）。</summary>
+        public Button DetailScrapButton => _detailScrap;
         public Button CloseButton => _close;
         public int SelectedCount => _selected.Count;
         public Vector2 LastJumpPosition { get; private set; }
@@ -302,6 +304,7 @@ namespace GameLogic.UI.Kit
             _detailBack = root.Q<Button>("RosterDetailBack");
             _detailTitle = root.Q<Label>("RosterDetailTitle");
             _detailJump = root.Q<Button>("RosterDetailJump");
+            _detailScrap = root.Q<Button>("RosterDetailScrap");
             _detailMessage = root.Q<Label>("RosterDetailMessage");
             _nameLabel = root.Q<Label>("RosterNameLabel");
             _nameField = root.Q<TextField>("RosterNameField");
@@ -362,6 +365,10 @@ namespace GameLogic.UI.Kit
             }
             _detailBack.clicked += () => ShowDetail(0);
             _detailJump.clicked += () => JumpTo(DetailLogicId);
+            if (_detailScrap != null)
+            {
+                _detailScrap.clicked += RequestScrapDetail;
+            }
             _rename.clicked += () => Rename(_nameField.value);
             _resetName.clicked += ResetName;
             _sort.RegisterValueChangedCallback(evt => OnSortPicked(evt.newValue));
@@ -811,6 +818,16 @@ namespace GameLogic.UI.Kit
             _detailBack.text = GameText.Get("roster.detail.back");
             _detailJump.text = GameText.Get("roster.detail.jump");
             _detailJump.SetEnabled(m.IsAlive);
+            if (_detailScrap != null)
+            {
+                _detailScrap.text = GameText.Get("roster.scrap.button");
+                _detailScrap.EnableInClassList("uk-hidden", !m.IsAlive);
+                if (m.IsAlive)
+                {
+                    MachineScrapService.ScrapCheckResult check = MachineScrapService.CheckCanScrap(state, m.LogicId);
+                    _detailScrap.tooltip = check.CanScrap ? string.Empty : check.Reason;
+                }
+            }
             _detailTitle.text = GameText.Format("roster.detail.title", MachineNaming.Long(m));
             _detailMessage.text = _detailMessageText;
             _detailMessage.EnableInClassList("ro-message-error", _detailMessageError);
@@ -1236,6 +1253,55 @@ namespace GameLogic.UI.Kit
             Campaign.WorldSim.WorldView.FlyTo(m.RegionId, at);
             SetOpen(false);
             return true;
+        }
+
+        /// <summary>FG-GAP-100：名册详情页点击“报废拆解”——先校验机器状态，非法则立即显示原因；合法则经 <see cref="UiConfirmDialog"/> 二次确认后执行拆解回收。</summary>
+        public void RequestScrapDetail()
+        {
+            CampaignState state = Session;
+            int targetId = DetailLogicId;
+            MachineScrapService.ScrapCheckResult check = MachineScrapService.CheckCanScrap(state, targetId);
+            if (!check.CanScrap)
+            {
+                SayDetail(false, check.Reason);
+                return;
+            }
+            MachineScrapService.ScrapPreview preview = MachineScrapService.PreviewScrap(state, targetId);
+            string who = preview.MachineName;
+            string ratioPct = Mathf.RoundToInt(preview.RefundRatio * 100f).ToString(CultureInfo.InvariantCulture);
+            string yieldText = MachineScrapService.FormatYieldSummary(preview);
+            string bwText = preview.FreedBandwidth.ToString("0.#", CultureInfo.InvariantCulture);
+            var req = new ConfirmRequest
+            {
+                Title = GameText.Format("roster.scrap.confirm.title", who),
+                Irreversible = true,
+                ConfirmText = GameText.Get("roster.scrap.confirm.yes"),
+                CancelText = GameText.Get("roster.scrap.confirm.no"),
+                OnConfirm = () => ExecuteScrapConfirmed(targetId),
+            };
+            req.Consequences.Add(GameText.Format("roster.scrap.confirm.consequence_remove", who));
+            req.Lines.Add(GameText.Format("roster.scrap.confirm.line_materials", ratioPct, yieldText));
+            if (preview.ReturnChipPartIds.Count > 0)
+            {
+                req.Lines.Add(GameText.Format("roster.scrap.confirm.line_chips", preview.ReturnChipPartIds.Count.ToString(CultureInfo.InvariantCulture)));
+            }
+            req.Lines.Add(GameText.Format("roster.scrap.confirm.line_bandwidth", bwText));
+            UiConfirmDialog.Show(req);
+        }
+
+        private void ExecuteScrapConfirmed(int logicId)
+        {
+            bool ok = MachineScrapService.TryScrap(Session, logicId, out string message);
+            if (ok)
+            {
+                _selected.Remove(logicId);
+                DetailLogicId = 0;
+                Say(true, message);
+            }
+            else
+            {
+                SayDetail(false, message);
+            }
         }
 
         private void Say(bool ok, string message)

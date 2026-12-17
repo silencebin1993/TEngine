@@ -1453,5 +1453,9 @@ namespace GameLogic.Campaign
             _cachedAt = double.NegativeInfinity;
             Reload();
         }
+
+        /// <summary>FG-GAP-100：主动报废/拆解一台机器（委托 <see cref="MachineScrapService.TryScrap(CampaignState, int, out string)"/>）。</summary>
+        public static bool TryScrap(CampaignState s, int logicId, out string message) =>
+            MachineScrapService.TryScrap(s, logicId, out message);
     }
 }

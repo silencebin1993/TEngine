@@ -264,8 +264,11 @@ namespace GameLogic.Campaign.Regions
                     Log.Warning($"[ExpeditionReturnService] 远征结算后自动存档未成功（{saveResult.Outcome} " +
                         $"{saveResult.Message}）——切场本身已完成，不回滚，下次自然存档点会补上。");
                 }
-                // ER8-CONTENT-01：撤离事务提交并回到家园（全灭放弃不走这里，全灭那一刻已有失败提示）。
-                Feedback.FeedbackCues.Raise(Feedback.FeedbackCueId.Evacuate);
+                // ER8-CONTENT-01 & DEBT-FG0UX01-12：撤离事务提交并回到家园，定位到撤离后的远征队入口位置（全灭放弃不走这里，全灭那一刻已有失败提示）。
+                UnityEngine.Vector2 evacPos = ExpeditionMarchService.TryTeamCenter(state, out UnityEngine.Vector2 teamCenter, out _)
+                    ? teamCenter
+                    : (ExpeditionSiteAnchors.TryGet(state, active.RegionId, out UnityEngine.Vector2 anchor) ? anchor : HomeValleyLayout.Core.Position);
+                Feedback.FeedbackCues.RaiseLocated(Feedback.FeedbackCueId.Evacuate, evacPos);
                 return ReturnResult.Ok();
             }
             finally

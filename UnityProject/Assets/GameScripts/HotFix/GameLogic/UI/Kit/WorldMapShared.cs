@@ -125,6 +125,12 @@ namespace GameLogic.UI.Kit
         QuestTracked,
         /// <summary>FG9-ACT1-01（DEBT-FG9FAC01-02）：静默信号点（据点图层；迷雾里的已侦测信号，真据点与诱饵中继同一样式，甄别后写真假）。</summary>
         SignalContact,
+        /// <summary>FG-GAP-247：中立访客（流浪商队等；标记图层，战略地图与小地图均可见并可点击定位）。</summary>
+        Neutral,
+        /// <summary>FG-GAP-272（FGR-EVT-060）：阵营交战战区标记（队伍图层；标明双方阵营与剩余单位数）。</summary>
+        FactionClash,
+        /// <summary>FG-GAP-272（FGR-EVT-070）：临时苏醒的家园遗迹点（遗迹图层；标明供电状态与剩余时间）。</summary>
+        RelicAwakened,
     }
 
     /// <summary>地图上的一个图标。</summary>
@@ -160,6 +166,10 @@ namespace GameLogic.UI.Kit
         public bool UplinkBlock;
         /// <summary>FG13-FAC-01：灭活焦土格（灰色实心小方块）。</summary>
         public bool Inert;
+        /// <summary>FG-GAP-272（FGR-EVT-060）：阵营交战战区圈（琥珀红双环 + 刻度）。</summary>
+        public bool ClashZone;
+        /// <summary>FG-GAP-272（FGR-EVT-070）：遗迹苏醒光环圈（供电中青金实环 / 待供电金色虚环）。</summary>
+        public bool RelicAwaken;
         /// <summary>FG7-ENV-05（FGR-ENV-060）：领地的危害（fg.TbHazard.id）与图例颜色；外圈危害带画成带刻度的圈（形状 + 颜色，B15）。</summary>
         public string HazardId;
         public Color Tint;
@@ -384,6 +394,7 @@ namespace GameLogic.UI.Kit
                 CollectWarnings(state, core, view, margin);
                 CollectWormWarnings(state, view, margin); // FG12-EVT-02（FGR-EVT-011“地图上标出震动最集中的区域”）
                 CollectOrbitalWarnings(state, view, margin); // FG12-EVT-04（FGR-EVT-030“地面标出落点圈”，卡片“落点圈在地图和小地图上可见”）
+                CollectFactionClashes(state, view, margin); // FG-GAP-272（FGR-EVT-060）：阵营交战战区标记与范围圈
                 CollectFleet(view, margin); // FG13-FAC-01：屏蔽塔范围 / 轨道打击标记圈 / 登陆舱落点 / 灭活焦土
             }
             if (WorldMapFilters.IsOn(WorldMapLayer.Outposts) || StrategicMapUIToolkit.PickActive)
@@ -459,6 +470,7 @@ namespace GameLogic.UI.Kit
                         }
                     }
                 }
+                CollectRelicAwakens(state, view, margin); // FG-GAP-272（FGR-EVT-070）：苏醒遗迹点光环与供电状态标记
             }
             if (WorldMapFilters.IsOn(WorldMapLayer.Resources))
             {
@@ -521,6 +533,8 @@ namespace GameLogic.UI.Kit
                     Add(tracked ? WorldMapItemKind.QuestTracked : WorldMapItemKind.Quest, WorldMapLayer.Markers, "quest:" + r.ObjectiveId, at.Value.x, at.Value.y,
                         GameText.Format(tracked ? "ui.map.quest_tracked" : "ui.map.quest", CampaignObjectiveTracker.QuestTitle(r)));
                 }
+                // FG-GAP-247：中立访客（流浪商队）——战略地图与小地图均可见，不受迷雾遮蔽（到达后即知晓其停靠点）。
+                CollectNeutralVisitors(state, view, margin);
             }
             if (WorldMapFilters.IsOn(WorldMapLayer.Loot))
             {
@@ -816,6 +830,56 @@ namespace GameLogic.UI.Kit
             }
         }
 
+        /// <summary>FG-GAP-247：流浪商队中立标记（战略地图与小地图共用；使用实时行进/停靠位置 ViewPosition）。O(进行中事件数)。</summary>
+        private void CollectNeutralVisitors(CampaignState state, in WorldMapView view, double margin)
+        {
+            EventDirectorInstanceRecord caravan = Campaign.Env.CaravanService.Present(state);
+            if (caravan == null)
+            {
+                return;
+            }
+            Vector2 pos = Campaign.Env.CaravanService.ViewPosition(state, caravan);
+            if (!view.Contains(pos.x, pos.y, margin))
+            {
+                return;
+            }
+            string left = Campaign.Env.CalendarService.ShortDuration(Campaign.Env.CaravanService.SecondsLeft(caravan));
+            Add(WorldMapItemKind.Neutral, WorldMapLayer.Markers, "caravan:" + caravan.Serial, pos.x, pos.y,
+                GameText.Format("ui.map.caravan", left));
+        }
+
+        /// <summary>FG-GAP-272（FGR-EVT-060）：阵营交战战区范围圈与双阵营兵力图标。O(进行中交战数)。</summary>
+        private void CollectFactionClashes(CampaignState state, in WorldMapView view, double margin)
+        {
+            float radius = Campaign.Env.FactionClashService.ZoneRadius;
+            foreach (FactionClashRecord c in Campaign.Env.FactionClashService.Active(state))
+            {
+                if (c == null || !view.Contains(c.X, c.Y, margin + radius))
+                {
+                    continue;
+                }
+                string label = Campaign.Env.FactionClashService.MapLabel(c);
+                Circles.Add(new WorldMapCircle { Layer = WorldMapLayer.Groups, X = c.X, Y = c.Y, Radius = radius, OuterRadius = radius, ClashZone = true, Label = label });
+                Add(WorldMapItemKind.FactionClash, WorldMapLayer.Groups, "clash:" + c.Serial, c.X, c.Y, label);
+            }
+        }
+
+        /// <summary>FG-GAP-272（FGR-EVT-070）：临时苏醒的遗迹点范围光环与供电状态标记。O(进行中苏醒数)。</summary>
+        private void CollectRelicAwakens(CampaignState state, in WorldMapView view, double margin)
+        {
+            float radius = Campaign.Env.RelicAwakenService.MapRingRadius;
+            foreach (RelicAwakenRecord rec in Campaign.Env.RelicAwakenService.Active(state))
+            {
+                if (rec == null || !view.Contains(rec.X, rec.Y, margin + radius))
+                {
+                    continue;
+                }
+                string label = Campaign.Env.RelicAwakenService.MapLabel(state, rec);
+                Circles.Add(new WorldMapCircle { Layer = WorldMapLayer.Relics, X = rec.X, Y = rec.Y, Radius = radius, OuterRadius = radius, RelicAwaken = true, Connected = rec.Powered, Label = label });
+                Add(WorldMapItemKind.RelicAwakened, WorldMapLayer.Relics, "relic-awaken:" + rec.Serial, rec.X, rec.Y, label);
+            }
+        }
+
         /// <summary>
         /// FG13-FAC-01（FG09 第 8 章“地图上标出范围”）：各运行中地点的屏蔽塔拒绝接入范围、轨道打击标记圈（复用落点圈画法 + 剩余秒数）、下落中的登陆舱落点、灭活焦土格。
         /// 只读内核稀疏表（O(白潮表长 + 打击数 + 焦土格 ≤ 256)），战略地图与小地图共用本模型。
@@ -1098,7 +1162,7 @@ namespace GameLogic.UI.Kit
             {
                 Vector2 center = view.ToCanvas(c.X, c.Y);
                 float r = (float)(c.Radius / cpp);
-                if (r < 1f && !c.Impact && !c.Inert)
+                if (r < 1f && !c.Impact && !c.Inert && !c.ClashZone && !c.RelicAwaken)
                 {
                     continue;
                 }
@@ -1167,6 +1231,37 @@ namespace GameLogic.UI.Kit
                     p.strokeColor = new Color(1f, 0.55f, 0.12f, 0.95f);
                     Circle(p, center, ri);
                     Ticks(p, center, ri, new Color(1f, 0.55f, 0.12f, 0.95f));
+                }
+                else if (c.ClashZone)
+                {
+                    // FG-GAP-272（FGR-EVT-060）：阵营交战战区 = 琥珀红半透明填充 + 双圈描边 + 刻度（B15 形状区分）。
+                    float rc = Mathf.Max(2.5f, (float)(c.Radius / cpp));
+                    p.fillColor = new Color(0.95f, 0.36f, 0.22f, 0.18f);
+                    p.BeginPath();
+                    p.Arc(center, rc, 0f, 360f);
+                    p.Fill();
+                    p.lineWidth = 2f;
+                    p.strokeColor = new Color(0.98f, 0.65f, 0.2f, 0.92f);
+                    Circle(p, center, rc);
+                    p.strokeColor = new Color(0.92f, 0.24f, 0.24f, 0.92f);
+                    Circle(p, center, Mathf.Max(1.5f, rc - 3f));
+                    Ticks(p, center, rc, new Color(0.98f, 0.65f, 0.2f, 0.9f));
+                }
+                else if (c.RelicAwaken)
+                {
+                    // FG-GAP-272（FGR-EVT-070）：苏醒遗迹光环 = 供电中青金实心环 / 待供电金色双环。
+                    float ra = Mathf.Max(2.5f, (float)(c.Radius / cpp));
+                    if (c.Connected)
+                    {
+                        p.fillColor = new Color(0.28f, 0.88f, 0.96f, 0.22f);
+                        p.BeginPath();
+                        p.Arc(center, ra, 0f, 360f);
+                        p.Fill();
+                    }
+                    p.lineWidth = 2f;
+                    p.strokeColor = c.Connected ? new Color(0.32f, 0.94f, 1f, 0.95f) : new Color(0.96f, 0.82f, 0.34f, 0.92f);
+                    Circle(p, center, ra);
+                    Circle(p, center, Mathf.Max(1.5f, ra - 2.5f));
                 }
                 else
                 {
@@ -1344,6 +1439,9 @@ namespace GameLogic.UI.Kit
                 e.EnableInClassList("wg-icon-loot-blackbox", item.Kind == WorldMapItemKind.LootBlackBox);
                 e.EnableInClassList("wg-icon-quest", item.Kind == WorldMapItemKind.Quest); // FG8-QST-01
                 e.EnableInClassList("wg-icon-quest-tracked", item.Kind == WorldMapItemKind.QuestTracked);
+                e.EnableInClassList("wg-icon-neutral", item.Kind == WorldMapItemKind.Neutral); // FG-GAP-247：中立商队
+                e.EnableInClassList("wg-icon-clash", item.Kind == WorldMapItemKind.FactionClash); // FG-GAP-272：阵营交战
+                e.EnableInClassList("wg-icon-relic-awakened", item.Kind == WorldMapItemKind.RelicAwakened); // FG-GAP-272：遗迹苏醒
                 // FG8-EXP-02：远征队图标的底色 = 队伍颜色（数据驱动的运行时颜色，UI Toolkit 红线 2 允许）；其余图标清掉，按样式类。
                 e.style.backgroundColor = item.Tint.a > 0f ? new StyleColor(item.Tint) : new StyleColor(StyleKeyword.Null);
                 e.EnableInClassList("uk-hidden", false);
@@ -1356,7 +1454,9 @@ namespace GameLogic.UI.Kit
                                             || item.Kind == WorldMapItemKind.Expedition || item.Kind == WorldMapItemKind.ExpeditionGoal || item.Kind == WorldMapItemKind.DropPod
                                             || item.Kind == WorldMapItemKind.Anchor || item.Kind == WorldMapItemKind.Cache || item.Kind == WorldMapItemKind.Terminal
                                             || item.Kind == WorldMapItemKind.Loot || item.Kind == WorldMapItemKind.LootBlackBox
-                                            || item.Kind == WorldMapItemKind.Quest || item.Kind == WorldMapItemKind.QuestTracked);
+                                            || item.Kind == WorldMapItemKind.Quest || item.Kind == WorldMapItemKind.QuestTracked
+                                            || item.Kind == WorldMapItemKind.Neutral || item.Kind == WorldMapItemKind.FactionClash
+                                            || item.Kind == WorldMapItemKind.RelicAwakened);
                 t.EnableInClassList("uk-hidden", !showLabel);
                 if (showLabel)
                 {

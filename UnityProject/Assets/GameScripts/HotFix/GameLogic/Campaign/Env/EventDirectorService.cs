@@ -62,6 +62,13 @@ namespace GameLogic.Campaign.Env
         /// <summary>开始预警前定地点（改 <see cref="EventDirectorInstanceRecord.X"/> / Y / RegionId；默认归还核心）。返回 false = 这次放弃（重新抽间隔）。</summary>
         public virtual bool Prepare(CampaignState s, EventDirectorInstanceRecord r) => true;
 
+        /// <summary>FG-GAP-247 / FG-GAP-272：带阻塞原因文本键的 Prepare 重载；返回 false 时通过 <paramref name="reasonKey"/> 记录未能开始的原因。</summary>
+        public virtual bool Prepare(CampaignState s, EventDirectorInstanceRecord r, out string reasonKey)
+        {
+            reasonKey = null;
+            return Prepare(s, r);
+        }
+
         public virtual void OnWarn(CampaignState s, EventDirectorInstanceRecord r) { }
 
         public virtual void OnStart(CampaignState s, EventDirectorInstanceRecord r) { }
@@ -153,6 +160,8 @@ namespace GameLogic.Campaign.Env
             WarnCount = StartCount = EndCount = 0;
             Evaluations = 0;
             MaxEvaluateMs = 0;
+            FactionClashService.ResetSessionState();
+            RelicAwakenService.ResetSessionState();
             Revision++;
         }
 
@@ -604,6 +613,9 @@ namespace GameLogic.Campaign.Env
                     }
                 }
             }
+            // FG-GAP-272：可选世界事件（阵营交战 / 遗迹苏醒）的整数步推进，仅在有进行中实例时按节拍结算，O(进行中实例数)。
+            FactionClashService.WorldStep(s, tick);
+            RelicAwakenService.WorldStep(s, tick);
             if (d.NextCheckTick >= 0 && tick < d.NextCheckTick)
             {
                 return;
@@ -746,8 +758,12 @@ namespace GameLogic.Campaign.Env
             rec.Pending = false;
             rec.PendingStory = false;
             rec.PendingAt = false;
-            if (!h.Prepare(s, r))
+            if (!h.Prepare(s, r, out string prepareBlock))
             {
+                if (!string.IsNullOrEmpty(prepareBlock) && SetBlocked(rec, prepareBlock))
+                {
+                    d.Postponed++;
+                }
                 if (wasPending && (wasStory || def.Trigger == TriggerSite))
                 {
                     // 剧情 / 点位请求不能丢（storyFirst 的第一次只能由它触发）：留着，下一次评估再试。

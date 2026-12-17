@@ -774,6 +774,10 @@ namespace GameLogic.Campaign.Grid
                 {
                     PlanSettings.ApplyToPlan(rec, first.Kind, first.S0, first.S1, first.S2);
                 }
+                if (CreativeModeService.IsCreativeInstantBuild(state))
+                {
+                    CreativeModeService.CompleteBeltPlanInstantly(state, planId);
+                }
                 result.PlanIds.Add(planId);
                 foreach (PasteItem it in list)
                 {

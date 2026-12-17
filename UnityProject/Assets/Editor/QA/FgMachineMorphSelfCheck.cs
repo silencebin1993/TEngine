@@ -274,7 +274,7 @@ namespace GameLogic.EditorTools
 
         private static void CheckData()
         {
-            Line("  · A. 数据：固件类别入表（核心全是限制器）、过渡 0.3 秒入表、设计案 5.6 名表 16 个作战组件都有三套状态（FG2-VFX-02）");
+            Line("  · A. 数据：固件类别入表（核心全是限制器）、过渡 0.3 秒入表、全部 25 个作战组件都有三套状态（DEBT-EMG4E2E01-02 清零，Pending = 0）");
             var expected = new Dictionary<string, FirmwareCategory>
             {
                 { FirmwareCatalog.FwHomingId, FirmwareCategory.Fuse },
@@ -294,20 +294,13 @@ namespace GameLogic.EditorTools
                 "不是固件 / 空 ID：类别 Unknown，不产生形变");
             Expect(GridContent.TryGetTuning("morph.transition_seconds", out float t) && Mathf.Approximately(t, 0.3f) && Mathf.Approximately(MachineMorph.TransitionSeconds, 0.3f),
                 $"过渡秒数读表 morph.transition_seconds = {t}（FGR-FW-021 初值 0.3）");
-            // “Demo 已有的作战组件”= 组件目录里主组件与功能组件槽的全部条目：必须与有机身状态的组件完全一致（新增组件而忘了做形变会被这里拦下）。
-            // FG2-FW-02：新建的 5 个作战组件的三套机身状态归 FG2-VFX-02（DEBT-FG2FW02-01），登记在 MachineMorph.PendingMorphComponents；
-            // 组件目录必须 = 有机身状态的 6 个 + 登记待补的，新增组件两边都没登记会被这里拦下。
+            // “全部作战组件”= 组件目录里主组件与功能组件槽的全部条目（名表 16 个 + 阵营标志 5 个 + 独特 4 个 = 25 个）：
+            // DEBT-EMG4E2E01-02 已清零，要求 PendingMorphComponents 为空且 MorphComponents 与组件目录完全一致（漏登记会被这里拦下）。
             var catalogCombat = ComponentCatalog.All.Values.Where(c => c.Slot == "主组件" || c.Slot == "功能组件").Select(c => c.Id).OrderBy(x => x).ToList();
-            var morphComps = MachineMorph.MorphComponents.Concat(MachineMorph.PendingMorphComponents).OrderBy(x => x).ToList();
-            // EMG4-LOOT-01 的 4 个阵营标志作战组件登记待补，要求每个都写在 DEBT-EMG4E2E01-02 里且该行未关（关了就得把它们挪进 MorphComponents）。
-            string repo = FgProductionSelfCheck.LocateRepo();
-            string regPath = repo == null ? null : Path.Combine(repo, "production", "design", "full-game", "FG-GAP-REGISTER.md");
-            string debt = (regPath != null && File.Exists(regPath) ? File.ReadAllLines(regPath, Encoding.UTF8) : Array.Empty<string>())
-                .FirstOrDefault(l => l.StartsWith("| DEBT-EMG4E2E01-02 ", StringComparison.Ordinal)) ?? string.Empty;
-            bool pendingLogged = MachineMorph.PendingMorphComponents.All(debt.Contains) && debt.TrimEnd().EndsWith("| Open |", StringComparison.Ordinal);
-            Expect(MachineMorph.MorphComponents.Count == 16 && pendingLogged && catalogCombat.SequenceEqual(morphComps)
-                   && MachineMorph.MorphComponents.Distinct().Count() == 16 && !MachineMorph.PendingMorphComponents.Intersect(MachineMorph.MorphComponents).Any(),
-                $"作战组件 {catalogCombat.Count} 个（{string.Join("、", catalogCombat)}）= 有机身状态的 {MachineMorph.MorphComponents.Count} 个（名表 16 个全部）+ 登记待补 {MachineMorph.PendingMorphComponents.Count} 个（{string.Join("、", MachineMorph.PendingMorphComponents)}，DEBT-EMG4E2E01-02 Open {pendingLogged}）");
+            var morphComps = MachineMorph.MorphComponents.OrderBy(x => x).ToList();
+            Expect(MachineMorph.PendingMorphComponents.Count == 0 && MachineMorph.MorphComponents.Count == 25 && catalogCombat.SequenceEqual(morphComps)
+                   && MachineMorph.MorphComponents.Distinct().Count() == MachineMorph.MorphComponents.Count,
+                $"作战组件 {catalogCombat.Count} 个（{string.Join("、", catalogCombat)}）= 有机身状态的 {MachineMorph.MorphComponents.Count} 个，待补列表 {MachineMorph.PendingMorphComponents.Count} 个（DEBT-EMG4E2E01-02 清零）");
             var fuseOnly = new BlueprintCircuitPreview { PrimaryId = ComponentCatalog.CompGunId, FirmwareIds = new[] { FirmwareCatalog.FwHomingId, FirmwareCatalog.FwSplitId } };
             var mixed = new BlueprintCircuitPreview { PrimaryId = ComponentCatalog.CompGunId, FirmwareIds = new[] { FirmwareCatalog.FwHomingId, FirmwareCatalog.FwTrailId, FirmwareCatalog.FwOverloadId } };
             var noComp = new BlueprintCircuitPreview { PrimaryId = null, UtilityId = null, FirmwareIds = new[] { FirmwareCatalog.FwTrailId } };

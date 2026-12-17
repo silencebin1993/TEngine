@@ -520,6 +520,10 @@ namespace GameLogic.UI.WorkOrder
             {
                 return Campaign.Env.SilentNightService.HoldText(Campaign.CampaignSession.Current); // FG7-ENV-02
             }
+            if (reason == HomeValleyConstruction.PersistBlockedReason)
+            {
+                return GameText.Get("build.status.blocked_persist"); // FG-GAP-270
+            }
             if (reason == HomeValleyConstruction.ReturnWaitReason || reason.StartsWith("storage-full", System.StringComparison.Ordinal))
             {
                 return GameText.Get("workorder.panel.storage_full_resumes_automatical");

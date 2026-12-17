@@ -36,6 +36,8 @@ namespace GameLogic.Campaign
         public const string Research = "research";
         public const string Regions = "regions";
         public const string Enemy = "enemy";
+        /// <summary>FG-GAP-253（FGR-SBX-012）：创造模式（0 关闭 / 1 开启；资源无限、瞬间建造、布局可存通用布局库）。</summary>
+        public const string Creative = "creative";
 
         public const int RaidsOff = 0;
         public const int RaidsLow = 1;
@@ -72,6 +74,7 @@ namespace GameLogic.Campaign
             new Def(Research, 2, 0, false),
             new Def(Regions, 2, 0, false),
             new Def(Enemy, 3, 1, false),
+            new Def(Creative, 2, 0, false),
         };
 
         /// <summary>沙盒设置或修改记录变化时 +1（面板据此刷新）。</summary>
@@ -136,6 +139,9 @@ namespace GameLogic.Campaign
         public static bool WeatherOn(CampaignState s) => (StateOf(s)?.Weather ?? 0) == 0;
 
         public static bool AllRegionsOpen(CampaignState s) => (StateOf(s)?.Regions ?? 0) == 1;
+
+        /// <summary>FG-GAP-253（FGR-SBX-012）：是否开启创造模式（仅沙盒档且开关为 1；普通存档恒为 false）。</summary>
+        public static bool IsCreative(CampaignState s) => (StateOf(s)?.Creative ?? 0) == 1;
 
         /// <summary>领地显示用的幕，与 <see cref="EffectiveAct"/> 同一口径（白潮滩头预留区另按揭示判定，沙盒不会揭示）。</summary>
         public static int TerritoryAct(CampaignState s) => EffectiveAct(s);
@@ -216,6 +222,7 @@ namespace GameLogic.Campaign
                 case Research: return d.Research;
                 case Regions: return d.Regions;
                 case Enemy: return d.EnemyStrength;
+                case Creative: return d.Creative;
                 default: return 0;
             }
         }
@@ -231,6 +238,7 @@ namespace GameLogic.Campaign
                 case Research: d.Research = v; break;
                 case Regions: d.Regions = v; break;
                 case Enemy: d.EnemyStrength = v; break;
+                case Creative: d.Creative = v; break;
             }
         }
 
@@ -388,7 +396,7 @@ namespace GameLogic.Campaign
             {
                 return "sandbox.exchange.deny.owned";
             }
-            if (Points(s) < ExchangeCost(k))
+            if (!IsCreative(s) && Points(s) < ExchangeCost(k))
             {
                 return "sandbox.exchange.deny.points";
             }
@@ -405,8 +413,9 @@ namespace GameLogic.Campaign
                 return false;
             }
             CampaignFgStateDomains.EnsureAll(s);
-            int cost = ExchangeCost(k);
-            if (!ItemCatalog.TryGet(ItemCatalog.ResearchPointsId, out ItemDef rp) || !HomeInventory.TryRemove(s, rp, cost))
+            bool creative = IsCreative(s);
+            int cost = creative ? 0 : ExchangeCost(k);
+            if (!creative && (!ItemCatalog.TryGet(ItemCatalog.ResearchPointsId, out ItemDef rp) || !HomeInventory.TryRemove(s, rp, cost)))
             {
                 reason = "sandbox.exchange.deny.points";
                 return false;
@@ -433,23 +442,31 @@ namespace GameLogic.Campaign
 
         public static string OptionName(string id, int v) => TryGetDef(id, out Def d) && v >= 0 && v < d.Options ? GameText.Get(d.OptionKey(v)) : v.ToString(CultureInfo.InvariantCulture);
 
-        /// <summary>存档卡用的紧凑代码（与语言无关）：每项一位选项序号，按 <see cref="Defs"/> 顺序；末位 1 = 起始区关闭保证。</summary>
+        /// <summary>基础 8 项沙盒设置数量（兼容旧 9 位短码：前 8 位为基础项，第 9 位为起始区关闭保证，第 10 位为创造模式）。</summary>
+        private const int BaseCodeDefsCount = 8;
+
+        /// <summary>存档卡用的紧凑代码（与语言无关）：前 8 位按基础项顺序，第 9 位 1 = 起始区关闭保证，创造模式开启时第 10 位为 1。</summary>
         public static string Code(CampaignState s)
         {
             if (!IsSandbox(s))
             {
                 return string.Empty;
             }
-            var sb = new StringBuilder(Defs.Length + 1);
-            foreach (Def d in Defs)
+            bool creative = IsCreative(s);
+            var sb = new StringBuilder(BaseCodeDefsCount + (creative ? 2 : 1));
+            for (int i = 0; i < BaseCodeDefsCount && i < Defs.Length; i++)
             {
-                sb.Append((char)('0' + Math.Max(0, Math.Min(9, Get(s, d.Id)))));
+                sb.Append((char)('0' + Math.Max(0, Math.Min(9, Get(s, Defs[i].Id)))));
             }
             sb.Append(s.World != null && s.World.NoStartGuarantee ? '1' : '0');
+            if (creative)
+            {
+                sb.Append('1');
+            }
             return sb.ToString();
         }
 
-        /// <summary>“突袭 关闭 · 天气 关 · 起始区 关闭保证”（只列非默认项；全部默认 = “全部标准”）。存档卡与暂停菜单共用。</summary>
+        /// <summary>“突袭 关闭 · 天气 关 · 起始区 关闭保证 · 创造模式 开启”（只列非默认项；全部默认 = “全部标准”）。存档卡与暂停菜单共用，向后兼容旧 9 位短码。</summary>
         public static string Describe(string code)
         {
             if (string.IsNullOrEmpty(code))
@@ -457,7 +474,7 @@ namespace GameLogic.Campaign
                 return string.Empty;
             }
             var parts = new List<string>();
-            for (int i = 0; i < Defs.Length && i < code.Length; i++)
+            for (int i = 0; i < BaseCodeDefsCount && i < Defs.Length && i < code.Length; i++)
             {
                 int v = code[i] - '0';
                 if (v != Defs[i].Default)
@@ -465,9 +482,13 @@ namespace GameLogic.Campaign
                     parts.Add(GameText.Format("world.setting.pair", GameText.Get(Defs[i].NameKey), OptionName(Defs[i].Id, v)));
                 }
             }
-            if (code.Length > Defs.Length && code[Defs.Length] == '1')
+            if (code.Length > BaseCodeDefsCount && code[BaseCodeDefsCount] == '1')
             {
                 parts.Add(GameText.Format("world.setting.pair", GameText.Get("world.setting.axis.start"), GameText.Get("sandbox.opt.start_off")));
+            }
+            if (code.Length > BaseCodeDefsCount + 1 && code[BaseCodeDefsCount + 1] == '1')
+            {
+                parts.Add(GameText.Format("world.setting.pair", SettingName(Creative), OptionName(Creative, 1)));
             }
             return parts.Count == 0 ? GameText.Get("world.setting.all_standard") : string.Join(GameText.Get("world.setting.sep"), parts);
         }

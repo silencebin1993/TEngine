@@ -144,6 +144,17 @@ namespace GameLogic
 
         private void Update()
         {
+            CellStageFlow cell = GameRoot.CellStage;
+            if (cell == null || !cell.IsRunning)
+            {
+                if (_root != null)
+                {
+                    _root.style.display = DisplayStyle.None;
+                }
+                return;
+            }
+
+            // FG-GAP-268：仅在旧细胞阶段运行时响应 X 键，避免在 0.2 正式模式误触发 UiWindowFocus.BringToFront。
             if (Input.GetKeyDown(KeyCode.X))
             {
                 SetPanelOpen(!_panelOpen);
@@ -154,10 +165,8 @@ namespace GameLogic
                 return;
             }
 
-            CellStageFlow cell = GameRoot.CellStage;
-            bool visible = _panelOpen && cell != null && cell.IsRunning;
-            _root.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
-            if (!visible)
+            _root.style.display = _panelOpen ? DisplayStyle.Flex : DisplayStyle.None;
+            if (!_panelOpen)
             {
                 return;
             }

@@ -714,7 +714,8 @@ namespace GameLogic.UI.Kit
             float now = Time.realtimeSinceStartup;
             int key = HashCode.Combine(Math.Round(_view.CenterX, 1), Math.Round(_view.CenterY, 1), Math.Round(_view.HalfWidth, 1), _view.CanvasWidth, _view.CanvasHeight,
                 WorldMapFilters.Revision, HashCode.Combine(WorldMapMarkers.Revision, (int)GameText.Language, Campaign.Economy.IntelService.Revision, Campaign.Env.HomeExplorationService.Revision,
-                    Campaign.Regions.DropPodService.Revision, PickActive, Campaign.CampaignObjectiveTracker.QuestRevision));
+                    Campaign.Regions.DropPodService.Revision, PickActive,
+                    HashCode.Combine(Campaign.CampaignObjectiveTracker.QuestRevision, Campaign.Env.CaravanService.Revision, Campaign.Env.FactionClashService.Revision, Campaign.Env.RelicAwakenService.Revision)));
             if (force || key != _modelKey || now >= _nextModel)
             {
                 _modelKey = key;
@@ -890,6 +891,18 @@ namespace GameLogic.UI.Kit
                 RefreshRelicPanel();
                 return;
             }
+            // FG-GAP-247：左键点在中立商队标记上 = 镜头直接定位到商队精确坐标并关闭地图。
+            if (TryItemNear(canvasPoint, 12f, WorldMapItemKind.Neutral, out WorldMapItem neutral))
+            {
+                IWorldSite homeSite = WorldSimulation.Home;
+                string siteId = homeSite != null ? homeSite.SiteId : HomeValleyLayout.RegionId;
+                if (WorldView.FlyTo(siteId, new Vector2((float)neutral.X, (float)neutral.Y)))
+                {
+                    FlyCount++;
+                }
+                SetOpen(false);
+                return;
+            }
             Vector2 cell = _view.ToCell(canvasPoint);
             IWorldSite home = WorldSimulation.Home;
             string site = home != null ? home.SiteId : HomeValleyLayout.RegionId;
@@ -922,8 +935,12 @@ namespace GameLogic.UI.Kit
 
         /// <summary>FG7-ENV-05：画布上离 <paramref name="canvasPoint"/> 最近、<paramref name="radius"/> 像素内的某类图标。</summary>
         private string ItemNear(Vector2 canvasPoint, float radius, WorldMapItemKind kind)
+            => TryItemNear(canvasPoint, radius, kind, out WorldMapItem item) ? item.Id : null;
+
+        private bool TryItemNear(Vector2 canvasPoint, float radius, WorldMapItemKind kind, out WorldMapItem found)
         {
-            string best = null;
+            found = default;
+            bool any = false;
             float bestD = radius;
             foreach (WorldMapItem item in _model.Items)
             {
@@ -935,10 +952,11 @@ namespace GameLogic.UI.Kit
                 if (d <= bestD)
                 {
                     bestD = d;
-                    best = item.Id;
+                    found = item;
+                    any = true;
                 }
             }
-            return best;
+            return any;
         }
 
         /// <summary>
@@ -968,6 +986,15 @@ namespace GameLogic.UI.Kit
             if (relic != null && Campaign.Env.HomeExplorationService.TryDescribeRelic(state, relic, out string rt, out string rb))
             {
                 _hover.text = rt + "\n" + rb;
+                return;
+            }
+            if (TryItemNear(canvasPoint, 12f, WorldMapItemKind.Neutral, out WorldMapItem neutralItem))
+            {
+                EventDirectorInstanceRecord caravan = Campaign.Env.CaravanService.Present(state);
+                _hover.text = caravan != null
+                    ? GameText.Format("ui.map.caravan_hover", Mathf.RoundToInt((float)neutralItem.X), Mathf.RoundToInt((float)neutralItem.Y),
+                        Campaign.Env.CalendarService.ShortDuration(Campaign.Env.CaravanService.SecondsLeft(caravan)))
+                    : neutralItem.Label;
                 return;
             }
             Vector2 cell = _view.ToCell(canvasPoint);

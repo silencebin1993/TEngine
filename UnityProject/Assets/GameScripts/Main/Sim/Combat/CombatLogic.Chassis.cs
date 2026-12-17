@@ -142,7 +142,8 @@ namespace BinGames.Sim.Combat
 
         /// <summary>
         /// chs.airborne（FGR-EMG-141）：离地类特性（悬浮离地 / 飞行空投）或云端空中单位（<see cref="IsAir"/>，ADR ⑭ #8）。地面层物质（接触、沾染、相变累积、evt.enter、避险、
-        /// 溅射到地面单位的规则产物）一律读它，所以悬浮与云端空中单位同一读法。<b>不改索敌</b>：“谁能被打到”仍读 <see cref="IsAir"/>（待用户复核的决策，证据 emg3-chs-01）。
+        /// 溅射到地面单位的规则产物）一律读它，所以悬浮与空中单位同一读法。<b>不改索敌</b>（ADR-OVR-001 定案，FG-GAP-196）：“谁能被打到”（<c>CannotHitAir</c>）只读 <see cref="IsAir"/>
+        /// （云端空中单位 + 真飞行底盘 <c>chassis_air</c>/<c>AirDrop</c>），悬浮车 <c>chassis_hover</c> 仍属地面索敌层以免近战敌机追击卡死（B11）。
         /// </summary>
         internal static bool ChsAirborne(ref CombatData d, int i) => IsAir(ref d, i) || EmgTraitConst.IsAirborneKind(EmgTraitOf(ref d, i));
 

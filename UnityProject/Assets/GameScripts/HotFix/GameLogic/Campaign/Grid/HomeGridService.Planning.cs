@@ -154,6 +154,10 @@ namespace GameLogic.Campaign.Grid
                 return GridOpResult.Fail(GridReason.Of(GridBlockReason.Busy), check);
             }
             MapFor(state);
+            if (CreativeModeService.IsCreativeInstantBuild(state))
+            {
+                CreativeModeService.CompleteBuildingInstantly(state, ghostId, order.WorkOrderId);
+            }
             return new GridOpResult(GridOpResult.Kind.UpgradePlanned, ghostId, check);
         }
     }

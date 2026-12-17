@@ -283,8 +283,8 @@ namespace GameLogic.EditorTools
             EventDirectorService.ResetForTests();
             EventDirectorService.ReloadDefs();
             IReadOnlyList<EventDirectorDef> defs = EventDirectorService.Defs;
-            string[] ids = { "worm", "signal_ghost", "orbital_drop", "decoy_terminal", "caravan" };
-            bool rows = defs.Count == 5 && ids.All(id => EventDirectorService.Def(id) != null);
+            string[] ids = { "worm", "signal_ghost", "orbital_drop", "decoy_terminal", "caravan", "faction_clash", "relic_awaken" };
+            bool rows = defs.Count == 7 && ids.All(id => EventDirectorService.Def(id) != null);
             bool threatsWarn = defs.Where(d => d.Threat && d.Trigger != EventDirectorService.TriggerSite).All(d => d.WarningSeconds > 0);
             bool majors = new[] { "worm", "signal_ghost", "orbital_drop" }.All(id => EventDirectorService.Def(id).Major && EventDirectorService.Def(id).Group == "major_threat")
                           && !EventDirectorService.Def("caravan").Major && EventDirectorService.Def("caravan").HomeOnly && !EventDirectorService.Def("caravan").Threat;
@@ -300,7 +300,7 @@ namespace GameLogic.EditorTools
             bool hooks = defs.All(d => GuidanceHooks.Known.Contains(d.Hook)) && GuidanceHooks.Known.Contains(GuidanceHooks.EventDirectorFirstEvent)
                          && GuidanceHooks.Known.Contains(GuidanceHooks.EventDirectorHistoryFirstOpen);
             Expect(rows && threatsWarn && majors && ghostStory && noEvt && sfx && texts && codex && hooks,
-                "D1 fg.TbWorldEvent 五个事件入表（FGR-EVT-001：触发方式 / 间隔 / 冷却 / 权重 / 幕 / 互斥组 / 预警 / 时限 / 奖励）；威胁事件都有预警（FGR-EVT-003）；" +
+                "D1 fg.TbWorldEvent 七个事件入表（含阵营交战 / 遗迹苏醒，FGR-EVT-001：触发方式 / 间隔 / 冷却 / 权重 / 幕 / 互斥组 / 预警 / 时限 / 奖励）；威胁事件都有预警（FGR-EVT-003）；" +
                 "蠕虫 / 信号幽灵 / 轨道坠落是重大威胁同组，商队是只在家园的正向事件；第一次信号幽灵是剧情固定（第二幕起、预警 5 秒、夺控 45 秒）；" +
                 "ID 不带 evt、文本键 event_director.*（FGR-EMG-068）；每个事件有名称、图鉴条目（事件页签）、首次钩子、提示音文件且与突袭 / 静默夜不同" +
                 $"（rows={rows} warn={threatsWarn} major={majors} ghost={ghostStory} evt={noEvt} sfx={sfx} text={texts} codex={codex} hooks={hooks}）");

@@ -26,7 +26,7 @@ namespace GameLogic.Campaign.Blueprint
     /// - 形变只读**正式编译结果**（<see cref="BlueprintCircuitPreview.FirmwareIds"/> = 本次编译实际生效的固件，AI 驾驶时是机器自己的常规固件，
     ///   你接入时再加上接入口里插进去的），按固件类别（fg.TbFirmwareKind category）取并集，不另算一套（FGR-FW-021、IC-REQ-010）。
     ///   调用方是战斗内核桥接层 <c>CombatSite.ResolveMachineWeapon</c>——与武器参数同一次解析，形变与战斗结果不会分叉。
-    /// - 只有装了作战组件（设计案 5.6 名表全部 16 个，FG2-VFX-02 形变全量）的机器才有机身状态；搬运机等没有作战组件的不变形。
+    /// - 只有装了作战组件（设计案 5.6 名表 16 个 + 阵营标志 5 个 + 独特 4 个 = 全部 25 个，DEBT-EMG4E2E01-02 已清零）的机器才有机身状态；搬运机等没有作战组件的不变形。
     /// - 过渡时长 0.3 秒（fg.TbHomeTuning morph.transition_seconds），按真实时间计、不随倍速、战略暂停中不走（与接入过渡同一口径）。
     /// 纯计算，O(本次生效的固件数)；不写任何游戏状态。
     /// </summary>
@@ -35,11 +35,22 @@ namespace GameLogic.Campaign.Blueprint
         public const float DefaultTransitionSeconds = 0.3f;
         private const string TransitionTuningId = "morph.transition_seconds";
 
+        // ── DEBT-EMG4E2E01-02：阵营标志（5）与独特（4）作战组件 ID 常量（与 fg.TbCombatComponent 一致）──
+        public const string CompJammerId = "comp_jammer";
+        public const string CompBraceMortarId = "comp_brace_mortar";
+        public const string CompSprayArmId = "comp_spray_arm";
+        public const string CompRingSprinklerId = "comp_ring_sprinkler";
+        public const string CompHeatRepeaterId = "comp_heat_repeater";
+        public const string CompWormDrillId = "comp_worm_drill";
+        public const string CompHeritageHowitzerId = "comp_heritage_howitzer";
+        public const string CompHeritageRailgunId = "comp_heritage_railgun";
+        public const string CompHeritageDomeId = "comp_heritage_dome";
+
         /// <summary>三类状态，按挂点组顺序（下标 0/1/2 = 形变态 / 喷口态 / 线圈态）。</summary>
         public static readonly MorphMask[] Categories = { MorphMask.Limiter, MorphMask.Fluid, MorphMask.Electromagnetic };
 
-        /// <summary>有机身状态的作战组件：设计案 5.6 名表 16 个全部（主组件 13 个 + 功能组件 3 个；炮塔能装的都在里面，冲刺器装不上炮塔但机器上照样有）。
-        /// 新增组件时在这里登记，并在形变部件库（MachineMorphLibrary）补三套状态；形变自检要求“组件目录 = 这里”，漏登记会被拦下。</summary>
+        /// <summary>有机身状态的作战组件：全部 25 个（设计案 5.6 名表 16 个 + 阵营标志 5 个 + 独特 4 个；主组件 22 个 + 功能组件 3 个）。
+        /// 新增组件时在这里登记，并在形变部件库（MachineMorphLibrary）补三套状态；形变自检要求“组件目录 = 这里且待补列表为空”，漏登记会被拦下。</summary>
         public static readonly IReadOnlyList<string> MorphComponents = new[]
         {
             ComponentCatalog.CompGunId,
@@ -60,13 +71,20 @@ namespace GameLogic.Campaign.Blueprint
             ComponentCatalog.CompPulserId,
             ComponentCatalog.CompClawId,
             ComponentCatalog.FuncSpikesId,
+            // DEBT-EMG4E2E01-02 补齐：阵营标志作战组件（5 个）+ 独特作战组件（4 个）
+            CompJammerId,
+            CompBraceMortarId,
+            CompSprayArmId,
+            CompRingSprinklerId,
+            CompHeatRepeaterId,
+            CompWormDrillId,
+            CompHeritageHowitzerId,
+            CompHeritageRailgunId,
+            CompHeritageDomeId,
         };
 
-        /// <summary>还没有机身状态的作战组件（FG2-VFX-02 起为空：名表 16 个都有三套状态）。保留这个登记口：以后新加组件时先登记在这里、同时登记 DEBT，
-        /// 形变自检要求“组件目录 = 有机身状态的 + 这里登记的”。</summary>
-        /// EMG4-LOOT-01 新增的 4 个阵营标志作战组件（敌方载体的阵营变体）还没有三套机身状态：占位美术阶段装上不变形，登记 DEBT-EMG4E2E01-02（美术阶段补）。
-        public static readonly IReadOnlyList<string> PendingMorphComponents = new[] { "comp_jammer", "comp_brace_mortar", "comp_spray_arm", "comp_ring_sprinkler", "comp_heat_repeater",
-            "comp_worm_drill", "comp_heritage_howitzer", "comp_heritage_railgun", "comp_heritage_dome" }; // FG11-E2E-01：FG11-FAC-01 的超频标志组件同登 DEBT-EMG4E2E01-02；FG15-PL-01 修复轮：FG15-BAL-01 的 4 个独特组件同登
+        /// <summary>还没有机身状态的作战组件（DEBT-EMG4E2E01-02 闭环后为空：全部 25 个作战组件均已补齐三套状态）。保留此空口供后续新增组件校验。</summary>
+        public static readonly IReadOnlyList<string> PendingMorphComponents = Array.Empty<string>();
 
         /// <summary>
         /// FG2-VFX-02（卡片负向“多类叠加时的遮挡”）：三类同时展开时谁压在谁上面的优先级（大者在上）。

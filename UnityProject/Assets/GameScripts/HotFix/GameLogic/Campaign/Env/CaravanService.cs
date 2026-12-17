@@ -42,6 +42,8 @@ namespace GameLogic.Campaign.Env
         /// <summary>“第一幕末”：第一幕节奏表（fg.TbActPacing）里击败铸造主核心那一点。</summary>
         public const string Act1EndPace = "foundry_core";
         public const string BlockAct = "caravan.block.act";
+        /// <summary>FG-GAP-247：家园附近没有可供商队停靠的空地时由 Prepare 返回的阻塞原因文本键。</summary>
+        public const string BlockPlace = "caravan.block.place";
         private const uint SaltPlace = 0x43415231u; // "CAR1"
         private const uint SaltWares = 0x43415232u;
         private static readonly string[] CategoryOrder = { CatFirmware, CatHeritage, CatBlueprint };
@@ -68,7 +70,8 @@ namespace GameLogic.Campaign.Env
                 return reasonKey == null;
             }
 
-            public override bool Prepare(CampaignState s, EventDirectorInstanceRecord r) => CaravanService.Prepare(s, r);
+            public override bool Prepare(CampaignState s, EventDirectorInstanceRecord r) => CaravanService.Prepare(s, r, out _);
+            public override bool Prepare(CampaignState s, EventDirectorInstanceRecord r, out string reasonKey) => CaravanService.Prepare(s, r, out reasonKey);
             public override void OnStart(CampaignState s, EventDirectorInstanceRecord r) => CaravanService.OnStart(s, r);
             public override void OnEnd(CampaignState s, EventDirectorInstanceRecord r, string outcome) => CaravanService.OnEnd(s, r, outcome);
         }
@@ -230,16 +233,18 @@ namespace GameLogic.Campaign.Env
             return false;
         }
 
-        private static bool Prepare(CampaignState s, EventDirectorInstanceRecord r)
+        private static bool Prepare(CampaignState s, EventDirectorInstanceRecord r, out string reasonKey)
         {
             if (!PickStop(s, r.Serial, out Vector2 at))
             {
                 PlaceRejects++;
+                reasonKey = BlockPlace;
                 return false;
             }
             r.X = at.x;
             r.Y = at.y;
             r.RegionId = HomeValleyLayout.RegionId;
+            reasonKey = null;
             return true;
         }
 

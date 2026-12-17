@@ -1136,14 +1136,17 @@ namespace GameLogic.Campaign.Economy
                         // 审查 P2：这一周期要刻的芯片先占住存放位置——同一步里别的刻录台不会再按“还剩 1 格”一起开工。
                         _fwStorageHave += ChipsPerCycle(recipe);
                     }
-                    var stock = new BuildingStock(p);
-                    foreach (RecipeLine l in recipe.Lines)
+                    if (!CreativeModeService.IsCreativeInfiniteResources(state))
                     {
-                        if (l.Role == RecipeRole.In)
+                        var stock = new BuildingStock(p);
+                        foreach (RecipeLine l in recipe.Lines)
                         {
-                            int take = InAmount(p, l); // FG5-RND-04：刻混合固件时芯片基板按熔合服务的量扣
-                            stock.Remove(l.Item, take);
-                            ProductionStats.RecordUnits(state, l.Item, take, produced: false); // FG4-ECO-08：开工扣料 = 消耗
+                            if (l.Role == RecipeRole.In)
+                            {
+                                int take = InAmount(p, l); // FG5-RND-04：刻混合固件时芯片基板按熔合服务的量扣
+                                stock.Remove(l.Item, take);
+                                ProductionStats.RecordUnitsAt(state, p.Building, l.Item, take, produced: false); // FG4-ECO-08 / DEBT-FG8OUT01-02：按地点记消耗
+                            }
                         }
                     }
                     r.Running = true;
@@ -1232,7 +1235,7 @@ namespace GameLogic.Campaign.Economy
                     return false;
                 }
                 first.Amount--;
-                ProductionStats.RecordUnits(state, item, 1, produced: false); // FG4-ECO-08：分解一件 = 消耗（表里没有的编号不计）
+                ProductionStats.RecordUnitsAt(state, p.Building, item, 1, produced: false); // FG4-ECO-08 / DEBT-FG8OUT01-02：分解一件 = 消耗（按地点）
                 r.Running = true;
                 r.Progress = 0;
                 r.Duration = ResearchService.ScaleTicks(state, p.Building.BuildingTypeId, Math.Max(1, (long)Math.Round(p.Def.ItemSeconds * Math.Max(1, worldHz))));
@@ -1293,7 +1296,7 @@ namespace GameLogic.Campaign.Economy
                         {
                             Primitive.PrimitiveInventory.AddBurnedChip(state, r.BurnTarget);
                         }
-                        ProductionStats.RecordUnits(state, l.Item, Math.Max(1, l.Amount), produced: true);
+                        ProductionStats.RecordUnitsAt(state, p.Building, l.Item, Math.Max(1, l.Amount), produced: true);
                         _fwStorageKnown = false;
                         if (r.Completed == 0)
                         {
@@ -1304,7 +1307,7 @@ namespace GameLogic.Campaign.Economy
                         continue;
                     }
                     stock.Add(l.Item, l.Amount);
-                    ProductionStats.RecordUnits(state, l.Item, l.Amount, produced: true); // FG4-ECO-08：完成一份 = 产出（副产品也算产出）
+                    ProductionStats.RecordUnitsAt(state, p.Building, l.Item, l.Amount, produced: true); // FG4-ECO-08 / DEBT-FG8OUT01-02：完成一份 = 产出（按地点）
                 }
             }
             else if (!string.IsNullOrEmpty(r.PendingItem) && r.PendingAmount > 0)
@@ -1312,7 +1315,7 @@ namespace GameLogic.Campaign.Economy
                 // 回收站不管拆废墟还是分解物品，产出都是废料（分解时 PendingItem 是被分解的那件，不是产出）；提取钻产出 = 矿。
                 string outId = p.Def.Mode == ProducerMode.Recycler ? ItemCatalog.ScrapId : r.PendingItem;
                 Add(ref r.Out, outId, r.PendingAmount);
-                ProductionStats.RecordUnits(state, ItemCatalog.Find(outId), r.PendingAmount, produced: true);
+                ProductionStats.RecordUnitsAt(state, p.Building, ItemCatalog.Find(outId), r.PendingAmount, produced: true);
                 if (p.Def.Mode == ProducerMode.Recycler)
                 {
                     if (r.PendingRuin)
@@ -1374,7 +1377,7 @@ namespace GameLogic.Campaign.Economy
             // 全放进去了：零头留到下一步；放不下：这一步没抽完的部分留在地下，零头也不攒（不在堵着的时候积压“欠抽”的量）。
             p.Rec.Progress = put == want ? num - want * denom : 0;
             p.Rec.PumpedMl += put;
-            ProductionStats.RecordFluidMl(_state, p.SourceFluid, put, produced: true); // FG4-ECO-08：抽出 = 产出（毫升精确累计）
+            ProductionStats.RecordFluidMlAt(_state, p.Building, p.SourceFluid, put, produced: true); // FG4-ECO-08 / DEBT-FG8OUT01-02：抽出 = 产出（按地点）
             if (put > 0 || want == 0)
             {
                 p.WorkedThisStep = put > 0;
@@ -1442,7 +1445,7 @@ namespace GameLogic.Campaign.Economy
                 long want = num / denom;
                 long took = want > 0 && h >= 0 && k != null ? k.TakeConsumerBuffer(h, want) : 0;
                 p.Rec.FuelBurnedMl += took;
-                ProductionStats.RecordFluidMl(state, fuel, took, produced: false); // FG4-ECO-08：烧油 = 消耗
+                ProductionStats.RecordFluidMlAt(state, p.Building, fuel, took, produced: false); // FG4-ECO-08 / DEBT-FG8OUT01-02：烧油 = 消耗（按地点）
                 if (took < want)
                 {
                     // 烧空：停机，电网立即重新结算；警告一次（可定位），钩子。
@@ -1528,7 +1531,7 @@ namespace GameLogic.Campaign.Economy
                 long took = want > 0 ? k.TakeConsumerBuffer(h, want) : 0;
                 p.Rec.Progress = num - took * denom;
                 p.Rec.CoolantUsedMl += took;
-                ProductionStats.RecordFluidMl(state, coolant, took, produced: false); // FG4-ECO-08：净化用冷却液 = 消耗
+                ProductionStats.RecordFluidMlAt(state, p.Building, coolant, took, produced: false); // FG4-ECO-08 / DEBT-FG8OUT01-02：净化用冷却液 = 消耗（按地点）
                 supplied = took == want;
             }
             if (!supplied)
@@ -1581,7 +1584,7 @@ namespace GameLogic.Campaign.Economy
             if (takeSolid > 0)
             {
                 Add(ref p.Rec.In, st.Solid.Id, -takeSolid);
-                ProductionStats.RecordUnits(state, st.Solid, takeSolid, produced: false); // FG4-ECO-08：送进工地 = 消耗
+                ProductionStats.RecordUnitsAt(state, b, st.Solid, takeSolid, produced: false); // FG4-ECO-08 / DEBT-FG8OUT01-02：送进工地 = 消耗（按地点）
             }
             long takeFluid = 0;
             long needFluid = st.FluidMl - m.FluidDeliveredMl;
@@ -1594,7 +1597,7 @@ namespace GameLogic.Campaign.Economy
                 if (want > 0)
                 {
                     takeFluid = k.TakeConsumerBuffer(h, want);
-                    ProductionStats.RecordFluidMl(state, st.Fluid, takeFluid, produced: false);
+                    ProductionStats.RecordFluidMlAt(state, b, st.Fluid, takeFluid, produced: false);
                 }
             }
             bool powered = Powered(b);
@@ -1641,7 +1644,7 @@ namespace GameLogic.Campaign.Economy
                 if (p.Rec.WasteSeenHandle == h && ci.TotalDeliveredMl > p.Rec.WasteSeenMl && ci.Network >= 0 && k.TryGetNetworkInfo(ci.Network, out PipeNetInfo wn)
                     && ItemCatalog.TryGetByFluid(wn.Fluid, out ItemDef wasted))
                 {
-                    ProductionStats.RecordFluidMl(_state, wasted, ci.TotalDeliveredMl - p.Rec.WasteSeenMl, produced: false);
+                    ProductionStats.RecordFluidMlAt(_state, p.Building, wasted, ci.TotalDeliveredMl - p.Rec.WasteSeenMl, produced: false);
                 }
                 p.Rec.WasteSeenHandle = h;
                 p.Rec.WasteSeenMl = ci.TotalDeliveredMl;
@@ -2053,20 +2056,23 @@ namespace GameLogic.Campaign.Economy
         private static bool CheckRecipe(CampaignState state, Producer p, RecipeDef recipe)
         {
             var stock = new BuildingStock(p);
-            foreach (RecipeLine l in recipe.Lines)
+            if (!CreativeModeService.IsCreativeInfiniteResources(state))
             {
-                if (l.Role != RecipeRole.In)
+                foreach (RecipeLine l in recipe.Lines)
                 {
-                    continue;
-                }
-                long have = stock.Get(l.Item);
-                int need = InAmount(p, l);
-                if (have < need)
-                {
-                    bool fluid = l.Item.Form == ItemForm.Fluid;
-                    Set(p, fluid ? ProdState.MissingFluid : ProdState.MissingInput, fluid ? ProdReason.MissingFluid : ProdReason.MissingItem, l.Item,
-                        fluid ? FluidPortIndex(p, l.Item, false) : -1, need, have);
-                    return false;
+                    if (l.Role != RecipeRole.In)
+                    {
+                        continue;
+                    }
+                    long have = stock.Get(l.Item);
+                    int need = InAmount(p, l);
+                    if (have < need)
+                    {
+                        bool fluid = l.Item.Form == ItemForm.Fluid;
+                        Set(p, fluid ? ProdState.MissingFluid : ProdState.MissingInput, fluid ? ProdReason.MissingFluid : ProdReason.MissingItem, l.Item,
+                            fluid ? FluidPortIndex(p, l.Item, false) : -1, need, have);
+                        return false;
+                    }
                 }
             }
             foreach (RecipeLine l in recipe.Lines)

@@ -65,11 +65,12 @@ namespace GameLogic.EditorTools
             return board;
         }
 
-        // ── J. FGT-FW-004 扩展：名表 16 个作战组件逐个真实接入 / 离开 ─────────────────────────
+        // ── J. FGT-FW-004 扩展：全部 25 个作战组件逐个真实接入 / 离开 ─────────────────────────
 
         private static void CheckFullRoster()
         {
-            Line("  · J. FG2-VFX-02 形变全量（FGT-FW-004 扩展）：名表 16 个作战组件各装一台真实家园机器（功能组件配连射器）：AI 自带拖尾 → 喷口态常驻；" +
+            int count = MachineMorph.MorphComponents.Count;
+            Line($"  · J. FG2-VFX-02 / DEBT-EMG4E2E01-02 形变全量（FGT-FW-004 扩展）：全部 {count} 个作战组件各装一台真实家园机器（功能组件配连射器）：AI 自带拖尾 → 喷口态常驻；" +
                  "机器列表接入（信号核：过载 + 回旋）→ 三类叠加、每类挂点组都有这个组件自己的部件；切到下一台 → 上一台回到 AI 常驻；最后按键离开 → 全部复原");
             CampaignState s = NewHome(9121);
             s.UnlockedContentIds = (s.UnlockedContentIds ?? Array.Empty<string>()).Append(EmFirmwareId).Distinct().ToArray();
@@ -80,7 +81,7 @@ namespace GameLogic.EditorTools
             {
                 string bp = "bp_selfcheck_vfx02_" + comp;
                 AddBlueprint(s, bp, RosterBoard(comp, true, FirmwareCatalog.FwTrailId));
-                machines.Add((comp, SpawnHome(bp, new Vector2(4f + 4f * (idx % 4), -4f - 4f * (idx / 4)))));
+                machines.Add((comp, SpawnHome(bp, new Vector2(4f + 3.5f * (idx % 5), -4f - 3.5f * (idx / 5)))));
                 idx++;
             }
             WorldSimulation.StepMany(2);
@@ -88,7 +89,7 @@ namespace GameLogic.EditorTools
             CombatSite site = WorldSimulation.Home.Combat;
 
             var aiWrong = machines.Where(m => MachineMorphView.VisibleOf(m.Id) != MorphMask.Fluid || !GroupHas(m.Id, MorphMask.Fluid, m.Comp)).Select(m => m.Comp).ToList();
-            Expect(aiWrong.Count == 0, $"接入前：16 台 AI 驾驶的机器都自带拖尾（流体）→ 喷口态常驻，挂点组里是各自组件的部件{(aiWrong.Count > 0 ? "；不符：" + string.Join("、", aiWrong) : "")}");
+            Expect(aiWrong.Count == 0, $"接入前：{count} 台 AI 驾驶的机器都自带拖尾（流体）→ 喷口态常驻，挂点组里是各自组件的部件{(aiWrong.Count > 0 ? "；不符：" + string.Join("、", aiWrong) : "")}");
 
             var wrong = new List<string>();
             var noBeam = new List<string>();
@@ -116,14 +117,14 @@ namespace GameLogic.EditorTools
                 }
                 prev = id;
             }
-            Expect(wrong.Count == 0, $"16 个组件逐个接入：限制器 + 流体 + 电磁三类同时展开到位，每类挂点组里都有这个组件自己的部件与整机轮廓件{(wrong.Count > 0 ? "；不符：" + string.Join("、", wrong) : "")}");
+            Expect(wrong.Count == 0, $"{count} 个组件逐个接入：限制器 + 流体 + 电磁三类同时展开到位，每类挂点组里都有这个组件自己的部件与整机轮廓件{(wrong.Count > 0 ? "；不符：" + string.Join("、", wrong) : "")}");
             Expect(noBeam.Count == 0 && prevWrong.Count == 0,
                 $"接入的那一台亮信号光柱；切到下一台后上一台收起信号带来的形变态 / 线圈态、熄灭光柱，只剩 AI 自带的喷口态{(noBeam.Count + prevWrong.Count > 0 ? $"；无光柱：{string.Join("、", noBeam)}；上一台没复原：{string.Join("、", prevWrong)}" : "")}");
             LeaveByKey();
             Frames(8);
             var notRestored = machines.Where(m => MachineMorphView.VisibleOf(m.Id) != MorphMask.Fluid || MachineMorphView.SignalBeamShownOf(m.Id)).Select(m => m.Comp).ToList();
             Expect(SignalPresence.AtCore && notRestored.Count == 0 && MachineMorphView.AnimatingCount == 0,
-                $"按接入键离开：信号回核心，16 台全部回到接入前的状态（喷口态常驻、无光柱、没有机器还在过渡）{(notRestored.Count > 0 ? "；不符：" + string.Join("、", notRestored) : "")}");
+                $"按接入键离开：信号回核心，{count} 台全部回到接入前的状态（喷口态常驻、无光柱、没有机器还在过渡）{(notRestored.Count > 0 ? "；不符：" + string.Join("、", notRestored) : "")}");
 
             // 形变只读编译结果：换成不带固件的同组件蓝图 → 收起；阵亡中的新组件机器当场收起。
             (string c0, int m0) = machines.First(m => m.Comp == ComponentCatalog.CompOrbitId);
@@ -149,7 +150,10 @@ namespace GameLogic.EditorTools
 
         private static void CheckOcclusion()
         {
-            Line("  · K. 负向“多类叠加时的遮挡”：13 个主组件 ×（无 / 3 个功能组件）= 52 种装配三类全开，按高度做俯视深度栅格化（默认正交 30 / 最远 46）：" +
+            int mainCount = MainComponents.Count();
+            int utilCount = UtilityComponents.Count();
+            int expectedCombos = mainCount * (utilCount + 1);
+            Line($"  · K. 负向“多类叠加时的遮挡”：{mainCount} 个主组件 ×（无 / {utilCount} 个功能组件）= {expectedCombos} 种装配三类全开，按高度做俯视深度栅格化（默认正交 30 / 最远 46）：" +
                  "每类都保留看得见的独占像素；重叠时按优先级抬高挂点组（形变态 > 线圈态 > 喷口态）");
             Expect(MachineMorph.OverlayPriority(MorphMask.Limiter) > MachineMorph.OverlayPriority(MorphMask.Electromagnetic)
                    && MachineMorph.OverlayPriority(MorphMask.Electromagnetic) > MachineMorph.OverlayPriority(MorphMask.Fluid)
@@ -211,10 +215,10 @@ namespace GameLogic.EditorTools
                         Object.DestroyImmediate(rig.gameObject);
                     }
                 }
-                Expect(combos == 52 && failures.Count == 0,
+                Expect(combos == expectedCombos && failures.Count == 0,
                     $"{combos} 种装配三类全开：每类在两档缩放下都保留 ≥ 30 / 12px 且 ≥ 自身覆盖 30% 的可见像素（没有哪一类被整个盖掉）{(failures.Count > 0 ? "；不符：" + string.Join("；", failures.Take(8)) : "")}");
                 Line("    · 正交 46 时最少的可见像素：" + string.Join("；", worst.Select(kv => $"{MachineMorph.Describe(kv.Key)} {kv.Value.Px}px（{kv.Value.Where}）")));
-                Expect(liftsOk && tieBreakOk, $"挂点组按优先级抬高；原始高度相同的重叠像素（52 种装配 × 两档缩放共 {totalTies} 个）一律由优先级高的一类显示");
+                Expect(liftsOk && tieBreakOk, $"挂点组按优先级抬高；原始高度相同的重叠像素（{combos} 种装配 × 两档缩放共 {totalTies} 个）一律由优先级高的一类显示");
             }
             finally
             {
@@ -323,7 +327,7 @@ namespace GameLogic.EditorTools
                     }
                 }
             }
-            Expect(over.Count == 0, $"16 个作战组件 × 3 套状态的组件件都有几何且 ≤ {ComponentTriangleCap} 三角（最多 {maxComp}，{maxCompAt}）{(over.Count > 0 ? "；超标：" + string.Join("、", over) : "")}");
+            Expect(over.Count == 0, $"{MachineMorph.MorphComponents.Count} 个作战组件 × 3 套状态的组件件都有几何且 ≤ {ComponentTriangleCap} 三角（最多 {maxComp}，{maxCompAt}）{(over.Count > 0 ? "；超标：" + string.Join("、", over) : "")}");
 
             var host = new GameObject("MorphBudgetHost");
             try

@@ -16,6 +16,11 @@ namespace GameLogic.Campaign
     [Serializable]
     public sealed class CampaignState
     {
+        static CampaignState()
+        {
+            WorldEventExtraStateStore.StateProvider = s => s == null ? null : (s.WorldEventExtra ??= new WorldEventExtraState());
+        }
+
         /// <summary>存档 payload 内容自身的 schema 版本，与外层 <c>CampaignSaveEnvelope.SchemaVersion</c>
         /// 保持同步写入（两处都存是为了在 envelope 头损坏时仍能从 payload 侧核对，见
         /// <see cref="CampaignSaveService"/> 的读档校验顺序）。</summary>
@@ -200,6 +205,8 @@ namespace GameLogic.Campaign
         /// <summary>FG9-FAC-01：阵营扩充（寂听主脑首领战、电磁噪声发射器、阵营反制的每日锁定、室内伏笔地点）。</summary>
         public FactionState Factions = new FactionState();
         public DirectorEventState DirectorEvents = new DirectorEventState();
+        /// <summary>FG-GAP-272：可选世界事件（阵营交战 / 遗迹苏醒）的持久化状态域。旧档缺省补齐为空数组。</summary>
+        public WorldEventExtraState WorldEventExtra = new WorldEventExtraState();
         /// <summary>FG12-EVT-02：震动值按地点统计与掘进蠕虫。</summary>
         public VibrationState Vibration = new VibrationState();
         public QuestState Quests = new QuestState();
@@ -288,6 +295,7 @@ namespace GameLogic.Campaign
                 Weather = new WeatherState(),
                 Raids = new RaidState(),
                 DirectorEvents = new DirectorEventState(),
+                WorldEventExtra = new WorldEventExtraState(),
                 Vibration = new VibrationState(),
                 Quests = new QuestState(),
                 StandingRules = new StandingRuleState(),
@@ -370,6 +378,11 @@ namespace GameLogic.Campaign
 
             // FG0-SAVE-01：新状态域不得为 null；区块差异与读档通知按稳定键排序。
             CampaignFgStateDomains.EnsureAll(this);
+            // FG-GAP-272：可选世界事件状态域补齐与绑定。
+            WorldEventExtra ??= new WorldEventExtraState();
+            WorldEventExtra.FactionClashes ??= Array.Empty<FactionClashRecord>();
+            WorldEventExtra.RelicAwakens ??= Array.Empty<RelicAwakenRecord>();
+            WorldEventExtraStateStore.StateProvider ??= s => s == null ? null : (s.WorldEventExtra ??= new WorldEventExtraState());
             // FG4-ECO-01：物资按物品 ID 排序、去掉 0 件与空 ID（同一状态同一字节）。
             Economy.Items = Economy.Items.Where(r => r != null && r.Amount > 0 && !string.IsNullOrEmpty(r.ItemId))
                 .OrderBy(r => r.ItemId, StringComparer.Ordinal).ToArray();

@@ -106,6 +106,11 @@ namespace GameLogic.Campaign.Grid
         /// research:&lt;节点&gt; = 研究完成；pace:&lt;节奏点&gt; = 第一幕节奏台账到达（FG9-ACT1-01）；blueprint:&lt;蓝图&gt; = 拿到这张蓝图（FG13-END-01）；用“&amp;”连起来的复合规则 = 每段都满足。</summary>
         public static bool IsUnlocked(CampaignState state, string rule)
         {
+            // FG-GAP-253（FGR-SBX-012）：创造模式下全部建筑与工具直接可用，便于自由设计布局并存入通用布局库。
+            if (CreativeModeService.IsCreative(state))
+            {
+                return true;
+            }
             // FG9-ACT1-01 修复轮：复合规则“research:<节点>&pace:<节奏点>”——每一段都满足才开放（传送带一族：研究完成且第一幕节奏到了，研究再早也绕不过节奏台账）。
             if (rule != null && rule.IndexOf(Economy.ResearchGate.RuleAnd) >= 0)
             {

@@ -827,7 +827,8 @@ namespace GameLogic.Campaign.Grid
                 CollectObstacles(state, null, null); // 批内：障碍表还原成“不忽略任何建筑”的口径
             }
             // FG3-LOG-02（FGR-LOG-003“不足也允许放置虚影”、FGR-LOG-006）：库存不够不再拦截——只警告，放下后虚影等材料，有货自动开工。
-            if (checkCost && r.ScrapCost > 0 && state.Scrap < r.ScrapCost)
+            // FG-GAP-253：创造模式资源无限，不弹缺料警告。
+            if (checkCost && r.ScrapCost > 0 && state.Scrap < r.ScrapCost && !CreativeModeService.IsCreativeInfiniteResources(state))
             {
                 r.Warnings.Add(Localization.GameText.Format("grid.warn.short_materials", r.ScrapCost.ToString(),
                     Mathf.FloorToInt(state.Scrap).ToString(), (r.ScrapCost - Mathf.FloorToInt(state.Scrap)).ToString()));
@@ -1174,6 +1175,11 @@ namespace GameLogic.Campaign.Grid
             }
             MapFor(state); // 记录数组已替换 → 立即重建占用（下一次查询就能看到新建筑）。
             ClaimFootprint(state, check.Cells); // FG-GAP-015：压在新建筑占地上的地面物、机器挪到最近的空格。
+            if (CreativeModeService.IsCreativeInstantBuild(state))
+            {
+                // FG-GAP-253（FGR-SBX-012）：创造模式瞬间建造，放下即完工、不消耗材料。
+                CreativeModeService.CompleteBuildingInstantly(state, buildingId, order.WorkOrderId);
+            }
             Core.GuidanceHooks.Raise(Core.GuidanceHooks.FirstPlacement);
             Core.GuidanceHooks.Raise(Core.GuidanceHooks.BuildFirstGhost); // FG3-LOG-02：放下的是施工虚影。
             return new GridOpResult(GridOpResult.Kind.Placed, buildingId, check);

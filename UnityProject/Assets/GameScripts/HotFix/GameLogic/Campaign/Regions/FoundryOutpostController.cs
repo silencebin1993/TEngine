@@ -426,9 +426,16 @@ namespace GameLogic.Campaign.Regions
             FoundryOutpostRegion.ResolveExtraction(state, Array.Empty<int>());
             _wipeResolved = true;
             Log.Info("[FoundryOutpostController] 全灭：区域内所有机器阵亡，已结算携带中的关键物为 Lost（黑匣子掉在原地）。");
-            // ER8-CONTENT-01 AC-AUD-001 失败：全灭结算的唯一一次性边沿（_wipeResolved）。
+            // ER8-CONTENT-01 AC-AUD-001 失败 & DEBT-FG0UX01-12：全灭结算的唯一一次性边沿（_wipeResolved），定位到阵亡成员或地点入口。
             // FG5-RND-06：字幕区分“携带中的关键物遗失”与“黑匣子留在原地、下次远征可以再取”（文本键，两样都没有时只显示默认正文）。
-            Feedback.FeedbackCues.Raise(Feedback.FeedbackCueId.ExpeditionWiped, Economy.BlackBoxService.WipeDetail(state, FoundryOutpostLayout.RegionId, carriedLost));
+            Vector2 wipePos = FoundryOutpostLayout.EntryEvac.Position;
+            MachineRecord fallen = MachineRegistry.AllRecords.LastOrDefault(m => m != null && m.RegionId == FoundryOutpostLayout.RegionId);
+            if (fallen != null)
+            {
+                wipePos = fallen.WorldPosition;
+            }
+            Feedback.FeedbackCues.RaiseLocated(Feedback.FeedbackCueId.ExpeditionWiped, wipePos,
+                Economy.BlackBoxService.WipeDetail(state, FoundryOutpostLayout.RegionId, carriedLost));
         }
 
         /// <summary>撤离结算数据层——同 <see cref="FracturedCityController.Exit"/> 在 ER5-RETURN-01 补 UI

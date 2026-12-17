@@ -735,7 +735,7 @@ namespace GameLogic.Campaign.Defense
                 }
             }
             return TerritoryControlService.OwnsKey(state, key) ? OwnerTerritory : Regions.BaptismTowerBoss.OwnsKey(state, key) ? OwnerBoss
-                : Env.DecoyTerminalService.OwnsKey(state, key) ? OwnerEvent : null;
+                : (Env.DecoyTerminalService.OwnsKey(state, key) || Env.FactionClashService.OwnsKey(state, key)) ? OwnerEvent : null;
         }
         // ─────────────────────────────── 撤退、收拢、全歼 ───────────────────────────────
 

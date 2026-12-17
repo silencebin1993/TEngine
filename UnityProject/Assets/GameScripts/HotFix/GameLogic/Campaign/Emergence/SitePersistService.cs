@@ -55,6 +55,9 @@ namespace GameLogic.Campaign.Emergence
 
         public static float ClearSeconds => Mathf.Max(0.1f, GridContent.Tuning("emg.persist.clear_seconds"));
         public static int ClearScrap => Mathf.Max(0, GridContent.TuningInt("emg.persist.clear_scrap"));
+        /// <summary>FG-GAP-246：清除残骸/固态场地物时的废料回收系数（fg.TbHomeTuning emg.persist.salvage_scrap_ratio，缺省 0.15）。</summary>
+        public const string TuningSalvageRatioKey = "emg.persist.salvage_scrap_ratio";
+        public static float SalvageScrapRatio => Mathf.Clamp(GridContent.TryGetTuning(TuningSalvageRatioKey, out float v) ? v : 0.15f, 0.05f, 1f);
 
         public static void ResetSessionState()
         {
@@ -190,6 +193,88 @@ namespace GameLogic.Campaign.Emergence
                 return HomeValleyWorkOrders.WorkOrderOpResult.Fail("sitepersist-not-found");
             }
             return HomeValleyWorkOrders.TryCreateSiteClear(state, targetId, ClearSeconds, ClearScrap);
+        }
+
+        /// <summary>FG-GAP-246（右键情境命令）：派指定机器去清除一件长期留存物（残骸 / 固态斑块 / 熔坑 / 战痕）。
+        /// 尚未下单时自动开单并指派给这台机器；已有待分配清除单时直接指派给它；已有其他机器在办时拒绝。</summary>
+        public static HomeValleyWorkOrders.WorkOrderOpResult OrderClearAssigned(CampaignState state, string targetId, int machineLogicId)
+        {
+            if (!TryGetTarget(targetId, out _))
+            {
+                return HomeValleyWorkOrders.WorkOrderOpResult.Fail("sitepersist-not-found");
+            }
+            return HomeValleyWorkOrders.TryAssignSiteClear(state, targetId, ClearSeconds, ClearScrap, machineLogicId);
+        }
+
+        /// <summary>FG-GAP-246：按世界坐标拾取一处可清除的残骸 / 固态斑块 / 熔坑 / 战痕（用于玩家右键快捷派工）。
+        /// 命中半径为 <c>Radius + 0.5</c>；多件重叠时优先残骸/固态斑块，再取圆心最近、Id 最小（确定性）。</summary>
+        public static bool TryPickClearableAt(CampaignState state, Vector2 point, out EmgPersistItem picked)
+        {
+            picked = default;
+            CombatSite site = Home;
+            if (site == null || !site.PersistSite)
+            {
+                return false;
+            }
+            site.CollectPersist(Items);
+            foreach (GroundMarkRecord r in state?.World?.GroundMarks ?? Array.Empty<GroundMarkRecord>())
+            {
+                if (r != null && !GroundMarkService.HasKernelPit(site, r))
+                {
+                    Items.Add(MarkItem(r));
+                }
+            }
+            var at = new double2(point.x, point.y);
+            bool found = false;
+            double bestDist = double.MaxValue;
+            foreach (EmgPersistItem it in Items)
+            {
+                double dist = math.distance(it.Pos, at);
+                if (dist > it.Radius + 0.5)
+                {
+                    continue;
+                }
+                if (!found
+                    || (it.Kind < picked.Kind && (it.Kind == EmgPersistItem.KindWreck || it.Kind == EmgPersistItem.KindPatch))
+                    || (it.Kind == picked.Kind && (dist < bestDist - 1e-6 || (Math.Abs(dist - bestDist) <= 1e-6 && it.Id < picked.Id))))
+                {
+                    found = true;
+                    picked = it;
+                    bestDist = dist;
+                }
+            }
+            return found;
+        }
+
+        /// <summary>FG-GAP-246：计算清除一件内核残骸或固态斑块后的废料回收量（按残骸质量/规模与 <see cref="SalvageScrapRatio"/> 折算；熔坑与地面战痕为地形填平，不产出废料）。</summary>
+        public static bool ComputeSalvageYield(CampaignState state, string targetId, out Vector2 dropPos, out int scrapYield)
+        {
+            dropPos = HomeValleyLayout.Core.Position;
+            scrapYield = 0;
+            if (!TryGetTarget(targetId, out EmgPersistItem item))
+            {
+                return false;
+            }
+            dropPos = new Vector2((float)item.Pos.x, (float)item.Pos.y);
+            float ratio = SalvageScrapRatio;
+            if (item.Kind == EmgPersistItem.KindWreck)
+            {
+                float basis = Math.Max(12f, item.Radius * 12f);
+                CombatSite site = Home;
+                if (site != null && site.TryGetWreckMetrics(item.Id, out float mass, out float maxHp))
+                {
+                    basis = mass > 0f ? mass : (maxHp > 0f ? maxHp * 0.05f : basis);
+                }
+                scrapYield = Mathf.Clamp(Mathf.RoundToInt(basis * ratio), 2, 30);
+                return true;
+            }
+            if (item.Kind == EmgPersistItem.KindPatch)
+            {
+                float basis = Math.Max(6f, item.Radius * 8f);
+                scrapYield = Mathf.Clamp(Mathf.RoundToInt(basis * ratio), 1, 12);
+                return true;
+            }
+            return true;
         }
 
         /// <summary>这件长期留存物还没开工的清除单（已经在干的不算：FGR-EMG-154 只承诺“清除前可取消”）。</summary>

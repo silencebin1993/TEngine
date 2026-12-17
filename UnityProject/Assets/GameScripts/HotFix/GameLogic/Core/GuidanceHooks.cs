@@ -770,6 +770,7 @@ namespace GameLogic.Core
             EventDirectorFirstEvent, EventDirectorHistoryFirstOpen,
             "event_director.first.worm", "event_director.first.signal_ghost", "event_director.first.orbital_drop",
             "event_director.first.decoy_terminal", "event_director.first.caravan",
+            "event_director.first.faction_clash", "event_director.first.relic_awaken",
             VibrationFirstOmen, // FG12-EVT-02（fgdata_worm.WORM_HOOKS）
             MegaFirstSite, MegaFirstStageDone, // FG13-END-01（fgdata_megastructure.MEGA_HOOKS）
             EndingFirstSettlement, // FG13-END-06（fgdata_ending.ENDING_HOOKS）

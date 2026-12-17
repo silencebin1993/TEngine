@@ -439,8 +439,11 @@ namespace GameLogic.Campaign.Primitive
             }
             item.State = CraftQueueState.Failed;
             item.BlockedReason = reason;
-            // ER8-CONTENT-01 AC-AUD-001 失败：reason 是内部原因码，不直接给玩家看。
-            Feedback.FeedbackCues.Raise(Feedback.FeedbackCueId.Failure, GameText.Get("primcraft.station.combine_failed_materials_release"));
+            // ER8-CONTENT-01 AC-AUD-001 失败 & DEBT-FG0UX01-12：合成失败定位到熔合台 / 装配站 / 归还核心；reason 是内部原因码，不直接给玩家看。
+            UnityEngine.Vector2 craftPos = Feedback.FeedbackCues.BuildingPositionOfType(state, Economy.FusionCatalog.TypeId)
+                ?? Feedback.FeedbackCues.BuildingPositionOfType(state, HomeValleyLayout.BuildingTypeAssemblyStation)
+                ?? Signal.SignalUplinkService.CorePosition(state);
+            Feedback.FeedbackCues.RaiseLocated(Feedback.FeedbackCueId.Failure, craftPos, GameText.Get("primcraft.station.combine_failed_materials_release"));
         }
     }
 }

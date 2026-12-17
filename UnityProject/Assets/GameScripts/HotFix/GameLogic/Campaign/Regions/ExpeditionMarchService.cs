@@ -1367,7 +1367,8 @@ namespace GameLogic.Campaign.Regions
             {
                 m.InCoverage = covered;
                 CoverageCueCount++;
-                Feedback.FeedbackCues.Raise(covered ? Feedback.FeedbackCueId.ExpeditionMarchBackInCoverage : Feedback.FeedbackCueId.ExpeditionMarchOutOfCoverage);
+                Vector2 focus = FocusPosition(CampaignSession.Current, m, members);
+                Feedback.FeedbackCues.RaiseLocated(covered ? Feedback.FeedbackCueId.ExpeditionMarchBackInCoverage : Feedback.FeedbackCueId.ExpeditionMarchOutOfCoverage, focus);
                 if (covered)
                 {
                     m.EdgeWarned = minMargin < SignalCoverageService.EdgeWarnCells;
@@ -1383,7 +1384,8 @@ namespace GameLogic.Campaign.Regions
             {
                 m.EdgeWarned = true;
                 EdgeCueCount++;
-                Feedback.FeedbackCues.Raise(Feedback.FeedbackCueId.ExpeditionMarchEdge, GameText.Format("exp.cue.edge_detail", Mathf.Max(0, Mathf.FloorToInt(minMargin))));
+                Feedback.FeedbackCues.RaiseLocated(Feedback.FeedbackCueId.ExpeditionMarchEdge, FocusPosition(CampaignSession.Current, m, members),
+                    GameText.Format("exp.cue.edge_detail", Mathf.Max(0, Mathf.FloorToInt(minMargin))));
             }
             else if (m.EdgeWarned && minMargin >= edge)
             {
@@ -1578,7 +1580,8 @@ namespace GameLogic.Campaign.Regions
                 }
                 ArriveCount++;
                 m.ArrivalFailReason = string.Empty;
-                Feedback.FeedbackCues.Raise(Feedback.FeedbackCueId.ExpeditionMarchArrived, GameText.Get(ExpeditionTextKeys.SiteNameKey(siteId)));
+                Vector2 arrivedPos = ExpeditionSiteAnchors.TryGet(s, siteId, out Vector2 arrivedAnchor) ? arrivedAnchor : FocusPosition(s, m, alive);
+                Feedback.FeedbackCues.RaiseLocated(Feedback.FeedbackCueId.ExpeditionMarchArrived, arrivedPos, GameText.Get(ExpeditionTextKeys.SiteNameKey(siteId)));
                 if (follow)
                 {
                     // 玩家正在跟随远征队：镜头跟进地点（玩家要求的跟随，不是抢镜头）。
@@ -1668,7 +1671,8 @@ namespace GameLogic.Campaign.Regions
             m.ArrivalRetryTick = GameClock.Ticks + Math.Max(1L, (long)Math.Round(ArrivalRetrySeconds * GameClock.StepHz));
             if (!repeat)
             {
-                Feedback.FeedbackCues.Raise(Feedback.FeedbackCueId.ExpeditionMarchArrivalFailed, GameText.Get(ExpeditionTextKeys.ReasonKey(code)));
+                Feedback.FeedbackCues.RaiseLocated(Feedback.FeedbackCueId.ExpeditionMarchArrivalFailed, FocusPosition(s, m),
+                    GameText.Get(ExpeditionTextKeys.ReasonKey(code)));
             }
             Log.Warning($"[ExpeditionMarchService] 远征队没能进入 {m.SiteId}（{code}）：在集结点等候，第 {m.ArrivalRetryTick} 步按“前进”自动重试{(repeat ? "（同一原因，不重复提示）" : string.Empty)}。");
         }
@@ -1695,7 +1699,8 @@ namespace GameLogic.Campaign.Regions
             if (!restore.Success)
             {
                 Log.Error($"[ExpeditionMarchService] 到达回滚失败：从到达前档重新读取未成功（{restore.FailedStep} {restore.Message}）。建议从主菜单重新读档。");
-                Feedback.FeedbackCues.Raise(Feedback.FeedbackCueId.ExpeditionMarchArrivalFailed, GameText.Get(ExpeditionTextKeys.ReasonKey("rollback-failed")));
+                Feedback.FeedbackCues.RaiseLocated(Feedback.FeedbackCueId.ExpeditionMarchArrivalFailed, HomeValleyLayout.Core.Position,
+                    GameText.Get(ExpeditionTextKeys.ReasonKey("rollback-failed")));
                 return;
             }
             CampaignSession.Set(slot, restore.State);
@@ -1787,7 +1792,8 @@ namespace GameLogic.Campaign.Regions
             ReturnHomeCount++;
             Economy.AwayReportService.End(s, Economy.AwayReportService.OutcomeEvacuated);
             Economy.StandingRuleService.OnExpeditionReturned(s, returning);
-            Feedback.FeedbackCues.Raise(Feedback.FeedbackCueId.ExpeditionMarchReturned, GameText.Format("exp.cue.returned_detail", returning.Count));
+            Feedback.FeedbackCues.RaiseLocated(Feedback.FeedbackCueId.ExpeditionMarchReturned, FocusPosition(s, m, returning),
+                GameText.Format("exp.cue.returned_detail", returning.Count));
             Log.Info($"[ExpeditionMarchService] 远征队返回家园：{returning.Count} 台。");
             WorldSimulation.RunAfterStep(() =>
             {
@@ -1816,15 +1822,17 @@ namespace GameLogic.Campaign.Regions
                 m.Command = (int)Command.Advance;
                 PodReturnCount++;
                 Economy.AwayReportService.End(s, Economy.AwayReportService.OutcomeEvacuated);
-                Feedback.FeedbackCues.Raise(Feedback.FeedbackCueId.ExpeditionMarchReturned, GameText.Get("exp.cue.returned_by_pod"));
+                Feedback.FeedbackCues.RaiseLocated(Feedback.FeedbackCueId.ExpeditionMarchReturned, FocusPosition(s, m), GameText.Get("exp.cue.returned_by_pod"));
                 Log.Info("[ExpeditionMarchService] 星球上的远征成员全部失去行动能力，其余成员已随投送舱返回，按“返回”结算。");
                 return;
             }
+            Vector2 wipePos = FocusPosition(s, m);
             SetPhase(m, PhaseNone);
             m.Halted = HaltNone;
             WipedCount++;
             Economy.AwayReportService.End(s, Economy.AwayReportService.OutcomeWiped);
-            Feedback.FeedbackCues.Raise(Feedback.FeedbackCueId.ExpeditionWiped, GameText.Get("exp.cue.wiped_on_march") + GameText.Get("settle.wipe.cue_tail"));
+            Feedback.FeedbackCues.RaiseLocated(Feedback.FeedbackCueId.ExpeditionWiped, wipePos,
+                GameText.Get("exp.cue.wiped_on_march") + GameText.Get("settle.wipe.cue_tail"));
             Log.Warning("[ExpeditionMarchService] 远征队在行军途中全部失去行动能力。");
         }
 
@@ -1899,7 +1907,7 @@ namespace GameLogic.Campaign.Regions
             m.Command = (int)Command.Advance;
             PodReturnCount++;
             Economy.AwayReportService.End(s, Economy.AwayReportService.OutcomeEvacuated);
-            Feedback.FeedbackCues.Raise(Feedback.FeedbackCueId.ExpeditionMarchReturned, GameText.Get("exp.cue.returned_by_pod"));
+            Feedback.FeedbackCues.RaiseLocated(Feedback.FeedbackCueId.ExpeditionMarchReturned, FocusPosition(s, m, ids), GameText.Get("exp.cue.returned_by_pod"));
             Log.Info("[ExpeditionMarchService] 远征队全部登上投送舱，按“返回”结算。");
         }
 
@@ -1938,8 +1946,48 @@ namespace GameLogic.Campaign.Regions
             ChooseReturnGoal(s, m);
             m.OrdersPending = true; // 成员刚在家园内核里出现，下一步补下“返回”的内核命令
             SiteReturnCount++;
-            Feedback.FeedbackCues.Raise(Feedback.FeedbackCueId.ExpeditionMarchReturned, GameText.Format("settle.cue.walking_home", ids.Count));
+            Feedback.FeedbackCues.RaiseLocated(Feedback.FeedbackCueId.ExpeditionMarchReturned, FocusPosition(s, m, ids),
+                GameText.Format("settle.cue.walking_home", ids.Count));
             Log.Info($"[ExpeditionMarchService] 远征队从 {siteId} 撤离：{ids.Count} 台从地点入口走回家园（到家才结算）。");
+        }
+
+        /// <summary>
+        /// DEBT-FG0UX01-12：远征通知点击定位坐标——依次取存活队伍中心、指定/历史成员最后位置、远征地点锚点、归还核心。
+        /// </summary>
+        public static Vector2 FocusPosition(CampaignState s, ExpeditionMarchState m, IReadOnlyList<int> members = null)
+        {
+            if (s != null && TryTeamCenter(s, out Vector2 center, out _))
+            {
+                return center;
+            }
+            IReadOnlyList<int> list = members != null && members.Count > 0 ? members : (IReadOnlyList<int>)(m?.Members ?? Array.Empty<int>());
+            if (list.Count > 0)
+            {
+                Vector2 sum = Vector2.zero;
+                int n = 0;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    if (MachineRegistry.TryGetLivePosition(list[i], out Vector2 live))
+                    {
+                        sum += live;
+                        n++;
+                    }
+                    else if (MachineRegistry.TryGetRecord(list[i], out MachineRecord rec) && rec != null)
+                    {
+                        sum += rec.WorldPosition;
+                        n++;
+                    }
+                }
+                if (n > 0)
+                {
+                    return sum / n;
+                }
+            }
+            if (s != null && m != null && !string.IsNullOrEmpty(m.SiteId) && ExpeditionSiteAnchors.TryGet(s, m.SiteId, out Vector2 anchor))
+            {
+                return anchor;
+            }
+            return s != null ? Signal.SignalUplinkService.CorePosition(s) : HomeValleyLayout.Core.Position;
         }
 
         /// <summary>FG8-EXP-05：撤离出来的第 <paramref name="index"/> 台在星球上的位置（地点入口锚点旁三台一排；锚点不在时归还核心旁）。</summary>

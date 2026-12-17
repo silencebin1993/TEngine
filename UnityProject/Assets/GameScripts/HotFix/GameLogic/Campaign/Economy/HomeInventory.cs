@@ -198,12 +198,16 @@ namespace GameLogic.Campaign.Economy
         public static int Add(CampaignState state, string itemId, int amount, bool clampToSpace = true) =>
             ItemCatalog.TryGet(itemId, out ItemDef d) ? Add(state, d, amount, clampToSpace) : 0;
 
-        /// <summary>从家园取走最多 <paramref name="amount"/> 件，返回实际取走数。</summary>
+        /// <summary>从家园取走最多 <paramref name="amount"/> 件，返回实际取走数。创造模式下无限资源，不扣库存直接返回请求数量。</summary>
         public static int RemoveUpTo(CampaignState state, ItemDef item, int amount)
         {
             if (state == null || item == null || amount <= 0)
             {
                 return 0;
+            }
+            if (CreativeModeService.IsCreativeInfiniteResources(state))
+            {
+                return amount;
             }
             int n = Math.Min(amount, Stock(state, item));
             if (n <= 0)
@@ -234,12 +238,16 @@ namespace GameLogic.Campaign.Economy
             return n;
         }
 
-        /// <summary>全有或全无地取走（不够就什么都不动，返回 false）。</summary>
+        /// <summary>全有或全无地取走（不够就什么都不动，返回 false）。创造模式下无限资源，直接成功且不扣库存。</summary>
         public static bool TryRemove(CampaignState state, ItemDef item, int amount)
         {
             if (amount <= 0)
             {
                 return true;
+            }
+            if (CreativeModeService.IsCreativeInfiniteResources(state))
+            {
+                return state != null && item != null;
             }
             if (Stock(state, item) < amount)
             {

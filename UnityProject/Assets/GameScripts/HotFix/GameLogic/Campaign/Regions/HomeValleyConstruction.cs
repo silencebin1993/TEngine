@@ -48,6 +48,12 @@ namespace GameLogic.Campaign.Regions
         /// <summary>EMG-R 出口补缺口第 4 轮（DEBT-EMGREXIT-06）：自动重建派出的单那里后来起火——施工挂起（机器撤出、已送到的材料留在现场仍记在这张单名下），火灭后自动续做。</summary>
         public const string FireHoldReason = "fire-hold";
 
+        /// <summary>FG-GAP-270：传送带 / 管线规划格后来落了残骸、固态斑块或熔坑——不再静默作废该格，挂起施工单并写明“先清除场地物”，清除后自动恢复施工。</summary>
+        public const string PersistBlockedReason = "persist-blocked";
+
+        /// <summary>FG-GAP-270：规划格被场地物阻塞时，是否自动联动为该格场地物排队清除工作单（默认开启；自检可切换覆盖手动清除与自动联动两条路径）。</summary>
+        public static bool AutoQueueClearOnBeltBlocked { get; set; } = true;
+
         /// <summary>返还物搬运单等仓库腾出空间时的原因码（机器没有被占用）。</summary>
         public const string ReturnWaitReason = "return-waiting-space";
         /// <summary>FG15-BAL-01（FG-GAP-244）：同一堆返还物连续阵亡达上限，暂停重开（只有玩家手动点搬运才恢复）。</summary>
@@ -1114,6 +1120,8 @@ namespace GameLogic.Campaign.Regions
             SiteGone,
             /// <summary>传送带：身边的格子建完了，下一格离得远——机器带着这张施工单走到下一格（已到现场的材料留在规划里）。</summary>
             MoveOn,
+            /// <summary>FG-GAP-270：规划格被固态斑块 / 残骸 / 熔坑占据，挂起该格与施工单（不静默作废），待清除后恢复施工。</summary>
+            BlockedByPersist,
         }
 
         /// <summary>推进一个施工单 <paramref name="dt"/> 游戏秒：进度不超过已到材料允许的上限；传送带按路径顺序一格一格建成、进内核。</summary>
@@ -1193,10 +1201,23 @@ namespace GameLogic.Campaign.Regions
                 {
                     return ProgressResult.MoveOn;
                 }
-                order.Progress = Mathf.Max(0f, order.Progress - sec);
-                if (!CommitBeltCell(state, p, next))
+                // FG-GAP-270：规划格上后来落了固态斑块 / 残骸 / 熔坑时不静默作废——保持规划格与现场材料原样，挂起施工单并可选联动清除工作单。
+                if (IsBeltCellBlockedByPersist(p, next, unitCells, out GridCell preBlocked))
                 {
-                    // 这一格已经铺不下去（不应发生：规划格被标记占住）——这一格（地下传送带是两端）作废，它的材料留在现场给下一格用。
+                    order.Progress = Mathf.Min(order.Progress, sec);
+                    QueueLinkedSiteClear(state, preBlocked);
+                    return ProgressResult.BlockedByPersist;
+                }
+                order.Progress = Mathf.Max(0f, order.Progress - sec);
+                if (!CommitBeltCell(state, p, next, out bool blockedByPersist, out GridCell commitBlocked))
+                {
+                    if (blockedByPersist)
+                    {
+                        order.Progress = sec;
+                        QueueLinkedSiteClear(state, commitBlocked);
+                        return ProgressResult.BlockedByPersist;
+                    }
+                    // 非场地物原因（如管线流体冲突、升级目标已被拆除）无法铺设——这一格（地下传送带是两端）作废，它的材料留在现场给下一格用。
                     for (int k = 0; k < unitCells && next + k < p.CellState.Length; k++)
                     {
                         p.CellState[next + k] = 2;
@@ -1255,15 +1276,88 @@ namespace GameLogic.Campaign.Regions
             return -1;
         }
 
-        private static bool CommitBeltCell(CampaignState state, PlannedBeltRecord p, int i)
+        /// <summary>FG-GAP-270：检查传送带 / 管线规划的第 <paramref name="index"/> 个施工单位是否被残骸 / 固态斑块 / 熔坑占据。</summary>
+        private static bool IsBeltCellBlockedByPersist(PlannedBeltRecord p, int index, int unitCells, out GridCell blockedCell)
         {
+            blockedCell = default;
+            if (p == null || p.Roof || p.Upgrade || p.Xs == null || p.Ys == null)
+            {
+                return false;
+            }
+            for (int k = 0; k < unitCells && index + k < p.Xs.Length; k++)
+            {
+                int x = p.Xs[index + k];
+                int y = p.Ys[index + k];
+                if (Emergence.SitePersistService.PersistAtCell(x, y) || Emergence.SitePersistService.PitAtCell(x, y))
+                {
+                    blockedCell = new GridCell(x, y);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>FG-GAP-270：检查一张传送带 / 管线施工单的下一个待建格是否仍被场地物占据（供等待恢复与手动指派复检）。</summary>
+        public static bool IsNextBeltCellBlockedByPersist(CampaignState state, WorkOrderRecord order, out GridCell blockedCell)
+        {
+            blockedCell = default;
+            if (state == null || order == null || !IsBeltPlan(order.TargetId))
+            {
+                return false;
+            }
+            PlannedBeltRecord p = FindPlan(state, order.TargetId);
+            if (p == null)
+            {
+                return false;
+            }
+            int next = NextUnbuilt(p);
+            if (next < 0)
+            {
+                return false;
+            }
+            return IsBeltCellBlockedByPersist(p, next, IsUnderground(p) ? 2 : 1, out blockedCell);
+        }
+
+        /// <summary>FG-GAP-270：可选自动联动——若开启 <see cref="AutoQueueClearOnBeltBlocked"/>，为阻塞格上的残骸 / 固态斑块 / 熔坑排队清除工作单（已有单不重复下）。</summary>
+        private static void QueueLinkedSiteClear(CampaignState state, GridCell blockedCell)
+        {
+            if (!AutoQueueClearOnBeltBlocked || state == null)
+            {
+                return;
+            }
+            var items = new List<BinGames.Sim.Combat.EmgPersistItem>(4);
+            Emergence.SitePersistService.CollectInBox(state, blockedCell, blockedCell, items);
+            foreach (BinGames.Sim.Combat.EmgPersistItem it in items)
+            {
+                string target = Emergence.SitePersistService.TargetOf(it.Kind, it.Id);
+                if (Emergence.SitePersistService.ActiveOrder(state, target) == null)
+                {
+                    Emergence.SitePersistService.OrderClear(state, target);
+                }
+            }
+        }
+
+        /// <summary>FG-GAP-270：规划格因场地物阻塞挂起时发送一条可定位通知。</summary>
+        internal static void NotifyBlockedByPersist(CampaignState state, WorkOrderRecord order, GridCell cell)
+        {
+            GameLogic.Notifications.NotificationCenter.Post("construction_waiting",
+                GameText.Format("build.notify.blocked_persist", HomeValleyWorkOrders.DescribeTarget(state, order),
+                    cell.X.ToString(CultureInfo.InvariantCulture), cell.Y.ToString(CultureInfo.InvariantCulture)),
+                new Vector3(cell.X, 0f, cell.Y));
+            Revision++;
+        }
+
+        private static bool CommitBeltCell(CampaignState state, PlannedBeltRecord p, int i, out bool blockedByPersist, out GridCell blockedCell)
+        {
+            blockedByPersist = false;
+            blockedCell = default;
             if (p.Upgrade)
             {
                 return CommitUpgradeCell(state, p, i);
             }
             if (p.PipePiece > 0)
             {
-                return CommitPipeCell(state, p, i);
+                return CommitPipeCell(state, p, i, out blockedByPersist, out blockedCell);
             }
             if (p.Roof)
             {
@@ -1315,6 +1409,11 @@ namespace GameLogic.Campaign.Regions
             if (!r.Ok)
             {
                 map.SetBelt(cell, marker);
+                if (r.Grid != null && (r.Grid.Has(GridBlockReason.PersistItem) || r.Grid.Has(GridBlockReason.MeltPit)))
+                {
+                    blockedByPersist = true;
+                    blockedCell = IsBeltCellBlockedByPersist(p, i, IsUnderground(p) ? 2 : 1, out GridCell exact) ? exact : cell;
+                }
                 return false;
             }
             p.CellState[i] = 1;
@@ -1327,8 +1426,10 @@ namespace GameLogic.Campaign.Regions
         /// 规划到建成之间别处的网络可能已经换了流体（例如这段管线两头各接上了水与原油）：这时这一格建不成，发“失败”通知写明是哪两种流体，
         /// 这一格作废（它的材料留在现场给下一格，最后多出来的全额退回，见 <see cref="OnSiteCompleted"/>）。
         /// </summary>
-        private static bool CommitPipeCell(CampaignState state, PlannedBeltRecord p, int i)
+        private static bool CommitPipeCell(CampaignState state, PlannedBeltRecord p, int i, out bool blockedByPersist, out GridCell blockedCell)
         {
+            blockedByPersist = false;
+            blockedCell = default;
             var cell = new GridCell(p.Xs[i], p.Ys[i]);
             HomeGridMap map = HomeGridService.MapFor(state);
             ushort marker = map.GetPipe(cell);
@@ -1338,6 +1439,12 @@ namespace GameLogic.Campaign.Regions
             if (!r.Ok)
             {
                 map.SetPipe(cell, marker);
+                if (r.Grid != null && (r.Grid.Has(GridBlockReason.PersistItem) || r.Grid.Has(GridBlockReason.MeltPit)))
+                {
+                    blockedByPersist = true;
+                    blockedCell = cell;
+                    return false;
+                }
                 if (r.Code == PipeResult.FluidConflict)
                 {
                     GameLogic.Notifications.NotificationCenter.Post("failure",
@@ -2464,6 +2571,10 @@ namespace GameLogic.Campaign.Regions
                 }
                 return GameText.Format("build.status.waiting_materials", MaterialName(CampaignEconomyLedger.ResourceScrap),
                     need.ToString(CultureInfo.InvariantCulture), Mathf.FloorToInt(state.Scrap).ToString(CultureInfo.InvariantCulture));
+            }
+            if (order.State == WorkOrderState.Waiting && reason == PersistBlockedReason)
+            {
+                return GameText.Get("build.status.blocked_persist");
             }
             if (order.State == WorkOrderState.Waiting && reason == "path-blocked")
             {

@@ -191,10 +191,10 @@ namespace GameLogic.EditorTools
             var counts = SandboxService.Defs.Select(d => $"{d.Id}:{d.Options}").ToArray();
             bool names = SandboxService.Defs.All(d => !GameText.ContainsMarker(GameText.Get(d.NameKey))
                                                     && Enumerable.Range(0, d.Options).All(o => !GameText.ContainsMarker(GameText.Get(d.OptionKey(o)))));
-            Expect(string.Join(",", counts) == "raids:4,silent_night:2,weather:2,events:4,start_resources:2,research:2,regions:2,enemy:3" && names
+            Expect(string.Join(",", counts) == "raids:4,silent_night:2,weather:2,events:4,start_resources:2,research:2,regions:2,enemy:3,creative:2" && names
                    && SandboxService.Defs.Where(d => d.Runtime).Select(d => d.Id).SequenceEqual(new[] { "raids", "silent_night", "weather", "events" })
                    && SandboxService.OptionName("raids", 0) == "关闭" && SandboxService.OptionName("regions", 1) == "全部开放",
-                $"A1 沙盒设置项 = FGR-SBX-011（{string.Join(" ", counts)}），开局后能改的只有突袭 / 静默夜 / 天气 / 事件频率（FG12 第 3 节）");
+                $"A1 沙盒设置项 = FGR-SBX-011 / FGR-SBX-012（{string.Join(" ", counts)}），开局后能改的只有突袭 / 静默夜 / 天气 / 事件频率（FG12 第 3 节）");
 
             // 新游戏面板：剧情模式没有沙盒段、没有“关闭保证”；沙盒模式有八排设置、起始区第三个按钮、开局前的成就规则说明。
             VisualElement tree = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(NewGameUxml).CloneTree();

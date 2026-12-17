@@ -202,6 +202,56 @@ namespace GameLogic.Campaign.Grid
             return true;
         }
 
+        /// <summary>
+        /// FG-GAP-253（FGR-SBX-012）：跨存档布局兼容接口——无论在创造模式还是普通存档中保存的布局，
+        /// 一律写入通用布局库 <see cref="FileName"/>，不携带创造模式污染标记，供任意普通存档读取。
+        /// </summary>
+        public static bool TrySaveFromCampaign(CampaignState state, string name, PlanEntryBlock entries, out LayoutRecord saved, out string reason) =>
+            TrySave(name, entries, out saved, out reason);
+
+        /// <summary>
+        /// 检查通用布局库里的布局在目标存档（含普通剧情档）中的兼容性：统计已解锁、未解锁与未知条目数，只读不改存档。
+        /// </summary>
+        public static void InspectCompatibility(CampaignState state, LayoutRecord layout, out int unlockedCount, out int lockedCount, out int unknownCount)
+        {
+            unlockedCount = 0;
+            lockedCount = 0;
+            unknownCount = 0;
+            if (layout?.Entries == null)
+            {
+                return;
+            }
+            int n = PlanEntries.CountOf(layout.Entries);
+            for (int i = 0; i < n; i++)
+            {
+                string id = layout.Entries.Ids[i];
+                PlanEntryKind kind = PlanEntries.KindOf(id, out GameConfig.fg.BuildTool tool);
+                if (kind == PlanEntryKind.Unknown)
+                {
+                    unknownCount++;
+                }
+                else if (kind == PlanEntryKind.Building)
+                {
+                    if (GridContent.TryGetBuilding(id, out GameConfig.fg.BuildingGrid g) && BuildCatalog.IsUnlocked(state, g.UnlockRule))
+                    {
+                        unlockedCount++;
+                    }
+                    else
+                    {
+                        lockedCount++;
+                    }
+                }
+                else if (tool != null && BuildCatalog.IsUnlocked(state, tool.UnlockRule))
+                {
+                    unlockedCount++;
+                }
+                else
+                {
+                    lockedCount++;
+                }
+            }
+        }
+
         public static bool TryRename(int index, string name, out string reason)
         {
             reason = null;

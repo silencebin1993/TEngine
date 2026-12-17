@@ -174,6 +174,8 @@ namespace GameLogic.Campaign
         public int Regions;
         /// <summary>敌方强度：0 低 / 1 标准 / 2 高。</summary>
         public int EnemyStrength = 1;
+        /// <summary>FG-GAP-253（FGR-SBX-012）：创造模式（0 关闭 / 1 开启；资源无限、瞬间建造）。旧档缺省 0。</summary>
+        public int Creative;
         /// <summary>开局后的修改记录（最早的在前，最多 sandbox.history_max 条）。</summary>
         public SandboxChangeRecord[] Changes = Array.Empty<SandboxChangeRecord>();
         /// <summary>修改总次数（不受裁剪影响）与用研究点换取关键材料的次数。</summary>
@@ -3018,6 +3020,8 @@ namespace GameLogic.Campaign
         public bool PinsInitialized;
         /// <summary>燃油发电机燃油耗尽的累计次数（统计面板“物流与能源”；DEBT-FG4ECO04-03）。</summary>
         public long FuelOuts;
+        /// <summary>DEBT-FG8OUT01-02：按地点（"home" / "op-N"）分维度的四个时间窗口环形桶。旧档缺省为空数组。</summary>
+        public SiteProductionStatsRecord[] Sites = Array.Empty<SiteProductionStatsRecord>();
     }
 
     /// <summary>FG4-ECO-08：一个时间窗口的环形桶。</summary>
@@ -3642,6 +3646,33 @@ namespace GameLogic.Campaign
             }
             ps.Deficits ??= Array.Empty<DeficitRecord>();
             ps.Pins ??= Array.Empty<PinnedItemRecord>();
+            // DEBT-FG8OUT01-02：分地点产量统计（旧存档没有 = 空数组，查询家园自动回退到全局桶）。
+            ps.Sites ??= Array.Empty<SiteProductionStatsRecord>();
+            foreach (SiteProductionStatsRecord site in ps.Sites)
+            {
+                if (site == null)
+                {
+                    continue;
+                }
+                site.SiteId ??= string.Empty;
+                site.Tiers ??= Array.Empty<ProdStatTierRecord>();
+                foreach (ProdStatTierRecord st in site.Tiers)
+                {
+                    if (st == null)
+                    {
+                        continue;
+                    }
+                    st.Buckets ??= Array.Empty<ProdStatBucketRecord>();
+                    foreach (ProdStatBucketRecord sb in st.Buckets)
+                    {
+                        if (sb != null)
+                        {
+                            sb.Produced ??= Array.Empty<ItemAmountRecord>();
+                            sb.Consumed ??= Array.Empty<ItemAmountRecord>();
+                        }
+                    }
+                }
+            }
             // FG4-ECO-09：离家报告（旧存档没有 = 空域）。
             s.Stats.AwayReports ??= new AwayReportState();
             AwayReportState ar = s.Stats.AwayReports;

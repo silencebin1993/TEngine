@@ -604,6 +604,35 @@ namespace GameLogic.Campaign
         /// 机器血量真相仍在记录里（维修、出厂、改造都写记录），内核只保留镜像。</summary>
         public static event System.Action<int> MachineDied;
 
+        /// <summary>FG-GAP-100：主动报废/拆解一台机器——从名册与实体映射中彻底移除（不计入阵亡/纪念墙），
+        /// 保留 <see cref="_everAllocated"/> 确保 LogicId 永不复用；刷新 <see cref="RosterRevision"/>。</summary>
+        public static MachineOpResult RemoveScrappedMachine(int logicId)
+        {
+            if (!_records.TryGetValue(logicId, out MachineRecord record) || record == null)
+            {
+                return MachineOpResult.Fail(MachineRegistryError.UnknownLogicId, $"LogicId {logicId} 未登记。", logicId); // loc-ignore: 开发者自检 / 诊断文本
+            }
+            if (_logicToEntity.TryGetValue(logicId, out SimEntityId entity))
+            {
+                _entityToLogic.Remove(entity.Value);
+                _logicToEntity.Remove(logicId);
+            }
+            for (int i = _pending.Count - 1; i >= 0; i--)
+            {
+                if (_pending[i].MachineLogicId == logicId)
+                {
+                    _pending.RemoveAt(i);
+                }
+            }
+            _records.Remove(logicId);
+            RosterRevision++;
+            MachineScrapped?.Invoke(logicId);
+            return MachineOpResult.Ok(logicId);
+        }
+
+        /// <summary>FG-GAP-100：机器被主动报废移除后触发（参数 LogicId）。</summary>
+        public static event System.Action<int> MachineScrapped;
+
         /// <summary>ER5-SILENT-01：唯一"机器受到外部伤害"写入口——此前项目里从未存在过一条真实会让
         /// <see cref="MachineRecord.Health"/> 因为敌方攻击而降低的代码路径（<see cref="SyncLiveState"/>
         /// 只是把已经算好的血量写回，不是伤害来源；<c>HomeValleyCombatTargets</c>/

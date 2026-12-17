@@ -197,12 +197,12 @@ namespace GameLogic.Campaign.Economy
         /// <summary>一个周期多少世界步（每件技术数据一个周期：60 ÷ 每分钟技术数据 游戏秒）。</summary>
         public static long CycleTicks(int worldHz) => Math.Max(1L, (long)Math.Round(60.0 / TechPerMinute * Math.Max(1, worldHz)));
 
-        /// <summary>这座实验室的转换效率（等级效果值 × (1 + 研发加成)）。</summary>
+        /// <summary>这座实验室的转换效率（等级效果值 × (1 + 研发加成 + 苏醒遗迹供电增益)）。</summary>
         public static double LabEfficiency(CampaignState state, BuildingRecord b)
         {
             BuildingTier row = BuildingOps.TierRow(TypeId, BuildingOps.TierOf(b));
             double tierValue = row != null ? row.Value : 1.0;
-            return tierValue * (1.0 + EffectTotal(state, ResearchCatalog.EffectLab, TypeId));
+            return tierValue * (1.0 + EffectTotal(state, ResearchCatalog.EffectLab, TypeId) + Env.RelicAwakenService.ResearchSpeedBonus(state));
         }
 
         /// <summary>这座实验室一个周期产出的研究点（千分之一点）。</summary>
@@ -299,7 +299,7 @@ namespace GameLogic.Campaign.Economy
                 {
                     if (!rec.Loaded)
                     {
-                        if (!TakeTech(state))
+                        if (!TakeTech(state, b))
                         {
                             break; // 技术数据用完：停在周期开头，状态写“技术数据不足”。
                         }
@@ -350,14 +350,14 @@ namespace GameLogic.Campaign.Economy
 
         public static void ResetStepStats() => MaxStepMs = 0;
 
-        private static bool TakeTech(CampaignState state)
+        private static bool TakeTech(CampaignState state, BuildingRecord lab = null)
         {
             if (!ItemCatalog.TryGet(ItemCatalog.TechDataId, out ItemDef tech) || HomeInventory.RemoveUpTo(state, tech, 1) != 1)
             {
                 return false;
             }
             state.Research.TechConsumed++;
-            ProductionStats.RecordUnits(state, tech, 1, produced: false);
+            ProductionStats.RecordUnitsAt(state, lab, tech, 1, produced: false);
             TechDataFlow.Spend(state, TechDataFlow.Lab, 1); // FG5-E2E-01：统计面板“技术数据支出 · 实验室”
             return true;
         }
@@ -482,9 +482,13 @@ namespace GameLogic.Campaign.Economy
             return true;
         }
 
-        /// <summary>核心保管库里缺的关键材料（逐条“监听阵列核 ×1——来源”）；都有返回 null。研究不消耗关键材料。</summary>
+        /// <summary>核心保管库里缺的关键材料（逐条“监听阵列核 ×1——来源”）；都有返回 null。研究不消耗关键材料。创造模式下不缺关键材料。</summary>
         public static string KeyShortfall(CampaignState state, ResearchNodeDef n)
         {
+            if (CreativeModeService.IsCreativeInfiniteResources(state))
+            {
+                return null;
+            }
             List<string> parts = null;
             foreach (BuildMaterialNeed need in n.KeyItems)
             {
@@ -727,15 +731,20 @@ namespace GameLogic.Campaign.Economy
             return true;
         }
 
-        /// <summary>把攒着的研究点按队列顺序投进去（没有实验室不推进，FGR-RND-002）。</summary>
+        /// <summary>把攒着的研究点按队列顺序投进去（没有实验室不推进，FGR-RND-002）。创造模式下资源无限：不缺研究点也不消耗研究点，入队节点直接完成。</summary>
         private static void Invest(CampaignState state, bool notify)
         {
             ResearchState r = state.Research;
-            if (r.Points <= 0 || r.Queue.Length == 0 || BuiltLabCount(state) == 0)
+            bool creative = CreativeModeService.IsCreativeInfiniteResources(state);
+            if (!creative && (r.Points <= 0 || r.Queue.Length == 0 || BuiltLabCount(state) == 0))
             {
                 return;
             }
-            for (int guard = 0; guard < 16 && r.Points > 0; guard++)
+            if (creative && r.Queue.Length == 0)
+            {
+                return;
+            }
+            for (int guard = 0; guard < 16 && (creative || r.Points > 0); guard++)
             {
                 ResearchNodeDef n = Head(state);
                 if (n == null)
@@ -744,7 +753,7 @@ namespace GameLogic.Campaign.Economy
                 }
                 ResearchProgressRecord rec = FindProgress(state, n.Id);
                 int have = rec?.Invested ?? 0;
-                int take = Math.Min(r.Points, n.Cost - have);
+                int take = creative ? Math.Max(0, n.Cost - have) : Math.Min(r.Points, n.Cost - have);
                 if (take > 0)
                 {
                     if (rec == null)
@@ -755,14 +764,17 @@ namespace GameLogic.Campaign.Economy
                         r.Progress = list.ToArray();
                     }
                     rec.Invested = have + take;
-                    if (ItemCatalog.TryGet(ItemCatalog.ResearchPointsId, out ItemDef rp))
+                    if (!creative)
                     {
-                        HomeInventory.RemoveUpTo(state, rp, take);
-                        ProductionStats.RecordUnits(state, rp, take, produced: false);
-                    }
-                    else
-                    {
-                        r.Points -= take;
+                        if (ItemCatalog.TryGet(ItemCatalog.ResearchPointsId, out ItemDef rp))
+                        {
+                            HomeInventory.RemoveUpTo(state, rp, take);
+                            ProductionStats.RecordUnits(state, rp, take, produced: false);
+                        }
+                        else
+                        {
+                            r.Points -= take;
+                        }
                     }
                     r.PointsInvested += take;
                     Revision++;

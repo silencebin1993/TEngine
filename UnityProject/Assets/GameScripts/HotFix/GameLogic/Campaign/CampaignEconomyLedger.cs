@@ -259,6 +259,14 @@ namespace GameLogic.Campaign
             {
                 return LedgerResult.Fail($"unknown-resource:{record.ResourceType}");
             }
+            // FG-GAP-253（FGR-SBX-012）：创造模式下资源无限——不检缺口、不扣资源池，退款额置 0 防取消时凭空加库存。
+            if (CreativeModeService.IsCreativeInfiniteResources(state))
+            {
+                record.Reserved = record.Requested;
+                record.Refundable = 0f;
+                record.State = ResourceTransactionState.Reserved;
+                return LedgerResult.Ok();
+            }
             if (available < record.Requested)
             {
                 return LedgerResult.Fail($"insufficient:{record.ResourceType}:need={record.Requested}:have={available}");

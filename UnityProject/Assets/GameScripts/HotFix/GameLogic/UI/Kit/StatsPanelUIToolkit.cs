@@ -87,7 +87,9 @@ namespace GameLogic.UI.Kit
         private readonly Button[] _tabs = new Button[7];
         private readonly Button[] _filters = new Button[3];
         private readonly Button[] _windows = new Button[ProductionStats.TierCount];
-        private VisualElement _filterBar, _windowBar, _curveBox, _plannerBar;
+        private VisualElement _filterBar, _windowBar, _siteBar, _curveBox, _plannerBar;
+        private readonly List<ProductionStats.SiteOption> _siteOptions = new List<ProductionStats.SiteOption>(8);
+        private readonly List<Button> _siteButtons = new List<Button>(8);
         private Label _curveTitle, _curveLegend, _message, _rateUnit;
         private VisualElement _curve;
         private DropdownField _plannerTarget;
@@ -120,6 +122,8 @@ namespace GameLogic.UI.Kit
         public ReactionLogFilter CurrentFilter { get; private set; } = ReactionLogFilter.All;
         public StatsTab CurrentTab { get; private set; } = StatsTab.Production;
         public int CurrentWindow { get; private set; } = 1;
+        /// <summary>DEBT-FG8OUT01-02：生产页当前筛选的地点（空串 = 全局；"home" = 家园；"op-N" = 对应前哨站）。</summary>
+        public string CurrentSiteId { get; private set; } = ProductionStats.SiteAll;
         /// <summary>生产页选中的物品（速率曲线画它）。</summary>
         public string SelectedItemId { get; private set; }
         /// <summary>审查修复（FGR-ECO-051“任意物品”）：生产页列出物品表里的全部物品（含从没有收支、不能生产的），可搜索、逐行固定。</summary>
@@ -178,6 +182,21 @@ namespace GameLogic.UI.Kit
         public Button FilterButton(ReactionLogFilter f) => _filters[(int)f];
         public Button TabButton(StatsTab t) => _tabs[(int)t];
         public Button WindowButton(int tier) => tier >= 0 && tier < _windows.Length ? _windows[tier] : null;
+        public bool SiteBarVisible => _siteBar != null && !_siteBar.ClassListContains("uk-hidden");
+        public int SiteButtonCount => _siteOptions.Count;
+        public Button SiteButton(int i) => i >= 0 && i < _siteOptions.Count && i < _siteButtons.Count ? _siteButtons[i] : null;
+        public Button SiteButtonById(string siteId)
+        {
+            string norm = ProductionStats.NormalizeSiteId(siteId);
+            for (int i = 0; i < _siteOptions.Count && i < _siteButtons.Count; i++)
+            {
+                if (_siteOptions[i].SiteId == norm)
+                {
+                    return _siteButtons[i];
+                }
+            }
+            return null;
+        }
         public Button CloseButton => _close;
         public DropdownField PlannerTargetField => _plannerTarget;
         public TextField PlannerRateField => _plannerRate;
@@ -318,6 +337,7 @@ namespace GameLogic.UI.Kit
             _filters[(int)ReactionLogFilter.Expedition] = root.Q<Button>("StatsFilterExpedition");
             _filters[(int)ReactionLogFilter.Raid] = root.Q<Button>("StatsFilterRaid");
             _windowBar = root.Q<VisualElement>("StatsWindowBar");
+            _siteBar = root.Q<VisualElement>("StatsSiteBar");
             for (int i = 0; i < _windows.Length; i++)
             {
                 _windows[i] = root.Q<Button>("StatsWindow" + i.ToString(CultureInfo.InvariantCulture));
@@ -405,6 +425,14 @@ namespace GameLogic.UI.Kit
         public void SelectWindow(int tier)
         {
             CurrentWindow = Math.Max(0, Math.Min(ProductionStats.TierCount - 1, tier));
+            _key = 0;
+            Refresh(force: true);
+        }
+
+        /// <summary>DEBT-FG8OUT01-02：生产页切换地点筛选（全局 / 家园 / 各已建前哨站；按钮与自检同一入口）。</summary>
+        public void SelectSite(string siteId)
+        {
+            CurrentSiteId = ProductionStats.NormalizeSiteId(siteId);
             _key = 0;
             Refresh(force: true);
         }
@@ -578,8 +606,8 @@ namespace GameLogic.UI.Kit
             StatsState st = state?.Stats;
             int key = HashCode.Combine(HashCode.Combine(ReactionAttribution.Revision, ReactionFeedback.Revision, (int)CurrentFilter, (int)GameText.Language, GameSettings.Revision,
                     st?.ReclaimSalvages ?? 0, st?.PlayerFrozen ?? 0, st?.PlayerAcidTicks ?? 0), // 战斗页不定时重读：统计累计变了也要重建
-                HashCode.Combine((int)CurrentTab, CurrentWindow, SelectedItemId, PlannerTargetId, PlannerRate, ResourcePins.Revision, _messageText),
-                HashCode.Combine(state != null ? state.GetHashCode() : 0, ShowAllItems, ItemSearch, HomeInventory.Revision));
+                HashCode.Combine((int)CurrentTab, CurrentWindow, CurrentSiteId, SelectedItemId, PlannerTargetId, PlannerRate, ResourcePins.Revision, _messageText),
+                HashCode.Combine(state != null ? state.GetHashCode() : 0, ShowAllItems, ItemSearch, HomeInventory.Revision, Campaign.WorldSim.OwnOutpostService.Revision));
             double now = Clock();
             bool timed = CurrentTab != StatsTab.Combat && now >= _nextReread;
             if (!force && key == _key && !timed)
@@ -601,6 +629,7 @@ namespace GameLogic.UI.Kit
             }
             SetVisible(_filterBar, CurrentTab == StatsTab.Combat);
             SetVisible(_windowBar, CurrentTab == StatsTab.Production);
+            SetVisible(_siteBar, CurrentTab == StatsTab.Production);
             SetVisible(_searchRow, CurrentTab == StatsTab.Production && ShowAllItems);
             SetVisible(_plannerBar, CurrentTab == StatsTab.Planner);
             SetVisible(_curveBox, false);
@@ -713,7 +742,7 @@ namespace GameLogic.UI.Kit
                 shown++;
                 string id = item.Id;
                 bool pinned = ResourcePins.IsPinned(state, id);
-                ProductionStats.ItemRate r = ProductionStats.RateOf(state, CurrentWindow, item);
+                ProductionStats.ItemRate r = ProductionStats.RateOf(state, CurrentWindow, CurrentSiteId, item);
                 string stock = HomeInventory.IsStorable(item)
                     ? ProductionStats.Amount(item, HomeInventory.Stock(state, item))
                     : GameText.Get("stats.prod.stock_none");
@@ -748,9 +777,62 @@ namespace GameLogic.UI.Kit
             return null;
         }
 
+        private void RefreshSiteBar(CampaignState state)
+        {
+            ProductionStats.CollectSiteOptions(state, _siteOptions);
+            bool found = false;
+            for (int i = 0; i < _siteOptions.Count; i++)
+            {
+                if (_siteOptions[i].SiteId == CurrentSiteId)
+                {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found)
+            {
+                CurrentSiteId = ProductionStats.SiteAll;
+            }
+            if (_siteBar == null)
+            {
+                return;
+            }
+            while (_siteButtons.Count < _siteOptions.Count)
+            {
+                int idx = _siteButtons.Count;
+                var b = new Button(() => OnSiteButtonClicked(idx)) { name = "StatsSite_" + idx.ToString(CultureInfo.InvariantCulture) };
+                b.AddToClassList("mw-btn");
+                b.AddToClassList("rl-tab");
+                _siteBar.Add(b);
+                _siteButtons.Add(b);
+            }
+            for (int i = 0; i < _siteButtons.Count; i++)
+            {
+                bool shown = i < _siteOptions.Count;
+                SetVisible(_siteButtons[i], shown);
+                if (!shown)
+                {
+                    continue;
+                }
+                ProductionStats.SiteOption opt = _siteOptions[i];
+                bool cur = opt.SiteId == CurrentSiteId;
+                _siteButtons[i].text = cur ? GameText.Format("ui.world.focus.current", opt.Label) : opt.Label;
+                _siteButtons[i].EnableInClassList("rl-selected", cur);
+            }
+        }
+
+        private void OnSiteButtonClicked(int idx)
+        {
+            if (idx >= 0 && idx < _siteOptions.Count)
+            {
+                SelectSite(_siteOptions[idx].SiteId);
+            }
+        }
+
         private string BuildProduction(CampaignState state)
         {
             _section.text = GameText.Get("stats.section.production");
+            RefreshSiteBar(state);
             for (int i = 0; i < _windows.Length; i++)
             {
                 string label = ProductionStats.WindowName(i);
@@ -767,55 +849,68 @@ namespace GameLogic.UI.Kit
                 // 审查修复（FGR-ECO-051）：不论有没有产线，都能从这里固定任意物品（新游戏的空状态也不挡住）。
                 return BuildAllItems(state);
             }
-            if (state == null || (!ProductionStats.HasAnyLine(state) && !AnyRecorded(state)))
+            bool isGlobal = string.IsNullOrEmpty(CurrentSiteId);
+            if (state == null || (isGlobal && !ProductionStats.HasAnyLine(state) && !ProductionStats.AnyRecorded(state)))
             {
                 _count.text = GameText.Format("stats.prod.count", 0);
                 SelectedItemId = null;
                 return GameText.Get("stats.prod.empty");
             }
-            ProductionStats.CollectRates(state, CurrentWindow, _rates);
-            // 固定了但这一窗口没有收支的物品也列出来（显示 0），方便对照目标。
-            foreach (PinnedItemRecord pin in ResourcePins.Pins(state))
+            ProductionStats.CollectRates(state, CurrentWindow, CurrentSiteId, _rates);
+            if (isGlobal)
             {
-                if (pin != null && ItemCatalog.TryGet(pin.ItemId, out ItemDef d) && _rates.FindIndex(r => r.Item == d) < 0)
+                // 固定了但这一窗口没有收支的物品也列出来（显示 0），方便对照目标。
+                foreach (PinnedItemRecord pin in ResourcePins.Pins(state))
                 {
-                    _rates.Add(ProductionStats.RateOf(state, CurrentWindow, d));
+                    if (pin != null && ItemCatalog.TryGet(pin.ItemId, out ItemDef d) && _rates.FindIndex(r => r.Item == d) < 0)
+                    {
+                        _rates.Add(ProductionStats.RateOf(state, CurrentWindow, CurrentSiteId, d));
+                    }
                 }
             }
             _count.text = GameText.Format("stats.prod.count", _rates.Count);
             float eff = ProductionStats.EffectiveSeconds(state, CurrentWindow);
             _specs.Add(new RowSpec
             {
-                Text = GameText.Format("stats.prod.window_line", ProductionStats.WindowName(CurrentWindow), Minutes(eff)),
+                Text = isGlobal
+                    ? GameText.Format("stats.prod.window_line", ProductionStats.WindowName(CurrentWindow), Minutes(eff))
+                    : GameText.Format("stats.prod.site_window_line", ProductionStats.SiteDisplayName(state, CurrentSiteId), ProductionStats.WindowName(CurrentWindow), Minutes(eff)),
                 Cls = "st-row-dim",
             });
-            IReadOnlyList<DeficitRecord> deficits = ProductionStats.Deficits(state);
-            bool anyDeficit = false;
-            foreach (DeficitRecord d in deficits)
+            if (isGlobal)
             {
-                if (d == null || !ItemCatalog.TryGet(d.ItemId, out ItemDef item))
+                IReadOnlyList<DeficitRecord> deficits = ProductionStats.Deficits(state);
+                bool anyDeficit = false;
+                foreach (DeficitRecord d in deficits)
                 {
-                    continue;
+                    if (d == null || !ItemCatalog.TryGet(d.ItemId, out ItemDef item))
+                    {
+                        continue;
+                    }
+                    if (!anyDeficit)
+                    {
+                        _specs.Add(new RowSpec { Text = GameText.Get("stats.deficit.title"), Cls = "st-row-title" });
+                        anyDeficit = true;
+                    }
+                    ProductionStats.ItemRate r = ProductionStats.RateOf(state, 1, item);
+                    string id = d.ItemId;
+                    _specs.Add(new RowSpec
+                    {
+                        Text = GameText.Format(d.Warned ? "stats.deficit.row_warned" : "stats.deficit.row", ProductionStats.DeficitText(state, d, item, r.Produced, r.Consumed)),
+                        Cls = "st-row-warn",
+                        Click = () => SelectItem(id),
+                        B1Text = GameText.Get("stats.bn.title_short"),
+                        B1 = () => SelectTab(StatsTab.Bottlenecks),
+                    });
                 }
-                if (!anyDeficit)
-                {
-                    _specs.Add(new RowSpec { Text = GameText.Get("stats.deficit.title"), Cls = "st-row-title" });
-                    anyDeficit = true;
-                }
-                ProductionStats.ItemRate r = ProductionStats.RateOf(state, 1, item);
-                string id = d.ItemId;
-                _specs.Add(new RowSpec
-                {
-                    Text = GameText.Format(d.Warned ? "stats.deficit.row_warned" : "stats.deficit.row", ProductionStats.DeficitText(state, d, item, r.Produced, r.Consumed)),
-                    Cls = "st-row-warn",
-                    Click = () => SelectItem(id),
-                    B1Text = GameText.Get("stats.bn.title_short"),
-                    B1 = () => SelectTab(StatsTab.Bottlenecks),
-                });
             }
             if (_rates.Count == 0)
             {
-                _specs.Add(new RowSpec { Text = GameText.Get("stats.prod.no_activity"), Cls = "st-row-dim" });
+                _specs.Add(new RowSpec
+                {
+                    Text = isGlobal ? GameText.Get("stats.prod.no_activity") : GameText.Format("stats.prod.site_no_activity", ProductionStats.SiteDisplayName(state, CurrentSiteId)),
+                    Cls = "st-row-dim",
+                });
             }
             else
             {
@@ -830,7 +925,8 @@ namespace GameLogic.UI.Kit
                 ItemDef item = r.Item;
                 string id = item.Id;
                 bool pinned = ResourcePins.IsPinned(state, id);
-                bool deficit = ProductionStats.IsDeficit(state, id, out bool warned);
+                bool warned = false;
+                bool deficit = isGlobal && ProductionStats.IsDeficit(state, id, out warned);
                 bool selected = id == SelectedItemId;
                 string text = GameText.Format("stats.prod.row", item.Name, ProductionStats.Rate(item, r.ProducedPerMinute), ProductionStats.Rate(item, r.ConsumedPerMinute),
                     Signed(item, r.NetPerMinute), ProductionStats.Amount(item, r.Produced), ProductionStats.Amount(item, r.Consumed));
@@ -854,11 +950,11 @@ namespace GameLogic.UI.Kit
                     B2 = () => OpenTab(StatsTab.Planner, id),
                 });
             }
-            // 速率曲线（选中物品，当前窗口每桶的产量 / 消耗）。
+            // 速率曲线（选中物品，当前地点与窗口每桶的产量 / 消耗）。
             if (SelectedItemId != null && ItemCatalog.TryGet(SelectedItemId, out ItemDef sel))
             {
                 SetVisible(_curveBox, true);
-                _seriesN = ProductionStats.Series(state, CurrentWindow, sel, _seriesP, _seriesC);
+                _seriesN = ProductionStats.Series(state, CurrentWindow, CurrentSiteId, sel, _seriesP, _seriesC);
                 float max = 0f;
                 for (int i = 0; i < _seriesN; i++)
                 {
@@ -878,26 +974,6 @@ namespace GameLogic.UI.Kit
         }
 
         private float _curveMax;
-
-        private static bool AnyRecorded(CampaignState state)
-        {
-            ProductionStatsState st = state?.Stats?.Production;
-            if (st?.Tiers == null)
-            {
-                return false;
-            }
-            foreach (ProdStatTierRecord t in st.Tiers)
-            {
-                foreach (ProdStatBucketRecord b in t?.Buckets ?? Array.Empty<ProdStatBucketRecord>())
-                {
-                    if (b != null && b.Index >= 0 && ((b.Produced?.Length ?? 0) > 0 || (b.Consumed?.Length ?? 0) > 0))
-                    {
-                        return true;
-                    }
-                }
-            }
-            return false;
-        }
 
         private string BuildBuildings(CampaignState state)
         {

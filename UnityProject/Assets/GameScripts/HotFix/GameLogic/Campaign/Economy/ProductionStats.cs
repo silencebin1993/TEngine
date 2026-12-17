@@ -19,7 +19,7 @@ namespace GameLogic.Campaign.Economy
     ///   持续超过 eco.stats.deficit_minutes 发一次警告（同一段赤字只发一次），收支恢复就清掉。
     /// - <b>瓶颈 / 建筑效率</b>：读每座生产建筑自己的 10 分钟桶（<see cref="ProducerStatBucket"/>，缺料步数随生产步累加），只在面板打开时按节流查询，O(生产建筑 × 桶数)。
     /// </summary>
-    public static class ProductionStats
+    public static partial class ProductionStats
     {
         public const int TierCount = 4;
 
@@ -62,30 +62,19 @@ namespace GameLogic.Campaign.Economy
             DeficitChecks = 0;
             DeficitWarnings = 0;
             RecordMs = 0;
+            ResetSiteIndex();
             Revision++;
         }
 
         // ── 记账 ─────────────────────────────────────────────────────────────
 
-        /// <summary>固体按件、流体按升（配方行的单位）。</summary>
-        public static void RecordUnits(CampaignState state, ItemDef item, long amount, bool produced)
-        {
-            if (item == null || amount <= 0)
-            {
-                return;
-            }
-            Record(state, item.Id, item.Form == ItemForm.Fluid ? amount * 1000L : amount, produced);
-        }
+        /// <summary>固体按件、流体按升（配方行的单位；未指定地点时默认归入家园并同步计入全局）。</summary>
+        public static void RecordUnits(CampaignState state, ItemDef item, long amount, bool produced) =>
+            RecordUnits(state, item, amount, produced, SiteHome);
 
-        /// <summary>流体按毫升（流体泵、燃油发电机、废液池按毫升精确累计）。</summary>
-        public static void RecordFluidMl(CampaignState state, ItemDef fluid, long ml, bool produced)
-        {
-            if (fluid == null || ml <= 0)
-            {
-                return;
-            }
-            Record(state, fluid.Id, ml, produced);
-        }
+        /// <summary>流体按毫升（流体泵、燃油发电机、废液池按毫升精确累计；未指定地点时默认归入家园并同步计入全局）。</summary>
+        public static void RecordFluidMl(CampaignState state, ItemDef fluid, long ml, bool produced) =>
+            RecordFluidMl(state, fluid, ml, produced, SiteHome);
 
         /// <summary>燃油发电机燃油耗尽一次（存档计数）。</summary>
         public static void NoteFuelOut(CampaignState state)
@@ -98,15 +87,10 @@ namespace GameLogic.Campaign.Economy
         }
 
         /// <summary>经济账本 / 家园资源类型（"Scrap" / "TechData" / 物品 ID）的收支：按件记。</summary>
-        public static void RecordResource(CampaignState state, string resourceType, long amount, bool produced)
-        {
-            if (amount > 0 && ItemCatalog.TryGetByResource(resourceType, out ItemDef def))
-            {
-                RecordUnits(state, def, amount, produced);
-            }
-        }
+        public static void RecordResource(CampaignState state, string resourceType, long amount, bool produced) =>
+            RecordResource(state, resourceType, amount, produced, SiteHome);
 
-        private static void Record(CampaignState state, string itemId, long amount, bool produced)
+        private static void Record(CampaignState state, string itemId, long amount, bool produced, string siteId = SiteHome)
         {
             if (state == null || string.IsNullOrEmpty(itemId))
             {
@@ -120,7 +104,7 @@ namespace GameLogic.Campaign.Economy
             int n = _cachedBuckets;
             for (int tier = 0; tier < TierCount; tier++)
             {
-                ProdStatBucketRecord b = CurrentBucket(st, tier, now, hz, n, _cachedTierSeconds[tier]);
+                ProdStatBucketRecord b = CurrentBucket(st.Tiers, tier, now, hz, n, _cachedTierSeconds[tier]);
                 if (produced)
                 {
                     Add(ref b.Produced, itemId, amount);
@@ -130,6 +114,8 @@ namespace GameLogic.Campaign.Economy
                     Add(ref b.Consumed, itemId, amount);
                 }
             }
+            // DEBT-FG8OUT01-02：同步记录到对应地点（家园 / 前哨站）的分维度环形桶。
+            RecordToSite(st, siteId, itemId, amount, produced, now, hz, n);
             RecordCount++;
             RecordMs += (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             // FG4-ECO-09：远征在外时同一笔也记进离家报告（同一记账口径，FGT-ECO-007 报告产量 = 统计窗口的产量）。
@@ -166,6 +152,7 @@ namespace GameLogic.Campaign.Economy
                 }
                 st.Tiers = next;
             }
+            EnsureSites(st);
             return st;
         }
 
@@ -188,9 +175,9 @@ namespace GameLogic.Campaign.Economy
             _cachedTuningRevision = GridContent.Revision;
         }
 
-        private static ProdStatBucketRecord CurrentBucket(ProductionStatsState st, int tier, long now, int hz, int n, int sec)
+        private static ProdStatBucketRecord CurrentBucket(ProdStatTierRecord[] tiers, int tier, long now, int hz, int n, int sec)
         {
-            ProdStatTierRecord t = st.Tiers[tier] ?? (st.Tiers[tier] = new ProdStatTierRecord());
+            ProdStatTierRecord t = tiers[tier] ?? (tiers[tier] = new ProdStatTierRecord());
             if (t.BucketSeconds != sec || t.Buckets == null || t.Buckets.Length != n)
             {
                 // 调参改了桶长 / 桶数：该窗口整体重建（旧桶的时间划分对不上）。
@@ -263,76 +250,13 @@ namespace GameLogic.Campaign.Economy
             return (float)Math.Max(sec, covered);
         }
 
-        /// <summary>窗口里有收支的全部物品（按物品表顺序）。O(桶数 × 物品种类)。</summary>
-        public static void CollectRates(CampaignState state, int tier, List<ItemRate> into)
-        {
-            into.Clear();
-            ProdStatTierRecord t = TierOf(state, tier);
-            if (t == null)
-            {
-                return;
-            }
-            long nowIdx = GameClock.Ticks / Math.Max(1L, (long)t.BucketSeconds * Math.Max(1, GameClock.StepHz));
-            int n = t.Buckets.Length;
-            var raw = new Dictionary<string, (long P, long C)>(StringComparer.Ordinal);
-            foreach (ProdStatBucketRecord b in t.Buckets)
-            {
-                if (b == null || b.Index < 0 || b.Index > nowIdx || b.Index <= nowIdx - n)
-                {
-                    continue;
-                }
-                foreach (ItemAmountRecord r in b.Produced ?? Array.Empty<ItemAmountRecord>())
-                {
-                    if (r != null && r.Amount > 0)
-                    {
-                        raw.TryGetValue(r.ItemId, out (long P, long C) v);
-                        raw[r.ItemId] = (v.P + r.Amount, v.C);
-                    }
-                }
-                foreach (ItemAmountRecord r in b.Consumed ?? Array.Empty<ItemAmountRecord>())
-                {
-                    if (r != null && r.Amount > 0)
-                    {
-                        raw.TryGetValue(r.ItemId, out (long P, long C) v);
-                        raw[r.ItemId] = (v.P, v.C + r.Amount);
-                    }
-                }
-            }
-            float minutes = EffectiveSeconds(state, tier) / 60f;
-            foreach (ItemDef d in ItemCatalog.Items)
-            {
-                if (raw.TryGetValue(d.Id, out (long P, long C) v))
-                {
-                    into.Add(Make(d, v.P, v.C, minutes));
-                }
-            }
-        }
+        /// <summary>窗口里有收支的全部物品（全局，按物品表顺序）。O(桶数 × 物品种类)。</summary>
+        public static void CollectRates(CampaignState state, int tier, List<ItemRate> into) =>
+            CollectRates(state, tier, SiteAll, into);
 
-        /// <summary>一种物品在一个窗口里的收支（没有记录 = 全 0）。</summary>
-        public static ItemRate RateOf(CampaignState state, int tier, ItemDef item)
-        {
-            if (item == null)
-            {
-                return default;
-            }
-            ProdStatTierRecord t = TierOf(state, tier);
-            long p = 0, c = 0;
-            if (t != null)
-            {
-                long nowIdx = GameClock.Ticks / Math.Max(1L, (long)t.BucketSeconds * Math.Max(1, GameClock.StepHz));
-                int n = t.Buckets.Length;
-                foreach (ProdStatBucketRecord b in t.Buckets)
-                {
-                    if (b == null || b.Index < 0 || b.Index > nowIdx || b.Index <= nowIdx - n)
-                    {
-                        continue;
-                    }
-                    p += Sum(b.Produced, item.Id);
-                    c += Sum(b.Consumed, item.Id);
-                }
-            }
-            return Make(item, p, c, EffectiveSeconds(state, tier) / 60f);
-        }
+        /// <summary>一种物品在一个窗口里的收支（全局，没有记录 = 全 0）。</summary>
+        public static ItemRate RateOf(CampaignState state, int tier, ItemDef item) =>
+            RateOf(state, tier, SiteAll, item);
 
         private static ItemRate Make(ItemDef d, long p, long c, float minutes)
         {
@@ -363,49 +287,13 @@ namespace GameLogic.Campaign.Economy
             return 0;
         }
 
-        private static ProdStatTierRecord TierOf(CampaignState state, int tier)
-        {
-            ProductionStatsState st = state?.Stats?.Production;
-            if (st?.Tiers == null || tier < 0 || tier >= st.Tiers.Length)
-            {
-                return null;
-            }
-            ProdStatTierRecord t = st.Tiers[tier];
-            return t?.Buckets == null || t.Buckets.Length == 0 || t.BucketSeconds <= 0 ? null : t;
-        }
+        private static ProdStatTierRecord TierOf(CampaignState state, int tier) => TierOf(state, tier, SiteAll);
 
         /// <summary>
-        /// 速率曲线（FGU-13）：窗口里每桶的产量 / 消耗（显示单位：件或升，旧桶在前；没记录的桶 = 0）。返回桶数。
+        /// 速率曲线（FGU-13）：窗口里每桶的产量 / 消耗（全局，显示单位：件或升，旧桶在前；没记录的桶 = 0）。返回桶数。
         /// </summary>
-        public static int Series(CampaignState state, int tier, ItemDef item, float[] produced, float[] consumed)
-        {
-            int n = BucketCount;
-            Array.Clear(produced, 0, Math.Min(n, produced.Length));
-            Array.Clear(consumed, 0, Math.Min(n, consumed.Length));
-            ProdStatTierRecord t = TierOf(state, tier);
-            if (t == null || item == null)
-            {
-                return Math.Min(n, produced.Length);
-            }
-            float div = item.Form == ItemForm.Fluid ? 1000f : 1f;
-            long nowIdx = GameClock.Ticks / Math.Max(1L, (long)t.BucketSeconds * Math.Max(1, GameClock.StepHz));
-            int len = t.Buckets.Length;
-            foreach (ProdStatBucketRecord b in t.Buckets)
-            {
-                if (b == null || b.Index < 0 || b.Index > nowIdx || b.Index <= nowIdx - len)
-                {
-                    continue;
-                }
-                int at = len - 1 - (int)(nowIdx - b.Index);
-                if (at < 0 || at >= produced.Length || at >= consumed.Length)
-                {
-                    continue;
-                }
-                produced[at] = Sum(b.Produced, item.Id) / div;
-                consumed[at] = Sum(b.Consumed, item.Id) / div;
-            }
-            return Math.Min(len, produced.Length);
-        }
+        public static int Series(CampaignState state, int tier, ItemDef item, float[] produced, float[] consumed) =>
+            Series(state, tier, SiteAll, item, produced, consumed);
 
         /// <summary>家园有没有任何产线（任何一座生产建筑，或统计里已经有过收支）；都没有时面板显示空状态（卡片负向）。</summary>
         public static bool HasAnyLine(CampaignState state)

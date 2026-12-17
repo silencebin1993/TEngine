@@ -134,8 +134,8 @@ namespace GameLogic.EditorTools
             int uniques = CarrierReadings.Components.Count(c => c.Source == ComponentCatalog.SourceUnique);
             int flags = CarrierReadings.Components.Count(c => !string.IsNullOrEmpty(c.Faction) && c.Faction != "none");
             var roster = MachineMorph.MorphComponents;
-            Expect(ids.Count == 16 && roster.All(ids.Contains) && NewComponents.All(ids.Contains) && flags == 5 && uniques == 4, // FG11-E2E-01：EMG4-LOOT-01 的 4 个 + FG11-FAC-01 的 comp_heat_repeater；FG15-BAL-01 独特组件 4 个
-                $"fg.TbCombatComponent 名表 16 个（{string.Join("、", ids)}）+ 阵营标志组件 {flags} 行 + 独特组件 {uniques} 行");
+            Expect(ids.Count == 16 && ids.All(roster.Contains) && roster.Count == ids.Count + flags + uniques && MachineMorph.PendingMorphComponents.Count == 0 && NewComponents.All(ids.Contains) && flags == 5 && uniques == 4, // DEBT-EMG4E2E01-02：全部 25 个作战组件（名表 16 + 阵营标志 5 + 独特 4）均已进 MorphComponents，Pending 为空
+                $"fg.TbCombatComponent 名表 16 个（{string.Join("、", ids)}）+ 阵营标志组件 {flags} 行 + 独特组件 {uniques} 行（形变全量 {roster.Count} 个、待补 {MachineMorph.PendingMorphComponents.Count} 个）");
             CarrierReadings.TryGetComponent(ComponentCatalog.CompOrbitId, out CombatComponent orbit);
             CarrierReadings.TryGetComponent(ComponentCatalog.CompSentryId, out CombatComponent sentry);
             CarrierReadings.TryGetComponent(ComponentCatalog.CompPulserId, out CombatComponent pulser);

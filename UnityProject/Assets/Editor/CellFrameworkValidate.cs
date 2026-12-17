@@ -678,6 +678,7 @@ namespace GameLogic.EditorTools
             Seg("FgSignalGhostSelfCheck", FgSignalGhostSelfCheck.Run); // FG12-EVT-03 信号幽灵（FGT-EVT-004）：剧情首次 / 随机、预警杂波、夺控、反向接入、击倒瘫痪、奖励、负向、倍速 / 观察 / 存读档
             Seg("FgOrbitalDropSelfCheck", FgOrbitalDropSelfCheck.Run); // FG12-EVT-04 轨道坠落（FGT-EVT-005）：多种子落点离核心 ≥ 12 格、60 秒预警（地图 / 小地图 / 主视图）、撞击（建筑 / 单位 / 护盾吸收）、坠落残骸、奖励、关键建筑与自动重建、倍速 / 观察 / 存读档
             Seg("FgCaravanSelfCheck", FgCaravanSelfCheck.Run); // FG12-EVT-06 流浪商队（FGT-EVT-007）：第一幕末起来访、停留 1 游戏日、中立不进内核、3～5 件三类商品刷新、交易（准入 / 遗产唯一 / 重复部件只加库存）、差额说明、突袭将至提前离开、面板 / 倍速 / 观察 / 存读档
+            Seg("FgWorldEventsAndMapSelfCheck", FgWorldEventsAndMapSelfCheck.Run); // FG-GAP-272 阵营交战 & 遗迹苏醒、FG-GAP-247 商队双地图标记与死键收口、DEBT-FG0UX01-12 远征与合成失败通知定位
             Seg("FgDecoyTerminalSelfCheck", FgDecoyTerminalSelfCheck.Run); // FG12-EVT-05 诱饵终端（FGT-EVT-006）：多种子点位、外观破绽、标记器扫描识别 / 安全拆除、不扫描被伏击 / 雷区、三选一、重复触发 / 超时 / 排队 / 频率关闭、倍速 / 观察 / 存读档 / 内核重建
             // FG13-END-01 返航工程（FG11 FGR-END-001 / 002，FGT-END-002）：五个巨构阶段、传送带 / 管线送入、持续供电、进度与预计时间、阶段突袭、受损暂停不倒退、被摧毁重建接着做、供给中断、
             // 巨构蓝图解锁与第三幕、舰队阶段消息、暂停与 0.5x～3x、观察一致、真文件存读档、工地面板、性能。
@@ -696,6 +697,7 @@ namespace GameLogic.EditorTools
             // 坚守记录面板与说明、普通突袭不占序号、没建出计划同序号重发、暂停与 0.5x～3x、存读档、观察一致、坚守结束总结页与读档、轨道坠落更频繁与最后一组遗产。
             Seg("FgPostgameSelfCheck", FgPostgameSelfCheck.Run);
             Seg("FgSandboxSelfCheck", FgSandboxSelfCheck.Run); // FG14-SBX-02 自定义沙盒
+            Seg("FgCreativeAndSiteStatsSelfCheck", FgCreativeAndSiteStatsSelfCheck.Run); // FG-GAP-253 创造模式 & DEBT-FG8OUT01-02 分地点产量统计
             Seg("FgAchievementSelfCheck", FgAchievementSelfCheck.Run); // FG15-SYS-04 Steam 集成与成就
             // FG15-UX-04 引导与教学全集（FG13 FGR-UX-040～042，FGT-UX-005）：钩子 ↔ 引导内容对照表（Known 全集、源码扫描、FGR-UX-040 清单、FG19 B01）、首次一次、演习式多步、
             // 排队不叠加、跳过 / 关闭后重新打开 / 重看不改已看、不阻塞、暂停与 0.5x～3x、存读档、引导与帮助面板、每个面板的“?”。
@@ -906,6 +908,7 @@ namespace GameLogic.EditorTools
             Seg("FgEmgCapacitySelfCheck", FgEmgCapacitySelfCheck.Run); // EMGR-MAT-01：敌方结构单位挨斑块、读法区域上限 2048 与迁入交斑块层、喷淋池 / 油迹并入物质斑块上限（拒绝计数可见）
             Seg("FgEmgReclaimSelfCheck", FgEmgReclaimSelfCheck.Run); // EMG2-RECL-01：回收修复拆残骸、桥接导线、蔓延真扩散（FGT-EMG-037 / 033 / 031 对应部分）
             Seg("FgEmgPersistSelfCheck", FgEmgPersistSelfCheck.Run); // EMG2-PERSIST-01：场地物长期留存、固态挡弹、抛射再弹、清除工作单、堵路警告（FGT-EMG-060 阶段 2、FGT-EMG-040、FGT-EMG-036 第 2 条）
+            Seg("FgScrapAndClearWorkOrderSelfCheck", FgScrapAndClearWorkOrderSelfCheck.Run); // FG-GAP-100 主动报废机器、FG-GAP-246 残骸/固态场地物清除与回收、FG-GAP-270 传送带规划遇场地物挂起与恢复
             Seg("FgEmg2ExitSelfCheck", FgEmg2ExitSelfCheck.Run); // EMG2-E2E-01：阶段 2 出口门禁、反向场景映射、右键修复
             Seg("FgEmgDiscoverySelfCheck", FgEmgDiscoverySelfCheck.Run); // EMG2-DISC-01：首次发现、语法发现、旧档、交互伤害归因与友伤（FGT-EMG-062 / 041 / 038）
             Seg("FgEmgChassisSelfCheck", FgEmgChassisSelfCheck.Run); // EMG3-CHS-01：四种现行底盘特性、chs.* 状态端口、冲刺 / 冲撞、哨戒桩导体、快照 18（FGT-EMG-050）
@@ -929,6 +932,7 @@ namespace GameLogic.EditorTools
             // FG15-PL-01：表现泳道合流——PL 自检（URP 切换 / 地形 URP 子着色器 / 材质工厂 / 表现宿主 / 时钟 / 机器 Rig 等，跳过会换场景的 Lab 段）与 URP 材质审计（MERGE-PLAN §5.3）。
             Seg("PresentationValidate", PresentationValidate.Run);
             Seg("FgUrpMaterialAudit", FgUrpMaterialAudit.Run);
+            Seg("FgStaticBindingAudit", FgStaticBindingAudit.Run); // FG15-ACC-03：静态绑定与资源断链审计（含负向自测）
             // FG15-QA-01 反向旅程全集：回归包清单门禁（tools/reverse_pack.txt）、IC-REQ-022 覆盖矩阵（FG-M0～M14、FG-EMG 1～4、EMG-R × 六类）与本轮运行期交叉核对、
             // 旧断言新口径（不按旧表下标读反应计数、不断言倍率）、一键回归时对照 M10-BASELINE 写回归报告、负向矩阵。必须排在全部段之后（核它们本轮的结果）。
             Seg(FgReversePackSelfCheck.SegmentName, FgReversePackSelfCheck.Run);
