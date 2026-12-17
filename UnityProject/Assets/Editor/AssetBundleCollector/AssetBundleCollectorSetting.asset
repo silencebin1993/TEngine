@@ -23,7 +23,7 @@ MonoBehaviour:
     LocationToLower: 0
     IncludeAssetGUID: 0
     AutoCollectShaders: 1
-    IgnoreRuleName: NormalIgnoreRule
+    IgnoreRuleName: ProjectIgnoreRule
     Groups:
     - GroupName: Actor
       GroupDesc: 
@@ -191,7 +191,7 @@ MonoBehaviour:
     LocationToLower: 0
     IncludeAssetGUID: 0
     AutoCollectShaders: 1
-    IgnoreRuleName: NormalIgnoreRule
+    IgnoreRuleName: ProjectIgnoreRule
     Groups:
     - GroupName: ModelGroup
       GroupDesc: 
@@ -210,7 +210,7 @@ MonoBehaviour:
     LocationToLower: 0
     IncludeAssetGUID: 0
     AutoCollectShaders: 1
-    IgnoreRuleName: NormalIgnoreRule
+    IgnoreRuleName: ProjectIgnoreRule
     Groups:
     - GroupName: ModelGroup
       GroupDesc: 
@@ -229,7 +229,7 @@ MonoBehaviour:
     LocationToLower: 0
     IncludeAssetGUID: 0
     AutoCollectShaders: 1
-    IgnoreRuleName: NormalIgnoreRule
+    IgnoreRuleName: ProjectIgnoreRule
     Groups:
     - GroupName: ModelGroup
       GroupDesc: 

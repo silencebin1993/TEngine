@@ -22,7 +22,7 @@ namespace BinGames.Sim.TerrainGenV6
         public float3 Position;
         public float3 Normal;
         public float4 Tangent;
-        public float2 Uv;
+        public float3 Uv;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -43,10 +43,12 @@ namespace BinGames.Sim.TerrainGenV6
     {
         public int GridDim; // 32 (LOD0), 16 (LOD1), 8 (LOD2)
         public float TierStepMeters;
+        public int ControlSlice;
 
         [ReadOnly] public NativeArray<byte> TerrainCode;
         [ReadOnly] public NativeArray<ChunkSemanticCell> Semantic;
-        public Mesh.MeshData MeshData;
+        [WriteOnly] public NativeArray<TerrainV6Vertex> OutVerts;
+        [WriteOnly] public NativeArray<uint> OutIndices;
 
         public void Execute()
         {
@@ -54,20 +56,6 @@ namespace BinGames.Sim.TerrainGenV6
             int step = CS / GridDim;
             int vDim = GridDim + 1;
             int vertexCount = vDim * vDim;
-            int indexCount = GridDim * GridDim * 6;
-
-            var layout = new NativeArray<VertexAttributeDescriptor>(4, Allocator.Temp);
-            layout[0] = new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 3);
-            layout[1] = new VertexAttributeDescriptor(VertexAttribute.Normal, VertexAttributeFormat.Float32, 3);
-            layout[2] = new VertexAttributeDescriptor(VertexAttribute.Tangent, VertexAttributeFormat.Float32, 4);
-            layout[3] = new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 2);
-
-            MeshData.SetVertexBufferParams(vertexCount, layout);
-            MeshData.SetIndexBufferParams(indexCount, IndexFormat.UInt32);
-            layout.Dispose();
-
-            NativeArray<TerrainV6Vertex> verts = MeshData.GetVertexData<TerrainV6Vertex>();
-            NativeArray<uint> indices = MeshData.GetIndexData<uint>();
 
             var heights = new NativeArray<float>(vertexCount, Allocator.Temp);
             for (int vy = 0; vy < vDim; vy++)
@@ -110,12 +98,12 @@ namespace BinGames.Sim.TerrainGenV6
                     float spanZ = (vy == 0 || vy == vDim - 1) ? cellWorldSpan : cellWorldSpan * 2.0f;
                     float3 normal = math.normalize(new float3((hL - hR) / spanX, 1.0f, (hD - hU) / spanZ));
 
-                    verts[vIdx] = new TerrainV6Vertex
+                    OutVerts[vIdx] = new TerrainV6Vertex
                     {
                         Position = new float3(vx * cellWorldSpan, heights[vIdx], vy * cellWorldSpan),
                         Normal = normal,
                         Tangent = new float4(1f, 0f, 0f, 1f),
-                        Uv = new float2(vx * invDim, vy * invDim),
+                        Uv = new float3(vx * invDim, vy * invDim, ControlSlice),
                     };
                 }
             }
@@ -132,18 +120,14 @@ namespace BinGames.Sim.TerrainGenV6
                     uint v11 = v01 + 1;
 
                     // Unity 左手系顺时针正面 (+Y 朝上)
-                    indices[write++] = v00;
-                    indices[write++] = v01;
-                    indices[write++] = v11;
-                    indices[write++] = v00;
-                    indices[write++] = v11;
-                    indices[write++] = v10;
+                    OutIndices[write++] = v00;
+                    OutIndices[write++] = v01;
+                    OutIndices[write++] = v11;
+                    OutIndices[write++] = v00;
+                    OutIndices[write++] = v11;
+                    OutIndices[write++] = v10;
                 }
             }
-
-            MeshData.subMeshCount = 1;
-            MeshData.SetSubMesh(0, new SubMeshDescriptor(0, indexCount, MeshTopology.Triangles),
-                MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices);
         }
     }
 
@@ -406,29 +390,56 @@ namespace BinGames.Sim.TerrainGenV6
             ChunkSemanticCell[] semantic,
             TerrainV6LodLevel lod,
             Mesh targetMesh,
-            float tierStepMeters = TerrainV6Const.DefaultTierStepMeters)
+            float tierStepMeters = TerrainV6Const.DefaultTierStepMeters,
+            int controlSlice = 0)
         {
             if (terrainCode == null || semantic == null || targetMesh == null) return;
             if (terrainCode.Length != TerrainV6Const.ChunkCells || semantic.Length != TerrainV6Const.ChunkCells) return;
 
             int dim = GridDimForLod(lod);
+            int vDim = dim + 1;
+            int vertexCount = vDim * vDim;
+            int indexCount = dim * dim * 6;
+
             var naCode = new NativeArray<byte>(terrainCode, Allocator.TempJob);
             var naSem = new NativeArray<ChunkSemanticCell>(semantic, Allocator.TempJob);
-            Mesh.MeshDataArray mda = Mesh.AllocateWritableMeshData(1);
+            var outVerts = new NativeArray<TerrainV6Vertex>(vertexCount, Allocator.TempJob);
+            var outIndices = new NativeArray<uint>(indexCount, Allocator.TempJob);
 
             var job = new JobBuildTerrainMeshV6
             {
                 GridDim = dim,
                 TierStepMeters = tierStepMeters,
+                ControlSlice = controlSlice,
                 TerrainCode = naCode,
                 Semantic = naSem,
-                MeshData = mda[0],
+                OutVerts = outVerts,
+                OutIndices = outIndices,
             };
             job.Run();
 
-            Mesh.ApplyAndDisposeWritableMeshData(mda, targetMesh, MeshUpdateFlags.DontRecalculateBounds);
-            targetMesh.bounds = new Bounds(new Vector3(16f, 2f, 16f), new Vector3(32f, 16f, 32f));
+            Mesh.MeshDataArray mda = Mesh.AllocateWritableMeshData(1);
+            Mesh.MeshData md = mda[0];
+            var layout = new NativeArray<VertexAttributeDescriptor>(4, Allocator.Temp);
+            layout[0] = new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 3);
+            layout[1] = new VertexAttributeDescriptor(VertexAttribute.Normal, VertexAttributeFormat.Float32, 3);
+            layout[2] = new VertexAttributeDescriptor(VertexAttribute.Tangent, VertexAttributeFormat.Float32, 4);
+            layout[3] = new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 3);
+            md.SetVertexBufferParams(vertexCount, layout);
+            md.SetIndexBufferParams(indexCount, IndexFormat.UInt32);
+            layout.Dispose();
 
+            md.GetVertexData<TerrainV6Vertex>().CopyFrom(outVerts);
+            md.GetIndexData<uint>().CopyFrom(outIndices);
+            md.subMeshCount = 1;
+            md.SetSubMesh(0, new SubMeshDescriptor(0, indexCount, MeshTopology.Triangles),
+                MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices);
+
+            Mesh.ApplyAndDisposeWritableMeshData(mda, targetMesh, MeshUpdateFlags.DontRecalculateBounds);
+            targetMesh.bounds = new Bounds(new Vector3(16f, 6f, 16f), new Vector3(32f, 28f, 32f));
+
+            outVerts.Dispose();
+            outIndices.Dispose();
             naCode.Dispose();
             naSem.Dispose();
         }

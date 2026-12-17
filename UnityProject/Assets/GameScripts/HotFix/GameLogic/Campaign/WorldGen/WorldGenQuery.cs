@@ -160,6 +160,12 @@ namespace GameLogic.Campaign.WorldGen
         {
             terrain = 0;
             pollution = 0;
+            if (Terrain.TerrainV6CampaignBridge.ShouldUseGenV6Terrain(state))
+            {
+                var ctxV6 = Terrain.TerrainV6CampaignBridge.GetOrCreateCampaignContext(state);
+                ctxV6.Source.Sample(x, y, out terrain, out pollution);
+                return true;
+            }
             WorldGenContext ctx = Context(state);
             if (ctx == null)
             {
@@ -183,6 +189,14 @@ namespace GameLogic.Campaign.WorldGen
             if (!GeneratedTerrainAt(state, x, y, out byte t, out _))
             {
                 return false;
+            }
+            if (Terrain.TerrainV6CampaignBridge.ShouldUseGenV6Terrain(state))
+            {
+                return t != BinGames.Sim.TerrainGenV6.TerrainCodeV6.Water
+                    && t != BinGames.Sim.TerrainGenV6.TerrainCodeV6.DeepWater
+                    && t != BinGames.Sim.TerrainGenV6.TerrainCodeV6.Cliff
+                    && t != BinGames.Sim.TerrainGenV6.TerrainCodeV6.LowCliff
+                    && t != BinGames.Sim.TerrainGenV6.TerrainCodeV6.CoverWall;
             }
             WorldGenContext ctx = Context(state);
             return t != ctx.Source.Params.CodeCliff && t != ctx.Source.Params.CodeWater;

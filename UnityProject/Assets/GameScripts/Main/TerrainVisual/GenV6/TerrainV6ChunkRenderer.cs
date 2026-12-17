@@ -13,7 +13,6 @@ namespace BinGames.TerrainVisual.GenV6
     /// </summary>
     public sealed class TerrainV6ChunkRenderer : IDisposable
     {
-        private static readonly int PropChunkControlParams = Shader.PropertyToID("_ChunkControlParams");
         private static readonly int PropPropInstances = Shader.PropertyToID("_TerrainPropInstances");
 
         public const string GroundShaderName = "BinGames/Terrain/PlanetGroundV6";
@@ -45,7 +44,6 @@ namespace BinGames.TerrainVisual.GenV6
         private readonly TerrainV6PaletteBinder _paletteBinder;
         private readonly Dictionary<long, RenderSlot> _active = new Dictionary<long, RenderSlot>();
         private readonly Stack<RenderSlot> _pool = new Stack<RenderSlot>();
-        private readonly MaterialPropertyBlock _mpb = new MaterialPropertyBlock();
 
         private Material _ownedGroundMat;
         private Material _ownedWaterMat;
@@ -280,25 +278,17 @@ namespace BinGames.TerrainVisual.GenV6
             Graphics.RenderMeshIndirect(rp, _activePropMesh, _indirectArgsBuffer);
         }
 
-        /// <summary>当父节点因 ViewOrigin 浮动原点重置位置时，刷新全部活跃区块的控制图世界坐标参数。</summary>
+        /// <summary>控制图切片索引已通过顶点 TEXCOORD0.z 传入，彻底免疫 ViewOrigin 漂移并保持 SRP Batcher 零 MPB 合批。</summary>
         public void RefreshAllChunkControlParams()
         {
-            if (_disposed) return;
-            foreach (var kv in _active)
-            {
-                ApplyChunkControlProperty(kv.Value);
-            }
+            // 保留空方法以兼容已有外部调用；无需再每帧刷新 MaterialPropertyBlock。
         }
 
-        private void ApplyChunkControlProperty(RenderSlot slot)
+        private static void ApplyChunkControlProperty(RenderSlot slot)
         {
-            if (slot.GroundRenderer == null) return;
-            _mpb.Clear();
-            Vector3 worldPos = slot.RootGo != null
-                ? slot.RootGo.transform.position
-                : new Vector3(slot.ChunkX * 32f + OriginOffset.x, OriginOffset.y, slot.ChunkY * 32f + OriginOffset.z);
-            _mpb.SetVector(PropChunkControlParams, new Vector4(worldPos.x, worldPos.z, 1f / 32f, slot.ControlSlice));
-            slot.GroundRenderer.SetPropertyBlock(_mpb);
+            if (slot?.GroundRenderer == null) return;
+            // 严禁在 URP 17 Forward+ 地表网格上挂载 MaterialPropertyBlock（会破坏 SRP Batcher 导致主方向光丢失）
+            slot.GroundRenderer.SetPropertyBlock(null);
         }
 
         private RenderSlot PopOrCreateSlot()

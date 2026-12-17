@@ -48,7 +48,7 @@ half4 TerrainLit(float3 positionWS, float3 normalWS, float4 positionCS, half fog
 #if !defined(UNITY_COLORSPACE_GAMMA)
     // 原 shader 的光照在 Gamma 空间里累加（环境 + 主光直接相加）；Linear 下同样的灯相加后暗部压暗约 30%、黑块变多（PL-RP-02 实测 32×32 黑块 1 → 3、夜里 3 → 15）。
     // 受光颜色按显示伽马 TERRAIN_GAMMA_LIFT 提一次暗部，回到 Built-in 的明暗分布。shortcut: 全局常数，PL-TER-04（地形 shader 家族）/ PL-LOOK-01（曝光）接手时去掉
-    c.rgb = TL(pow(TG(max(c.rgb, 0)), TERRAIN_GAMMA_LIFT));
+    c.rgb = TL(pow(max(TG(max(c.rgb, 0)), 0), TERRAIN_GAMMA_LIFT));
 #endif
     c.rgb = MixFog(c.rgb, fogFactor);
     c.a = 1;

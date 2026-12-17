@@ -56,7 +56,6 @@ namespace GameLogic.Campaign.WorldSim
         private static int _genV6CoreY;
         private static string _genV6SourceId;
         private static bool _genV6Logged;
-        private static Light _cachedSunLight;
 
         /// <summary>FG0-ARCH-06：当前画出来的据点 / 巡逻标记数（自检：迷雾外不画、休眠的也按“此刻”位置画）。</summary>
         public static int VisibleOutpostMarkerCount { get; private set; }
@@ -700,7 +699,6 @@ namespace GameLogic.Campaign.WorldSim
             _genV6Presenter = null;
             _genV6Root = null;
             _genV6Logged = false;
-            _cachedSunLight = null;
             _terrain?.Dispose();
             _terrain = null;
             if (_pcgProfile != null)
@@ -794,11 +792,6 @@ namespace GameLogic.Campaign.WorldSim
             bool pollutionView = GameLogic.View.OverlayService.Active == GameLogic.View.OverlayKind.Pollution;
             bool whiteTideRevealed = Endgame.BeachheadService.Landed(state) || _genV6Presenter.Context.WhiteTideActivated;
 
-            if (_cachedSunLight == null)
-            {
-                _cachedSunLight = RenderSettings.sun;
-            }
-
             _genV6Presenter.SyncCampaignWindow(
                 state,
                 map,
@@ -809,7 +802,7 @@ namespace GameLogic.Campaign.WorldSim
                 pollutionView,
                 whiteTideRevealed,
                 _root.transform,
-                _cachedSunLight,
+                directionalSun: null,
                 buildAllImmediate: !Application.isPlaying);
 
             if (!_genV6Logged)

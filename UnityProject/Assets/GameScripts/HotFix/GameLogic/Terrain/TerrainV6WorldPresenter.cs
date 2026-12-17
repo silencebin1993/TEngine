@@ -151,7 +151,7 @@ namespace GameLogic.Terrain
                 TerrainV6GridSource.ChunkData chunkData = _context.Source.GetOrGenerateChunk(cc.X, cc.Y);
 
                 var slot = _renderer.AcquireOrUpdateSlot(key, cc.X, cc.Y, cc.Lod, chunkData.ControlPixels34, out Mesh gMesh, out Mesh wMesh);
-                TerrainV6MeshBuilder.BuildChunkTerrainMesh(chunkData.Terrain, chunkData.Semantic, (TerrainV6LodLevel)cc.Lod, gMesh);
+                TerrainV6MeshBuilder.BuildChunkTerrainMesh(chunkData.Terrain, chunkData.Semantic, (TerrainV6LodLevel)cc.Lod, gMesh, controlSlice: slot.ControlSlice);
                 bool hasWater = TerrainV6MeshBuilder.BuildChunkWaterMesh(chunkData.Terrain, (TerrainV6LodLevel)cc.Lod, wMesh);
                 _renderer.SetSlotWaterVisible(slot, hasWater);
 
@@ -309,7 +309,7 @@ namespace GameLogic.Terrain
                 MergeCampaignChunkData(baseData, logicChunk, map, cc.X, cc.Y, pollutionView);
 
                 var slot = _renderer.AcquireOrUpdateSlot(key, cc.X, cc.Y, cc.Lod, _mergedControl34, out Mesh gMesh, out Mesh wMesh);
-                TerrainV6MeshBuilder.BuildChunkTerrainMesh(_mergedTerrain, _mergedSemantic, (TerrainV6LodLevel)cc.Lod, gMesh);
+                TerrainV6MeshBuilder.BuildChunkTerrainMesh(_mergedTerrain, _mergedSemantic, (TerrainV6LodLevel)cc.Lod, gMesh, controlSlice: slot.ControlSlice);
                 bool hasWater = TerrainV6MeshBuilder.BuildChunkWaterMesh(_mergedTerrain, (TerrainV6LodLevel)cc.Lod, wMesh);
                 _renderer.SetSlotWaterVisible(slot, hasWater);
                 BuildAndAttachSlotRocks(slot, cc.X, cc.Y, (TerrainV6LodLevel)cc.Lod, _mergedTerrain, _mergedSemantic, logicChunk);

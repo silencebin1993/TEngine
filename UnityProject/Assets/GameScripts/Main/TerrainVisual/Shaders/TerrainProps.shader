@@ -49,7 +49,7 @@ Shader "BinGames/Terrain/MatteProps"
             half4 frag(V i) : SV_Target
             {
                 UNITY_SETUP_INSTANCE_ID(i);
-                float3 nW = normalize(i.n); float3 n = abs(nW); float3 blend = pow(n, 4); blend /= max(.001, blend.x + blend.y + blend.z);
+                float3 nW = normalize(i.n); float3 n = abs(nW); float3 n2 = n * n; float3 blend = n2 * n2; blend /= max(.001, blend.x + blend.y + blend.z);
                 float2 p = i.w.xz + _TerrainWorldOrigin.xy;
                 float3 tex = rockTex(float2(p.y, i.w.y) * .16) * blend.x + rockTex(p * .16) * blend.y + rockTex(float2(p.x, i.w.y) * .16) * blend.z;
                 float3 c = i.c.rgb;
@@ -100,7 +100,7 @@ Shader "BinGames/Terrain/MatteProps"
         sampler2D _RockTex;float _TextureStrength;float4 _TerrainWorldOrigin;
         void surf(Input IN, inout SurfaceOutputStandard o)
         {
-            float3 n=abs(WorldNormalVector(IN,float3(0,0,1)));float3 blend=pow(n,4);blend/=max(.001,blend.x+blend.y+blend.z);
+            float3 n=abs(WorldNormalVector(IN,float3(0,0,1)));float3 n2=n*n;float3 blend=n2*n2;blend/=max(.001,blend.x+blend.y+blend.z);
             float2 p=IN.worldPos.xz+_TerrainWorldOrigin.xy;
             float3 tex=tex2D(_RockTex,float2(p.y,IN.worldPos.y)*.16).rgb*blend.x+
                 tex2D(_RockTex,p*.16).rgb*blend.y+tex2D(_RockTex,float2(p.x,IN.worldPos.y)*.16).rgb*blend.z;

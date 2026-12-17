@@ -131,26 +131,26 @@ namespace BinGames.TerrainVisual.GenV6
 
         private void PopulateEarthPalette()
         {
-            // 按美术规则 06（TerrainCampaignProfile 暖废土大地色系）校准低饱和高可读调色板
-            SetWb(0, 0.46f, 0.40f, 0.32f, 0.86f);  // buildable 废土黄褐土
-            SetWb(1, 0.24f, 0.44f, 0.52f, 0.24f);  // water 河床蓝灰湿泥
-            SetWb(2, 0.16f, 0.14f, 0.18f, 0.28f);  // oil
-            SetWb(3, 0.62f, 0.44f, 0.28f, 0.55f);  // ore_metal 暖铜矿脉
-            SetWb(4, 0.54f, 0.38f, 0.66f, 0.48f);  // ore_rare 紫晶稀土
-            SetWb(5, 0.48f, 0.47f, 0.43f, 0.88f);  // ruin 废墟混凝土板
-            SetWb(6, 0.44f, 0.43f, 0.40f, 0.88f);  // cliff 高山冷灰岩壁
-            SetWb(7, 0.22f, 0.18f, 0.14f, 0.86f);  // scorched
-            SetWb(8, 0.42f, 0.66f, 0.64f, 0.18f);  // glazed
-            SetWb(9, 0.62f, 0.74f, 0.82f, 0.32f);  // frozen
-            SetWb(10, 0.14f, 0.10f, 0.08f, 0.75f); // meltpit
-            SetWb(11, 0.12f, 0.26f, 0.40f, 0.18f); // deep_water
-            SetWb(12, 0.56f, 0.50f, 0.40f, 0.78f); // coast 浅沙河岸
-            SetWb(13, 0.40f, 0.48f, 0.22f, 0.35f); // acid_marsh
-            SetWb(14, 0.48f, 0.45f, 0.40f, 0.86f); // low_cliff 阶梯低崖
-            SetWb(15, 0.53f, 0.48f, 0.41f, 0.78f); // ramp 台地缓坡
-            SetWb(16, 0.38f, 0.40f, 0.43f, 0.66f); // road 工业主干道
-            SetWb(17, 0.42f, 0.45f, 0.49f, 0.68f); // cover_wall 半高掩体
-            SetWb(18, 0.58f, 0.80f, 0.90f, 0.25f); // ice_bridge
+            // 按美术规则 06（TerrainCampaignProfile 暖废土大地色系）校准 URP Linear 光照下的明快高可读调色板
+            SetWb(0, 0.62f, 0.55f, 0.45f, 0.86f);  // buildable 明亮暖废土黄褐土
+            SetWb(1, 0.26f, 0.50f, 0.60f, 0.22f);  // water 河床蓝灰湿泥
+            SetWb(2, 0.18f, 0.16f, 0.20f, 0.28f);  // oil
+            SetWb(3, 0.76f, 0.56f, 0.36f, 0.52f);  // ore_metal 暖铜矿脉
+            SetWb(4, 0.66f, 0.48f, 0.78f, 0.45f);  // ore_rare 紫晶稀土
+            SetWb(5, 0.60f, 0.58f, 0.54f, 0.86f);  // ruin 废墟混凝土板
+            SetWb(6, 0.58f, 0.56f, 0.52f, 0.86f);  // cliff 高山冷灰岩壁
+            SetWb(7, 0.26f, 0.21f, 0.17f, 0.86f);  // scorched
+            SetWb(8, 0.48f, 0.72f, 0.70f, 0.18f);  // glazed
+            SetWb(9, 0.68f, 0.80f, 0.88f, 0.32f);  // frozen
+            SetWb(10, 0.18f, 0.13f, 0.10f, 0.75f); // meltpit
+            SetWb(11, 0.14f, 0.32f, 0.48f, 0.16f); // deep_water
+            SetWb(12, 0.70f, 0.63f, 0.50f, 0.78f); // coast 浅暖沙河岸
+            SetWb(13, 0.48f, 0.58f, 0.28f, 0.32f); // acid_marsh
+            SetWb(14, 0.62f, 0.58f, 0.52f, 0.84f); // low_cliff 阶梯低崖
+            SetWb(15, 0.66f, 0.60f, 0.51f, 0.78f); // ramp 台地缓坡
+            SetWb(16, 0.50f, 0.52f, 0.56f, 0.66f); // road 清晰冷灰工业主干道
+            SetWb(17, 0.54f, 0.57f, 0.61f, 0.68f); // cover_wall 半高掩体
+            SetWb(18, 0.70f, 0.88f, 0.96f, 0.24f); // ice_bridge
 
             SetBiomeTint(0, 0.52f, 0.47f, 0.38f, 0.20f); // ReturnValley 归还谷地（温暖黄土）
             SetBiomeTint(1, 0.48f, 0.49f, 0.52f, 0.28f); // ShatteredCity 破碎都市（冷灰混凝土）

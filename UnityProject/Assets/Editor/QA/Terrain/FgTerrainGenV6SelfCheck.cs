@@ -173,8 +173,8 @@ namespace BinGames.Editor.QA.Terrain
                 }
             }
 
-            // 5. FGR-GEN-041 白潮激活前后对比
-            PlanetRuntimeContext ctxEarth = PlanetRuntimeRegistry.GetOrCreate("earth", 888888u);
+            // 5. FGR-GEN-041 白潮激活前后对比（使用独立局部上下文，确保多次执行 100% 幂等不污染全局注册表）
+            using var ctxEarth = new PlanetRuntimeContext(TerrainV6Config.LoadOrBuildDefault("earth", 888888u));
             if (ctxEarth.Source.Plan.TryGetWhiteTideReserve(out int wtX, out int wtY, out _))
             {
                 ctxEarth.Source.SampleSemantic(wtX, wtY, out _, out ChunkSemanticCell beforeWt);
@@ -210,6 +210,22 @@ namespace BinGames.Editor.QA.Terrain
             if (waterShader == null || !waterShader.isSupported)
             {
                 failures.Add($"URP shader missing or unsupported: {TerrainV6ChunkRenderer.WaterShaderName}");
+            }
+            foreach (string sname in new[] { TerrainV6ChunkRenderer.GroundShaderName, TerrainV6ChunkRenderer.WaterShaderName, "BinGames/Terrain/MatteProps" })
+            {
+                Shader sh = Shader.Find(sname);
+                if (sh == null)
+                {
+                    failures.Add($"Shader missing: {sname}");
+                }
+                else
+                {
+                    int msgCount = ShaderUtil.GetShaderMessageCount(sh);
+                    if (msgCount > 0)
+                    {
+                        failures.Add($"Shader {sname} has {msgCount} compiler warning/error(s)");
+                    }
+                }
             }
 
             // 9. Phase 2：Burst 3 级 LOD 网格、水体网格与 32B 实例红线校验
@@ -334,6 +350,63 @@ namespace BinGames.Editor.QA.Terrain
 
                 NavService.Bind(genV6Campaign);
                 ushort[] navTable = TerrainV6GridSource.BuildNavTerrainCellTable();
+
+                // 验证 GenV6 远距坐标寻路走廊自动推送（杜绝遗产/突袭点返回 NavStatus.Failed(3)）
+                foreach (var targetCell in new[] { new GridCell(-352, -160), new GridCell(320, 280) })
+                {
+                    GridCell dst = targetCell;
+                    for (int r = 0; r <= 12; r++)
+                    {
+                        if (WorldGenQuery.IsWalkableGenerated(genV6Campaign, targetCell.X + r, targetCell.Y))
+                        {
+                            dst = new GridCell(targetCell.X + r, targetCell.Y);
+                            break;
+                        }
+                    }
+                    bool started = NavService.StartBackground(
+                        NavService.OwnerHeritageReach, 1, 900 + dst.X,
+                        NavConst.ClassPlayer, HomeGridService.CorePivot(genV6Campaign), dst, allowPartial: true);
+                    var pts = new List<int2>();
+                    NavResult navRes = default;
+                    bool collected = started && NavService.CollectBackground(pts, out navRes);
+                    if (!started || !collected || navRes.Status == NavStatus.Failed)
+                    {
+                        failures.Add($"Phase 4: GenV6 distant nav failed to ({dst.X},{dst.Y}): started={started} collected={collected} status={navRes.Status}");
+                    }
+                }
+
+                // 验证 GenV6 下全部剧情遗产(Story==1，最远 > 2300m) 均可从核心寻路到达
+                GameLogic.Campaign.Env.HeritageService.EnsurePlaced(genV6Campaign);
+                var expState = GameLogic.Campaign.Env.HomeExplorationService.StateOf(genV6Campaign);
+                int storyChecked = 0;
+                for (int hi = 0; hi < (expState?.HeritageIds?.Length ?? 0); hi++)
+                {
+                    var hRow = GameLogic.Campaign.Env.HeritageService.Find(expState.HeritageIds[hi]);
+                    if (hRow == null || hRow.Story != 1) continue;
+                    string relicId = expState.HeritageRelics[hi];
+                    if (!GameLogic.Campaign.Env.HomeExplorationService.TryGetRelic(genV6Campaign, relicId, out var rInfo))
+                    {
+                        failures.Add($"Phase 4: Heritage {hRow.Id} missing relic {relicId}");
+                        continue;
+                    }
+                    bool hStarted = NavService.StartBackground(
+                        NavService.OwnerHeritageReach, hi + 1, 1200 + hi,
+                        NavConst.ClassPlayer, HomeGridService.CorePivot(genV6Campaign), new GridCell(rInfo.X, rInfo.Y), allowPartial: true);
+                    var hPts = new List<int2>();
+                    NavResult hRes = default;
+                    bool hCol = hStarted && NavService.CollectBackground(hPts, out hRes);
+                    bool hNear = hRes.Status == NavStatus.Partial && hPts.Count > 0 &&
+                                 ((long)(hRes.End.x - rInfo.X) * (hRes.End.x - rInfo.X) + (long)(hRes.End.y - rInfo.Y) * (hRes.End.y - rInfo.Y) <= 4);
+                    if (!hCol || (hRes.Status != NavStatus.Ok && !hNear))
+                    {
+                        failures.Add($"Phase 4: Story heritage {hRow.Id} unreachable at ({rInfo.X},{rInfo.Y}): status={hRes.Status}");
+                    }
+                    storyChecked++;
+                }
+                if (storyChecked == 0)
+                {
+                    failures.Add("Phase 4: No story heritage relics found for GenV6 reachability check");
+                }
                 if ((navTable[TerrainCodeV6.DeepWater] & (1 << NavConst.ClassPlayer)) == 0 ||
                     (navTable[TerrainCodeV6.DeepWater] & (1 << NavConst.ClassNaval)) != 0)
                 {

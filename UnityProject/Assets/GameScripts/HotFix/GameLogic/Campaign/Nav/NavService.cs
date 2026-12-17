@@ -54,6 +54,8 @@ namespace GameLogic.Campaign.Nav
         private static byte[] _occBlock = new byte[64];
         private static readonly List<long> Dirty = new List<long>(64);
         private static readonly List<long> PeekScratch = new List<long>(64);
+        private static readonly HashSet<long> PushedGenV6Chunks = new HashSet<long>();
+        private static int[] _emptyOccupancy = new int[1024];
         private static bool _restoreFailed;
         private static readonly System.Diagnostics.Stopwatch Watch = new System.Diagnostics.Stopwatch();
 
@@ -202,6 +204,10 @@ namespace GameLogic.Campaign.Nav
             foreach (long key in keys)
             {
                 Push(key, asChange: false);
+                if (isGenV6)
+                {
+                    PushedGenV6Chunks.Add(key);
+                }
             }
             _map.ClearNavDirty();
 
@@ -252,6 +258,7 @@ namespace GameLogic.Campaign.Nav
             _map = null;
             BoundState = null;
             Dirty.Clear();
+            PushedGenV6Chunks.Clear();
         }
 
         /// <summary>家园战斗内核打开时绑定镜像（碰撞、路线检查都读它）。</summary>
@@ -526,6 +533,7 @@ namespace GameLogic.Campaign.Nav
             {
                 return;
             }
+            EnsureGenV6CorridorPushed(start, goal, corridorHalfWidth: 2, maxPushPerCall: 220);
             Kernel.Enqueue(new NavRequest
             {
                 OwnerTag = ownerTag,
@@ -559,6 +567,7 @@ namespace GameLogic.Campaign.Nav
                     Kernel.CancelBackground();
                 }
             }
+            EnsureGenV6CorridorPushed(start, goal, corridorHalfWidth: 3, maxPushPerCall: 1200);
             SyncGridChanges();
             return Kernel.StartBackground(new NavRequest
             {
@@ -571,6 +580,75 @@ namespace GameLogic.Campaign.Nav
                 Goal = new int2(goal.X, goal.Y),
                 IssuedTick = GameClock.Ticks,
             });
+        }
+
+        /// <summary>
+        /// 为 GenV6 补推起终点沿线走廊区块到寻路镜像：
+        /// 绕过 _map.ChunkAt，避免污染 HomeGridMap.LoadedChunks 或膨胀存档，同时防止远距遗迹/突袭因镜像缺块返回 Failed(3)。
+        /// </summary>
+        private static void EnsureGenV6CorridorPushed(GridCell start, GridCell goal, int corridorHalfWidth, int maxPushPerCall)
+        {
+            if (!IsBound || _map == null || !(_map.TerrainSource is Terrain.TerrainV6GridSource v6Source))
+            {
+                return;
+            }
+            int cs = Math.Max(1, _map.ChunkSize);
+            int cellsPerChunk = cs * cs;
+            if (_emptyOccupancy.Length < cellsPerChunk)
+            {
+                _emptyOccupancy = new int[cellsPerChunk];
+            }
+
+            ChunkAddress sa = GridMath.Address(start, cs);
+            ChunkAddress ga = GridMath.Address(goal, cs);
+            int minCx = int.MinValue, maxCx = int.MaxValue, minCy = int.MinValue, maxCy = int.MaxValue;
+            int coordLim = Kernel.Config.CoordLimit;
+            if (coordLim > 0)
+            {
+                ChunkAddress lo = GridMath.Address(new GridCell(-coordLim, -coordLim), cs);
+                ChunkAddress hi = GridMath.Address(new GridCell(coordLim, coordLim), cs);
+                minCx = lo.ChunkX; maxCx = hi.ChunkX;
+                minCy = lo.ChunkY; maxCy = hi.ChunkY;
+            }
+
+            int x0 = sa.ChunkX, y0 = sa.ChunkY;
+            int x1 = ga.ChunkX, y1 = ga.ChunkY;
+            int dx = Math.Abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+            int dy = -Math.Abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+            int err = dx + dy;
+            int pushedNow = 0;
+
+            for (int step = 0; step < 512 && pushedNow < maxPushPerCall; step++)
+            {
+                for (int oy = -corridorHalfWidth; oy <= corridorHalfWidth && pushedNow < maxPushPerCall; oy++)
+                {
+                    int cy = y0 + oy;
+                    if (cy < minCy || cy > maxCy) continue;
+                    for (int ox = -corridorHalfWidth; ox <= corridorHalfWidth && pushedNow < maxPushPerCall; ox++)
+                    {
+                        int cx = x0 + ox;
+                        if (cx < minCx || cx > maxCx) continue;
+                        long key = HomeGridMap.Key(cx, cy);
+                        if (!PushedGenV6Chunks.Add(key)) continue;
+
+                        if (_map.TryGetLoaded(cx, cy) != null)
+                        {
+                            Push(key, asChange: false);
+                        }
+                        else
+                        {
+                            Terrain.TerrainV6GridSource.ChunkData cd = v6Source.GetOrGenerateChunk(cx, cy);
+                            Kernel.PushChunk(cx, cy, cd.Terrain, _emptyOccupancy, null, 0, asChange: false);
+                            PushedChunks++;
+                        }
+                        pushedNow++;
+                    }
+                }
+                if (x0 == x1 && y0 == y1) break;
+                int e2 = 2 * err;
+                if (e2 >= dy) { err += dy; x0 += sx; }
+                if (e2 <= dx) { err += dx; y0 += sy; }
+            }
         }
 
         /// <summary>后台通道正被占着（剧情遗产可达校验借用时不算：它会让出来，见 <see cref="StartBackground"/>）。</summary>
