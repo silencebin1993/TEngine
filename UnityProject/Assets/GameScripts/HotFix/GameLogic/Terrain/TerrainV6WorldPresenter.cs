@@ -34,6 +34,11 @@ namespace GameLogic.Terrain
         private readonly byte[] _mergedTerrain = new byte[TerrainV6Const.ChunkCells];
         private readonly ChunkSemanticCell[] _mergedSemantic = new ChunkSemanticCell[TerrainV6Const.ChunkCells];
         private readonly Color32[] _mergedControl34 = new Color32[TerrainV6Const.ControlCells];
+        private readonly List<Matrix4x4> _primaryRocksScratch = new List<Matrix4x4>(32);
+        private readonly List<Matrix4x4> _variantRocksScratch = new List<Matrix4x4>(32);
+        private float _rockPrimaryBaseScale = 0.7f;
+        private float _rockVariantBaseScale = 0.7f;
+        private bool _hasRockAssets;
 
         private int _lastRevision = -1;
         private bool _lastWhiteTide;
@@ -307,10 +312,101 @@ namespace GameLogic.Terrain
                 TerrainV6MeshBuilder.BuildChunkTerrainMesh(_mergedTerrain, _mergedSemantic, (TerrainV6LodLevel)cc.Lod, gMesh);
                 bool hasWater = TerrainV6MeshBuilder.BuildChunkWaterMesh(_mergedTerrain, (TerrainV6LodLevel)cc.Lod, wMesh);
                 _renderer.SetSlotWaterVisible(slot, hasWater);
+                BuildAndAttachSlotRocks(slot, cc.X, cc.Y, (TerrainV6LodLevel)cc.Lod, _mergedTerrain, _mergedSemantic, logicChunk);
 
                 _loadedLods[key] = cc.Lod;
                 _loadedStamps[key] = cc.Stamp;
             }
+
+            _renderer.DrawInstancedRocks();
+        }
+
+        /// <summary>挂接现有地表细节贴图/法线及 3D 悬崖岩石资源，立即提升地形质感与山体立体感。</summary>
+        public void AttachCampaignDetailAssets(
+            Texture soilTex,
+            Texture soilNormal,
+            Texture cliffTex,
+            Mesh rockMesh,
+            Mesh rockVariantMesh,
+            Material propMat)
+        {
+            if (_disposed) return;
+            _renderer.SetLegacyDetailProfile(soilTex, soilNormal, cliffTex, rockMesh, rockVariantMesh, propMat);
+            _hasRockAssets = rockMesh != null && propMat != null;
+            if (rockMesh != null)
+            {
+                float w = Mathf.Max(0.05f, Mathf.Max(rockMesh.bounds.size.x, rockMesh.bounds.size.z));
+                _rockPrimaryBaseScale = Mathf.Min(1.25f / w, 1.35f);
+            }
+            if (rockVariantMesh != null)
+            {
+                float w = Mathf.Max(0.05f, Mathf.Max(rockVariantMesh.bounds.size.x, rockVariantMesh.bounds.size.z));
+                _rockVariantBaseScale = Mathf.Min(1.25f / w, 1.35f);
+            }
+            else
+            {
+                _rockVariantBaseScale = _rockPrimaryBaseScale;
+            }
+            _loadedStamps.Clear(); // 触发一次岩石矩阵刷新
+        }
+
+        private void BuildAndAttachSlotRocks(
+            TerrainV6ChunkRenderer.RenderSlot slot,
+            int chunkX,
+            int chunkY,
+            TerrainV6LodLevel lod,
+            byte[] terrain,
+            ChunkSemanticCell[] semantic,
+            HomeGridMap.Chunk logicChunk)
+        {
+            _primaryRocksScratch.Clear();
+            _variantRocksScratch.Clear();
+            if (!_hasRockAssets || lod == TerrainV6LodLevel.Lod2_Coarse8)
+            {
+                _renderer.SetSlotRocks(slot, _primaryRocksScratch, _variantRocksScratch);
+                return;
+            }
+
+            const int CS = TerrainV6Const.ChunkSize;
+            int maxRocks = lod == TerrainV6LodLevel.Lod0_Full32 ? 28 : 10;
+            int stride = lod == TerrainV6LodLevel.Lod0_Full32 ? 2 : 4;
+            uint chunkSeed = TerrainV6Math.DeriveChunkSeed(_context.Source.Plan.PlanetSeed ^ 0x524F434Bu, chunkX, chunkY);
+            Vector3 off = _renderer.OriginOffset;
+            float baseX = chunkX * CS + off.x;
+            float baseZ = chunkY * CS + off.z;
+            int placed = 0;
+
+            for (int ly = 0; ly < CS && placed < maxRocks; ly += stride)
+            {
+                for (int lx = 0; lx < CS && placed < maxRocks; lx += stride)
+                {
+                    int idx = ly * CS + lx;
+                    byte code = terrain[idx];
+                    if (code != TerrainCodeV6.Cliff && code != TerrainCodeV6.LowCliff && code != TerrainCodeV6.CoverWall)
+                    {
+                        continue;
+                    }
+                    if (logicChunk != null && logicChunk.Explored[idx] == 0) continue;
+
+                    uint h = TerrainV6Math.DeriveCellHash(chunkSeed, lx, ly, 0x524B5354u);
+                    if ((h & 255u) > (code == TerrainCodeV6.Cliff ? 128u : 72u)) continue;
+
+                    float hMeters = TerrainV6Height.DecodeCellHeight(code, semantic[idx].HeightTierAndRelief);
+                    bool useVar = (h & 256u) != 0u;
+                    float sMul = (useVar ? _rockVariantBaseScale : _rockPrimaryBaseScale) * (0.75f + ((h >> 12) & 0x1Fu) * 0.025f);
+                    float yaw = (h & 0xFFu) * (360f / 256f);
+                    float jx = (((h >> 16) & 0x3Fu) / 63f - 0.5f) * 0.45f;
+                    float jz = (((h >> 22) & 0x3Fu) / 63f - 0.5f) * 0.45f;
+
+                    var pos = new Vector3(baseX + lx + 0.5f + jx, off.y + hMeters - 0.25f, baseZ + ly + 0.5f + jz);
+                    var mtx = Matrix4x4.TRS(pos, Quaternion.Euler(0f, yaw, 0f), new Vector3(sMul, sMul * 1.15f, sMul));
+                    if (useVar) _variantRocksScratch.Add(mtx);
+                    else _primaryRocksScratch.Add(mtx);
+                    placed++;
+                }
+            }
+
+            _renderer.SetSlotRocks(slot, _primaryRocksScratch, _variantRocksScratch);
         }
 
         private static int ComputeCampaignStamp(byte lod, int contentRev, int expRev, int structFlag, bool pollutionView, bool whiteTideRevealed)
@@ -380,8 +476,19 @@ namespace GameLogic.Terrain
                     if (haz > 3) haz = 3;
                     if (pollutionView && haz > 0) haz = (byte)Mathf.Min(3, haz + 1);
 
-                    // 探索迷雾叠加软遮罩：已探索=255，未探索保留微弱可辨轮廓(=56)防止全黑失真
-                    byte fogByte = logicChunk.Explored[idx] != 0 ? (byte)255 : (byte)56;
+                    // 探索迷雾叠加软遮罩：已探索=255，贴边=175，未探索=96（保清晰地形轮廓，避免脏黑块）
+                    byte fogByte = 96;
+                    if (logicChunk.Explored[idx] != 0)
+                    {
+                        fogByte = 255;
+                    }
+                    else if ((lx > 0 && logicChunk.Explored[idx - 1] != 0) ||
+                             (lx + 1 < CS && logicChunk.Explored[idx + 1] != 0) ||
+                             (ly > 0 && logicChunk.Explored[idx - CS] != 0) ||
+                             (ly + 1 < CS && logicChunk.Explored[idx + CS] != 0))
+                    {
+                        fogByte = 175;
+                    }
 
                     int ctrlIdx = ctrlRow + lx;
                     byte edgeHi = (byte)(_mergedControl34[ctrlIdx].g & 0xF0);

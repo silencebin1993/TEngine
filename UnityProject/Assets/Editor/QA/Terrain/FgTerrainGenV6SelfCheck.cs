@@ -407,9 +407,56 @@ namespace BinGames.Editor.QA.Terrain
                 BinGames.Sim.ViewOrigin.Reset();
             }
 
+            // 12. 真实地貌视觉密度实证：扫描核心周边 [-3..3]x[-3..3] 共 49 区块，确认稳定生出连绵高山与河道水域
+            int mountainCells = 0;
+            int waterCells = 0;
+            float maxPeakMeters = 0f;
+            int waterChunksWithMesh = 0;
+            using (var checkSrc = new TerrainV6GridSource(TerrainV6Config.LoadOrBuildDefault("earth", 20261217u)))
+            {
+                var waterProbeMesh = new Mesh();
+                for (int cy = -3; cy <= 3; cy++)
+                {
+                    for (int cx = -3; cx <= 3; cx++)
+                    {
+                        var cd = checkSrc.GetOrGenerateChunk(cx, cy);
+                        bool hasAnyWaterInChunk = false;
+                        for (int i = 0; i < TerrainV6Const.ChunkCells; i++)
+                        {
+                            byte code = cd.Terrain[i];
+                            if (code == TerrainCodeV6.Cliff)
+                            {
+                                mountainCells++;
+                                float hm = TerrainV6Height.DecodeCellHeight(code, cd.Semantic[i].HeightTierAndRelief);
+                                if (hm > maxPeakMeters) maxPeakMeters = hm;
+                            }
+                            else if (code == TerrainCodeV6.Water || code == TerrainCodeV6.DeepWater || code == TerrainCodeV6.AcidMarsh)
+                            {
+                                waterCells++;
+                                hasAnyWaterInChunk = true;
+                            }
+                        }
+                        if (hasAnyWaterInChunk && TerrainV6MeshBuilder.BuildChunkWaterMesh(cd.Terrain, TerrainV6LodLevel.Lod0_Full32, waterProbeMesh) && waterProbeMesh.vertexCount > 0)
+                        {
+                            waterChunksWithMesh++;
+                        }
+                    }
+                }
+                Object.DestroyImmediate(waterProbeMesh);
+            }
+            if (mountainCells < 500 || maxPeakMeters < 9.0f)
+            {
+                failures.Add($"Visual density failed: mountainCells={mountainCells} (<500), maxPeak={maxPeakMeters:F2}m (<9.0m)");
+            }
+            if (waterCells < 300 || waterChunksWithMesh == 0)
+            {
+                failures.Add($"Visual density failed: waterCells={waterCells} (<300), waterChunks={waterChunksWithMesh}");
+            }
+
             swAll.Stop();
             report = $"[FgTerrainGenV6SelfCheck] 完成 ({swAll.Elapsed.TotalMilliseconds:F1}ms) | " +
                      $"50种子: maxMacro={maxMacroMs:F2}ms, avgChunk={avgChunkMs:F2}ms, maxChunk={maxChunkMs:F2}ms, L3={totalL3} | " +
+                     $"近景[-3..3]: mountain={mountainCells}格(峰顶{maxPeakMeters:F1}m), water={waterCells}格({waterChunksWithMesh}水块) | " +
                      $"LOD={tris0}/{tris1}/{tris2} (400块={zoom400Tris}) | failures={failures.Count}" +
                      (failures.Count > 0 ? "\n - " + string.Join("\n - ", failures) : " (ALL GREEN)");
             return failures.Count == 0;

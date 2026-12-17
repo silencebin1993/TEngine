@@ -630,7 +630,7 @@ namespace GameLogic.Campaign.WorldSim
             {
                 _terrainRoot.SetActive(false);
             }
-            else if (Application.isPlaying)
+            if (Application.isPlaying)
             {
                 LoadPcgProfileAsync(++_pcgLoadEpoch).Forget();
             }
@@ -655,10 +655,14 @@ namespace GameLogic.Campaign.WorldSim
             try
             {
                 profile = await GameModule.Resource.LoadAssetAsync<TerrainProfile>("TerrainCampaignProfile");
-                if (epoch != _pcgLoadEpoch || _terrain == null) return;
+                if (epoch != _pcgLoadEpoch || (_terrain == null && _genV6Root == null)) return;
                 if (profile == null) throw new InvalidOperationException("PCG 地貌配置加载失败。");
-                _terrain.SetPcgProfile(profile);
+                if (_terrain != null && !GameLogic.Terrain.TerrainV6CampaignBridge.EnableGenV6VisualInCampaign)
+                {
+                    _terrain.SetPcgProfile(profile);
+                }
                 _pcgProfile = profile;
+                AttachPcgProfileToGenV6(profile);
                 profile = null; // 所有权转交到 Shutdown，素材使用期间保持资源引用。
             }
             catch (Exception e)
@@ -670,6 +674,22 @@ namespace GameLogic.Campaign.WorldSim
                 // 离开战役后的晚到结果也必须释放，不能串到下一局。
                 if (profile != null) GameModule.Resource.UnloadAsset(profile);
             }
+        }
+
+        private static void AttachPcgProfileToGenV6(TerrainProfile profile)
+        {
+            if (profile == null || _genV6Presenter == null) return;
+            Material gm = profile.GroundMaterial;
+            Texture soilTex = gm != null && gm.HasProperty("_SoilTex") ? gm.GetTexture("_SoilTex") : null;
+            Texture soilNormal = gm != null && gm.HasProperty("_SoilNormal") ? gm.GetTexture("_SoilNormal") : null;
+            Texture cliffTex = gm != null && gm.HasProperty("_CliffTex") ? gm.GetTexture("_CliffTex") : null;
+            _genV6Presenter.AttachCampaignDetailAssets(
+                soilTex,
+                soilNormal,
+                cliffTex,
+                profile.RockMesh,
+                profile.RockVariantMesh,
+                profile.PropMaterial);
         }
 
         /// <summary>离开世界：销毁全部表现对象与材质、释放贴图任务（成对释放）。</summary>
@@ -762,6 +782,10 @@ namespace GameLogic.Campaign.WorldSim
                 _genV6CoreY = core.Y;
                 _genV6SourceId = sourceId;
                 _genV6Logged = false;
+                if (_pcgProfile != null)
+                {
+                    AttachPcgProfileToGenV6(_pcgProfile);
+                }
             }
 
             int radius = Math.Max(1, GridContent.TuningInt("world.view_radius_chunks"));

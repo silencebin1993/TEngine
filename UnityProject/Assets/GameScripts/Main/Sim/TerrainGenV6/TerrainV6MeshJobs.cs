@@ -25,6 +25,16 @@ namespace BinGames.Sim.TerrainGenV6
         public float2 Uv;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct TerrainV6WaterVertex
+    {
+        public float3 Position;
+        public float3 Normal;
+        public float4 Tangent;
+        public Color32 Color;
+        public float2 Uv;
+    }
+
     /// <summary>
     /// Burst 3 级 Chunk LOD 地表网格构建（0 托管 GC、0 CombineMeshes、0 MeshCollider）。
     /// </summary>
@@ -138,7 +148,7 @@ namespace BinGames.Sim.TerrainGenV6
     }
 
     /// <summary>
-    /// Burst 水体网格构建（单块仅含 Water/DeepWater/AcidMarsh 区域面片，无水域输出 0 顶点）。
+    /// Burst 水体网格构建（单块仅含 Water/DeepWater/AcidMarsh 区域面片，附带顶点烘焙深度/岸距/液体模式，无水域输出 0 顶点）。
     /// </summary>
     [BurstCompile(CompileSynchronously = true)]
     public struct JobBuildWaterMeshV6 : IJob
@@ -150,12 +160,15 @@ namespace BinGames.Sim.TerrainGenV6
         public Mesh.MeshData MeshData;
         public NativeArray<int> OutQuadCount; // length = 1
 
+        private static bool IsLiquidCell(byte code) =>
+            code == TerrainCodeV6.Water || code == TerrainCodeV6.DeepWater || code == TerrainCodeV6.AcidMarsh;
+
         public void Execute()
         {
             const int CS = TerrainV6Const.ChunkSize;
             int step = CS / GridDim;
 
-            var waterCells = new NativeList<int2>(GridDim * GridDim, Allocator.Temp);
+            var waterCells = new NativeList<int4>(GridDim * GridDim, Allocator.Temp); // x, y, depthByte, modeByte
             for (int gy = 0; gy < GridDim; gy++)
             {
                 int cy = gy * step;
@@ -163,30 +176,35 @@ namespace BinGames.Sim.TerrainGenV6
                 {
                     int cx = gx * step;
                     bool hasWater = false;
-                    for (int dy = 0; dy < step && !hasWater; dy++)
+                    byte maxDepth = 0;
+                    byte mode = 0;
+                    for (int dy = 0; dy < step; dy++)
                     {
                         for (int dx = 0; dx < step; dx++)
                         {
                             byte code = TerrainCode[(cy + dy) * CS + (cx + dx)];
-                            if (code == TerrainCodeV6.Water || code == TerrainCodeV6.DeepWater || code == TerrainCodeV6.AcidMarsh || code == TerrainCodeV6.Coast)
+                            if (IsLiquidCell(code))
                             {
                                 hasWater = true;
-                                break;
+                                byte d = code == TerrainCodeV6.DeepWater ? (byte)245 : (code == TerrainCodeV6.Water ? (byte)170 : (byte)110);
+                                if (d > maxDepth) maxDepth = d;
+                                if (code == TerrainCodeV6.AcidMarsh && mode == 0) mode = 2;
                             }
                         }
                     }
-                    if (hasWater) waterCells.Add(new int2(gx, gy));
+                    if (hasWater) waterCells.Add(new int4(gx, gy, maxDepth, mode));
                 }
             }
 
             int quadCount = waterCells.Length;
             OutQuadCount[0] = quadCount;
 
-            var layout = new NativeArray<VertexAttributeDescriptor>(4, Allocator.Temp);
+            var layout = new NativeArray<VertexAttributeDescriptor>(5, Allocator.Temp);
             layout[0] = new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 3);
             layout[1] = new VertexAttributeDescriptor(VertexAttribute.Normal, VertexAttributeFormat.Float32, 3);
             layout[2] = new VertexAttributeDescriptor(VertexAttribute.Tangent, VertexAttributeFormat.Float32, 4);
-            layout[3] = new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 2);
+            layout[3] = new VertexAttributeDescriptor(VertexAttribute.Color, VertexAttributeFormat.UNorm8, 4);
+            layout[4] = new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 2);
 
             if (quadCount == 0)
             {
@@ -205,24 +223,41 @@ namespace BinGames.Sim.TerrainGenV6
             MeshData.SetIndexBufferParams(indexCount, IndexFormat.UInt32);
             layout.Dispose();
 
-            NativeArray<TerrainV6Vertex> verts = MeshData.GetVertexData<TerrainV6Vertex>();
+            NativeArray<TerrainV6WaterVertex> verts = MeshData.GetVertexData<TerrainV6WaterVertex>();
             NativeArray<uint> indices = MeshData.GetIndexData<uint>();
 
             float span = step;
             float invCs = 1.0f / CS;
+            const float bankOverlap = 0.16f;
             for (int q = 0; q < quadCount; q++)
             {
-                int2 g = waterCells[q];
-                float x0 = g.x * span;
-                float z0 = g.y * span;
-                float x1 = x0 + span;
-                float z1 = z0 + span;
+                int4 g = waterCells[q];
+                int cx0 = g.x * step;
+                int cy0 = g.y * step;
+                int cx1 = math.min(CS - 1, cx0 + step - 1);
+                int cy1 = math.min(CS - 1, cy0 + step - 1);
+
+                // 贴岸一侧微微外延 0.16m 埋入倾斜岸坡，彻底消除水岸缝隙
+                bool padL = cx0 > 0 && !IsLiquidCell(TerrainCode[cy0 * CS + (cx0 - 1)]);
+                bool padR = cx1 < CS - 1 && !IsLiquidCell(TerrainCode[cy0 * CS + (cx1 + 1)]);
+                bool padD = cy0 > 0 && !IsLiquidCell(TerrainCode[(cy0 - 1) * CS + cx0]);
+                bool padU = cy1 < CS - 1 && !IsLiquidCell(TerrainCode[(cy1 + 1) * CS + cx0]);
+
+                float x0 = g.x * span - (padL ? bankOverlap : 0f);
+                float z0 = g.y * span - (padD ? bankOverlap : 0f);
+                float x1 = g.x * span + span + (padR ? bankOverlap : 0f);
+                float z1 = g.y * span + span + (padU ? bankOverlap : 0f);
+
+                byte depthB = (byte)g.z;
+                byte modeB = (byte)g.w;
+                byte shoreR = (padL || padR || padD || padU) ? (byte)115 : (byte)255;
+                var vCol = new Color32(shoreR, depthB, modeB, 255);
 
                 int vBase = q * 4;
-                verts[vBase + 0] = new TerrainV6Vertex { Position = new float3(x0, WaterLevelY, z0), Normal = new float3(0, 1, 0), Tangent = new float4(1, 0, 0, 1), Uv = new float2(x0 * invCs, z0 * invCs) };
-                verts[vBase + 1] = new TerrainV6Vertex { Position = new float3(x1, WaterLevelY, z0), Normal = new float3(0, 1, 0), Tangent = new float4(1, 0, 0, 1), Uv = new float2(x1 * invCs, z0 * invCs) };
-                verts[vBase + 2] = new TerrainV6Vertex { Position = new float3(x0, WaterLevelY, z1), Normal = new float3(0, 1, 0), Tangent = new float4(1, 0, 0, 1), Uv = new float2(x0 * invCs, z1 * invCs) };
-                verts[vBase + 3] = new TerrainV6Vertex { Position = new float3(x1, WaterLevelY, z1), Normal = new float3(0, 1, 0), Tangent = new float4(1, 0, 0, 1), Uv = new float2(x1 * invCs, z1 * invCs) };
+                verts[vBase + 0] = new TerrainV6WaterVertex { Position = new float3(x0, WaterLevelY, z0), Normal = new float3(0, 1, 0), Tangent = new float4(1, 0, 0, 1), Color = vCol, Uv = new float2(x0 * invCs, z0 * invCs) };
+                verts[vBase + 1] = new TerrainV6WaterVertex { Position = new float3(x1, WaterLevelY, z0), Normal = new float3(0, 1, 0), Tangent = new float4(1, 0, 0, 1), Color = vCol, Uv = new float2(x1 * invCs, z0 * invCs) };
+                verts[vBase + 2] = new TerrainV6WaterVertex { Position = new float3(x0, WaterLevelY, z1), Normal = new float3(0, 1, 0), Tangent = new float4(1, 0, 0, 1), Color = vCol, Uv = new float2(x0 * invCs, z1 * invCs) };
+                verts[vBase + 3] = new TerrainV6WaterVertex { Position = new float3(x1, WaterLevelY, z1), Normal = new float3(0, 1, 0), Tangent = new float4(1, 0, 0, 1), Color = vCol, Uv = new float2(x1 * invCs, z1 * invCs) };
 
                 int iBase = q * 6;
                 uint u0 = (uint)vBase;
@@ -402,7 +437,7 @@ namespace BinGames.Sim.TerrainGenV6
             byte[] terrainCode,
             TerrainV6LodLevel lod,
             Mesh targetMesh,
-            float waterLevelY = -0.02f)
+            float waterLevelY = -0.18f)
         {
             if (terrainCode == null || targetMesh == null || terrainCode.Length != TerrainV6Const.ChunkCells) return false;
 

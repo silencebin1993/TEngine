@@ -437,6 +437,25 @@ namespace BinGames.Sim.TerrainGenV6
                 AddRiverSegment(ref zoneList, headX, headY, dockX, dockY, 6, s2 ^ 0x52495631u);
                 AddRiverSegment(ref zoneList, dockX, dockY, mouthX, mouthY, 8, s2 ^ 0x52495632u);
 
+                // 近景景观与战略主河：在核心外侧 58~78 格绕行（严守 >= 36 格绝不侵入 R24 起始区），让玩家开局可见清晰大河
+                int nearLeftDeg = (oceanMidDeg + 290) % 360;
+                int nearRightDeg = (oceanMidDeg + 42) % 360;
+                TerrainV6Math.SinCosDegQ16(nearLeftDeg, out int nlSin, out int nlCos);
+                TerrainV6Math.SinCosDegQ16(nearRightDeg, out int nrSin, out int nrCos);
+                int nearStartX = planet.CoreX + (int)(((long)nlCos * 135) >> 16);
+                int nearStartY = planet.CoreY + (int)(((long)nlSin * 135) >> 16);
+                int nearBendX = planet.CoreX + (int)(((long)cosQ * 64) >> 16) + (int)(((long)nrCos * 24) >> 16);
+                int nearBendY = planet.CoreY + (int)(((long)sinQ * 64) >> 16) + (int)(((long)nrSin * 24) >> 16);
+                // 确保弯折点距核心 >= 56 格，绝不触碰起始区
+                long bdSq = (long)(nearBendX - planet.CoreX) * (nearBendX - planet.CoreX) + (long)(nearBendY - planet.CoreY) * (nearBendY - planet.CoreY);
+                if (bdSq < 56L * 56L)
+                {
+                    nearBendX = planet.CoreX + (int)(((long)cosQ * 64) >> 16);
+                    nearBendY = planet.CoreY + (int)(((long)sinQ * 64) >> 16);
+                }
+                AddRiverSegment(ref zoneList, nearStartX, nearStartY, nearBendX, nearBendY, 4, s2 ^ 0x52495634u);
+                AddRiverSegment(ref zoneList, nearBendX, nearBendY, dockX, dockY, 5, s2 ^ 0x52495635u);
+
                 // 第二条支流从左侧高地汇入外海
                 int tribDeg = (oceanMidDeg + 35) % 360;
                 TerrainV6Math.SinCosDegQ16(tribDeg, out int tSin, out int tCos);

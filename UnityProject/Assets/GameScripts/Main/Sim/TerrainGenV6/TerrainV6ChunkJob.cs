@@ -188,10 +188,12 @@ namespace BinGames.Sim.TerrainGenV6
                         }
                     }
 
-                    // 2. O(1) 查表取生态规则参数
+                    // 2. O(1) 查表取生态规则参数 + 对比度拉伸，确保山脉/水域稳定按生态密度显现
                     BiomeRuleBlittable rule = biomeLut[cellBiome & 0x0F];
-                    int fbm = TerrainV6Math.Fbm3Q16(wx, wy, math.max(100, rule.MesoFreqQ * 64), PlanetSeed ^ (uint)(cellBiome * 977 + 17));
-                    int ridge = TerrainV6Math.RidgedQ16(wx, wy, math.max(100, rule.MacroFreqQ * 48), PlanetSeed ^ 0x52494447u);
+                    int rawFbm = TerrainV6Math.Fbm3Q16(wx, wy, math.max(100, rule.MesoFreqQ * 64), PlanetSeed ^ (uint)(cellBiome * 977 + 17));
+                    int rawRidge = TerrainV6Math.RidgedQ16(wx, wy, math.max(100, rule.MacroFreqQ * 48), PlanetSeed ^ 0x52494447u);
+                    int fbm = TerrainV6Math.ContrastStretchQ16(rawFbm, 18500, 47000);
+                    int ridge = TerrainV6Math.ContrastStretchQ16(rawRidge, 20000, 56000);
 
                     byte cCode = TerrainCodeV6.Buildable;
                     byte cTier = TerrainV6Height.TierBase0;
@@ -205,22 +207,31 @@ namespace BinGames.Sim.TerrainGenV6
                     }
                     else
                     {
-                        // 生态地貌差异化语法（S2）
-                        int cliffCut = 65536 - (rule.CliffRatioPermille * 65536) / 1000;
-                        int lowCliffCut = cliffCut - (rule.LowCliffRatioPermille * 65536) / 1000;
-                        int waterCut = (rule.WaterRatioPermille * 65536) / 1000;
-                        int combined = (fbm * 3 + ridge * 2) / 5;
+                        // 生态地貌差异化语法（S2）：强化连绵山脊脉络与自然湖泊
+                        int cliffPermille = math.max(95, (int)rule.CliffRatioPermille);
+                        int lowCliffPermille = math.max(45, (int)rule.LowCliffRatioPermille);
+                        int waterPermille = math.max(100, (int)rule.WaterRatioPermille);
+
+                        int cliffCut = 65536 - (cliffPermille * 65536) / 1000;
+                        int lowCliffCut = cliffCut - (lowCliffPermille * 65536) / 1000;
+                        int waterCut = (waterPermille * 65536) / 1000;
+                        int combined = (fbm * 2 + ridge * 3) / 5;
 
                         if (combined >= cliffCut)
                         {
                             cCode = TerrainCodeV6.Cliff;
                             cTier = TerrainV6Height.TierHighCliff;
+                            // 山峰连续高度包络 (0..31)，越靠近山脊中心越高耸
+                            int peakT = TerrainV6Math.ContrastStretchQ16(combined, cliffCut, 65536);
+                            cRelief = (byte)math.clamp((peakT * 31) >> 16, 4, 31);
                             cFlags |= TacticalFlagBits.HighGround;
                         }
                         else if (combined >= lowCliffCut)
                         {
                             cCode = TerrainCodeV6.LowCliff;
                             cTier = TerrainV6Height.TierPlateau1;
+                            int subT = TerrainV6Math.ContrastStretchQ16(combined, lowCliffCut, cliffCut);
+                            cRelief = (byte)math.clamp((subT * 31) >> 16, 0, 31);
                             cFlags |= TacticalFlagBits.HighGround;
                         }
                         else if (fbm <= waterCut)
@@ -503,7 +514,7 @@ namespace BinGames.Sim.TerrainGenV6
                 }
             }
 
-            // ── Pass U2: 水深分级（coast=12 / deep_water=11）+ 台地坡道 ramp(15) ──
+            // ── Pass U2: 保留完整水域并升级深海 deep_water(11)、沿岸沙滩 coast(12) 与台地坡道 ramp(15) ──
             for (int i = 0; i < N; i++) tempCode[i] = code[i];
             for (int y = 1; y < W - 1; y++)
             {
@@ -518,30 +529,44 @@ namespace BinGames.Sim.TerrainGenV6
                             !IsWaterLike(tempCode[y * W + (x + 1)]) ||
                             !IsWaterLike(tempCode[(y - 1) * W + x]) ||
                             !IsWaterLike(tempCode[(y + 1) * W + x]);
-                        if (nearLand && (prot[idx] & 8) == 0)
-                        {
-                            code[idx] = TerrainCodeV6.Coast;
-                            tier[idx] = TerrainV6Height.TierBase0;
-                        }
-                        else if (!nearLand && distToBorderWater(tempCode, x, y, W) >= 2)
+                        // 仅水心深处升级为深水，边缘水域保留为真实水体绝不缩成干地
+                        if (!nearLand && distToBorderWater(tempCode, x, y, W) >= 2)
                         {
                             code[idx] = TerrainCodeV6.DeepWater;
                             tier[idx] = TerrainV6Height.TierDeepWater;
                         }
                     }
-                    else if (c == TerrainCodeV6.Buildable && tier[idx] == TerrainV6Height.TierPlateau1)
+                    else if (c == TerrainCodeV6.Buildable && (prot[idx] & 3) == 0)
                     {
-                        // 高台边缘与低平地相接处插一圈 ramp(15) 缓坡
-                        if (tier[y * W + (x - 1)] == TerrainV6Height.TierBase0 ||
-                            tier[y * W + (x + 1)] == TerrainV6Height.TierBase0 ||
-                            tier[(y - 1) * W + x] == TerrainV6Height.TierBase0 ||
-                            tier[(y + 1) * W + x] == TerrainV6Height.TierBase0)
+                        // 紧贴水面的 1 格可走平地标为 Coast(12) 浅沙河岸（保留可建造+船坞语义，不侵占主干道与 R24 核心区）
+                        bool touchesWater =
+                            tempCode[y * W + (x - 1)] == TerrainCodeV6.Water ||
+                            tempCode[y * W + (x + 1)] == TerrainCodeV6.Water ||
+                            tempCode[(y - 1) * W + x] == TerrainCodeV6.Water ||
+                            tempCode[(y + 1) * W + x] == TerrainCodeV6.Water ||
+                            tempCode[y * W + (x - 1)] == TerrainCodeV6.DeepWater ||
+                            tempCode[y * W + (x + 1)] == TerrainCodeV6.DeepWater ||
+                            tempCode[(y - 1) * W + x] == TerrainCodeV6.DeepWater ||
+                            tempCode[(y + 1) * W + x] == TerrainCodeV6.DeepWater;
+                        if (touchesWater)
                         {
-                            if ((x & 3) < 2)
+                            code[idx] = TerrainCodeV6.Coast;
+                            tier[idx] = TerrainV6Height.TierBase0;
+                        }
+                        else if (tier[idx] == TerrainV6Height.TierPlateau1)
+                        {
+                            // 高台边缘与低平地相接处插一圈 ramp(15) 缓坡
+                            if (tier[y * W + (x - 1)] == TerrainV6Height.TierBase0 ||
+                                tier[y * W + (x + 1)] == TerrainV6Height.TierBase0 ||
+                                tier[(y - 1) * W + x] == TerrainV6Height.TierBase0 ||
+                                tier[(y + 1) * W + x] == TerrainV6Height.TierBase0)
                             {
-                                code[idx] = TerrainCodeV6.Ramp;
-                                tier[idx] = TerrainV6Height.TierBase0;
-                                relief[idx] = 16; // 中点坡面高度
+                                if ((x & 3) < 2)
+                                {
+                                    code[idx] = TerrainCodeV6.Ramp;
+                                    tier[idx] = TerrainV6Height.TierBase0;
+                                    relief[idx] = 16; // 中点坡面高度
+                                }
                             }
                         }
                     }

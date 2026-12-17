@@ -36,6 +36,8 @@ namespace BinGames.TerrainVisual.GenV6
             public MeshFilter WaterFilter;
             public MeshRenderer WaterRenderer;
             public bool HasWater;
+            public readonly List<Matrix4x4> PrimaryRockLocal = new List<Matrix4x4>(16);
+            public readonly List<Matrix4x4> VariantRockLocal = new List<Matrix4x4>(16);
         }
 
         private readonly Transform _parent;
@@ -62,6 +64,15 @@ namespace BinGames.TerrainVisual.GenV6
         private Material _activePropMat;
         private Bounds _propBounds = new Bounds(Vector3.zero, new Vector3(4096f, 128f, 4096f));
         private bool _disposed;
+
+        // 现成细节贴图与悬崖 3D 岩石实例化资源
+        private Texture _detailSoilTex;
+        private Texture _detailSoilNormal;
+        private Texture _detailCliffTex;
+        private Mesh _legacyRockMesh;
+        private Mesh _legacyRockVariantMesh;
+        private Material _legacyRockMaterial;
+        private readonly Matrix4x4[] _rockBatchScratch = new Matrix4x4[1023];
 
         /// <summary>区块原点相对格心整数坐标的全局对齐偏移（与现网格角 ±0.5m 及地表基准略低于 y=0 对齐）。</summary>
         public Vector3 OriginOffset { get; set; } = new Vector3(-0.5f, -0.04f, -0.5f);
@@ -95,6 +106,10 @@ namespace BinGames.TerrainVisual.GenV6
             _activeWaterMat = splat.WaterMaterial != null ? splat.WaterMaterial : _ownedWaterMat;
 
             _paletteBinder.BindToMaterials(_activeGroundMat, _controlPool.ControlArray, theme, _planetId, _whiteTideRevealed);
+            if (_detailSoilTex != null || _detailCliffTex != null)
+            {
+                _paletteBinder.BindLegacyDetailTextures(_activeGroundMat, _detailSoilTex, _detailSoilNormal, _detailCliffTex);
+            }
 
             foreach (var kv in _active)
             {
@@ -163,8 +178,69 @@ namespace BinGames.TerrainVisual.GenV6
             if (!_active.TryGetValue(chunkKey, out RenderSlot slot)) return;
             _active.Remove(chunkKey);
             _controlPool.Release(chunkKey);
+            slot.PrimaryRockLocal.Clear();
+            slot.VariantRockLocal.Clear();
             if (slot.RootGo != null) slot.RootGo.SetActive(false);
             _pool.Push(slot);
+        }
+
+        /// <summary>挂接现成地表/岩壁贴图及 3D 悬崖岩石资源（零 Collider GPU 实例化绘制）。</summary>
+        public void SetLegacyDetailProfile(Texture soilTex, Texture soilNormal, Texture cliffTex, Mesh rockMesh, Mesh rockVariantMesh, Material propMat)
+        {
+            if (_disposed) return;
+            _detailSoilTex = soilTex;
+            _detailSoilNormal = soilNormal;
+            _detailCliffTex = cliffTex;
+            _legacyRockMesh = rockMesh;
+            _legacyRockVariantMesh = rockVariantMesh != null ? rockVariantMesh : rockMesh;
+            _legacyRockMaterial = propMat;
+            if (_legacyRockMaterial != null && !_legacyRockMaterial.enableInstancing)
+            {
+                _legacyRockMaterial.enableInstancing = true;
+            }
+            _paletteBinder.BindLegacyDetailTextures(_activeGroundMat, _detailSoilTex, _detailSoilNormal, _detailCliffTex);
+        }
+
+        public void SetSlotRocks(RenderSlot slot, List<Matrix4x4> primaryLocal, List<Matrix4x4> variantLocal)
+        {
+            if (slot == null) return;
+            slot.PrimaryRockLocal.Clear();
+            if (primaryLocal != null && primaryLocal.Count > 0) slot.PrimaryRockLocal.AddRange(primaryLocal);
+            slot.VariantRockLocal.Clear();
+            if (variantLocal != null && variantLocal.Count > 0) slot.VariantRockLocal.AddRange(variantLocal);
+        }
+
+        public void DrawInstancedRocks()
+        {
+            if (_disposed || _legacyRockMaterial == null || _legacyRockMesh == null || _active.Count == 0) return;
+            Matrix4x4 parentMtx = _parent != null ? _parent.localToWorldMatrix : Matrix4x4.identity;
+            DrawRockBatchList(parentMtx, _legacyRockMesh, useVariant: false);
+            if (_legacyRockVariantMesh != null && _legacyRockVariantMesh != _legacyRockMesh)
+            {
+                DrawRockBatchList(parentMtx, _legacyRockVariantMesh, useVariant: true);
+            }
+        }
+
+        private void DrawRockBatchList(Matrix4x4 parentMtx, Mesh mesh, bool useVariant)
+        {
+            int count = 0;
+            foreach (var kv in _active)
+            {
+                List<Matrix4x4> list = useVariant ? kv.Value.VariantRockLocal : kv.Value.PrimaryRockLocal;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    _rockBatchScratch[count++] = parentMtx * list[i];
+                    if (count == _rockBatchScratch.Length)
+                    {
+                        Graphics.DrawMeshInstanced(mesh, 0, _legacyRockMaterial, _rockBatchScratch, count, null, ShadowCastingMode.On, true);
+                        count = 0;
+                    }
+                }
+            }
+            if (count > 0)
+            {
+                Graphics.DrawMeshInstanced(mesh, 0, _legacyRockMaterial, _rockBatchScratch, count, null, ShadowCastingMode.On, true);
+            }
         }
 
         public void UploadIndirectInstances(byte[] packed32BInstances, int count, Mesh propMesh, Material propMat, Bounds bounds)

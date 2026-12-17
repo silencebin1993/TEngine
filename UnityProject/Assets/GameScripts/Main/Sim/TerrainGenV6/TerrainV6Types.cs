@@ -320,11 +320,11 @@ namespace BinGames.Sim.TerrainGenV6
         {
             switch (tier)
             {
-                case TierDeepWater: return -tierStepM;
-                case TierShallowWater: return -0.8f;
+                case TierDeepWater: return -3.6f;
+                case TierShallowWater: return -1.6f;
                 case TierBase0: return 0.0f;
-                case TierPlateau1: return tierStepM;
-                case TierHighCliff: return tierStepM * 2.0f;
+                case TierPlateau1: return 2.2f;
+                case TierHighCliff: return 6.5f;
                 default: return (tier - TierBase0) * tierStepM;
             }
         }
@@ -355,15 +355,16 @@ namespace BinGames.Sim.TerrainGenV6
             }
             if (terrainCode == TerrainCodeV6.Cliff)
             {
-                return TierBaseMeters(TierHighCliff, tierStepM) + (low5 / 31.0f) * 0.5f;
+                // 连绵山脊峰峦 6.5m ~ 15.5m
+                return TierBaseMeters(TierHighCliff, tierStepM) + (low5 / 31.0f) * 9.0f;
             }
             if (terrainCode == TerrainCodeV6.LowCliff)
             {
-                return baseH + 1.4f + (low5 / 31.0f) * 0.2f;
+                return baseH + 2.0f + (low5 / 31.0f) * 1.2f;
             }
             if (terrainCode == TerrainCodeV6.CoverWall)
             {
-                return baseH + 1.0f;
+                return baseH + 1.15f;
             }
             // 普通平地微起伏仅向 [-0.08m, 0] 压低，绝不高于 y=0，确保建筑底座、传送带与建造格线不穿模
             return baseH - (low5 / 31.0f) * 0.08f;

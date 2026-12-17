@@ -173,6 +173,19 @@ namespace BinGames.Sim.TerrainGenV6
             return d > 180 ? 360 - d : d;
         }
 
+        /// <summary>
+        /// 16.16 定点对比度拉伸：将集中在中区 [lowQ16, highQ16] 的 FBM/Ridged 噪声线性映射到完整 [0, 65536]，
+        /// 确保生态百分比阈值能稳定产出连绵高山与自然湖泊。
+        /// </summary>
+        public static int ContrastStretchQ16(int valQ16, int lowQ16 = 17500, int highQ16 = 48000)
+        {
+            if (valQ16 <= lowQ16) return 0;
+            if (valQ16 >= highQ16) return OneQ16;
+            long span = highQ16 - lowQ16;
+            if (span <= 0) return HalfQ16;
+            return (int)(((long)(valQ16 - lowQ16) * OneQ16) / span);
+        }
+
         private static int SmoothQ16(int t)
         {
             long t2 = ((long)t * t) >> 16;

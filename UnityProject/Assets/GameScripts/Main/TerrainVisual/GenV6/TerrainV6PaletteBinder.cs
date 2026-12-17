@@ -21,6 +21,10 @@ namespace BinGames.TerrainVisual.GenV6
         private static readonly int PropFogSoftGlobal = Shader.PropertyToID("_FogSoftGlobal");
         private static readonly int PropGlobalWetness = Shader.PropertyToID("_GlobalWetness");
         private static readonly int PropGlobalSilenceDesat = Shader.PropertyToID("_GlobalSilenceDesaturation");
+        private static readonly int PropDetailSoilTex = Shader.PropertyToID("_DetailSoilTex");
+        private static readonly int PropDetailSoilNormal = Shader.PropertyToID("_DetailSoilNormal");
+        private static readonly int PropDetailCliffTex = Shader.PropertyToID("_DetailCliffTex");
+        private static readonly int PropUseLegacyDetailTex = Shader.PropertyToID("_UseLegacyDetailTex");
 
         private readonly Vector4[] _whiteboxPalette = new Vector4[32];
         private readonly Vector4[] _biomeTints = new Vector4[16];
@@ -92,6 +96,17 @@ namespace BinGames.TerrainVisual.GenV6
             if (splat.NormalSmoothAoArray != null) groundMat.SetTexture(PropSplatNormalArray, splat.NormalSmoothAoArray);
         }
 
+        /// <summary>为暂无 16 层 2DArray 的地面材质挂载现成地表/法线/岩壁细节图，显著提升质感。</summary>
+        public void BindLegacyDetailTextures(Material groundMat, Texture soilTex, Texture soilNormal, Texture cliffTex)
+        {
+            if (_disposed || groundMat == null) return;
+            bool hasAny = soilTex != null || cliffTex != null;
+            if (soilTex != null) groundMat.SetTexture(PropDetailSoilTex, soilTex);
+            if (soilNormal != null) groundMat.SetTexture(PropDetailSoilNormal, soilNormal);
+            if (cliffTex != null) groundMat.SetTexture(PropDetailCliffTex, cliffTex);
+            groundMat.SetFloat(PropUseLegacyDetailTex, hasAny ? 1.0f : 0.0f);
+        }
+
         private void BuildDefaultLut()
         {
             _defaultLut = new Texture2D(256, 16, GraphicsFormat.R8G8B8A8_UNorm, TextureCreationFlags.None)
@@ -116,35 +131,35 @@ namespace BinGames.TerrainVisual.GenV6
 
         private void PopulateEarthPalette()
         {
-            // 严守可读性宪法：地形低饱和低对比背景（线性空间）
-            SetWb(0, 0.43f, 0.49f, 0.35f, 0.85f);  // buildable
-            SetWb(1, 0.22f, 0.45f, 0.68f, 0.22f);  // water
-            SetWb(2, 0.16f, 0.14f, 0.19f, 0.28f);  // oil
-            SetWb(3, 0.54f, 0.39f, 0.26f, 0.55f);  // ore_metal
-            SetWb(4, 0.48f, 0.33f, 0.58f, 0.48f);  // ore_rare
-            SetWb(5, 0.44f, 0.44f, 0.41f, 0.88f);  // ruin (meltable)
-            SetWb(6, 0.22f, 0.20f, 0.19f, 0.90f);  // cliff
-            SetWb(7, 0.21f, 0.18f, 0.14f, 0.86f);  // scorched
+            // 按美术规则 06（TerrainCampaignProfile 暖废土大地色系）校准低饱和高可读调色板
+            SetWb(0, 0.46f, 0.40f, 0.32f, 0.86f);  // buildable 废土黄褐土
+            SetWb(1, 0.24f, 0.44f, 0.52f, 0.24f);  // water 河床蓝灰湿泥
+            SetWb(2, 0.16f, 0.14f, 0.18f, 0.28f);  // oil
+            SetWb(3, 0.62f, 0.44f, 0.28f, 0.55f);  // ore_metal 暖铜矿脉
+            SetWb(4, 0.54f, 0.38f, 0.66f, 0.48f);  // ore_rare 紫晶稀土
+            SetWb(5, 0.48f, 0.47f, 0.43f, 0.88f);  // ruin 废墟混凝土板
+            SetWb(6, 0.44f, 0.43f, 0.40f, 0.88f);  // cliff 高山冷灰岩壁
+            SetWb(7, 0.22f, 0.18f, 0.14f, 0.86f);  // scorched
             SetWb(8, 0.42f, 0.66f, 0.64f, 0.18f);  // glazed
             SetWb(9, 0.62f, 0.74f, 0.82f, 0.32f);  // frozen
-            SetWb(10, 0.12f, 0.09f, 0.08f, 0.75f); // meltpit
-            SetWb(11, 0.12f, 0.28f, 0.46f, 0.18f); // deep_water
-            SetWb(12, 0.52f, 0.49f, 0.40f, 0.78f); // coast
-            SetWb(13, 0.36f, 0.46f, 0.17f, 0.35f); // acid_marsh
-            SetWb(14, 0.31f, 0.28f, 0.25f, 0.86f); // low_cliff
-            SetWb(15, 0.49f, 0.45f, 0.40f, 0.78f); // ramp
-            SetWb(16, 0.36f, 0.38f, 0.40f, 0.66f); // road
-            SetWb(17, 0.38f, 0.41f, 0.45f, 0.68f); // cover_wall
-            SetWb(18, 0.56f, 0.78f, 0.88f, 0.25f); // ice_bridge
+            SetWb(10, 0.14f, 0.10f, 0.08f, 0.75f); // meltpit
+            SetWb(11, 0.12f, 0.26f, 0.40f, 0.18f); // deep_water
+            SetWb(12, 0.56f, 0.50f, 0.40f, 0.78f); // coast 浅沙河岸
+            SetWb(13, 0.40f, 0.48f, 0.22f, 0.35f); // acid_marsh
+            SetWb(14, 0.48f, 0.45f, 0.40f, 0.86f); // low_cliff 阶梯低崖
+            SetWb(15, 0.53f, 0.48f, 0.41f, 0.78f); // ramp 台地缓坡
+            SetWb(16, 0.38f, 0.40f, 0.43f, 0.66f); // road 工业主干道
+            SetWb(17, 0.42f, 0.45f, 0.49f, 0.68f); // cover_wall 半高掩体
+            SetWb(18, 0.58f, 0.80f, 0.90f, 0.25f); // ice_bridge
 
-            SetBiomeTint(0, 0.44f, 0.49f, 0.36f, 0.22f); // ReturnValley
-            SetBiomeTint(1, 0.41f, 0.43f, 0.46f, 0.32f); // ShatteredCity
-            SetBiomeTint(2, 0.46f, 0.38f, 0.34f, 0.32f); // FoundryOutpost
-            SetBiomeTint(3, 0.36f, 0.46f, 0.44f, 0.30f); // SedimentLake
-            SetBiomeTint(4, 0.44f, 0.36f, 0.42f, 0.34f); // HeatDeathDatacity
-            SetBiomeTint(5, 0.76f, 0.75f, 0.72f, 0.45f); // WhiteTideBeachhead (仅揭示后生效)
-            SetBiomeTint(6, 0.46f, 0.45f, 0.42f, 0.18f); // WastelandFringe
-            SetBiomeTint(7, 0.24f, 0.38f, 0.48f, 0.25f); // OceanShelf
+            SetBiomeTint(0, 0.52f, 0.47f, 0.38f, 0.20f); // ReturnValley 归还谷地（温暖黄土）
+            SetBiomeTint(1, 0.48f, 0.49f, 0.52f, 0.28f); // ShatteredCity 破碎都市（冷灰混凝土）
+            SetBiomeTint(2, 0.54f, 0.44f, 0.38f, 0.28f); // FoundryOutpost 铸造前哨（铁锈红褐）
+            SetBiomeTint(3, 0.40f, 0.50f, 0.46f, 0.26f); // SedimentLake 沉淀湖（湿润青灰）
+            SetBiomeTint(4, 0.50f, 0.42f, 0.48f, 0.30f); // HeatDeathDatacity 热寂数据城（冷紫矿灰）
+            SetBiomeTint(5, 0.78f, 0.77f, 0.74f, 0.42f); // WhiteTideBeachhead (仅揭示后生效)
+            SetBiomeTint(6, 0.50f, 0.48f, 0.43f, 0.18f); // WastelandFringe
+            SetBiomeTint(7, 0.32f, 0.45f, 0.54f, 0.24f); // OceanShelf
         }
 
         private void PopulateVulcanPalette()
