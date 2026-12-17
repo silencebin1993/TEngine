@@ -33,6 +33,8 @@ namespace GameLogic.Terrain
         // 战役同步零 GC 复用缓冲
         private readonly byte[] _mergedTerrain = new byte[TerrainV6Const.ChunkCells];
         private readonly ChunkSemanticCell[] _mergedSemantic = new ChunkSemanticCell[TerrainV6Const.ChunkCells];
+        private readonly byte[] _mergedTerrain34 = new byte[TerrainV6Const.ControlCells];
+        private readonly ChunkSemanticCell[] _mergedSemantic34 = new ChunkSemanticCell[TerrainV6Const.ControlCells];
         private readonly Color32[] _mergedControl34 = new Color32[TerrainV6Const.ControlCells];
         private readonly List<Matrix4x4> _primaryRocksScratch = new List<Matrix4x4>(32);
         private readonly List<Matrix4x4> _variantRocksScratch = new List<Matrix4x4>(32);
@@ -151,8 +153,9 @@ namespace GameLogic.Terrain
                 TerrainV6GridSource.ChunkData chunkData = _context.Source.GetOrGenerateChunk(cc.X, cc.Y);
 
                 var slot = _renderer.AcquireOrUpdateSlot(key, cc.X, cc.Y, cc.Lod, chunkData.ControlPixels34, out Mesh gMesh, out Mesh wMesh);
-                TerrainV6MeshBuilder.BuildChunkTerrainMesh(chunkData.Terrain, chunkData.Semantic, (TerrainV6LodLevel)cc.Lod, gMesh, controlSlice: slot.ControlSlice);
-                bool hasWater = TerrainV6MeshBuilder.BuildChunkWaterMesh(chunkData.Terrain, (TerrainV6LodLevel)cc.Lod, wMesh);
+                FillHalo34(cc.X, cc.Y, chunkData.Terrain, chunkData.Semantic, null);
+                TerrainV6MeshBuilder.BuildChunkTerrainMeshWithHalo(cc.X, cc.Y, _mergedTerrain34, _mergedSemantic34, (TerrainV6LodLevel)cc.Lod, gMesh, controlSlice: slot.ControlSlice, planetId: _context.PlanetId);
+                bool hasWater = TerrainV6MeshBuilder.BuildChunkWaterMesh(_mergedTerrain34, (TerrainV6LodLevel)cc.Lod, wMesh);
                 _renderer.SetSlotWaterVisible(slot, hasWater);
 
                 _loadedLods[key] = cc.Lod;
@@ -307,10 +310,11 @@ namespace GameLogic.Terrain
                 HomeGridMap.Chunk logicChunk = map.TryGetLoaded(cc.X, cc.Y);
 
                 MergeCampaignChunkData(baseData, logicChunk, map, cc.X, cc.Y, pollutionView);
+                FillHalo34(cc.X, cc.Y, _mergedTerrain, _mergedSemantic, map);
 
                 var slot = _renderer.AcquireOrUpdateSlot(key, cc.X, cc.Y, cc.Lod, _mergedControl34, out Mesh gMesh, out Mesh wMesh);
-                TerrainV6MeshBuilder.BuildChunkTerrainMesh(_mergedTerrain, _mergedSemantic, (TerrainV6LodLevel)cc.Lod, gMesh, controlSlice: slot.ControlSlice);
-                bool hasWater = TerrainV6MeshBuilder.BuildChunkWaterMesh(_mergedTerrain, (TerrainV6LodLevel)cc.Lod, wMesh);
+                TerrainV6MeshBuilder.BuildChunkTerrainMeshWithHalo(cc.X, cc.Y, _mergedTerrain34, _mergedSemantic34, (TerrainV6LodLevel)cc.Lod, gMesh, controlSlice: slot.ControlSlice, planetId: _context.PlanetId);
+                bool hasWater = TerrainV6MeshBuilder.BuildChunkWaterMesh(_mergedTerrain34, (TerrainV6LodLevel)cc.Lod, wMesh);
                 _renderer.SetSlotWaterVisible(slot, hasWater);
                 BuildAndAttachSlotRocks(slot, cc.X, cc.Y, (TerrainV6LodLevel)cc.Lod, _mergedTerrain, _mergedSemantic, logicChunk);
 
@@ -395,10 +399,22 @@ namespace GameLogic.Terrain
                     bool useVar = (h & 256u) != 0u;
                     float sMul = (useVar ? _rockVariantBaseScale : _rockPrimaryBaseScale) * (0.75f + ((h >> 12) & 0x1Fu) * 0.025f);
                     float yaw = (h & 0xFFu) * (360f / 256f);
-                    float jx = (((h >> 16) & 0x3Fu) / 63f - 0.5f) * 0.45f;
-                    float jz = (((h >> 22) & 0x3Fu) / 63f - 0.5f) * 0.45f;
+                    float jx = (((h >> 16) & 0x3Fu) / 63f - 0.5f) * 0.40f;
+                    float jz = (((h >> 22) & 0x3Fu) / 63f - 0.5f) * 0.40f;
 
-                    var pos = new Vector3(baseX + lx + 0.5f + jx, off.y + hMeters - 0.25f, baseZ + ly + 0.5f + jz);
+                    // 山脚边缘微内缩：若紧邻可走平地，将装饰岩石推向山体内部 0.28m，防视觉伸入车道
+                    float pushInX = 0f;
+                    float pushInZ = 0f;
+                    if (lx > 0 && IsFlatNeighbor(terrain[idx - 1])) pushInX += 0.28f;
+                    if (lx + 1 < CS && IsFlatNeighbor(terrain[idx + 1])) pushInX -= 0.28f;
+                    if (ly > 0 && IsFlatNeighbor(terrain[idx - CS])) pushInZ += 0.28f;
+                    if (ly + 1 < CS && IsFlatNeighbor(terrain[idx + CS])) pushInZ -= 0.28f;
+                    if (pushInX != 0f || pushInZ != 0f)
+                    {
+                        sMul *= 0.85f;
+                    }
+
+                    var pos = new Vector3(baseX + lx + 0.5f + jx + pushInX, off.y + hMeters - 0.25f, baseZ + ly + 0.5f + jz + pushInZ);
                     var mtx = Matrix4x4.TRS(pos, Quaternion.Euler(0f, yaw, 0f), new Vector3(sMul, sMul * 1.15f, sMul));
                     if (useVar) _variantRocksScratch.Add(mtx);
                     else _primaryRocksScratch.Add(mtx);
@@ -455,17 +471,9 @@ namespace GameLogic.Terrain
                     _mergedTerrain[idx] = realCode;
 
                     ChunkSemanticCell sem = _mergedSemantic[idx];
-                    // 当逻辑层地形与 GenV6 基线不同（老 v1~v5 存档或战后改造/拆墙/炸坑），同步修正高程阶层确保凹凸与逻辑严丝合缝
                     if (!isNativeGenV6 || realCode != baseData.Terrain[idx])
                     {
-                        byte reliefLow5 = (byte)(sem.HeightTierAndRelief & 0x1F);
-                        int tier = TerrainV6Height.TierBase0;
-                        if (realCode == TerrainCodeV6.Cliff) tier = TerrainV6Height.TierHighCliff;
-                        else if (realCode == TerrainCodeV6.DeepWater) tier = TerrainV6Height.TierDeepWater;
-                        else if (realCode == TerrainCodeV6.Water) tier = TerrainV6Height.TierShallowWater;
-                        else if (realCode == TerrainCodeV6.AcidMarsh) tier = TerrainV6Height.TierBase0;
-                        else if (realCode == TerrainCodeV6.Ramp) realCode = TerrainCodeV6.Buildable; // 避免未编码坡度字节产生跳变
-                        sem.HeightTierAndRelief = TerrainV6Height.EncodeHeightByte(tier, reliefLow5);
+                        sem = NormalizeSemanticTier(ref realCode, sem);
                         _mergedSemantic[idx] = sem;
                     }
 
@@ -511,6 +519,101 @@ namespace GameLogic.Terrain
                 int r0 = y * TerrainV6Const.ControlSize;
                 _mergedControl34[r0] = _mergedControl34[r0 + 1];
                 _mergedControl34[r0 + TerrainV6Const.ControlSize - 1] = _mergedControl34[r0 + CS];
+            }
+        }
+
+        private static bool IsFlatNeighbor(byte code) =>
+            code != TerrainCodeV6.Cliff && code != TerrainCodeV6.LowCliff && code != TerrainCodeV6.CoverWall &&
+            code != TerrainCodeV6.Water && code != TerrainCodeV6.DeepWater && code != TerrainCodeV6.AcidMarsh;
+
+        private static ChunkSemanticCell NormalizeSemanticTier(ref byte realCode, ChunkSemanticCell sem)
+        {
+            byte reliefLow5 = (byte)(sem.HeightTierAndRelief & 0x1F);
+            int tier = TerrainV6Height.TierBase0;
+            if (realCode == TerrainCodeV6.Cliff) tier = TerrainV6Height.TierHighCliff;
+            else if (realCode == TerrainCodeV6.DeepWater) tier = TerrainV6Height.TierDeepWater;
+            else if (realCode == TerrainCodeV6.Water) tier = TerrainV6Height.TierShallowWater;
+            else if (realCode == TerrainCodeV6.AcidMarsh) tier = TerrainV6Height.TierBase0;
+            else if (realCode == TerrainCodeV6.Ramp) realCode = TerrainCodeV6.Buildable;
+            sem.HeightTierAndRelief = TerrainV6Height.EncodeHeightByte(tier, reliefLow5);
+            return sem;
+        }
+
+        private void FillHalo34(int chunkX, int chunkY, byte[] centerTerrain, ChunkSemanticCell[] centerSemantic, HomeGridMap map)
+        {
+            const int CS = TerrainV6Const.ChunkSize;
+            const int Halo = TerrainV6Const.ControlSize;
+            for (int ly = 0; ly < CS; ly++)
+            {
+                int srcOff = ly * CS;
+                int dstOff = (ly + 1) * Halo + 1;
+                Array.Copy(centerTerrain, srcOff, _mergedTerrain34, dstOff, CS);
+                Array.Copy(centerSemantic, srcOff, _mergedSemantic34, dstOff, CS);
+            }
+
+            // 填充上下左右四条邻边 + 4 个角落格（共 132 格），确保相邻 Chunk 公共边 0 裂隙
+            for (int hx = 0; hx < Halo; hx++)
+            {
+                int gx = hx - 1;
+                SampleHaloCell(chunkX, chunkY, gx, -1, map, centerTerrain, centerSemantic, out _mergedTerrain34[hx], out _mergedSemantic34[hx]);
+                int topOff = (Halo - 1) * Halo + hx;
+                SampleHaloCell(chunkX, chunkY, gx, CS, map, centerTerrain, centerSemantic, out _mergedTerrain34[topOff], out _mergedSemantic34[topOff]);
+            }
+            for (int hy = 1; hy < Halo - 1; hy++)
+            {
+                int gy = hy - 1;
+                int leftOff = hy * Halo;
+                SampleHaloCell(chunkX, chunkY, -1, gy, map, centerTerrain, centerSemantic, out _mergedTerrain34[leftOff], out _mergedSemantic34[leftOff]);
+                int rightOff = leftOff + Halo - 1;
+                SampleHaloCell(chunkX, chunkY, CS, gy, map, centerTerrain, centerSemantic, out _mergedTerrain34[rightOff], out _mergedSemantic34[rightOff]);
+            }
+        }
+
+        private void SampleHaloCell(
+            int chunkX,
+            int chunkY,
+            int localX,
+            int localY,
+            HomeGridMap map,
+            byte[] centerTerrain,
+            ChunkSemanticCell[] centerSemantic,
+            out byte code,
+            out ChunkSemanticCell sem)
+        {
+            const int CS = TerrainV6Const.ChunkSize;
+            int ncx = chunkX + (localX < 0 ? -1 : (localX >= CS ? 1 : 0));
+            int ncy = chunkY + (localY < 0 ? -1 : (localY >= CS ? 1 : 0));
+            int nlx = localX < 0 ? CS - 1 : (localX >= CS ? 0 : localX);
+            int nly = localY < 0 ? CS - 1 : (localY >= CS ? 0 : localY);
+
+            if (!_context.Source.ChunkExists(ncx, ncy, CS))
+            {
+                int cx = Mathf.Clamp(localX, 0, CS - 1);
+                int cy = Mathf.Clamp(localY, 0, CS - 1);
+                int cIdx = cy * CS + cx;
+                code = centerTerrain[cIdx];
+                sem = centerSemantic[cIdx];
+                return;
+            }
+
+            TerrainV6GridSource.ChunkData nBase = _context.Source.GetOrGenerateChunk(ncx, ncy);
+            int nIdx = nly * CS + nlx;
+            code = nBase.Terrain[nIdx];
+            sem = nBase.Semantic[nIdx];
+            if (map != null)
+            {
+                HomeGridMap.Chunk logicN = map.TryGetLoaded(ncx, ncy);
+                if (logicN != null)
+                {
+                    bool isNativeGenV6 = map.TerrainSource is TerrainV6GridSource;
+                    byte realCode = logicN.Terrain[nIdx];
+                    if (realCode > TerrainCodeV6.MaxCode) realCode = TerrainCodeV6.Buildable;
+                    if (!isNativeGenV6 || realCode != code)
+                    {
+                        sem = NormalizeSemanticTier(ref realCode, sem);
+                    }
+                    code = realCode;
+                }
             }
         }
 

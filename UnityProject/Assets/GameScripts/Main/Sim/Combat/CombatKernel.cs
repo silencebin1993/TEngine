@@ -367,6 +367,23 @@ namespace BinGames.Sim.Combat
             }
         }
 
+        /// <summary>设置 3D 地形/悬崖/巨石装饰精确连续碰撞圆（独立于建筑 Steering 的 Obstacles，零 MeshCollider）。</summary>
+        public void SetTerrainCircles(IReadOnlyList<float3> circles)
+        {
+            _d.TerrainCircles.Clear();
+            if (circles == null)
+            {
+                return;
+            }
+            for (int i = 0; i < circles.Count; i++)
+            {
+                if (circles[i].z > 0.01f)
+                {
+                    _d.TerrainCircles.Add(circles[i]);
+                }
+            }
+        }
+
         /// <summary>设置兴趣点（x, y, 发现半径）。已发现标记保留长度相同的前缀（读档后重设不会重复发现）。</summary>
         public void SetPois(IReadOnlyList<float3> pois, IReadOnlyList<bool> alreadyReached = null)
         {

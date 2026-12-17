@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using BinGames.Sim.Combat;
 using BinGames.Sim.Nav;
 using BinGames.Sim.TerrainGenV6;
 using BinGames.TerrainVisual.GenV6;
@@ -260,9 +261,10 @@ namespace BinGames.Editor.QA.Terrain
             wetCode[0] = TerrainCodeV6.Water;
             wetCode[1] = TerrainCodeV6.DeepWater;
             bool hasWetWater = TerrainV6MeshBuilder.BuildChunkWaterMesh(wetCode, TerrainV6LodLevel.Lod0_Full32, testMesh);
-            if (!hasWetWater || testMesh.vertexCount != 8)
+            int wetQuads = (int)(testMesh.GetIndexCount(0) / 6);
+            if (!hasWetWater || testMesh.vertexCount == 0 || wetQuads == 0 || testMesh.vertexCount >= wetQuads * 4)
             {
-                failures.Add($"Wet chunk water mesh vertexCount {testMesh.vertexCount} != 8");
+                failures.Add($"Wet chunk shared water mesh invalid: hasWet={hasWetWater} verts={testMesh.vertexCount} quads={wetQuads}");
             }
             Object.DestroyImmediate(testMesh);
 
@@ -526,6 +528,9 @@ namespace BinGames.Editor.QA.Terrain
                 failures.Add($"Visual density failed: waterCells={waterCells} (<300), waterChunks={waterChunksWithMesh}");
             }
 
+            // 13. 全套无极化升级实证（防穿山半径碰撞 + 1格门洞 + 连续障碍圆桥接 + 山脚对齐/跨块0裂隙 + 连续埋入水网 + 高程印章）
+            VerifyContinuousUpgrades(failures);
+
             swAll.Stop();
             report = $"[FgTerrainGenV6SelfCheck] 完成 ({swAll.Elapsed.TotalMilliseconds:F1}ms) | " +
                      $"50种子: maxMacro={maxMacroMs:F2}ms, avgChunk={avgChunkMs:F2}ms, maxChunk={maxChunkMs:F2}ms, L3={totalL3} | " +
@@ -533,6 +538,226 @@ namespace BinGames.Editor.QA.Terrain
                      $"LOD={tris0}/{tris1}/{tris2} (400块={zoom400Tris}) | failures={failures.Count}" +
                      (failures.Count > 0 ? "\n - " + string.Join("\n - ", failures) : " (ALL GREEN)");
             return failures.Count == 0;
+        }
+
+        private static void VerifyContinuousUpgrades(List<string> failures)
+        {
+            const int CS = TerrainV6Const.ChunkSize;
+            const int Halo = TerrainV6Const.ControlSize;
+
+            // 13.1 防穿山半径碰撞 + 1格门洞通畅 + 连续障碍圆滑移
+            var navCells = new NativeArray<ushort>(CS * CS, Allocator.Temp);
+            CombatConfig cCfg = CombatConfig.Default;
+            cCfg.NavEnabled = 1;
+            CombatData cData = CombatData.Create(cCfg, 8);
+            var navTable = new ushort[256];
+            for (int t = 0; t < 256; t++) navTable[t] = NavConst.Solid;
+            navTable[0] = 0;
+            NavGrid navGrid = NavGrid.Create(CS, navTable, false, default, null, null, 0, 1);
+            try
+            {
+                for (int y = 0; y < CS; y++)
+                {
+                    for (int x = 0; x < CS; x++)
+                    {
+                        bool cliff = x >= 10 && !(y == 20 && x <= 20);
+                        navCells[y * CS + x] = cliff ? NavConst.Solid : (ushort)0;
+                    }
+                }
+                NavGridOps.SetChunk(ref navGrid, NavGridOps.Key(0, 0), navCells, 0);
+                cData.Nav = navGrid;
+
+                cData.Append(new CombatSpawn
+                {
+                    Faction = CombatFaction.Player,
+                    Kind = CombatUnitKind.Machine,
+                    Flags = CombatUnitFlags.Alive,
+                    Position = new double2(7.0, 5.0),
+                    Radius = 1.15f,
+                    Speed = 5f,
+                    Health = 100f,
+                    MaxHealth = 100f,
+                }, 1);
+
+                // 正面撞山应精确挡在山边界 (x=9.5) 之外至少 0.40m（留足 0.50m 格心寻路容差同时彻底防穿山）
+                double2 p = new double2(7.0, 5.0);
+                for (int s = 0; s < 60; s++)
+                {
+                    p = CombatLogic.MoveCollide(ref cData, 0, p, p + new double2(0.1, 0.0));
+                }
+                if (p.x > 9.10)
+                {
+                    failures.Add($"ContinuousCollision cliff breach: front x={p.x:F3} > 9.10");
+                }
+
+                // 斜向贴山切线滑行
+                double2 pSlide = new double2(9.0, 5.0);
+                for (int s = 0; s < 40; s++)
+                {
+                    pSlide = CombatLogic.MoveCollide(ref cData, 0, pSlide, pSlide + new double2(0.05, 0.12));
+                }
+                if (pSlide.y < 7.5 || pSlide.x > 9.11)
+                {
+                    failures.Add($"ContinuousCollision wall slide failed: pos=({pSlide.x:F3},{pSlide.y:F3})");
+                }
+
+                // 1 格宽窄门洞 (y=20) 不卡死
+                double2 pDoor = new double2(8.0, 20.0);
+                for (int s = 0; s < 60; s++)
+                {
+                    pDoor = CombatLogic.MoveCollide(ref cData, 0, pDoor, pDoor + new double2(0.12, 0.0));
+                }
+                if (pDoor.x < 12.0)
+                {
+                    failures.Add($"ContinuousCollision 1-cell doorway stuck: x={pDoor.x:F3} < 12.0");
+                }
+
+                // 连续障碍圆 + ObstacleBridge 桥接（放置于开阔平地区域 x=4, y=26）
+                var propCircles = new List<TerrainPropColliderCircle> { new TerrainPropColliderCircle(4f, 26f, 1.5f) };
+                var mergedObs = new List<float3>();
+                TerrainV6ObstacleBridge.MergeTerrainObstacles(null, propCircles, mergedObs);
+                using (var tmpKernel = new CombatKernel(cCfg, 4))
+                {
+                    TerrainV6ObstacleBridge.ApplyToCombatKernel(tmpKernel, null, mergedObs);
+                }
+                cData.TerrainCircles.Clear();
+                cData.TerrainCircles.Add(mergedObs[0]);
+
+                double2 pObs = new double2(0.5, 26.0);
+                for (int s = 0; s < 50; s++)
+                {
+                    pObs = CombatLogic.MoveCollide(ref cData, 0, pObs, pObs + new double2(0.1, 0.0));
+                }
+                double obsDist = math.distance(pObs, new double2(4.0, 26.0));
+                if (obsDist < 2.15)
+                {
+                    failures.Add($"ContinuousCollision obstacle circle breach: dist={obsDist:F3} < 2.15");
+                }
+            }
+            finally
+            {
+                if (navCells.IsCreated) navCells.Dispose();
+                if (navGrid.IsCreated) navGrid.Dispose();
+                if (cData.IsCreated) cData.Dispose();
+            }
+
+            // 13.2 山脚对齐不外溢 + 跨 Chunk Halo 34x34 0 裂隙 + 共享水网 + 高程印章
+            var meshL = new Mesh();
+            var meshR = new Mesh();
+            var meshWater = new Mesh();
+            var meshDry = new Mesh();
+            var meshStamp = new Mesh();
+            const string probePlanet = "earth_stamp_probe";
+            try
+            {
+                byte[] codesL34 = new byte[Halo * Halo];
+                byte[] codesR34 = new byte[Halo * Halo];
+                var semL34 = new ChunkSemanticCell[Halo * Halo];
+                var semR34 = new ChunkSemanticCell[Halo * Halo];
+                byte flatByte = TerrainV6Height.EncodeHeightByte(TerrainV6Height.TierBase0, 0);
+                byte cliffByte = TerrainV6Height.EncodeHeightByte(TerrainV6Height.TierHighCliff, 20);
+
+                for (int hy = 0; hy < Halo; hy++)
+                {
+                    int wy = hy - 1;
+                    for (int hx = 0; hx < Halo; hx++)
+                    {
+                        int wxL = (hx - 1);
+                        bool cliffL = wxL >= 31 && wxL <= 35 && wy >= 6 && wy <= 24;
+                        codesL34[hy * Halo + hx] = cliffL ? TerrainCodeV6.Cliff : TerrainCodeV6.Buildable;
+                        semL34[hy * Halo + hx] = new ChunkSemanticCell { HeightTierAndRelief = cliffL ? cliffByte : flatByte };
+
+                        int wxR = CS + (hx - 1);
+                        bool cliffR = wxR >= 31 && wxR <= 35 && wy >= 6 && wy <= 24;
+                        codesR34[hy * Halo + hx] = cliffR ? TerrainCodeV6.Cliff : TerrainCodeV6.Buildable;
+                        semR34[hy * Halo + hx] = new ChunkSemanticCell { HeightTierAndRelief = cliffR ? cliffByte : flatByte };
+                    }
+                }
+
+                TerrainV6MeshBuilder.BuildChunkTerrainMeshWithHalo(0, 0, codesL34, semL34, TerrainV6LodLevel.Lod0_Full32, meshL, planetId: null);
+                TerrainV6MeshBuilder.BuildChunkTerrainMeshWithHalo(1, 0, codesR34, semR34, TerrainV6LodLevel.Lod0_Full32, meshR, planetId: null);
+
+                Vector3[] vertsL = meshL.vertices;
+                Vector3[] vertsR = meshR.vertices;
+                int vDim = 33;
+                float footMaxY = 0f;
+                for (int vy = 8; vy <= 22; vy++)
+                {
+                    // vx = 31 为 lx=30(平地) 与 lx=31(高崖) 的共享山脚角点
+                    float fy = vertsL[vy * vDim + 31].y;
+                    if (fy > footMaxY) footMaxY = fy;
+                }
+                if (footMaxY > 0.45f)
+                {
+                    failures.Add($"CliffFoot spill into flat tile: footMaxY={footMaxY:F3}m > 0.45m");
+                }
+
+                float seamMaxDiff = 0f;
+                for (int vy = 0; vy < vDim; vy++)
+                {
+                    float yL = vertsL[vy * vDim + 32].y;
+                    float yR = vertsR[vy * vDim + 0].y;
+                    float diff = Mathf.Abs(yL - yR);
+                    if (diff > seamMaxDiff) seamMaxDiff = diff;
+                }
+                if (seamMaxDiff > 1e-4f)
+                {
+                    failures.Add($"Halo34 chunk seam crack detected: maxDiff={seamMaxDiff:F5}m");
+                }
+
+                // 共享连续埋入式水网（有水块共享顶点数 < quadCount * 4；无水块 = 0）
+                byte[] water34 = new byte[Halo * Halo];
+                byte[] dry34 = new byte[Halo * Halo];
+                for (int hy = 12; hy <= 18; hy++)
+                {
+                    for (int hx = 12; hx <= 18; hx++)
+                    {
+                        water34[hy * Halo + hx] = TerrainCodeV6.Water;
+                    }
+                }
+                bool hasW = TerrainV6MeshBuilder.BuildChunkWaterMesh(water34, TerrainV6LodLevel.Lod0_Full32, meshWater);
+                int wTriQuads = (int)(meshWater.GetIndexCount(0) / 6);
+                if (!hasW || meshWater.vertexCount == 0 || meshWater.vertexCount >= wTriQuads * 4)
+                {
+                    failures.Add($"Submerged shared water mesh failed: hasW={hasW} verts={meshWater.vertexCount} quads={wTriQuads}");
+                }
+                bool hasDryW = TerrainV6MeshBuilder.BuildChunkWaterMesh(dry34, TerrainV6LodLevel.Lod0_Full32, meshDry);
+                if (hasDryW || meshDry.vertexCount != 0)
+                {
+                    failures.Add($"Dry chunk produced non-empty water mesh: hasDryW={hasDryW} verts={meshDry.vertexCount}");
+                }
+
+                // 连续高程印章 TerrainStampV6
+                TerrainV6StampRegistry.Clear(probePlanet);
+                TerrainV6StampRegistry.Register(probePlanet, new TerrainStampV6
+                {
+                    Kind = TerrainStampKind.CircleHill,
+                    P0 = new float2(16f, 16f),
+                    InnerRadius = 2f,
+                    OuterRadius = 6f,
+                    TargetHeight = 4.0f,
+                    Strength = 1.0f,
+                });
+                var flatSem34 = new ChunkSemanticCell[Halo * Halo];
+                for (int i = 0; i < flatSem34.Length; i++) flatSem34[i] = new ChunkSemanticCell { HeightTierAndRelief = flatByte };
+                TerrainV6MeshBuilder.BuildChunkTerrainMeshWithHalo(0, 0, dry34, flatSem34, TerrainV6LodLevel.Lod0_Full32, meshStamp, planetId: probePlanet);
+                Vector3[] sVerts = meshStamp.vertices;
+                float centerH = sVerts[16 * vDim + 16].y;
+                float cornerH = sVerts[2 * vDim + 2].y;
+                if (centerH < 3.5f || cornerH > 0.05f)
+                {
+                    failures.Add($"TerrainStampV6 failed: centerH={centerH:F2}m (<3.5), cornerH={cornerH:F2}m (>0.05)");
+                }
+            }
+            finally
+            {
+                TerrainV6StampRegistry.Clear(probePlanet);
+                Object.DestroyImmediate(meshL);
+                Object.DestroyImmediate(meshR);
+                Object.DestroyImmediate(meshWater);
+                Object.DestroyImmediate(meshDry);
+                Object.DestroyImmediate(meshStamp);
+            }
         }
     }
 }

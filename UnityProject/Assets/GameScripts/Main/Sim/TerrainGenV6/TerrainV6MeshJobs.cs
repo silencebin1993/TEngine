@@ -36,54 +36,203 @@ namespace BinGames.Sim.TerrainGenV6
     }
 
     /// <summary>
-    /// Burst 3 级 Chunk LOD 地表网格构建（0 托管 GC、0 CombineMeshes、0 MeshCollider）。
+    /// Burst 3 级 Chunk LOD 地表网格构建（0 托管 GC、0 CombineMeshes、0 MeshCollider）：
+    /// - 支持 34×34 Halo 邻边采样，跨区块公共边 0 裂隙；
+    /// - 山脚边界严格收紧至可走平地边缘不外溢，防车头 visual 穿山；
+    /// - 河床/水岸带 3×3 连续平滑 + 世界空间有机噪声 + 连续高程印章融合；
+    /// - 网格对角线按等高线自适应翻转（0 额外顶点数，保持 LOD0=2048 / LOD1=512 / LOD2=128）。
     /// </summary>
     [BurstCompile(CompileSynchronously = true)]
-    public struct JobBuildTerrainMeshV6 : IJob
+    public struct JobBuildTerrainMeshV6Halo : IJob
     {
         public int GridDim; // 32 (LOD0), 16 (LOD1), 8 (LOD2)
         public float TierStepMeters;
         public int ControlSlice;
+        public int ChunkX;
+        public int ChunkY;
 
-        [ReadOnly] public NativeArray<byte> TerrainCode;
-        [ReadOnly] public NativeArray<ChunkSemanticCell> Semantic;
+        [ReadOnly] public NativeArray<byte> TerrainCode34;
+        [ReadOnly] public NativeArray<ChunkSemanticCell> Semantic34;
+        [ReadOnly] public NativeArray<TerrainStampV6> Stamps;
         [WriteOnly] public NativeArray<TerrainV6Vertex> OutVerts;
         [WriteOnly] public NativeArray<uint> OutIndices;
+
+        private static bool IsHighObstacleCode(byte code) =>
+            code == TerrainCodeV6.Cliff || code == TerrainCodeV6.LowCliff || code == TerrainCodeV6.CoverWall;
+
+        private static bool IsLiquidCode(byte code) =>
+            code == TerrainCodeV6.Water || code == TerrainCodeV6.DeepWater || code == TerrainCodeV6.AcidMarsh;
+
+        private static float Hash2D(int x, int y)
+        {
+            uint h = (uint)(x * 374761393 + y * 668265263);
+            h = (h ^ (h >> 13)) * 1274126177u;
+            h = h ^ (h >> 16);
+            return (h & 0x00FFFFFFu) / 16777215.0f;
+        }
+
+        private static float WorldValueNoise(float x, float z)
+        {
+            int ix = (int)math.floor(x);
+            int iz = (int)math.floor(z);
+            float fx = x - ix;
+            float fz = z - iz;
+            float ux = fx * fx * (3f - 2f * fx);
+            float uz = fz * fz * (3f - 2f * fz);
+            float a = Hash2D(ix, iz);
+            float b = Hash2D(ix + 1, iz);
+            float c = Hash2D(ix, iz + 1);
+            float d = Hash2D(ix + 1, iz + 1);
+            return math.lerp(math.lerp(a, b, ux), math.lerp(c, d, ux), uz);
+        }
 
         public void Execute()
         {
             const int CS = TerrainV6Const.ChunkSize;
+            const int Halo = TerrainV6Const.ControlSize; // 34
             int step = CS / GridDim;
             int vDim = GridDim + 1;
-            int vertexCount = vDim * vDim;
+            int extDim = vDim + 2; // 含外圈 1 环 (-1..GridDim+1)，使公共边平滑绝对对称 0 裂隙
 
-            var heights = new NativeArray<float>(vertexCount, Allocator.Temp);
-            for (int vy = 0; vy < vDim; vy++)
+            var rawHeights = new NativeArray<float>(extDim * extDim, Allocator.Temp);
+            var smoothWaterFlags = new NativeArray<byte>(extDim * extDim, Allocator.Temp);
+            var clampCliffFootFlags = new NativeArray<byte>(extDim * extDim, Allocator.Temp);
+
+            for (int ey = 0; ey < extDim; ey++)
             {
-                int cy = math.min(vy * step, CS - 1);
-                for (int vx = 0; vx < vDim; vx++)
+                int vy = ey - 1;
+                int baseGy = vy * step;
+                for (int ex = 0; ex < extDim; ex++)
                 {
-                    int cx = math.min(vx * step, CS - 1);
-                    // 周边 4 格高程均值消除相邻坡/平地顶点裂隙
-                    float sumH = 0f;
-                    int cnt = 0;
+                    int vx = ex - 1;
+                    int baseGx = vx * step;
+
+                    float sumAll = 0f;
+                    float flatSum = 0f;
+                    float flatMax = -32f;
+                    int cntAll = 0;
+                    int flatCnt = 0;
+                    int cliffCnt = 0;
+                    int liquidCnt = 0;
+
                     for (int dy = -1; dy <= 0; dy++)
                     {
-                        int sy = math.clamp(vy * step + dy, 0, CS - 1);
+                        int hy = math.clamp(baseGy + dy + 1, 0, Halo - 1);
                         for (int dx = -1; dx <= 0; dx++)
                         {
-                            int sx = math.clamp(vx * step + dx, 0, CS - 1);
-                            int sIdx = sy * CS + sx;
-                            sumH += TerrainV6Height.DecodeCellHeight(TerrainCode[sIdx], Semantic[sIdx].HeightTierAndRelief, TierStepMeters);
-                            cnt++;
+                            int hx = math.clamp(baseGx + dx + 1, 0, Halo - 1);
+                            int hIdx = hy * Halo + hx;
+                            byte code = TerrainCode34[hIdx];
+                            float ch = TerrainV6Height.DecodeCellHeight(code, Semantic34[hIdx].HeightTierAndRelief, TierStepMeters);
+                            sumAll += ch;
+                            cntAll++;
+
+                            if (IsHighObstacleCode(code))
+                            {
+                                cliffCnt++;
+                            }
+                            else if (IsLiquidCode(code))
+                            {
+                                liquidCnt++;
+                            }
+                            else
+                            {
+                                flatSum += ch;
+                                if (ch > flatMax) flatMax = ch;
+                                flatCnt++;
+                            }
                         }
                     }
-                    heights[vy * vDim + vx] = cnt > 0 ? (sumH / cnt) : TerrainV6Height.DecodeCellHeight(TerrainCode[cy * CS + cx], Semantic[cy * CS + cx].HeightTierAndRelief, TierStepMeters);
+
+                    int eIdx = ey * extDim + ex;
+                    float vertexH = cntAll > 0 ? (sumAll / cntAll) : 0f;
+                    // 山脚边界对齐：当顶点邻接“可走平地”与“高崖”时，压低坡脚至平地上限 +0.25m，山崖从山格内侧拔起不侵占平地车位
+                    if (cliffCnt > 0 && flatCnt > 0)
+                    {
+                        float flatRef = flatSum / flatCnt;
+                        vertexH = math.min(flatRef + 0.22f, flatMax + 0.25f);
+                        clampCliffFootFlags[eIdx] = 1;
+                    }
+                    else if (cliffCnt == 0 && (liquidCnt > 0))
+                    {
+                        smoothWaterFlags[eIdx] = 1;
+                    }
+                    rawHeights[eIdx] = vertexH;
                 }
             }
 
             float cellWorldSpan = step;
             float invDim = 1.0f / GridDim;
+            float worldBaseX = ChunkX * (float)CS;
+            float worldBaseZ = ChunkY * (float)CS;
+
+            var heights = new NativeArray<float>(vDim * vDim, Allocator.Temp);
+            for (int vy = 0; vy < vDim; vy++)
+            {
+                int ey = vy + 1;
+                float wz = worldBaseZ + vy * cellWorldSpan;
+                for (int vx = 0; vx < vDim; vx++)
+                {
+                    int ex = vx + 1;
+                    int eIdx = ey * extDim + ex;
+                    float h = rawHeights[eIdx];
+
+                    // 对水体及邻水过渡带执行 3×3 连续平滑 + 亚格有机噪声（平地 >= -0.01m 保持严格平整护建筑）
+                    if (clampCliffFootFlags[eIdx] == 0 && (smoothWaterFlags[eIdx] != 0 || h < -0.02f))
+                    {
+                        bool allowSmooth = true;
+                        float wSum = 0f;
+                        float wTotal = 0f;
+                        for (int oy = -1; oy <= 1; oy++)
+                        {
+                            for (int ox = -1; ox <= 1; ox++)
+                            {
+                                int nIdx = (ey + oy) * extDim + (ex + ox);
+                                if (clampCliffFootFlags[nIdx] != 0)
+                                {
+                                    allowSmooth = false;
+                                }
+                                float w = (ox == 0 && oy == 0) ? 4f : ((ox == 0 || oy == 0) ? 2f : 1f);
+                                wSum += rawHeights[nIdx] * w;
+                                wTotal += w;
+                            }
+                        }
+
+                        if (allowSmooth && wTotal > 0f)
+                        {
+                            h = math.lerp(h, wSum / wTotal, 0.72f);
+                        }
+
+                        if (h < -0.02f)
+                        {
+                            float wx = worldBaseX + vx * cellWorldSpan;
+                            float nLow = WorldValueNoise(wx * 0.22f, wz * 0.22f) - 0.5f;
+                            float nMid = WorldValueNoise(wx * 0.53f + 17.3f, wz * 0.53f - 9.1f) - 0.5f;
+                            float organic = nLow * 0.34f + nMid * 0.14f;
+                            float bankBlend = math.saturate((-h - 0.02f) / 0.28f);
+                            h += organic * bankBlend;
+                            if (h > -0.005f) h = -0.005f;
+                        }
+                    }
+
+                    // 局部连续高程印章融合（Spline / Stamp 接口，默认无印章 0 开销）
+                    if (Stamps.Length > 0)
+                    {
+                        float wx = worldBaseX + vx * cellWorldSpan;
+                        for (int si = 0; si < Stamps.Length; si++)
+                        {
+                            h = Stamps[si].EvaluateHeight(wx, wz, h);
+                        }
+                    }
+
+                    heights[vy * vDim + vx] = h;
+                }
+            }
+
+            rawHeights.Dispose();
+            smoothWaterFlags.Dispose();
+            clampCliffFootFlags.Dispose();
+
             for (int vy = 0; vy < vDim; vy++)
             {
                 for (int vx = 0; vx < vDim; vx++)
@@ -107,8 +256,8 @@ namespace BinGames.Sim.TerrainGenV6
                     };
                 }
             }
-            heights.Dispose();
 
+            // 自适应对角线翻转（沿等高线最小高差连边，消除斜向岸线锯齿，0 额外顶点数）
             int write = 0;
             for (int gy = 0; gy < GridDim; gy++)
             {
@@ -119,29 +268,49 @@ namespace BinGames.Sim.TerrainGenV6
                     uint v01 = (uint)((gy + 1) * vDim + gx);
                     uint v11 = v01 + 1;
 
-                    // Unity 左手系顺时针正面 (+Y 朝上)
-                    OutIndices[write++] = v00;
-                    OutIndices[write++] = v01;
-                    OutIndices[write++] = v11;
-                    OutIndices[write++] = v00;
-                    OutIndices[write++] = v11;
-                    OutIndices[write++] = v10;
+                    float d01 = math.abs(heights[(int)v00] - heights[(int)v11]);
+                    float d10 = math.abs(heights[(int)v10] - heights[(int)v01]);
+
+                    if (d10 < d01 - 1e-3f)
+                    {
+                        OutIndices[write++] = v00;
+                        OutIndices[write++] = v01;
+                        OutIndices[write++] = v10;
+                        OutIndices[write++] = v10;
+                        OutIndices[write++] = v01;
+                        OutIndices[write++] = v11;
+                    }
+                    else
+                    {
+                        OutIndices[write++] = v00;
+                        OutIndices[write++] = v01;
+                        OutIndices[write++] = v11;
+                        OutIndices[write++] = v00;
+                        OutIndices[write++] = v11;
+                        OutIndices[write++] = v10;
+                    }
                 }
             }
+
+            heights.Dispose();
         }
     }
 
     /// <summary>
-    /// Burst 水体网格构建（单块仅含 Water/DeepWater/AcidMarsh 区域面片，附带顶点烘焙深度/岸距/液体模式，无水域输出 0 顶点）。
+    /// Burst 连续埋入式水体网格构建：
+    /// - 以 34×34 Halo 扩展覆盖水域及其 1 圈邻接岸坡，生成共享顶点连续水网；
+    /// - 边缘自然埋入倾斜连续河床之下，配合 Shader 真实深度裁剪形成无极弯曲岸线；
+    /// - 完全采用 NativeList 原生输出并由主线程 CopyFrom 到 MeshData，杜绝热重载 Burst SafetyID 冲突。
     /// </summary>
     [BurstCompile(CompileSynchronously = true)]
-    public struct JobBuildWaterMeshV6 : IJob
+    public struct JobBuildWaterMeshV6Submerged : IJob
     {
         public int GridDim; // 32 / 16 / 8
         public float WaterLevelY;
 
-        [ReadOnly] public NativeArray<byte> TerrainCode;
-        public Mesh.MeshData MeshData;
+        [ReadOnly] public NativeArray<byte> TerrainCode34;
+        public NativeList<TerrainV6WaterVertex> OutVerts;
+        public NativeList<uint> OutIndices;
         public NativeArray<int> OutQuadCount; // length = 1
 
         private static bool IsLiquidCell(byte code) =>
@@ -150,113 +319,123 @@ namespace BinGames.Sim.TerrainGenV6
         public void Execute()
         {
             const int CS = TerrainV6Const.ChunkSize;
+            const int Halo = TerrainV6Const.ControlSize; // 34
             int step = CS / GridDim;
+            int vDim = GridDim + 1;
 
-            var waterCells = new NativeList<int4>(GridDim * GridDim, Allocator.Temp); // x, y, depthByte, modeByte
+            OutVerts.Clear();
+            OutIndices.Clear();
+
+            var activeQuads = new NativeList<int2>(GridDim * GridDim, Allocator.Temp);
             for (int gy = 0; gy < GridDim; gy++)
             {
-                int cy = gy * step;
+                int cy0 = gy * step;
                 for (int gx = 0; gx < GridDim; gx++)
                 {
-                    int cx = gx * step;
-                    bool hasWater = false;
-                    byte maxDepth = 0;
-                    byte mode = 0;
-                    for (int dy = 0; dy < step; dy++)
+                    int cx0 = gx * step;
+                    bool active = false;
+                    // 检查本网格单元及周边 1 格邻域（利用 34×34 Halo）是否含液态水域
+                    int minY = math.max(0, cy0);
+                    int maxY = math.min(Halo - 1, cy0 + step + 1);
+                    int minX = math.max(0, cx0);
+                    int maxX = math.min(Halo - 1, cx0 + step + 1);
+                    for (int hy = minY; hy <= maxY && !active; hy++)
                     {
-                        for (int dx = 0; dx < step; dx++)
+                        int row = hy * Halo;
+                        for (int hx = minX; hx <= maxX; hx++)
                         {
-                            byte code = TerrainCode[(cy + dy) * CS + (cx + dx)];
-                            if (IsLiquidCell(code))
+                            if (IsLiquidCell(TerrainCode34[row + hx]))
                             {
-                                hasWater = true;
-                                byte d = code == TerrainCodeV6.DeepWater ? (byte)245 : (code == TerrainCodeV6.Water ? (byte)170 : (byte)110);
-                                if (d > maxDepth) maxDepth = d;
-                                if (code == TerrainCodeV6.AcidMarsh && mode == 0) mode = 2;
+                                active = true;
+                                break;
                             }
                         }
                     }
-                    if (hasWater) waterCells.Add(new int4(gx, gy, maxDepth, mode));
+                    if (active) activeQuads.Add(new int2(gx, gy));
                 }
             }
 
-            int quadCount = waterCells.Length;
+            int quadCount = activeQuads.Length;
             OutQuadCount[0] = quadCount;
-
-            var layout = new NativeArray<VertexAttributeDescriptor>(5, Allocator.Temp);
-            layout[0] = new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 3);
-            layout[1] = new VertexAttributeDescriptor(VertexAttribute.Normal, VertexAttributeFormat.Float32, 3);
-            layout[2] = new VertexAttributeDescriptor(VertexAttribute.Tangent, VertexAttributeFormat.Float32, 4);
-            layout[3] = new VertexAttributeDescriptor(VertexAttribute.Color, VertexAttributeFormat.UNorm8, 4);
-            layout[4] = new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 2);
-
             if (quadCount == 0)
             {
-                MeshData.SetVertexBufferParams(0, layout);
-                MeshData.SetIndexBufferParams(0, IndexFormat.UInt32);
-                layout.Dispose();
-                MeshData.subMeshCount = 1;
-                MeshData.SetSubMesh(0, new SubMeshDescriptor(0, 0, MeshTopology.Triangles));
-                waterCells.Dispose();
+                activeQuads.Dispose();
                 return;
             }
 
-            int vertexCount = quadCount * 4;
-            int indexCount = quadCount * 6;
-            MeshData.SetVertexBufferParams(vertexCount, layout);
-            MeshData.SetIndexBufferParams(indexCount, IndexFormat.UInt32);
-            layout.Dispose();
-
-            NativeArray<TerrainV6WaterVertex> verts = MeshData.GetVertexData<TerrainV6WaterVertex>();
-            NativeArray<uint> indices = MeshData.GetIndexData<uint>();
+            var vertIndexMap = new NativeArray<int>(vDim * vDim, Allocator.Temp);
+            for (int i = 0; i < vertIndexMap.Length; i++) vertIndexMap[i] = -1;
 
             float span = step;
             float invCs = 1.0f / CS;
-            const float bankOverlap = 0.16f;
+
             for (int q = 0; q < quadCount; q++)
             {
-                int4 g = waterCells[q];
-                int cx0 = g.x * step;
-                int cy0 = g.y * step;
-                int cx1 = math.min(CS - 1, cx0 + step - 1);
-                int cy1 = math.min(CS - 1, cy0 + step - 1);
+                int2 g = activeQuads[q];
+                uint v00 = GetOrEmitVertex(g.x, g.y, step, span, invCs, vDim, ref vertIndexMap);
+                uint v10 = GetOrEmitVertex(g.x + 1, g.y, step, span, invCs, vDim, ref vertIndexMap);
+                uint v01 = GetOrEmitVertex(g.x, g.y + 1, step, span, invCs, vDim, ref vertIndexMap);
+                uint v11 = GetOrEmitVertex(g.x + 1, g.y + 1, step, span, invCs, vDim, ref vertIndexMap);
 
-                // 贴岸一侧微微外延 0.16m 埋入倾斜岸坡，彻底消除水岸缝隙
-                bool padL = cx0 > 0 && !IsLiquidCell(TerrainCode[cy0 * CS + (cx0 - 1)]);
-                bool padR = cx1 < CS - 1 && !IsLiquidCell(TerrainCode[cy0 * CS + (cx1 + 1)]);
-                bool padD = cy0 > 0 && !IsLiquidCell(TerrainCode[(cy0 - 1) * CS + cx0]);
-                bool padU = cy1 < CS - 1 && !IsLiquidCell(TerrainCode[(cy1 + 1) * CS + cx0]);
-
-                float x0 = g.x * span - (padL ? bankOverlap : 0f);
-                float z0 = g.y * span - (padD ? bankOverlap : 0f);
-                float x1 = g.x * span + span + (padR ? bankOverlap : 0f);
-                float z1 = g.y * span + span + (padU ? bankOverlap : 0f);
-
-                byte depthB = (byte)g.z;
-                byte modeB = (byte)g.w;
-                byte shoreR = (padL || padR || padD || padU) ? (byte)115 : (byte)255;
-                var vCol = new Color32(shoreR, depthB, modeB, 255);
-
-                int vBase = q * 4;
-                verts[vBase + 0] = new TerrainV6WaterVertex { Position = new float3(x0, WaterLevelY, z0), Normal = new float3(0, 1, 0), Tangent = new float4(1, 0, 0, 1), Color = vCol, Uv = new float2(x0 * invCs, z0 * invCs) };
-                verts[vBase + 1] = new TerrainV6WaterVertex { Position = new float3(x1, WaterLevelY, z0), Normal = new float3(0, 1, 0), Tangent = new float4(1, 0, 0, 1), Color = vCol, Uv = new float2(x1 * invCs, z0 * invCs) };
-                verts[vBase + 2] = new TerrainV6WaterVertex { Position = new float3(x0, WaterLevelY, z1), Normal = new float3(0, 1, 0), Tangent = new float4(1, 0, 0, 1), Color = vCol, Uv = new float2(x0 * invCs, z1 * invCs) };
-                verts[vBase + 3] = new TerrainV6WaterVertex { Position = new float3(x1, WaterLevelY, z1), Normal = new float3(0, 1, 0), Tangent = new float4(1, 0, 0, 1), Color = vCol, Uv = new float2(x1 * invCs, z1 * invCs) };
-
-                int iBase = q * 6;
-                uint u0 = (uint)vBase;
-                indices[iBase + 0] = u0 + 0;
-                indices[iBase + 1] = u0 + 2;
-                indices[iBase + 2] = u0 + 3;
-                indices[iBase + 3] = u0 + 0;
-                indices[iBase + 4] = u0 + 3;
-                indices[iBase + 5] = u0 + 1;
+                OutIndices.Add(v00);
+                OutIndices.Add(v01);
+                OutIndices.Add(v11);
+                OutIndices.Add(v00);
+                OutIndices.Add(v11);
+                OutIndices.Add(v10);
             }
 
-            MeshData.subMeshCount = 1;
-            MeshData.SetSubMesh(0, new SubMeshDescriptor(0, indexCount, MeshTopology.Triangles),
-                MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices);
-            waterCells.Dispose();
+            vertIndexMap.Dispose();
+            activeQuads.Dispose();
+        }
+
+        private uint GetOrEmitVertex(int vx, int vy, int step, float span, float invCs, int vDim, ref NativeArray<int> vertIndexMap)
+        {
+            const int Halo = TerrainV6Const.ControlSize;
+            int mapIdx = vy * vDim + vx;
+            int existing = vertIndexMap[mapIdx];
+            if (existing >= 0) return (uint)existing;
+
+            int baseGx = vx * step;
+            int baseGy = vy * step;
+            int liquidNeighbors = 0;
+            byte maxDepth = 0;
+            byte modeB = 0;
+
+            for (int dy = -1; dy <= 0; dy++)
+            {
+                int hy = math.clamp(baseGy + dy + 1, 0, Halo - 1);
+                for (int dx = -1; dx <= 0; dx++)
+                {
+                    int hx = math.clamp(baseGx + dx + 1, 0, Halo - 1);
+                    byte code = TerrainCode34[hy * Halo + hx];
+                    if (IsLiquidCell(code))
+                    {
+                        liquidNeighbors++;
+                        byte d = code == TerrainCodeV6.DeepWater ? (byte)245 : (code == TerrainCodeV6.Water ? (byte)170 : (byte)110);
+                        if (d > maxDepth) maxDepth = d;
+                        if (code == TerrainCodeV6.AcidMarsh && modeB == 0) modeB = 2;
+                    }
+                }
+            }
+
+            byte shoreR = liquidNeighbors == 4 ? (byte)255 : (liquidNeighbors > 0 ? (byte)185 : (byte)110);
+            byte depthB = liquidNeighbors > 0 ? maxDepth : (byte)75;
+            var vCol = new Color32(shoreR, depthB, modeB, 255);
+
+            float px = vx * span;
+            float pz = vy * span;
+            int outIdx = OutVerts.Length;
+            OutVerts.Add(new TerrainV6WaterVertex
+            {
+                Position = new float3(px, WaterLevelY, pz),
+                Normal = new float3(0f, 1f, 0f),
+                Tangent = new float4(1f, 0f, 0f, 1f),
+                Color = vCol,
+                Uv = new float2(px * invCs, pz * invCs),
+            });
+            vertIndexMap[mapIdx] = outIdx;
+            return (uint)outIdx;
         }
     }
 
@@ -396,23 +575,118 @@ namespace BinGames.Sim.TerrainGenV6
             if (terrainCode == null || semantic == null || targetMesh == null) return;
             if (terrainCode.Length != TerrainV6Const.ChunkCells || semantic.Length != TerrainV6Const.ChunkCells) return;
 
+            var t34 = new NativeArray<byte>(TerrainV6Const.ControlCells, Allocator.TempJob);
+            var s34 = new NativeArray<ChunkSemanticCell>(TerrainV6Const.ControlCells, Allocator.TempJob);
+            FillHalo34Clamped(terrainCode, semantic, t34, s34);
+
+            BuildChunkTerrainMeshHaloInternal(0, 0, t34, s34, lod, targetMesh, tierStepMeters, controlSlice, null);
+
+            t34.Dispose();
+            s34.Dispose();
+        }
+
+        /// <summary>
+        /// 带 34×34 邻边 Halo 与世界坐标的高精地表构建（消除跨块接缝、支持连续印章、山脚收边与自适应对角线）。
+        /// </summary>
+        public static void BuildChunkTerrainMeshWithHalo(
+            int chunkX,
+            int chunkY,
+            byte[] terrainCode34,
+            ChunkSemanticCell[] semantic34,
+            TerrainV6LodLevel lod,
+            Mesh targetMesh,
+            float tierStepMeters = TerrainV6Const.DefaultTierStepMeters,
+            int controlSlice = 0,
+            string planetId = "earth")
+        {
+            if (terrainCode34 == null || semantic34 == null || targetMesh == null) return;
+            if (terrainCode34.Length != TerrainV6Const.ControlCells || semantic34.Length != TerrainV6Const.ControlCells) return;
+
+            var t34 = new NativeArray<byte>(terrainCode34, Allocator.TempJob);
+            var s34 = new NativeArray<ChunkSemanticCell>(semantic34, Allocator.TempJob);
+            BuildChunkTerrainMeshHaloInternal(chunkX, chunkY, t34, s34, lod, targetMesh, tierStepMeters, controlSlice, planetId);
+            t34.Dispose();
+            s34.Dispose();
+        }
+
+        private static void FillHalo34Clamped(
+            byte[] src32,
+            ChunkSemanticCell[] srcSem32,
+            NativeArray<byte> dst34,
+            NativeArray<ChunkSemanticCell> dstSem34)
+        {
+            const int CS = TerrainV6Const.ChunkSize;
+            const int Halo = TerrainV6Const.ControlSize;
+            for (int hy = 0; hy < Halo; hy++)
+            {
+                int sy = math.clamp(hy - 1, 0, CS - 1);
+                int sRow = sy * CS;
+                int dRow = hy * Halo;
+                for (int hx = 0; hx < Halo; hx++)
+                {
+                    int sx = math.clamp(hx - 1, 0, CS - 1);
+                    dst34[dRow + hx] = src32[sRow + sx];
+                    dstSem34[dRow + hx] = srcSem32[sRow + sx];
+                }
+            }
+        }
+
+        private static void FillCodeHalo34Clamped(byte[] src32, NativeArray<byte> dst34)
+        {
+            const int CS = TerrainV6Const.ChunkSize;
+            const int Halo = TerrainV6Const.ControlSize;
+            for (int hy = 0; hy < Halo; hy++)
+            {
+                int sy = math.clamp(hy - 1, 0, CS - 1);
+                int sRow = sy * CS;
+                int dRow = hy * Halo;
+                for (int hx = 0; hx < Halo; hx++)
+                {
+                    int sx = math.clamp(hx - 1, 0, CS - 1);
+                    dst34[dRow + hx] = src32[sRow + sx];
+                }
+            }
+        }
+
+        private static void BuildChunkTerrainMeshHaloInternal(
+            int chunkX,
+            int chunkY,
+            NativeArray<byte> naCode34,
+            NativeArray<ChunkSemanticCell> naSem34,
+            TerrainV6LodLevel lod,
+            Mesh targetMesh,
+            float tierStepMeters,
+            int controlSlice,
+            string planetId)
+        {
+            const int CS = TerrainV6Const.ChunkSize;
             int dim = GridDimForLod(lod);
             int vDim = dim + 1;
             int vertexCount = vDim * vDim;
             int indexCount = dim * dim * 6;
 
-            var naCode = new NativeArray<byte>(terrainCode, Allocator.TempJob);
-            var naSem = new NativeArray<ChunkSemanticCell>(semantic, Allocator.TempJob);
+            var stamps = new NativeList<TerrainStampV6>(4, Allocator.TempJob);
+            if (!string.IsNullOrEmpty(planetId))
+            {
+                float minX = chunkX * (float)CS;
+                float minZ = chunkY * (float)CS;
+                TerrainV6StampRegistry.CopyOverlapping(planetId, minX, minZ, minX + CS, minZ + CS, stamps);
+            }
+            NativeArray<TerrainStampV6> stampArr = stamps.AsArray();
+
             var outVerts = new NativeArray<TerrainV6Vertex>(vertexCount, Allocator.TempJob);
             var outIndices = new NativeArray<uint>(indexCount, Allocator.TempJob);
 
-            var job = new JobBuildTerrainMeshV6
+            var job = new JobBuildTerrainMeshV6Halo
             {
                 GridDim = dim,
                 TierStepMeters = tierStepMeters,
                 ControlSlice = controlSlice,
-                TerrainCode = naCode,
-                Semantic = naSem,
+                ChunkX = chunkX,
+                ChunkY = chunkY,
+                TerrainCode34 = naCode34,
+                Semantic34 = naSem34,
+                Stamps = stampArr,
                 OutVerts = outVerts,
                 OutIndices = outIndices,
             };
@@ -440,38 +714,82 @@ namespace BinGames.Sim.TerrainGenV6
 
             outVerts.Dispose();
             outIndices.Dispose();
-            naCode.Dispose();
-            naSem.Dispose();
+            stamps.Dispose();
         }
 
+        /// <summary>
+        /// 构建水体网格（同时兼容 32×32=1024 与带邻边 Halo 34×34=1156 数组）。
+        /// </summary>
         public static bool BuildChunkWaterMesh(
             byte[] terrainCode,
             TerrainV6LodLevel lod,
             Mesh targetMesh,
             float waterLevelY = -0.18f)
         {
-            if (terrainCode == null || targetMesh == null || terrainCode.Length != TerrainV6Const.ChunkCells) return false;
+            if (terrainCode == null || targetMesh == null) return false;
+            bool isHalo34 = terrainCode.Length == TerrainV6Const.ControlCells;
+            if (!isHalo34 && terrainCode.Length != TerrainV6Const.ChunkCells) return false;
 
             int dim = GridDimForLod(lod);
-            var naCode = new NativeArray<byte>(terrainCode, Allocator.TempJob);
-            var outQuad = new NativeArray<int>(1, Allocator.TempJob);
-            Mesh.MeshDataArray mda = Mesh.AllocateWritableMeshData(1);
+            NativeArray<byte> naCode34 = isHalo34
+                ? new NativeArray<byte>(terrainCode, Allocator.TempJob)
+                : new NativeArray<byte>(TerrainV6Const.ControlCells, Allocator.TempJob);
+            if (!isHalo34)
+            {
+                FillCodeHalo34Clamped(terrainCode, naCode34);
+            }
 
-            var job = new JobBuildWaterMeshV6
+            var outVerts = new NativeList<TerrainV6WaterVertex>((dim + 1) * (dim + 1), Allocator.TempJob);
+            var outIndices = new NativeList<uint>(dim * dim * 6, Allocator.TempJob);
+            var outQuad = new NativeArray<int>(1, Allocator.TempJob);
+
+            var job = new JobBuildWaterMeshV6Submerged
             {
                 GridDim = dim,
                 WaterLevelY = waterLevelY,
-                TerrainCode = naCode,
-                MeshData = mda[0],
+                TerrainCode34 = naCode34,
+                OutVerts = outVerts,
+                OutIndices = outIndices,
                 OutQuadCount = outQuad,
             };
             job.Run();
 
             int quads = outQuad[0];
-            Mesh.ApplyAndDisposeWritableMeshData(mda, targetMesh, MeshUpdateFlags.DontRecalculateBounds);
-            targetMesh.bounds = new Bounds(new Vector3(16f, waterLevelY, 16f), new Vector3(32f, 2f, 32f));
+            Mesh.MeshDataArray mda = Mesh.AllocateWritableMeshData(1);
+            Mesh.MeshData md = mda[0];
+            var layout = new NativeArray<VertexAttributeDescriptor>(5, Allocator.Temp);
+            layout[0] = new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 3);
+            layout[1] = new VertexAttributeDescriptor(VertexAttribute.Normal, VertexAttributeFormat.Float32, 3);
+            layout[2] = new VertexAttributeDescriptor(VertexAttribute.Tangent, VertexAttributeFormat.Float32, 4);
+            layout[3] = new VertexAttributeDescriptor(VertexAttribute.Color, VertexAttributeFormat.UNorm8, 4);
+            layout[4] = new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 2);
 
-            naCode.Dispose();
+            if (quads <= 0 || outVerts.Length <= 0 || outIndices.Length <= 0)
+            {
+                md.SetVertexBufferParams(0, layout);
+                md.SetIndexBufferParams(0, IndexFormat.UInt32);
+                layout.Dispose();
+                md.subMeshCount = 1;
+                md.SetSubMesh(0, new SubMeshDescriptor(0, 0, MeshTopology.Triangles));
+                Mesh.ApplyAndDisposeWritableMeshData(mda, targetMesh, MeshUpdateFlags.DontRecalculateBounds);
+            }
+            else
+            {
+                md.SetVertexBufferParams(outVerts.Length, layout);
+                md.SetIndexBufferParams(outIndices.Length, IndexFormat.UInt32);
+                layout.Dispose();
+                md.GetVertexData<TerrainV6WaterVertex>().CopyFrom(outVerts.AsArray());
+                md.GetIndexData<uint>().CopyFrom(outIndices.AsArray());
+                md.subMeshCount = 1;
+                md.SetSubMesh(0, new SubMeshDescriptor(0, outIndices.Length, MeshTopology.Triangles),
+                    MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices);
+                Mesh.ApplyAndDisposeWritableMeshData(mda, targetMesh, MeshUpdateFlags.DontRecalculateBounds);
+                targetMesh.bounds = new Bounds(new Vector3(16f, waterLevelY, 16f), new Vector3(32f, 2f, 32f));
+            }
+
+            naCode34.Dispose();
+            outVerts.Dispose();
+            outIndices.Dispose();
             outQuad.Dispose();
             return quads > 0;
         }

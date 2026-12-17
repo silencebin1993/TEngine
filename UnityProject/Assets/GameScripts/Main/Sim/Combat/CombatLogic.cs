@@ -2804,30 +2804,161 @@ namespace BinGames.Sim.Combat
             int cls = ClassOf(ref d, i);
             int2 cf = CellOf(from);
             int2 ct = CellOf(to);
-            if (ct.x == cf.x && ct.y == cf.y)
-            {
-                return to;
-            }
             if (!Walkable(ref d, cf, cls))
             {
-                return to;
+                return to; // 本身站在不可走格子里时放行，让它走出来
             }
-            bool diag = ct.x != cf.x && ct.y != cf.y;
-            if (Walkable(ref d, ct, cls) && (!diag || (Walkable(ref d, new int2(ct.x, cf.y), cls) && Walkable(ref d, new int2(cf.x, ct.y), cls))))
+
+            double2 cand = from;
+            if (ct.x == cf.x && ct.y == cf.y)
             {
-                return to;
+                cand = to;
             }
-            var ax = new double2(to.x, from.y);
-            if (Walkable(ref d, CellOf(ax), cls))
+            else
             {
-                return ax;
+                bool diag = ct.x != cf.x && ct.y != cf.y;
+                if (Walkable(ref d, ct, cls) && (!diag || (Walkable(ref d, new int2(ct.x, cf.y), cls) && Walkable(ref d, new int2(cf.x, ct.y), cls))))
+                {
+                    cand = to;
+                }
+                else
+                {
+                    var ax = new double2(to.x, from.y);
+                    if (Walkable(ref d, CellOf(ax), cls))
+                    {
+                        cand = ax;
+                    }
+                    else
+                    {
+                        var ay = new double2(from.x, to.y);
+                        if (Walkable(ref d, CellOf(ay), cls))
+                        {
+                            cand = ay;
+                        }
+                    }
+                }
             }
-            var ay = new double2(from.x, to.y);
-            if (Walkable(ref d, CellOf(ay), cls))
+
+            return ResolveTerrainRadiusPush(ref d, i, cls, from, cand);
+        }
+
+        /// <summary>
+        /// 精细化无极地形碰撞推挤（Burst 零分配）：
+        /// 结合单位真实半径对周边 3×3 不可走格 Rounded-AABB 与连续障碍圆 <c>d.Obstacles</c> 做平滑圆角推挤与切线滑移，
+        /// 同时具备“双侧夹壁降径”与“贴墙初态不弹飞”保护，彻底防穿山且保证 1 格门洞不卡死、老测试 0 破坏。
+        /// </summary>
+        private static double2 ResolveTerrainRadiusPush(ref CombatData d, int i, int cls, double2 from, double2 cand)
+        {
+            float unitR = (i >= 0 && i < d.Count && d.Radius.IsCreated) ? d.Radius[i] : 0f;
+            if (unitR <= 0.05f)
             {
-                return ay;
+                return cand;
             }
-            return from;
+
+            // 地形格中心距直邻墙面恰好 0.50m，严格钳制 gridR <= 0.44m 保证 A* 贴墙格心路点与工位 100% 可达；
+            // 独立 3D 岩石/悬崖碰撞圆不占寻路路点，仍保持全尺寸 circleR <= 0.72m 防穿模。
+            double gridR = math.clamp(unitR * 0.44, 0.25, 0.44);
+            double circleR = math.clamp(unitR * 0.68, 0.32, 0.72);
+            double2 cur = cand;
+            int2 cc = CellOf(cur);
+
+            bool pinchX = !Walkable(ref d, new int2(cc.x - 1, cc.y), cls) && !Walkable(ref d, new int2(cc.x + 1, cc.y), cls);
+            bool pinchY = !Walkable(ref d, new int2(cc.x, cc.y - 1), cls) && !Walkable(ref d, new int2(cc.x, cc.y + 1), cls);
+            double effRX = pinchX ? math.min(gridR, 0.36) : gridR;
+            double effRY = pinchY ? math.min(gridR, 0.36) : gridR;
+            double effRCorner = (pinchX || pinchY) ? math.min(gridR, 0.36) : gridR;
+
+            for (int iter = 0; iter < 2; iter++)
+            {
+                int2 center = CellOf(cur);
+                for (int dy = -1; dy <= 1; dy++)
+                {
+                    for (int dx = -1; dx <= 1; dx++)
+                    {
+                        if (dx == 0 && dy == 0)
+                        {
+                            continue;
+                        }
+                        int gx = center.x + dx;
+                        int gy = center.y + dy;
+                        if (Walkable(ref d, new int2(gx, gy), cls))
+                        {
+                            continue;
+                        }
+
+                        double minX = gx - 0.5;
+                        double maxX = gx + 0.5;
+                        double minY = gy - 0.5;
+                        double maxY = gy + 0.5;
+
+                        double2 fromClamped = new double2(math.clamp(from.x, minX, maxX), math.clamp(from.y, minY, maxY));
+                        double distFrom = math.distance(from, fromClamped);
+                        double axisR = (dx != 0 && dy == 0) ? effRX : ((dy != 0 && dx == 0) ? effRY : effRCorner);
+                        if (dx != 0 && dy != 0)
+                        {
+                            // 若门洞口正对斜角对侧存在不可走格，自动降径避免大车被门框角点卡在入口外
+                            bool cornerPinch = !Walkable(ref d, new int2(center.x - dx, center.y + dy), cls) ||
+                                               !Walkable(ref d, new int2(center.x + dx, center.y - dy), cls);
+                            if (cornerPinch)
+                            {
+                                axisR = math.min(axisR, 0.36);
+                            }
+                        }
+                        double stepR = math.min(axisR, math.max(distFrom, 0.05));
+
+                        double2 curClamped = new double2(math.clamp(cur.x, minX, maxX), math.clamp(cur.y, minY, maxY));
+                        double2 delta = cur - curClamped;
+                        double dist = math.length(delta);
+                        if (dist < stepR)
+                        {
+                            if (dist > 1e-6)
+                            {
+                                cur = curClamped + (delta / dist) * stepR;
+                            }
+                            else
+                            {
+                                cur = from;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 连续地形障碍圆推挤（仅读独立 TerrainCircles，不与建筑局部避障圈 Obstacles 混用，零 MeshCollider 成本）
+            if (d.TerrainCircles.IsCreated && d.TerrainCircles.Length > 0 && !(i >= 0 && i < d.Count && ChsAirborne(ref d, i)))
+            {
+                for (int o = 0; o < d.TerrainCircles.Length; o++)
+                {
+                    float3 ob = d.TerrainCircles[o];
+                    if (ob.z <= 0.01f)
+                    {
+                        continue;
+                    }
+                    double maxRange = ob.z + circleR + 1.0;
+                    if (math.abs(cur.x - ob.x) > maxRange || math.abs(cur.y - ob.y) > maxRange)
+                    {
+                        continue;
+                    }
+                    double2 c = new double2(ob.x, ob.y);
+                    double distFrom = math.distance(from, c);
+                    double stepCircleR = math.min((double)ob.z + circleR, math.max(distFrom, (double)ob.z));
+                    double2 delta = cur - c;
+                    double dist = math.length(delta);
+                    if (dist < stepCircleR)
+                    {
+                        if (dist > 1e-6)
+                        {
+                            cur = c + (delta / dist) * stepCircleR;
+                        }
+                        else
+                        {
+                            cur = from;
+                        }
+                    }
+                }
+            }
+
+            return Walkable(ref d, CellOf(cur), cls) ? cur : cand;
         }
 
         private static void DropRoute(ref CombatData d, int i)

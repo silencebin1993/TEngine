@@ -256,6 +256,8 @@ namespace BinGames.Sim.Combat
         public NativeList<CombatBehaviorProfile> Profiles;
         /// <summary>圆形障碍（x, y, 半径）：视线遮挡与编队局部避障（Demo 锚点净空圈）。</summary>
         public NativeList<float3> Obstacles;
+        /// <summary>3D 地形/悬崖/巨石装饰精确连续碰撞圆（x, y, 半径）：仅用于 MoveCollide 圆角硬阻挡，独立于建筑 Steering。</summary>
+        public NativeList<float3> TerrainCircles;
         /// <summary>兴趣点（x, y, 发现半径）与是否已被发现。</summary>
         public NativeList<float3> Pois;
         public NativeList<byte> PoiReached;
@@ -469,6 +471,7 @@ namespace BinGames.Sim.Combat
                 Weapons = new NativeList<CombatWeapon>(16, Allocator.Persistent),
                 Profiles = new NativeList<CombatBehaviorProfile>(16, Allocator.Persistent),
                 Obstacles = new NativeList<float3>(16, Allocator.Persistent),
+                TerrainCircles = new NativeList<float3>(4, Allocator.Persistent),
                 Pois = new NativeList<float3>(8, Allocator.Persistent),
                 PoiReached = new NativeList<byte>(8, Allocator.Persistent),
                 Projectiles = new NativeList<CombatProjectile>(math.max(16, config.ProjectileCapacity), Allocator.Persistent),
@@ -577,6 +580,7 @@ namespace BinGames.Sim.Combat
             Weapons.Dispose();
             Profiles.Dispose();
             Obstacles.Dispose();
+            if (TerrainCircles.IsCreated) TerrainCircles.Dispose();
             Pois.Dispose();
             PoiReached.Dispose();
             Projectiles.Dispose();
