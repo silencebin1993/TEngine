@@ -450,7 +450,7 @@
 
 ### 16.1 硬约束
 
-- Unity 6000.3.17f1，Built-in RP；不用 Entities/ECS，只用 Burst + Jobs + Collections + Mathematics。
+- Unity 6000.3.17f1，URP 17.3.0（已自原 Built-in RP 迁移）；不用 Entities/ECS，只用 Burst + Jobs + Collections + Mathematics。
 - 逐物品、逐单位、逐弹体的 O(N) 逻辑只在 AOT 内核 `Main/Sim/`；传送带和管线的逐物品模拟、层级寻路、炮塔弹道都在内核；弹道唯一真相在战斗内核 `Main/Sim/Combat/`（`CombatKernel`），炮塔同一套。
 - 热更层每帧 O(1) / O(卡牌)，只读汇总结果；热更接触战斗内核只经门面 `GameLogic/Campaign/Combat/CombatSite.cs`（Demo 旧链为 SimBridge）；表现层只读取编译结果，不写模拟真相。
 - 统一游戏时钟驱动所有计时系统（生产、研究、解析、突袭、天气、静默夜）。
