@@ -25,6 +25,7 @@ namespace BinGames.TerrainVisual.GenV6
         private static readonly int PropDetailSoilNormal = Shader.PropertyToID("_DetailSoilNormal");
         private static readonly int PropDetailCliffTex = Shader.PropertyToID("_DetailCliffTex");
         private static readonly int PropUseLegacyDetailTex = Shader.PropertyToID("_UseLegacyDetailTex");
+        private static readonly int PropWaterLevelY = Shader.PropertyToID("_WaterLevelY");
 
         private readonly Vector4[] _whiteboxPalette = new Vector4[32];
         private readonly Vector4[] _biomeTints = new Vector4[16];
@@ -92,6 +93,7 @@ namespace BinGames.TerrainVisual.GenV6
                              splat.NormalSmoothAoArray != null;
 
             groundMat.SetFloat(PropUseTextureArrays, useArrays ? 1.0f : 0.0f);
+            groundMat.SetFloat(PropWaterLevelY, -0.52f);
             if (splat.AlbedoHeightArray != null) groundMat.SetTexture(PropSplatAlbedoArray, splat.AlbedoHeightArray);
             if (splat.NormalSmoothAoArray != null) groundMat.SetTexture(PropSplatNormalArray, splat.NormalSmoothAoArray);
         }

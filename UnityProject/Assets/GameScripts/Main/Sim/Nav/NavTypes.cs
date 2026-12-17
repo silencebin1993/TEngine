@@ -43,6 +43,9 @@ namespace BinGames.Sim.Nav
 
             public const byte BlockAll = 0xFF;
 
+            /// <summary>自然地形障碍标志位（bits 12..15 空闲位中的 bit 12）：区分山体/水域与人造建筑（建筑占地清此位以保 1 格门洞与贴墙工位；不进存档）。</summary>
+            public const ushort FlagNaturalObstacle = 1 << 12;
+
             /// <summary>完全不能走的格子（地形不可通行 / 超出世界 / 地形未知）。</summary>
             public const ushort Solid = (ushort)((1 << CostShift) | BlockAll);
 

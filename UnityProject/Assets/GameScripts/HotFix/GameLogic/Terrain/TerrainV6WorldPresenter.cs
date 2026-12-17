@@ -35,6 +35,8 @@ namespace GameLogic.Terrain
         private readonly ChunkSemanticCell[] _mergedSemantic = new ChunkSemanticCell[TerrainV6Const.ChunkCells];
         private readonly byte[] _mergedTerrain34 = new byte[TerrainV6Const.ControlCells];
         private readonly ChunkSemanticCell[] _mergedSemantic34 = new ChunkSemanticCell[TerrainV6Const.ControlCells];
+        private readonly byte[] _mergedTerrain36 = new byte[TerrainV6Const.MeshHaloCells];
+        private readonly ChunkSemanticCell[] _mergedSemantic36 = new ChunkSemanticCell[TerrainV6Const.MeshHaloCells];
         private readonly Color32[] _mergedControl34 = new Color32[TerrainV6Const.ControlCells];
         private readonly List<Matrix4x4> _primaryRocksScratch = new List<Matrix4x4>(32);
         private readonly List<Matrix4x4> _variantRocksScratch = new List<Matrix4x4>(32);
@@ -153,8 +155,8 @@ namespace GameLogic.Terrain
                 TerrainV6GridSource.ChunkData chunkData = _context.Source.GetOrGenerateChunk(cc.X, cc.Y);
 
                 var slot = _renderer.AcquireOrUpdateSlot(key, cc.X, cc.Y, cc.Lod, chunkData.ControlPixels34, out Mesh gMesh, out Mesh wMesh);
-                FillHalo34(cc.X, cc.Y, chunkData.Terrain, chunkData.Semantic, null);
-                TerrainV6MeshBuilder.BuildChunkTerrainMeshWithHalo(cc.X, cc.Y, _mergedTerrain34, _mergedSemantic34, (TerrainV6LodLevel)cc.Lod, gMesh, controlSlice: slot.ControlSlice, planetId: _context.PlanetId);
+                FillHalo36And34(cc.X, cc.Y, chunkData.Terrain, chunkData.Semantic, null);
+                TerrainV6MeshBuilder.BuildChunkTerrainMeshWithHalo36(cc.X, cc.Y, _mergedTerrain36, _mergedSemantic36, (TerrainV6LodLevel)cc.Lod, gMesh, controlSlice: slot.ControlSlice, planetId: _context.PlanetId);
                 bool hasWater = TerrainV6MeshBuilder.BuildChunkWaterMesh(_mergedTerrain34, (TerrainV6LodLevel)cc.Lod, wMesh);
                 _renderer.SetSlotWaterVisible(slot, hasWater);
 
@@ -310,10 +312,10 @@ namespace GameLogic.Terrain
                 HomeGridMap.Chunk logicChunk = map.TryGetLoaded(cc.X, cc.Y);
 
                 MergeCampaignChunkData(baseData, logicChunk, map, cc.X, cc.Y, pollutionView);
-                FillHalo34(cc.X, cc.Y, _mergedTerrain, _mergedSemantic, map);
+                FillHalo36And34(cc.X, cc.Y, _mergedTerrain, _mergedSemantic, map);
 
                 var slot = _renderer.AcquireOrUpdateSlot(key, cc.X, cc.Y, cc.Lod, _mergedControl34, out Mesh gMesh, out Mesh wMesh);
-                TerrainV6MeshBuilder.BuildChunkTerrainMeshWithHalo(cc.X, cc.Y, _mergedTerrain34, _mergedSemantic34, (TerrainV6LodLevel)cc.Lod, gMesh, controlSlice: slot.ControlSlice, planetId: _context.PlanetId);
+                TerrainV6MeshBuilder.BuildChunkTerrainMeshWithHalo36(cc.X, cc.Y, _mergedTerrain36, _mergedSemantic36, (TerrainV6LodLevel)cc.Lod, gMesh, controlSlice: slot.ControlSlice, planetId: _context.PlanetId);
                 bool hasWater = TerrainV6MeshBuilder.BuildChunkWaterMesh(_mergedTerrain34, (TerrainV6LodLevel)cc.Lod, wMesh);
                 _renderer.SetSlotWaterVisible(slot, hasWater);
                 BuildAndAttachSlotRocks(slot, cc.X, cc.Y, (TerrainV6LodLevel)cc.Lod, _mergedTerrain, _mergedSemantic, logicChunk);
@@ -392,6 +394,27 @@ namespace GameLogic.Terrain
                     }
                     if (logicChunk != null && logicChunk.Explored[idx] == 0) continue;
 
+                    // 严格检查 36×36 邻域 8 邻格（含跨 Chunk 边界）：凡紧邻任何平地/道路/水域的边缘悬崖均不放 3D 大岩块，仅放在山体内部峰区
+                    const int Halo36 = TerrainV6Const.MeshHaloSize;
+                    const int Margin36 = TerrainV6Const.MeshHaloMargin;
+                    int hx36 = lx + Margin36;
+                    int hy36 = ly + Margin36;
+                    bool onCliffRim = false;
+                    for (int oy = -1; oy <= 1 && !onCliffRim; oy++)
+                    {
+                        int r36 = (hy36 + oy) * Halo36;
+                        for (int ox = -1; ox <= 1; ox++)
+                        {
+                            if (ox == 0 && oy == 0) continue;
+                            if (!IsCliffOrObstacleCode(_mergedTerrain36[r36 + hx36 + ox]))
+                            {
+                                onCliffRim = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (onCliffRim) continue;
+
                     uint h = TerrainV6Math.DeriveCellHash(chunkSeed, lx, ly, 0x524B5354u);
                     if ((h & 255u) > (code == TerrainCodeV6.Cliff ? 128u : 72u)) continue;
 
@@ -402,19 +425,7 @@ namespace GameLogic.Terrain
                     float jx = (((h >> 16) & 0x3Fu) / 63f - 0.5f) * 0.40f;
                     float jz = (((h >> 22) & 0x3Fu) / 63f - 0.5f) * 0.40f;
 
-                    // 山脚边缘微内缩：若紧邻可走平地，将装饰岩石推向山体内部 0.28m，防视觉伸入车道
-                    float pushInX = 0f;
-                    float pushInZ = 0f;
-                    if (lx > 0 && IsFlatNeighbor(terrain[idx - 1])) pushInX += 0.28f;
-                    if (lx + 1 < CS && IsFlatNeighbor(terrain[idx + 1])) pushInX -= 0.28f;
-                    if (ly > 0 && IsFlatNeighbor(terrain[idx - CS])) pushInZ += 0.28f;
-                    if (ly + 1 < CS && IsFlatNeighbor(terrain[idx + CS])) pushInZ -= 0.28f;
-                    if (pushInX != 0f || pushInZ != 0f)
-                    {
-                        sMul *= 0.85f;
-                    }
-
-                    var pos = new Vector3(baseX + lx + 0.5f + jx + pushInX, off.y + hMeters - 0.25f, baseZ + ly + 0.5f + jz + pushInZ);
+                    var pos = new Vector3(baseX + lx + 0.5f + jx, off.y + hMeters - 0.25f, baseZ + ly + 0.5f + jz);
                     var mtx = Matrix4x4.TRS(pos, Quaternion.Euler(0f, yaw, 0f), new Vector3(sMul, sMul * 1.15f, sMul));
                     if (useVar) _variantRocksScratch.Add(mtx);
                     else _primaryRocksScratch.Add(mtx);
@@ -522,9 +533,8 @@ namespace GameLogic.Terrain
             }
         }
 
-        private static bool IsFlatNeighbor(byte code) =>
-            code != TerrainCodeV6.Cliff && code != TerrainCodeV6.LowCliff && code != TerrainCodeV6.CoverWall &&
-            code != TerrainCodeV6.Water && code != TerrainCodeV6.DeepWater && code != TerrainCodeV6.AcidMarsh;
+        private static bool IsCliffOrObstacleCode(byte code) =>
+            code == TerrainCodeV6.Cliff || code == TerrainCodeV6.LowCliff || code == TerrainCodeV6.CoverWall;
 
         private static ChunkSemanticCell NormalizeSemanticTier(ref byte realCode, ChunkSemanticCell sem)
         {
@@ -539,33 +549,44 @@ namespace GameLogic.Terrain
             return sem;
         }
 
-        private void FillHalo34(int chunkX, int chunkY, byte[] centerTerrain, ChunkSemanticCell[] centerSemantic, HomeGridMap map)
+        private void FillHalo36And34(int chunkX, int chunkY, byte[] centerTerrain, ChunkSemanticCell[] centerSemantic, HomeGridMap map)
         {
             const int CS = TerrainV6Const.ChunkSize;
-            const int Halo = TerrainV6Const.ControlSize;
-            for (int ly = 0; ly < CS; ly++)
-            {
-                int srcOff = ly * CS;
-                int dstOff = (ly + 1) * Halo + 1;
-                Array.Copy(centerTerrain, srcOff, _mergedTerrain34, dstOff, CS);
-                Array.Copy(centerSemantic, srcOff, _mergedSemantic34, dstOff, CS);
-            }
+            const int Halo34 = TerrainV6Const.ControlSize;
+            const int Halo36 = TerrainV6Const.MeshHaloSize;
+            const int Margin36 = TerrainV6Const.MeshHaloMargin;
 
-            // 填充上下左右四条邻边 + 4 个角落格（共 132 格），确保相邻 Chunk 公共边 0 裂隙
-            for (int hx = 0; hx < Halo; hx++)
+            for (int hy = 0; hy < Halo36; hy++)
             {
-                int gx = hx - 1;
-                SampleHaloCell(chunkX, chunkY, gx, -1, map, centerTerrain, centerSemantic, out _mergedTerrain34[hx], out _mergedSemantic34[hx]);
-                int topOff = (Halo - 1) * Halo + hx;
-                SampleHaloCell(chunkX, chunkY, gx, CS, map, centerTerrain, centerSemantic, out _mergedTerrain34[topOff], out _mergedSemantic34[topOff]);
-            }
-            for (int hy = 1; hy < Halo - 1; hy++)
-            {
-                int gy = hy - 1;
-                int leftOff = hy * Halo;
-                SampleHaloCell(chunkX, chunkY, -1, gy, map, centerTerrain, centerSemantic, out _mergedTerrain34[leftOff], out _mergedSemantic34[leftOff]);
-                int rightOff = leftOff + Halo - 1;
-                SampleHaloCell(chunkX, chunkY, CS, gy, map, centerTerrain, centerSemantic, out _mergedTerrain34[rightOff], out _mergedSemantic34[rightOff]);
+                int gy = hy - Margin36;
+                int dstRow36 = hy * Halo36;
+                bool inY34 = gy >= -1 && gy <= CS;
+                int dstRow34 = inY34 ? (gy + 1) * Halo34 : -1;
+
+                for (int hx = 0; hx < Halo36; hx++)
+                {
+                    int gx = hx - Margin36;
+                    byte code;
+                    ChunkSemanticCell sem;
+                    if (gx >= 0 && gx < CS && gy >= 0 && gy < CS)
+                    {
+                        int cIdx = gy * CS + gx;
+                        code = centerTerrain[cIdx];
+                        sem = centerSemantic[cIdx];
+                    }
+                    else
+                    {
+                        SampleHaloCell(chunkX, chunkY, gx, gy, map, centerTerrain, centerSemantic, out code, out sem);
+                    }
+                    _mergedTerrain36[dstRow36 + hx] = code;
+                    _mergedSemantic36[dstRow36 + hx] = sem;
+                    if (inY34 && gx >= -1 && gx <= CS)
+                    {
+                        int i34 = dstRow34 + (gx + 1);
+                        _mergedTerrain34[i34] = code;
+                        _mergedSemantic34[i34] = sem;
+                    }
+                }
             }
         }
 

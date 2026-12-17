@@ -13,6 +13,9 @@ namespace BinGames.Sim.TerrainGenV6
         public const int Halo = 2;
         public const int WorkSize = ChunkSize + Halo * 2; // 36
         public const int WorkCells = WorkSize * WorkSize;  // 1296
+        public const int MeshHaloMargin = 2;
+        public const int MeshHaloSize = ChunkSize + MeshHaloMargin * 2; // 36
+        public const int MeshHaloCells = MeshHaloSize * MeshHaloSize;   // 1296
         public const int ControlSize = ChunkSize + 2;      // 34
         public const int ControlCells = ControlSize * ControlSize; // 1156
         public const int BucketSpanChunks = 4;             // 4x4 Chunk = 128x128m CSR 空间桶
@@ -20,6 +23,7 @@ namespace BinGames.Sim.TerrainGenV6
         public const int JobRingSlots = 8;
         public const int MinVersion = 6;
         public const float DefaultTierStepMeters = 2.0f;
+        public const float DefaultWaterLevelY = -0.48f;
     }
 
     /// <summary>
@@ -437,20 +441,22 @@ namespace BinGames.Sim.TerrainGenV6
             {
                 case TerrainCodeV6.Cliff:
                 case TerrainCodeV6.Meltpit:
-                    return (ushort)((1 << costShift) | 0xFF);
+                    return (ushort)((1 << costShift) | 0xFF | BinGames.Sim.Nav.NavConst.FlagNaturalObstacle);
                 case TerrainCodeV6.DeepWater:
                     // 仅 Naval(bit4=0) + Air 可通，阻挡 0..3
-                    return (ushort)((1 << costShift) | 0x0F);
+                    return (ushort)((1 << costShift) | 0x0F | BinGames.Sim.Nav.NavConst.FlagNaturalObstacle);
                 case TerrainCodeV6.Water:
                     // 阻挡 Player(0)+Hostile(1)，Amphib(2)/Climb(3)/Naval(4) 可通
-                    return (ushort)((2 << costShift) | 0x03);
+                    return (ushort)((2 << costShift) | 0x03 | BinGames.Sim.Nav.NavConst.FlagNaturalObstacle);
                 case TerrainCodeV6.Coast:
                     return (ushort)((1 << costShift) | 0x00);
                 case TerrainCodeV6.AcidMarsh:
                     return (ushort)((3 << costShift) | 0x00);
                 case TerrainCodeV6.LowCliff:
+                    // 仅 Climb(bit3=0) + Air 可通（自然山体带自然障碍标记）
+                    return (ushort)((2 << costShift) | 0x17 | BinGames.Sim.Nav.NavConst.FlagNaturalObstacle);
                 case TerrainCodeV6.CoverWall:
-                    // 仅 Climb(bit3=0) + Air 可通
+                    // 仅 Climb(bit3=0) + Air 可通（半高战术掩体不标自然山体）
                     return (ushort)((2 << costShift) | 0x17);
                 case TerrainCodeV6.Ruin:
                     return (ushort)((2 << costShift) | 0x10);

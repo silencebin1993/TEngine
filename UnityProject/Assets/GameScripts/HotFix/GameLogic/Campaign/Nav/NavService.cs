@@ -123,12 +123,12 @@ namespace GameLogic.Campaign.Nav
                 }
                 if (row.Id == "water")
                 {
-                    t[row.Code] = (ushort)((2 << NavConst.CostShift) | waterBlock);
+                    t[row.Code] = (ushort)((2 << NavConst.CostShift) | waterBlock | NavConst.FlagNaturalObstacle);
                     continue;
                 }
                 if (row.Id == "cliff")
                 {
-                    t[row.Code] = (ushort)((3 << NavConst.CostShift) | cliffBlock);
+                    t[row.Code] = (ushort)((3 << NavConst.CostShift) | cliffBlock | NavConst.FlagNaturalObstacle);
                     continue;
                 }
                 int cost = Math.Max(0, Math.Min(15, row.NavCost));

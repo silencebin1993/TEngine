@@ -561,7 +561,10 @@ namespace BinGames.Editor.QA.Terrain
                     for (int x = 0; x < CS; x++)
                     {
                         bool cliff = x >= 10 && !(y == 20 && x <= 20);
-                        navCells[y * CS + x] = cliff ? NavConst.Solid : (ushort)0;
+                        bool naturalZone = x >= 10 && y < 14;
+                        navCells[y * CS + x] = cliff
+                            ? (ushort)(NavConst.Solid | (naturalZone ? NavConst.FlagNaturalObstacle : 0))
+                            : (ushort)0;
                     }
                 }
                 NavGridOps.SetChunk(ref navGrid, NavGridOps.Key(0, 0), navCells, 0);
@@ -579,29 +582,29 @@ namespace BinGames.Editor.QA.Terrain
                     MaxHealth = 100f,
                 }, 1);
 
-                // 正面撞山应精确挡在山边界 (x=9.5) 之外至少 0.40m（留足 0.50m 格心寻路容差同时彻底防穿山）
+                // 正面撞击自然山体 (x=9.5边界)：应挡在 <= 8.85m（推离 >= 0.65m，彻底防车体穿山/穿水）
                 double2 p = new double2(7.0, 5.0);
                 for (int s = 0; s < 60; s++)
                 {
                     p = CombatLogic.MoveCollide(ref cData, 0, p, p + new double2(0.1, 0.0));
                 }
-                if (p.x > 9.10)
+                if (p.x > 8.85)
                 {
-                    failures.Add($"ContinuousCollision cliff breach: front x={p.x:F3} > 9.10");
+                    failures.Add($"ContinuousCollision natural cliff breach: front x={p.x:F3} > 8.85");
                 }
 
-                // 斜向贴山切线滑行
-                double2 pSlide = new double2(9.0, 5.0);
+                // 贴自然山体斜向切线滑行
+                double2 pSlide = new double2(8.7, 5.0);
                 for (int s = 0; s < 40; s++)
                 {
                     pSlide = CombatLogic.MoveCollide(ref cData, 0, pSlide, pSlide + new double2(0.05, 0.12));
                 }
-                if (pSlide.y < 7.5 || pSlide.x > 9.11)
+                if (pSlide.y < 7.5 || pSlide.x > 8.88)
                 {
                     failures.Add($"ContinuousCollision wall slide failed: pos=({pSlide.x:F3},{pSlide.y:F3})");
                 }
 
-                // 1 格宽窄门洞 (y=20) 不卡死
+                // 人造建筑 1 格宽窄门洞 (y=20) 不卡死且贴边 <= 9.10
                 double2 pDoor = new double2(8.0, 20.0);
                 for (int s = 0; s < 60; s++)
                 {
@@ -610,6 +613,62 @@ namespace BinGames.Editor.QA.Terrain
                 if (pDoor.x < 12.0)
                 {
                     failures.Add($"ContinuousCollision 1-cell doorway stuck: x={pDoor.x:F3} < 12.0");
+                }
+
+                // 绕自然山角 A* 寻路不卡拐角（Verify FollowRoute corner handoff）
+                navTable[TerrainCodeV6.Cliff] = TerrainV6NavMeta.GetNavCellEncoding(TerrainCodeV6.Cliff);
+                var navCfg = NavConfig.Default;
+                navCfg.ChunkSize = CS;
+                navCfg.LatencySteps = 1;
+                navCfg.CoordLimit = CS * 2;
+                using (var navK = new NavKernel(navCfg, navTable, false, default, null, null))
+                using (var simK = new CombatKernel(cCfg, 4))
+                {
+                    var dummyOcc = new int[CS * CS];
+                    var terrainArr = new byte[CS * CS];
+                    for (int y = 0; y < CS; y++)
+                        for (int x = 0; x < CS; x++)
+                            terrainArr[y * CS + x] = (x >= 10 && x <= 14 && y >= 4 && y <= 14) ? TerrainCodeV6.Cliff : TerrainCodeV6.Buildable;
+
+                    navK.PushChunk(0, 0, terrainArr, dummyOcc, null, 0, true);
+                    int uid = simK.Spawn(new CombatSpawn
+                    {
+                        ExtKey = 1,
+                        Faction = CombatFaction.Player,
+                        Kind = CombatUnitKind.Machine,
+                        Behavior = CombatBehavior.Commanded,
+                        Flags = CombatUnitFlags.Alive,
+                        Position = new double2(9.0, 6.0),
+                        Radius = 1.15f,
+                        Speed = 6f,
+                        Health = 100f,
+                        MaxHealth = 100f,
+                    });
+                    simK.BindNav(navK.Mirror);
+                    simK.IssueCommand(uid, CombatCommandKind.Move, new double2(16.0, 6.0), 0, 0.35f, 0f, 0f, false);
+                    for (int step = 0; step < 320; step++)
+                    {
+                        navK.CollectFromCombat(simK, 1, step);
+                        navK.TrySchedule(step);
+                        if (navK.IsDue(step))
+                        {
+                            navK.BeginAdoption();
+                            navK.DeliverCombat(simK, 1);
+                            navK.EndAdoption();
+                        }
+                        simK.Step(1f / 60f, step / 60.0);
+                        if (simK.TryGetUnit(uid, out CombatUnitView uv) && math.distance(uv.Position, new double2(16.0, 6.0)) <= 0.6)
+                        {
+                            break;
+                        }
+                    }
+                    double cornerDist = simK.TryGetUnit(uid, out CombatUnitView endView)
+                        ? math.distance(endView.Position, new double2(16.0, 6.0))
+                        : 999.0;
+                    if (cornerDist > 0.65)
+                    {
+                        failures.Add($"ContinuousCollision natural corner nav stuck: distToGoal={cornerDist:F2}m > 0.65");
+                    }
                 }
 
                 // 连续障碍圆 + ObstacleBridge 桥接（放置于开阔平地区域 x=4, y=26）
@@ -641,7 +700,7 @@ namespace BinGames.Editor.QA.Terrain
                 if (cData.IsCreated) cData.Dispose();
             }
 
-            // 13.2 山脚对齐不外溢 + 跨 Chunk Halo 34x34 0 裂隙 + 共享水网 + 高程印章
+            // 13.2 真实 Seed=1 连续 36×36 地形实证：邻水可走格 0 淹没、山脚边格坡高 <=1.25m 且主峰 >=6.5m、跨块 0 裂隙
             var meshL = new Mesh();
             var meshR = new Mesh();
             var meshWater = new Mesh();
@@ -650,62 +709,161 @@ namespace BinGames.Editor.QA.Terrain
             const string probePlanet = "earth_stamp_probe";
             try
             {
-                byte[] codesL34 = new byte[Halo * Halo];
-                byte[] codesR34 = new byte[Halo * Halo];
-                var semL34 = new ChunkSemanticCell[Halo * Halo];
-                var semR34 = new ChunkSemanticCell[Halo * Halo];
-                byte flatByte = TerrainV6Height.EncodeHeightByte(TerrainV6Height.TierBase0, 0);
-                byte cliffByte = TerrainV6Height.EncodeHeightByte(TerrainV6Height.TierHighCliff, 20);
-
-                for (int hy = 0; hy < Halo; hy++)
+                CompiledPlanetGenData earthSeed1 = TerrainV6Config.LoadOrBuildDefault("earth", 1u);
+                using (var src1 = new TerrainV6GridSource(earthSeed1))
                 {
-                    int wy = hy - 1;
-                    for (int hx = 0; hx < Halo; hx++)
-                    {
-                        int wxL = (hx - 1);
-                        bool cliffL = wxL >= 31 && wxL <= 35 && wy >= 6 && wy <= 24;
-                        codesL34[hy * Halo + hx] = cliffL ? TerrainCodeV6.Cliff : TerrainCodeV6.Buildable;
-                        semL34[hy * Halo + hx] = new ChunkSemanticCell { HeightTierAndRelief = cliffL ? cliffByte : flatByte };
+                    const int Halo36 = TerrainV6Const.MeshHaloSize;
+                    const int Margin36 = TerrainV6Const.MeshHaloMargin;
+                    var codesL36 = new byte[Halo36 * Halo36];
+                    var codesR36 = new byte[Halo36 * Halo36];
+                    var semL36 = new ChunkSemanticCell[Halo36 * Halo36];
+                    var semR36 = new ChunkSemanticCell[Halo36 * Halo36];
 
-                        int wxR = CS + (hx - 1);
-                        bool cliffR = wxR >= 31 && wxR <= 35 && wy >= 6 && wy <= 24;
-                        codesR34[hy * Halo + hx] = cliffR ? TerrainCodeV6.Cliff : TerrainCodeV6.Buildable;
-                        semR34[hy * Halo + hx] = new ChunkSemanticCell { HeightTierAndRelief = cliffR ? cliffByte : flatByte };
+                    int floodedAdjWalkable = 0;
+                    float maxCliffRimMidY = 0f;
+                    float maxInteriorPeakY = 0f;
+                    int checksDone = 0;
+
+                    for (int cy = -3; cy <= 3; cy++)
+                    {
+                        for (int cx = -3; cx <= 3; cx++)
+                        {
+                            var cd = src1.GetOrGenerateChunk(cx, cy);
+                            bool needCheck = false;
+                            for (int i = 0; i < CS * CS; i++)
+                            {
+                                byte c = cd.Terrain[i];
+                                if (c == TerrainCodeV6.Water || c == TerrainCodeV6.DeepWater || c == TerrainCodeV6.Cliff)
+                                {
+                                    needCheck = true;
+                                    break;
+                                }
+                            }
+                            if (!needCheck) continue;
+
+                            for (int hy = 0; hy < Halo36; hy++)
+                            {
+                                int gy = hy - Margin36;
+                                for (int hx = 0; hx < Halo36; hx++)
+                                {
+                                    int gx = hx - Margin36;
+                                    int ncx = cx + (gx < 0 ? -1 : (gx >= CS ? 1 : 0));
+                                    int ncy = cy + (gy < 0 ? -1 : (gy >= CS ? 1 : 0));
+                                    int nlx = gx < 0 ? CS + gx : (gx >= CS ? gx - CS : gx);
+                                    int nly = gy < 0 ? CS + gy : (gy >= CS ? gy - CS : gy);
+                                    var ncd = src1.GetOrGenerateChunk(ncx, ncy);
+                                    codesL36[hy * Halo36 + hx] = ncd.Terrain[nly * CS + nlx];
+                                    semL36[hy * Halo36 + hx] = ncd.Semantic[nly * CS + nlx];
+                                }
+                            }
+
+                            TerrainV6MeshBuilder.BuildChunkTerrainMeshWithHalo36(cx, cy, codesL36, semL36, TerrainV6LodLevel.Lod0_Full32, meshL, planetId: null);
+                            Vector3[] verts = meshL.vertices;
+                            checksDone++;
+                            for (int gy = 0; gy < CS; gy++)
+                            {
+                                for (int gx = 0; gx < CS; gx++)
+                                {
+                                    byte code = cd.Terrain[gy * CS + gx];
+                                    float y00 = verts[gy * 33 + gx].y;
+                                    float y10 = verts[gy * 33 + gx + 1].y;
+                                    float y01 = verts[(gy + 1) * 33 + gx].y;
+                                    float y11 = verts[(gy + 1) * 33 + gx + 1].y;
+                                    float minY = Mathf.Min(Mathf.Min(y00, y10), Mathf.Min(y01, y11));
+                                    float midY = (y00 + y10 + y01 + y11) * 0.25f;
+                                    float maxY = Mathf.Max(Mathf.Max(y00, y10), Mathf.Max(y01, y11));
+                                    if (maxY > maxInteriorPeakY) maxInteriorPeakY = maxY;
+
+                                    if (TerrainV6NavMeta.IsLandWalkable(code) &&
+                                        code != TerrainCodeV6.AcidMarsh && code != TerrainCodeV6.Coast)
+                                    {
+                                        bool adjWater = false;
+                                        for (int oy = -1; oy <= 1 && !adjWater; oy++)
+                                        {
+                                            int hy = gy + Margin36 + oy;
+                                            for (int ox = -1; ox <= 1; ox++)
+                                            {
+                                                byte nb = codesL36[hy * Halo36 + (gx + Margin36 + ox)];
+                                                if (nb == TerrainCodeV6.Water || nb == TerrainCodeV6.DeepWater)
+                                                {
+                                                    adjWater = true;
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                        if (adjWater && minY <= TerrainV6Const.DefaultWaterLevelY + 0.25f)
+                                        {
+                                            floodedAdjWalkable++;
+                                        }
+                                    }
+                                    else if (code == TerrainCodeV6.Cliff)
+                                    {
+                                        bool adjFlat = false;
+                                        for (int oy = -1; oy <= 1 && !adjFlat; oy++)
+                                        {
+                                            int hy = gy + Margin36 + oy;
+                                            for (int ox = -1; ox <= 1; ox++)
+                                            {
+                                                byte nb = codesL36[hy * Halo36 + (gx + Margin36 + ox)];
+                                                if (TerrainV6NavMeta.IsLandWalkable(nb))
+                                                {
+                                                    adjFlat = true;
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                        if (adjFlat && midY > maxCliffRimMidY) maxCliffRimMidY = midY;
+                                    }
+                                }
+                            }
+
+                            if (cx == 0 && cy == 0)
+                            {
+                                for (int hy = 0; hy < Halo36; hy++)
+                                {
+                                    int gy = hy - Margin36;
+                                    for (int hx = 0; hx < Halo36; hx++)
+                                    {
+                                        int gx = hx - Margin36;
+                                        int ncx = 1 + (gx < 0 ? -1 : (gx >= CS ? 1 : 0));
+                                        int ncy = 0 + (gy < 0 ? -1 : (gy >= CS ? 1 : 0));
+                                        int nlx = gx < 0 ? CS + gx : (gx >= CS ? gx - CS : gx);
+                                        int nly = gy < 0 ? CS + gy : (gy >= CS ? gy - CS : gy);
+                                        var ncd = src1.GetOrGenerateChunk(ncx, ncy);
+                                        codesR36[hy * Halo36 + hx] = ncd.Terrain[nly * CS + nlx];
+                                        semR36[hy * Halo36 + hx] = ncd.Semantic[nly * CS + nlx];
+                                    }
+                                }
+                                TerrainV6MeshBuilder.BuildChunkTerrainMeshWithHalo36(1, 0, codesR36, semR36, TerrainV6LodLevel.Lod0_Full32, meshR, planetId: null);
+                                Vector3[] vL = meshL.vertices;
+                                Vector3[] vR = meshR.vertices;
+                                float seamDiff = 0f;
+                                for (int vy = 0; vy < 33; vy++)
+                                {
+                                    float d = Mathf.Abs(vL[vy * 33 + 32].y - vR[vy * 33 + 0].y);
+                                    if (d > seamDiff) seamDiff = d;
+                                }
+                                if (seamDiff > 1e-5f)
+                                {
+                                    failures.Add($"Halo36 chunk seam crack detected: maxDiff={seamDiff:F6}m");
+                                }
+                            }
+                        }
+                    }
+
+                    if (checksDone == 0 || floodedAdjWalkable > 0)
+                    {
+                        failures.Add($"ShoreShoulder failed: checksDone={checksDone}, floodedAdjWalkable={floodedAdjWalkable}");
+                    }
+                    if (maxCliffRimMidY > 1.25f || maxInteriorPeakY < 6.5f)
+                    {
+                        failures.Add($"CliffRim foothill failed: maxCliffRimMidY={maxCliffRimMidY:F3}m (>1.25), maxInteriorPeakY={maxInteriorPeakY:F2}m (<6.5)");
                     }
                 }
 
-                TerrainV6MeshBuilder.BuildChunkTerrainMeshWithHalo(0, 0, codesL34, semL34, TerrainV6LodLevel.Lod0_Full32, meshL, planetId: null);
-                TerrainV6MeshBuilder.BuildChunkTerrainMeshWithHalo(1, 0, codesR34, semR34, TerrainV6LodLevel.Lod0_Full32, meshR, planetId: null);
-
-                Vector3[] vertsL = meshL.vertices;
-                Vector3[] vertsR = meshR.vertices;
-                int vDim = 33;
-                float footMaxY = 0f;
-                for (int vy = 8; vy <= 22; vy++)
-                {
-                    // vx = 31 为 lx=30(平地) 与 lx=31(高崖) 的共享山脚角点
-                    float fy = vertsL[vy * vDim + 31].y;
-                    if (fy > footMaxY) footMaxY = fy;
-                }
-                if (footMaxY > 0.45f)
-                {
-                    failures.Add($"CliffFoot spill into flat tile: footMaxY={footMaxY:F3}m > 0.45m");
-                }
-
-                float seamMaxDiff = 0f;
-                for (int vy = 0; vy < vDim; vy++)
-                {
-                    float yL = vertsL[vy * vDim + 32].y;
-                    float yR = vertsR[vy * vDim + 0].y;
-                    float diff = Mathf.Abs(yL - yR);
-                    if (diff > seamMaxDiff) seamMaxDiff = diff;
-                }
-                if (seamMaxDiff > 1e-4f)
-                {
-                    failures.Add($"Halo34 chunk seam crack detected: maxDiff={seamMaxDiff:F5}m");
-                }
-
                 // 共享连续埋入式水网（有水块共享顶点数 < quadCount * 4；无水块 = 0）
+                int vDim = 33;
+                byte flatByte = TerrainV6Height.EncodeHeightByte(TerrainV6Height.TierBase0, 0);
                 byte[] water34 = new byte[Halo * Halo];
                 byte[] dry34 = new byte[Halo * Halo];
                 for (int hy = 12; hy <= 18; hy++)

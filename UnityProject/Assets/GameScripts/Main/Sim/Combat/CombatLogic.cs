@@ -2844,8 +2844,10 @@ namespace BinGames.Sim.Combat
 
         /// <summary>
         /// 精细化无极地形碰撞推挤（Burst 零分配）：
-        /// 结合单位真实半径对周边 3×3 不可走格 Rounded-AABB 与连续障碍圆 <c>d.Obstacles</c> 做平滑圆角推挤与切线滑移，
-        /// 同时具备“双侧夹壁降径”与“贴墙初态不弹飞”保护，彻底防穿山且保证 1 格门洞不卡死、老测试 0 破坏。
+        /// - 建筑/围墙格维持 gridR <= 0.44m（夹壁/门洞 <= 0.36m），保证 1 格门洞与贴墙工位 100% 可达；
+        /// - 自然山体/水域格启用全尺寸自然障碍推挤 naturalGridR <= 0.68m（仅夹壁/门洞降径 <= 0.36m），防车体 Visual 穿山、穿水；
+        /// - 独立 3D 岩石/悬崖碰撞圆 d.TerrainCircles 执行全半径 circleR <= 0.72m 圆弧滑移；
+        /// - 贴墙初态按 distFrom 自适应收口，避免弹飞或把老测试单位推入不可走格。
         /// </summary>
         private static double2 ResolveTerrainRadiusPush(ref CombatData d, int i, int cls, double2 from, double2 cand)
         {
@@ -2855,18 +2857,17 @@ namespace BinGames.Sim.Combat
                 return cand;
             }
 
-            // 地形格中心距直邻墙面恰好 0.50m，严格钳制 gridR <= 0.44m 保证 A* 贴墙格心路点与工位 100% 可达；
-            // 独立 3D 岩石/悬崖碰撞圆不占寻路路点，仍保持全尺寸 circleR <= 0.72m 防穿模。
-            double gridR = math.clamp(unitR * 0.44, 0.25, 0.44);
+            double buildGridR = math.clamp(unitR * 0.44, 0.25, 0.44);
+            double naturalGridR = math.clamp(unitR * 0.78, 0.48, 0.68);
             double circleR = math.clamp(unitR * 0.68, 0.32, 0.72);
             double2 cur = cand;
             int2 cc = CellOf(cur);
 
             bool pinchX = !Walkable(ref d, new int2(cc.x - 1, cc.y), cls) && !Walkable(ref d, new int2(cc.x + 1, cc.y), cls);
             bool pinchY = !Walkable(ref d, new int2(cc.x, cc.y - 1), cls) && !Walkable(ref d, new int2(cc.x, cc.y + 1), cls);
-            double effRX = pinchX ? math.min(gridR, 0.36) : gridR;
-            double effRY = pinchY ? math.min(gridR, 0.36) : gridR;
-            double effRCorner = (pinchX || pinchY) ? math.min(gridR, 0.36) : gridR;
+            double effBuildRX = pinchX ? math.min(buildGridR, 0.36) : buildGridR;
+            double effBuildRY = pinchY ? math.min(buildGridR, 0.36) : buildGridR;
+            double effBuildCorner = (pinchX || pinchY) ? math.min(buildGridR, 0.36) : buildGridR;
 
             for (int iter = 0; iter < 2; iter++)
             {
@@ -2881,7 +2882,8 @@ namespace BinGames.Sim.Combat
                         }
                         int gx = center.x + dx;
                         int gy = center.y + dy;
-                        if (Walkable(ref d, new int2(gx, gy), cls))
+                        ushort nbCell = NavGridOps.CellAt(ref d.Nav, gx, gy);
+                        if (!NavGridOps.IsBlockedClass(nbCell, cls))
                         {
                             continue;
                         }
@@ -2893,7 +2895,18 @@ namespace BinGames.Sim.Combat
 
                         double2 fromClamped = new double2(math.clamp(from.x, minX, maxX), math.clamp(from.y, minY, maxY));
                         double distFrom = math.distance(from, fromClamped);
-                        double axisR = (dx != 0 && dy == 0) ? effRX : ((dy != 0 && dx == 0) ? effRY : effRCorner);
+                        double axisR = (dx != 0 && dy == 0) ? effBuildRX : ((dy != 0 && dx == 0) ? effBuildRY : effBuildCorner);
+
+                        if (NavGridOps.IsNaturalObstacle(nbCell) && !pinchX && !pinchY)
+                        {
+                            bool oppBlockedX = !Walkable(ref d, new int2(center.x - dx, center.y), cls);
+                            bool oppBlockedY = !Walkable(ref d, new int2(center.x, center.y - dy), cls);
+                            if (!oppBlockedX && !oppBlockedY)
+                            {
+                                axisR = naturalGridR;
+                            }
+                        }
+
                         if (dx != 0 && dy != 0)
                         {
                             // 若门洞口正对斜角对侧存在不可走格，自动降径避免大车被门框角点卡在入口外
@@ -2961,6 +2974,23 @@ namespace BinGames.Sim.Combat
             return Walkable(ref d, CellOf(cur), cls) ? cur : cand;
         }
 
+        private static bool HasAdjacentNaturalObstacle(ref CombatData d, int2 cell, int cls)
+        {
+            for (int dy = -1; dy <= 1; dy++)
+            {
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    if (dx == 0 && dy == 0) continue;
+                    ushort nbCell = NavGridOps.CellAt(ref d.Nav, cell.x + dx, cell.y + dy);
+                    if (NavGridOps.IsBlockedClass(nbCell, cls) && NavGridOps.IsNaturalObstacle(nbCell))
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
         private static void DropRoute(ref CombatData d, int i)
         {
             CombatScalars s = d.Scalars[0];
@@ -3010,11 +3040,21 @@ namespace BinGames.Sim.Combat
             double2 p = p0;
             int idx = d.RouteIdx[i];
             int len = d.RouteLen[i];
+            int cls = ClassOf(ref d, i);
             for (int guard = 0; guard < 8 && remaining > 1e-12; guard++)
             {
                 double2 target = RouteTarget(ref d, i, idx);
                 double2 to = target - p;
                 double dist = math.length(to);
+                if (idx < len - 1 && HasAdjacentNaturalObstacle(ref d, CellOf(target), cls))
+                {
+                    double reachDist = math.max(remaining, 0.36);
+                    if (dist <= reachDist)
+                    {
+                        idx++;
+                        continue;
+                    }
+                }
                 if (dist <= remaining)
                 {
                     p = target;
@@ -3041,7 +3081,6 @@ namespace BinGames.Sim.Combat
             // 动作正好顺着格边时贴边滑动也滑不动 → 原地站桩。被挡（走出的不到应走的一半）且本机格直线到不了当前路点时，把 RouteIdx 退回上一个能直线到达的路点。
             if (idx > 0 && idx < len && d.Config.NavEnabled != 0 && math.distancesq(p0, moved) < 0.25 * math.distancesq(p0, p))
             {
-                int cls = ClassOf(ref d, i);
                 int2 cur = CellOf(moved);
                 if (!NavSearch.LineClear(ref d.Nav, cur, CellOf(RouteTarget(ref d, i, idx)), cls))
                 {
@@ -3123,7 +3162,13 @@ namespace BinGames.Sim.Combat
             int len = d.RouteLen[i];
             int idx = d.RouteIdx[i];
             double2 end = d.RouteEnd[i];
-            if (idx >= len - 1 && math.distancesq(pos, end) <= arrive2)
+            double effArrive2 = arrive2;
+            if (idx >= len - 1 && cmd.Kind != CombatCommandKind.WorkMove &&
+                HasAdjacentNaturalObstacle(ref d, CellOf(end), ClassOf(ref d, i)))
+            {
+                effArrive2 = math.max(arrive2, 0.36 * 0.36);
+            }
+            if (idx >= len - 1 && math.distancesq(pos, end) <= effArrive2)
             {
                 if (cmd.Kind == CombatCommandKind.Guard)
                 {

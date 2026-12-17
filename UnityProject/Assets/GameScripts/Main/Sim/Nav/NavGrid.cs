@@ -136,6 +136,8 @@ namespace BinGames.Sim.Nav
 
         public static bool IsBlockedClass(ushort cell, int cls) => (cell & (1 << cls)) != 0;
 
+        public static bool IsNaturalObstacle(ushort cell) => (cell & NavConst.FlagNaturalObstacle) != 0;
+
         public static int CostOf(ushort cell) => math.max(1, (cell >> NavConst.CostShift) & 0x0F);
 
         public static bool InWorld(ref NavGrid g, int x, int y)
@@ -329,7 +331,7 @@ namespace BinGames.Sim.Nav
                 if (occ > 0)
                 {
                     byte bits = occ <= occupantCount ? occupantBlock[occ - 1] : NavConst.BlockAll;
-                    c = (ushort)(c | bits);
+                    c = (ushort)((c & ~NavConst.FlagNaturalObstacle) | bits);
                 }
                 outCells[i] = c;
             }
