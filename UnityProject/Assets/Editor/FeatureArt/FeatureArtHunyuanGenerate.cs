@@ -1115,6 +1115,31 @@ namespace BinGames.EditorTools.FeatureArt
                 changed = true;
             }
 
+            // 消除斜视角 Mipmap 模糊晕边与高对比白/黑边界 DXT1 块状锯齿
+            if (tex.anisoLevel < 8)
+            {
+                tex.anisoLevel = 8;
+                changed = true;
+            }
+
+            if (tex.textureCompression != TextureImporterCompression.CompressedHQ)
+            {
+                tex.textureCompression = TextureImporterCompression.CompressedHQ;
+                changed = true;
+            }
+
+            if (tex.compressionQuality < 100)
+            {
+                tex.compressionQuality = 100;
+                changed = true;
+            }
+
+            if (tex.maxTextureSize < 4096)
+            {
+                tex.maxTextureSize = 4096;
+                changed = true;
+            }
+
             if (changed)
             {
                 tex.SaveAndReimport();
