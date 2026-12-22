@@ -449,17 +449,7 @@ namespace BinGames.EditorTools.FeatureArt
                 return false;
             }
 
-            var c = (canonical ?? "").Trim().ToLowerInvariant();
-            if (!string.IsNullOrEmpty(c))
-            {
-                // 优先精确识别主壳材质（如 mch_player_wheeled_base_primary），绝不能被 canonical 自带的 "wheel" 误伤
-                if (m == c || m == c + "_primary" || m == c + "_runtime" || m.StartsWith(c + "_primary", StringComparison.Ordinal))
-                {
-                    return true;
-                }
-            }
-
-            // 仅把明确的独立辅件子节点名当做辅件（避免匹配根名称 mch_player_wheeled_base）
+            // 先排除明确的独立辅件子节点（防止轮子等子节点材质恰好包含 primary 时误绑主材质）
             foreach (var nodePrefix in new[] { "p_wheel", "p_track", "p_suspend", "p_uplink", "p_skirt", "p_filler", "kit_" })
             {
                 if (n.StartsWith(nodePrefix, StringComparison.Ordinal))
@@ -468,10 +458,25 @@ namespace BinGames.EditorTools.FeatureArt
                 }
             }
 
+            var c = (canonical ?? "").Trim().ToLowerInvariant();
+            if (!string.IsNullOrEmpty(c))
+            {
+                // 优先精确识别主壳材质（如 mch_player_wheeled_base_primary / PocV2_Primary），绝不能被 canonical 自带的 "wheel" 或子串 "rim" 误伤
+                if (m == c || m == c + "_primary" || m == c + "_runtime" || m.StartsWith(c + "_primary", StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            if (m == "primary" || m.EndsWith("_primary", StringComparison.Ordinal))
+            {
+                return true;
+            }
+
             var mRemainder = (!string.IsNullOrEmpty(c) && m.StartsWith(c, StringComparison.Ordinal))
                 ? m.Substring(c.Length)
                 : m;
-            foreach (var auxKw in new[] { "kit_", "mat_hardware", "mat_uplink", "wheel", "track", "suspend", "uplink", "pad", "rim", "ochre", "emissive", "aux_" })
+            foreach (var auxKw in new[] { "kit_", "mat_hardware", "mat_uplink", "wheel", "track", "suspend", "uplink", "ochre", "emissive", "aux_" })
             {
                 if (mRemainder.Contains(auxKw))
                 {
@@ -479,7 +484,17 @@ namespace BinGames.EditorTools.FeatureArt
                 }
             }
 
-            return m.Contains("tripo") || m.Contains("hull") || m.Contains("turret") || m.Contains("primary");
+            // 短词 rim/pad 改为整词 token 匹配，杜绝误杀 "primary" 等含子串的词
+            var tokens = mRemainder.Split(new[] { '_', '-', '.', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (var tok in tokens)
+            {
+                if (tok == "rim" || tok == "pad")
+                {
+                    return false;
+                }
+            }
+
+            return m.Contains("tripo") || m.Contains("hull") || m.Contains("turret") || m.Contains("primary") || n == "p_hull";
         }
 
         static Material EnsureAuxMaterial(string packageDir, string canonical, Material srcMat, Dictionary<Material, Material> cache)
