@@ -34,6 +34,9 @@ namespace BinGames.PresentationLab.ArtPreview
         public string AssetPath;
         public GameObject Prefab;
         public GameObject DefaultTurretPrefab;
+        public GameObject HighPolyPrefab;
+        public string HighPolyAssetPath;
+        public bool HasHighPoly => HighPolyPrefab != null;
         public bool IsCombinedMechPreset;
         public string SourceGroup;
     }
@@ -72,6 +75,7 @@ namespace BinGames.PresentationLab.ArtPreview
     {
         private const string ActorRoot = "Assets/GameRes/Raw/Actor";
         private const string StepPreviewRoot = "Assets/PresentationLab/ArtPreview/_StepPreview";
+        private const string HighPolyRoot = "Assets/PresentationLab/ArtPreview/_HighPoly";
         private const string DefaultChassisPath = "Assets/GameRes/Raw/Actor/Machine/mch_player_tracked_base/mch_player_tracked_base.prefab";
         private const string DefaultTurretPath = "Assets/GameRes/Raw/Actor/Machine/Components/mch_player_repeater_base/mch_player_repeater_base.prefab";
 
@@ -155,6 +159,12 @@ namespace BinGames.PresentationLab.ArtPreview
                     }
 
                     var fileName = Path.GetFileNameWithoutExtension(path);
+                    if (fileName.EndsWith("__hipoly", StringComparison.OrdinalIgnoreCase) ||
+                        fileName.EndsWith("_hipoly", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
                     rawEntries.Add(new ArtPreviewEntry
                     {
                         DisplayName = $"[{CategoryLabel(ArtAssetCategory.StepPreview)}] {FriendlyStepLabel(fileName)}",
@@ -179,7 +189,69 @@ namespace BinGames.PresentationLab.ArtPreview
             });
 
             entries.AddRange(rawEntries);
+
+            // 自动配对高模对照 Prefab（仅标注 [含高模]，不增加列表条数）
+            foreach (var entry in entries)
+            {
+                if (entry == null || string.IsNullOrEmpty(entry.AssetPath))
+                {
+                    continue;
+                }
+                var fn = Path.GetFileNameWithoutExtension(entry.AssetPath);
+                if (TryResolveHighPolyPrefab(entry.AssetPath, fn, out var hiPrefab, out var hiPath))
+                {
+                    entry.HighPolyPrefab = hiPrefab;
+                    entry.HighPolyAssetPath = hiPath;
+                    entry.DisplayName += " [含高模]";
+                }
+            }
+
             return entries;
+        }
+
+        /// <summary>
+        /// 按约定路径为指定低模条目自动查找对应的高模对照 Prefab（<c>__hipoly</c> / <c>_HighPoly/</c>）。
+        /// </summary>
+        public static bool TryResolveHighPolyPrefab(string lowPolyAssetPath, string fileName, out GameObject hiPrefab, out string hiPath)
+        {
+            hiPrefab = null;
+            hiPath = null;
+            if (string.IsNullOrEmpty(lowPolyAssetPath) || string.IsNullOrEmpty(fileName))
+            {
+                return false;
+            }
+
+            var normLow = lowPolyAssetPath.Replace('\\', '/');
+            var dir = Path.GetDirectoryName(normLow)?.Replace('\\', '/') ?? "";
+            var candidates = new List<string>();
+            if (!string.IsNullOrEmpty(dir))
+            {
+                candidates.Add($"{dir}/{fileName}__hipoly.prefab");
+                candidates.Add($"{dir}/{fileName}_hipoly.prefab");
+            }
+            candidates.Add($"{HighPolyRoot}/{fileName}/{fileName}__hipoly.prefab");
+            candidates.Add($"{HighPolyRoot}/{fileName}/{fileName}.prefab");
+
+            var sep = fileName.IndexOf("__", StringComparison.Ordinal);
+            if (sep > 0)
+            {
+                var baseName = fileName.Substring(0, sep);
+                candidates.Add($"{HighPolyRoot}/{baseName}/{baseName}__hipoly.prefab");
+                candidates.Add($"{HighPolyRoot}/{baseName}/{baseName}.prefab");
+            }
+
+            foreach (var cand in candidates)
+            {
+                var obj = AssetDatabase.LoadAssetAtPath<GameObject>(cand);
+                if (obj != null)
+                {
+                    hiPrefab = obj;
+                    hiPath = cand;
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>

@@ -22,6 +22,7 @@ namespace BinGames.EditorTools.FeatureArt
         static string DefaultRuntimeShader => BinGames.Presentation.PresentationMaterials.ShaderName(BinGames.Presentation.PresentationMaterialUse.Lit);
         const string RawPrefix = "Assets/GameRes/Raw/";
         const string PreviewStepRootPrefix = "Assets/PresentationLab/ArtPreview/_StepPreview/";
+        const string PreviewHighPolyRootPrefix = "Assets/PresentationLab/ArtPreview/_HighPoly/";
         static readonly Regex DupSuffixRegex = new Regex(@"(?:[\._]\d{3})$", RegexOptions.Compiled);
 
         /// <summary>story-018：改 internal 供 <see cref="FeatureArtPackageIngest"/> 判定选中目录是否为合法整包根的直接子文件夹。</summary>
@@ -50,6 +51,290 @@ namespace BinGames.EditorTools.FeatureArt
 
             FeatureArtPackageIngest.NormalizeTextures(packageDir, canonical);
             return TryBakePackageCore(packageDir, canonical, allowPreviewRoot: true, out prefab, out error);
+        }
+
+        /// <summary>1M 级高模对照预览专用烘焙（位于 <c>Assets/PresentationLab/ArtPreview/_HighPoly/</c>）：
+        /// 启用 UInt32 索引无损导入，完整保留多槽语义纯色 PBR 材质，并对轮组/履带等辅件复用磁盘贴图。</summary>
+        public static bool TryBakeHighPolyPreview(string packageDir, string canonical, out GameObject prefab, out string error)
+        {
+            prefab = null;
+            error = null;
+            packageDir = (packageDir ?? "").Replace('\\', '/').TrimEnd('/');
+            canonical = (canonical ?? "").Trim();
+            if (string.IsNullOrEmpty(packageDir) || string.IsNullOrEmpty(canonical))
+            {
+                error = "packageDir / canonical 为空。";
+                return false;
+            }
+
+            if (!packageDir.StartsWith(PreviewHighPolyRootPrefix.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+            {
+                error = $"高模预览包路径必须位于 {PreviewHighPolyRootPrefix} 下：{packageDir}";
+                return false;
+            }
+
+            if (!TryFindSourceModel(packageDir, canonical, out var modelPath))
+            {
+                error = $"高模预览包内找不到母带模型（{canonical}_src.fbx/.obj）。";
+                return false;
+            }
+
+            var importer = AssetImporter.GetAtPath(modelPath) as ModelImporter;
+            if (importer != null)
+            {
+                var changed = false;
+                if (importer.indexFormat != ModelImporterIndexFormat.UInt32)
+                {
+                    importer.indexFormat = ModelImporterIndexFormat.UInt32;
+                    changed = true;
+                }
+                if (importer.importNormals != ModelImporterNormals.Import)
+                {
+                    importer.importNormals = ModelImporterNormals.Import;
+                    changed = true;
+                }
+                if (importer.meshCompression != ModelImporterMeshCompression.Off)
+                {
+                    importer.meshCompression = ModelImporterMeshCompression.Off;
+                    changed = true;
+                }
+                if (importer.materialImportMode != ModelImporterMaterialImportMode.ImportViaMaterialDescription)
+                {
+                    importer.materialImportMode = ModelImporterMaterialImportMode.ImportViaMaterialDescription;
+                    changed = true;
+                }
+                if (changed)
+                {
+                    importer.SaveAndReimport();
+                }
+            }
+
+            FeatureArtPackageIngest.NormalizeTextures(packageDir, canonical);
+
+            var modelGo = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+            if (modelGo == null)
+            {
+                error = $"无法加载高模 FBX：{modelPath}";
+                return false;
+            }
+
+            var matCache = new Dictionary<Material, Material>();
+            var prefabPath = $"{packageDir}/{canonical}.prefab";
+            var go = new GameObject(canonical);
+            try
+            {
+                CloneHighPolyHierarchy(modelGo.transform, go.transform, packageDir, canonical, matCache);
+                prefab = PrefabUtility.SaveAsPrefabAsset(go, prefabPath);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+
+            if (prefab == null)
+            {
+                error = $"SaveAsPrefabAsset 失败：{prefabPath}";
+                return false;
+            }
+
+            AssetDatabase.SaveAssets();
+            AssetDatabase.Refresh();
+            prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+            return prefab != null;
+        }
+
+        static bool IsAuxNodeName(string nodeName)
+        {
+            var n = (nodeName ?? "").Trim().ToLowerInvariant();
+            foreach (var pfx in new[] { "p_wheel", "p_track", "p_suspend", "p_uplink", "p_skirt", "p_filler", "kit_" })
+            {
+                if (n.StartsWith(pfx, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        static void CloneHighPolyHierarchy(
+            Transform srcParent,
+            Transform dstParent,
+            string packageDir,
+            string canonical,
+            Dictionary<Material, Material> matCache)
+        {
+            if (srcParent == null || dstParent == null)
+            {
+                return;
+            }
+
+            for (var i = 0; i < srcParent.childCount; i++)
+            {
+                var srcChild = srcParent.GetChild(i);
+                var dstChild = new GameObject(srcChild.name);
+                dstChild.transform.SetParent(dstParent, false);
+                dstChild.transform.localPosition = srcChild.localPosition;
+                dstChild.transform.localRotation = srcChild.localRotation;
+                dstChild.transform.localScale = srcChild.localScale;
+
+                var srcMf = srcChild.GetComponent<MeshFilter>();
+                var srcMr = srcChild.GetComponent<MeshRenderer>();
+                if (srcMf != null && srcMf.sharedMesh != null)
+                {
+                    dstChild.AddComponent<MeshFilter>().sharedMesh = srcMf.sharedMesh;
+                    var dstMr = dstChild.AddComponent<MeshRenderer>();
+                    var srcMats = srcMr != null ? srcMr.sharedMaterials : Array.Empty<Material>();
+                    var mapped = new Material[Math.Max(1, srcMats.Length)];
+                    if (srcMats.Length == 0)
+                    {
+                        mapped[0] = EnsureHighPolySemanticMaterial(packageDir, canonical, null, matCache);
+                    }
+                    else
+                    {
+                        var isAux = IsAuxNodeName(srcChild.name);
+                        for (var mIdx = 0; mIdx < srcMats.Length; mIdx++)
+                        {
+                            var sm = srcMats[mIdx];
+                            mapped[mIdx] = isAux
+                                ? EnsureAuxMaterial(packageDir, canonical, sm, matCache)
+                                : EnsureHighPolySemanticMaterial(packageDir, canonical, sm, matCache);
+                        }
+                    }
+                    dstMr.sharedMaterials = mapped;
+                }
+
+                CloneHighPolyHierarchy(srcChild, dstChild.transform, packageDir, canonical, matCache);
+            }
+        }
+
+        static Material EnsureHighPolySemanticMaterial(
+            string packageDir,
+            string canonical,
+            Material srcMat,
+            Dictionary<Material, Material> cache)
+        {
+            if (srcMat != null && cache.TryGetValue(srcMat, out var cached) && cached != null)
+            {
+                return cached;
+            }
+
+            var matFolder = $"{packageDir}/Materials";
+            EnsureAssetFolder(matFolder);
+            var rawName = srcMat != null ? srcMat.name : "sem_default";
+            var stripped = DupSuffixRegex.Replace(rawName.Trim(), "");
+            var sb = new StringBuilder(stripped.Length);
+            foreach (var ch in stripped)
+            {
+                sb.Append(char.IsLetterOrDigit(ch) || ch == '_' || ch == '-' ? ch : '_');
+            }
+            var safeName = DupSuffixRegex.Replace(sb.ToString().Trim('_'), "");
+            if (string.IsNullOrEmpty(safeName))
+            {
+                safeName = "sem_" + cache.Count;
+            }
+
+            var matPath = $"{matFolder}/{canonical}_{safeName}.mat";
+            var mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+            var shader = Shader.Find(DefaultRuntimeShader);
+            if (mat == null)
+            {
+                mat = new Material(shader) { name = $"{canonical}_{safeName}" };
+                AssetDatabase.CreateAsset(mat, matPath);
+                mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+            }
+            else if (shader != null && mat.shader != shader)
+            {
+                mat.shader = shader;
+            }
+
+            mat.enableInstancing = true;
+            var baseCol = Color.white;
+            var metallic = 0.08f;
+            var smoothness = 0.55f;
+            var emitCol = Color.black;
+
+            if (srcMat != null)
+            {
+                if (srcMat.HasProperty("_BaseColor")) baseCol = srcMat.GetColor("_BaseColor");
+                else if (srcMat.HasProperty("_Color")) baseCol = srcMat.GetColor("_Color");
+                if (srcMat.HasProperty("_Metallic")) metallic = srcMat.GetFloat("_Metallic");
+                if (srcMat.HasProperty("_Smoothness")) smoothness = srcMat.GetFloat("_Smoothness");
+                else if (srcMat.HasProperty("_Glossiness")) smoothness = srcMat.GetFloat("_Glossiness");
+                if (srcMat.HasProperty("_EmissionColor")) emitCol = srcMat.GetColor("_EmissionColor");
+            }
+
+            // 对齐 7 槽纯净语义 PBR 色板（防止 FBX 导回 Principled 金属/粗糙/自发光强度丢失）
+            var lowName = safeName.ToLowerInvariant();
+            if (lowName.Contains("armor_white"))
+            {
+                baseCol = new Color(0.82f, 0.84f, 0.86f, 1f);
+                metallic = 0.06f;
+                smoothness = 0.58f;
+            }
+            else if (lowName.Contains("armor_gray"))
+            {
+                baseCol = new Color(0.54f, 0.57f, 0.61f, 1f);
+                metallic = 0.14f;
+                smoothness = 0.55f;
+            }
+            else if (lowName.Contains("frame_dark"))
+            {
+                baseCol = new Color(0.10f, 0.11f, 0.13f, 1f);
+                metallic = 0.45f;
+                smoothness = 0.52f;
+            }
+            else if (lowName.Contains("metal_gunmetal"))
+            {
+                baseCol = new Color(0.27f, 0.29f, 0.33f, 1f);
+                metallic = 0.72f;
+                smoothness = 0.65f;
+            }
+            else if (lowName.Contains("accent_orange"))
+            {
+                baseCol = new Color(0.76f, 0.31f, 0.10f, 1f);
+                metallic = 0.15f;
+                smoothness = 0.62f;
+            }
+            else if (lowName.Contains("metal_champagne"))
+            {
+                baseCol = new Color(0.66f, 0.57f, 0.41f, 1f);
+                metallic = 0.72f;
+                smoothness = 0.66f;
+            }
+            else if (lowName.Contains("emissive") || lowName.Contains("cyan"))
+            {
+                baseCol = new Color(0.06f, 0.16f, 0.22f, 1f);
+                metallic = 0.10f;
+                smoothness = 0.75f;
+                if (emitCol.maxColorComponent <= 0.01f)
+                {
+                    emitCol = new Color(0.16f, 0.84f, 1.0f, 1f);
+                }
+            }
+
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", baseCol);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", baseCol);
+            if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", metallic);
+            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", smoothness);
+            if (mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness", smoothness);
+
+            if (emitCol.maxColorComponent > 0.01f)
+            {
+                if (mat.HasProperty("_EmissionColor")) mat.SetColor("_EmissionColor", emitCol);
+                mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.BakedEmissive;
+                mat.EnableKeyword("_EMISSION");
+            }
+            else
+            {
+                mat.DisableKeyword("_EMISSION");
+            }
+
+            EditorUtility.SetDirty(mat);
+            if (srcMat != null)
+            {
+                cache[srcMat] = mat;
+            }
+            return mat;
         }
 
         static bool TryBakePackageCore(string packageDir, string canonical, bool allowPreviewRoot, out GameObject prefab, out string error)

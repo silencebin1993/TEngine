@@ -54,6 +54,13 @@ namespace BinGames.PresentationLab.ArtPreview
         WhiteWithNormal = 2
     }
 
+    public enum DetailCompareMode
+    {
+        LowPolyOnly = 0,
+        HighPolyOnly = 1,
+        SideBySide = 2
+    }
+
     /// <summary>
     /// Unity 美术资源单机细看与大规模群体渲染性能测试舞台控制器。
     /// 支持资产热切换、挂点自动装配、部件爆炸拆检、三点光/实战光照与 Prefab vs GPU Instancing 同屏压测。
@@ -73,6 +80,8 @@ namespace BinGames.PresentationLab.ArtPreview
         public int SelectedTurretIndex = -1; // -1 表示按 MountDefaultTurret 自动，0 表示不装，>=1 表示对应武器
 
         [Header("单机检视控制")]
+        public DetailCompareMode DetailMode = DetailCompareMode.LowPolyOnly;
+        [Range(1.2f, 5.0f)] public float CompareSpacing = 2.1f;
         public bool AutoTurntable;
         public float TurntableSpeed = 22f;
         public bool AnimateParts = true;
@@ -108,6 +117,8 @@ namespace BinGames.PresentationLab.ArtPreview
         private Light _rimLight;
 
         private GameObject _singleRoot;
+        private GameObject _singleLowRoot;
+        private GameObject _singleHighRoot;
         private readonly List<PartRestPose> _singleParts = new List<PartRestPose>();
         private readonly List<Transform> _singleSockets = new List<Transform>();
         private Transform _singleTurretYawNode;
@@ -115,6 +126,8 @@ namespace BinGames.PresentationLab.ArtPreview
         private Quaternion _singleTurretBaseRot = Quaternion.identity;
         private Quaternion _singleBarrelsBaseRot = Quaternion.identity;
         private ArtMeshStats _currentStats;
+        private ArtMeshStats _lowPolyStats;
+        private ArtMeshStats _highPolyStats;
 
         private readonly Dictionary<MeshRenderer, Material[]> _originalMaterials = new Dictionary<MeshRenderer, Material[]>();
         private readonly List<Material> _inspectTempMaterials = new List<Material>();
@@ -143,6 +156,8 @@ namespace BinGames.PresentationLab.ArtPreview
         private int _lastBuiltAssetIndex = -1;
         private bool _lastBuiltMountTurret;
         private int _lastBuiltTurretIndex = -1;
+        private DetailCompareMode _lastBuiltDetailMode;
+        private float _lastBuiltCompareSpacing = -1f;
         private SwarmRenderPath _lastBuiltRenderPath;
         private int _lastBuiltSwarmCount = -1;
         private float _lastBuiltSwarmSpacing = -1f;
@@ -565,6 +580,8 @@ namespace BinGames.PresentationLab.ArtPreview
             {
                 if (_lastBuiltMountTurret != MountDefaultTurret) return true;
                 if (_lastBuiltTurretIndex != SelectedTurretIndex) return true;
+                if (_lastBuiltDetailMode != DetailMode) return true;
+                if (DetailMode == DetailCompareMode.SideBySide && !Mathf.Approximately(_lastBuiltCompareSpacing, CompareSpacing)) return true;
             }
             if (Mode == PreviewMode.SwarmBenchmark)
             {
@@ -590,6 +607,10 @@ namespace BinGames.PresentationLab.ArtPreview
             else if (Input.GetKeyDown(KeyCode.RightBracket) || Input.GetKeyDown(KeyCode.RightArrow))
             {
                 StepFilteredAsset(1);
+            }
+            else if (Input.GetKeyDown(KeyCode.H))
+            {
+                CycleDetailCompareMode();
             }
             else if (Input.GetKeyDown(KeyCode.F))
             {
@@ -876,21 +897,114 @@ namespace BinGames.PresentationLab.ArtPreview
             _lastBuiltAssetIndex = SelectedAssetIndex;
             _lastBuiltMountTurret = MountDefaultTurret;
             _lastBuiltTurretIndex = SelectedTurretIndex;
+            _lastBuiltDetailMode = DetailMode;
+            _lastBuiltCompareSpacing = CompareSpacing;
             _lastBuiltRenderPath = RenderPath;
             _lastBuiltSwarmCount = SwarmCount;
             _lastBuiltSwarmSpacing = SwarmSpacing;
             _lastBuiltSwarmMountTurret = SwarmMountTurret;
         }
 
+        private void CycleDetailCompareMode()
+        {
+            if (Mode != PreviewMode.SingleInspect || _entries.Count == 0)
+            {
+                return;
+            }
+            var cur = _entries[Mathf.Clamp(SelectedAssetIndex, 0, _entries.Count - 1)];
+            if (cur == null || !cur.HasHighPoly)
+            {
+                return;
+            }
+            var next = (DetailCompareMode)(((int)DetailMode + 1) % 3);
+            SetDetailCompareMode(next);
+        }
+
+        /// <summary>
+        /// 切换单机高/低模检视模式（原地切换高低模时保持相机位姿方便贴脸闪切对比）。
+        /// </summary>
+        public void SetDetailCompareMode(DetailCompareMode mode)
+        {
+            if (DetailMode == mode)
+            {
+                return;
+            }
+            var prev = DetailMode;
+            DetailMode = mode;
+            _dirtyModel = true;
+            SyncStageNow();
+            if (mode == DetailCompareMode.SideBySide && prev != DetailCompareMode.SideBySide)
+            {
+                float minDist = Mathf.Max(3.6f, CompareSpacing * 1.9f);
+                if (_orbitDistance < minDist)
+                {
+                    _orbitDistance = minDist;
+                    UpdateCameraTransform();
+                }
+            }
+        }
+
         private void BuildSingleUnit(ArtPreviewEntry entry)
         {
             bool attachTurret = ShouldAttachTurret(entry);
-            _singleRoot = InstantiatePreviewUnit(entry, attachTurret, _stageContent);
-            _singleRoot.name = $"Preview_{(entry.Prefab != null ? entry.Prefab.name : "Unit")}";
-            _singleRoot.transform.localPosition = Vector3.zero;
-            _singleRoot.transform.localRotation = Quaternion.Euler(0f, _turntableAngle, 0f);
+            var effectiveMode = entry.HasHighPoly ? DetailMode : DetailCompareMode.LowPolyOnly;
+            _singleLowRoot = null;
+            _singleHighRoot = null;
+            _lowPolyStats = default;
+            _highPolyStats = default;
+
+            if (effectiveMode == DetailCompareMode.LowPolyOnly)
+            {
+                _singleRoot = InstantiatePreviewUnit(entry, attachTurret, _stageContent);
+                _singleRoot.name = $"Preview_{(entry.Prefab != null ? entry.Prefab.name : "Unit")}";
+                _singleRoot.transform.localPosition = Vector3.zero;
+                _singleRoot.transform.localRotation = Quaternion.Euler(0f, _turntableAngle, 0f);
+                _singleLowRoot = _singleRoot;
+            }
+            else if (effectiveMode == DetailCompareMode.HighPolyOnly)
+            {
+                _singleRoot = InstantiatePrefabWithOptionalTurret(entry.HighPolyPrefab, entry, attachTurret, _stageContent);
+                _singleRoot.name = $"Preview_HiPoly_{(entry.HighPolyPrefab != null ? entry.HighPolyPrefab.name : "Unit")}";
+                _singleRoot.transform.localPosition = Vector3.zero;
+                _singleRoot.transform.localRotation = Quaternion.Euler(0f, _turntableAngle, 0f);
+                _singleHighRoot = _singleRoot;
+            }
+            else
+            {
+                var container = new GameObject($"Preview_SideBySide_{(entry.Prefab != null ? entry.Prefab.name : "Unit")}");
+                container.transform.SetParent(_stageContent, false);
+                container.transform.localPosition = Vector3.zero;
+                container.transform.localRotation = Quaternion.identity;
+                container.hideFlags = HideFlags.DontSave;
+
+                float half = CompareSpacing * 0.5f;
+                _singleLowRoot = InstantiatePreviewUnit(entry, attachTurret, container.transform);
+                _singleLowRoot.name = "Side_LowPoly";
+                _singleLowRoot.transform.localPosition = new Vector3(-half, 0f, 0f);
+                _singleLowRoot.transform.localRotation = Quaternion.Euler(0f, _turntableAngle, 0f);
+
+                _singleHighRoot = InstantiatePrefabWithOptionalTurret(entry.HighPolyPrefab, entry, attachTurret, container.transform);
+                _singleHighRoot.name = "Side_HighPoly";
+                _singleHighRoot.transform.localPosition = new Vector3(half, 0f, 0f);
+                _singleHighRoot.transform.localRotation = Quaternion.Euler(0f, _turntableAngle, 0f);
+
+                _singleRoot = container;
+            }
 
             FinalizeSingleRootSetup();
+            if (effectiveMode == DetailCompareMode.LowPolyOnly)
+            {
+                _lowPolyStats = _currentStats;
+            }
+            else if (effectiveMode == DetailCompareMode.HighPolyOnly)
+            {
+                _highPolyStats = _currentStats;
+            }
+            else
+            {
+                _lowPolyStats = ArtPreviewAssetCatalog.MeasureRoot(_singleLowRoot);
+                _highPolyStats = ArtPreviewAssetCatalog.MeasureRoot(_singleHighRoot);
+            }
         }
 
         private bool ShouldAttachTurret(ArtPreviewEntry entry)
@@ -1151,7 +1265,12 @@ namespace BinGames.PresentationLab.ArtPreview
 
         private GameObject InstantiatePreviewUnit(ArtPreviewEntry entry, bool attachTurret, Transform parent)
         {
-            var root = Instantiate(entry.Prefab, parent, false);
+            return InstantiatePrefabWithOptionalTurret(entry.Prefab, entry, attachTurret, parent);
+        }
+
+        private GameObject InstantiatePrefabWithOptionalTurret(GameObject targetPrefab, ArtPreviewEntry entry, bool attachTurret, Transform parent)
+        {
+            var root = Instantiate(targetPrefab, parent, false);
             SetHideFlagsRecursive(root, HideFlags.DontSave);
 
             if (attachTurret)
@@ -1332,7 +1451,16 @@ namespace BinGames.PresentationLab.ArtPreview
                 if (AutoTurntable)
                 {
                     _turntableAngle = (_turntableAngle + TurntableSpeed * Time.unscaledDeltaTime) % 360f;
-                    _singleRoot.transform.localRotation = Quaternion.Euler(0f, _turntableAngle, 0f);
+                    var rot = Quaternion.Euler(0f, _turntableAngle, 0f);
+                    if (_lastBuiltDetailMode == DetailCompareMode.SideBySide && _singleLowRoot != null && _singleHighRoot != null)
+                    {
+                        _singleLowRoot.transform.localRotation = rot;
+                        _singleHighRoot.transform.localRotation = rot;
+                    }
+                    else
+                    {
+                        _singleRoot.transform.localRotation = rot;
+                    }
                 }
 
                 if (AnimateParts)
@@ -1480,6 +1608,10 @@ namespace BinGames.PresentationLab.ArtPreview
                 KillObject(_singleRoot);
                 _singleRoot = null;
             }
+            _singleLowRoot = null;
+            _singleHighRoot = null;
+            _lowPolyStats = default;
+            _highPolyStats = default;
             if (_swarmRoot != null)
             {
                 KillObject(_swarmRoot.gameObject);
@@ -1538,6 +1670,10 @@ namespace BinGames.PresentationLab.ArtPreview
                 {
                     DrawSocketMarkers();
                 }
+                if (Mode == PreviewMode.SingleInspect && _lastBuiltDetailMode == DetailCompareMode.SideBySide && _stageCamera != null)
+                {
+                    DrawCompareLabels();
+                }
 
                 DrawLeftControlPanel();
                 DrawRightPerfPanel();
@@ -1573,6 +1709,35 @@ namespace BinGames.PresentationLab.ArtPreview
                 GUI.Label(new Rect(gx + 6f, gy - 10f, 150f, 20f), t.name);
             }
             GUI.color = prevColor;
+        }
+
+        private void DrawCompareLabels()
+        {
+            DrawWorldHeaderTag(_singleLowRoot, $"低模 ({_lowPolyStats.TriangleCount:N0} tris)", new Color(0.24f, 0.78f, 0.96f, 0.95f));
+            DrawWorldHeaderTag(_singleHighRoot, $"高模 ({_highPolyStats.TriangleCount:N0} tris)", new Color(0.96f, 0.70f, 0.24f, 0.95f));
+        }
+
+        private void DrawWorldHeaderTag(GameObject root, string text, Color tint)
+        {
+            if (root == null || _stageCamera == null)
+            {
+                return;
+            }
+            float scale = _uiScale > 0.01f ? _uiScale : 1f;
+            Vector3 sp = _stageCamera.WorldToScreenPoint(root.transform.position + new Vector3(0f, 1.05f, 0f));
+            if (sp.z <= 0.01f)
+            {
+                return;
+            }
+            float gx = sp.x / scale;
+            float gy = (Screen.height - sp.y) / scale;
+            Color prev = GUI.color;
+            GUI.color = new Color(0.08f, 0.10f, 0.13f, 0.85f);
+            GUI.Box(new Rect(gx - 88f, gy - 14f, 176f, 24f), GUIContent.none);
+            GUI.color = tint;
+            var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
+            GUI.Label(new Rect(gx - 88f, gy - 14f, 176f, 24f), text, style);
+            GUI.color = prev;
         }
 
         private void DrawLeftControlPanel()
@@ -1714,6 +1879,28 @@ namespace BinGames.PresentationLab.ArtPreview
             if (Mode == PreviewMode.SingleInspect)
             {
                 GUILayout.Label("<b>单机检视工具</b>");
+                GUILayout.Label("高/低模检视对照 (快捷键 H)：");
+                if (curEntry != null && curEntry.HasHighPoly)
+                {
+                    GUILayout.BeginHorizontal();
+                    if (ToggleButton("低模", DetailMode == DetailCompareMode.LowPolyOnly)) SetDetailCompareMode(DetailCompareMode.LowPolyOnly);
+                    if (ToggleButton("高模", DetailMode == DetailCompareMode.HighPolyOnly)) SetDetailCompareMode(DetailCompareMode.HighPolyOnly);
+                    if (ToggleButton("高低并排", DetailMode == DetailCompareMode.SideBySide)) SetDetailCompareMode(DetailCompareMode.SideBySide);
+                    GUILayout.EndHorizontal();
+
+                    if (DetailMode == DetailCompareMode.SideBySide)
+                    {
+                        GUILayout.BeginHorizontal();
+                        GUILayout.Label($"并排间距: {CompareSpacing:F1}m", GUILayout.Width(104f));
+                        CompareSpacing = GUILayout.HorizontalSlider(CompareSpacing, 1.2f, 5.0f);
+                        GUILayout.EndHorizontal();
+                    }
+                }
+                else
+                {
+                    GUILayout.Label("<size=11>当前资产未配置高模（可将 *_hipoly 放入 ArtPreview/_HighPoly/）</size>");
+                }
+
                 if (_singleSockets.Exists(s => s != null && string.Equals(s.name, "skt_weapon", StringComparison.OrdinalIgnoreCase)))
                 {
                     GUILayout.BeginHorizontal();
@@ -1856,6 +2043,21 @@ namespace BinGames.PresentationLab.ArtPreview
 
             GUILayout.Space(6f);
             GUILayout.Label("<b>单机模型规格核查</b>");
+            var rightCur = (_entries.Count > 0 && SelectedAssetIndex >= 0 && SelectedAssetIndex < _entries.Count)
+                ? _entries[SelectedAssetIndex]
+                : null;
+            if (Mode == PreviewMode.SingleInspect && rightCur != null && rightCur.HasHighPoly)
+            {
+                string modeName = DetailMode == DetailCompareMode.LowPolyOnly
+                    ? "低模"
+                    : (DetailMode == DetailCompareMode.HighPolyOnly ? "高模" : "左低右高并排");
+                GUILayout.Label($"当前检视版本: <b>{modeName}</b>");
+                if (DetailMode == DetailCompareMode.SideBySide && _lowPolyStats.TriangleCount > 0 && _highPolyStats.TriangleCount > 0)
+                {
+                    float ratio = (float)_highPolyStats.TriangleCount / _lowPolyStats.TriangleCount;
+                    GUILayout.Label($"低模: {_lowPolyStats.TriangleCount:N0} tris   高模: {_highPolyStats.TriangleCount:N0} tris   比值: {ratio:F1}x");
+                }
+            }
             GUILayout.Label($"子网格数: {_currentStats.MeshFilterCount}   三角面: {_currentStats.TriangleCount:N0}   顶点: {_currentStats.VertexCount:N0}");
             GUILayout.Label($"材质数: {_currentStats.MaterialCount} (Instancing开启: {_currentStats.InstancedMaterialCount}/{_currentStats.MaterialCount})");
             GUILayout.Label($"Shader: {_currentStats.ShadersSummary}   最大贴图: {_currentStats.MaxTextureSize}px");

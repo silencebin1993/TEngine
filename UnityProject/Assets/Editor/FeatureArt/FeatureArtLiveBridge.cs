@@ -233,6 +233,10 @@ namespace BinGames.EditorTools.FeatureArt
                 {
                     ok = ExecutePreviewRequest(req, logs, prefabs, out msg);
                 }
+                else if (mode == "hipoly")
+                {
+                    ok = ExecuteHighPolyPreviewRequest(req, logs, prefabs, out msg);
+                }
                 else
                 {
                     ok = ExecuteIngestRequest(req, logs, prefabs, out msg);
@@ -341,6 +345,30 @@ namespace BinGames.EditorTools.FeatureArt
 
             msg = err ?? "步骤预览烘焙失败。";
             logs.Add($"[PREVIEW_FAIL] {pkgDir}: {msg}");
+            return false;
+        }
+
+        static bool ExecuteHighPolyPreviewRequest(BridgeRequest req, List<string> logs, List<string> prefabs, out string msg)
+        {
+            var pkgDir = (req.packageDir ?? "").Replace('\\', '/').TrimEnd('/');
+            var canonical = (req.canonical ?? "").Trim();
+            if (string.IsNullOrEmpty(pkgDir) || string.IsNullOrEmpty(canonical))
+            {
+                msg = "hipoly 请求缺少 packageDir 或 canonical。";
+                return false;
+            }
+
+            if (FeatureArtGamePrefabBaker.TryBakeHighPolyPreview(pkgDir, canonical, out var prefab, out var err) && prefab != null)
+            {
+                var pPath = AssetDatabase.GetAssetPath(prefab).Replace('\\', '/');
+                prefabs.Add(pPath);
+                msg = $"高模对照烘焙成功：{pPath}";
+                logs.Add($"[HIPOLY_OK] {pPath}");
+                return true;
+            }
+
+            msg = err ?? "高模对照烘焙失败。";
+            logs.Add($"[HIPOLY_FAIL] {pkgDir}: {msg}");
             return false;
         }
 
