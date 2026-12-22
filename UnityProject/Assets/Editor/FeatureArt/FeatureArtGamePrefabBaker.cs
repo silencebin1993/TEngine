@@ -143,10 +143,17 @@ namespace BinGames.EditorTools.FeatureArt
             return prefab != null;
         }
 
+        static readonly string[] AuxNodePrefixes =
+        {
+            "p_wheel", "p_track", "p_suspend", "p_uplink", "p_skirt", "p_filler", "kit_",
+            "p_leg", "p_foot", "p_arm", "p_turret", "p_barrel", "p_door", "p_wing",
+            "p_thruster", "p_rotor", "p_piston", "p_shield", "p_pod", "p_crest", "p_ring", "p_spade",
+        };
+
         static bool IsAuxNodeName(string nodeName)
         {
             var n = (nodeName ?? "").Trim().ToLowerInvariant();
-            foreach (var pfx in new[] { "p_wheel", "p_track", "p_suspend", "p_uplink", "p_skirt", "p_filler", "kit_" })
+            foreach (var pfx in AuxNodePrefixes)
             {
                 if (n.StartsWith(pfx, StringComparison.Ordinal))
                 {
@@ -195,7 +202,8 @@ namespace BinGames.EditorTools.FeatureArt
                         for (var mIdx = 0; mIdx < srcMats.Length; mIdx++)
                         {
                             var sm = srcMats[mIdx];
-                            mapped[mIdx] = isAux
+                            var isSemantic = sm != null && sm.name.StartsWith("SEM_", StringComparison.OrdinalIgnoreCase);
+                            mapped[mIdx] = (isAux && !isSemantic)
                                 ? EnsureAuxMaterial(packageDir, canonical, sm, matCache)
                                 : EnsureHighPolySemanticMaterial(packageDir, canonical, sm, matCache);
                         }
@@ -734,8 +742,8 @@ namespace BinGames.EditorTools.FeatureArt
                 return false;
             }
 
-            // 先排除明确的独立辅件子节点（防止轮子等子节点材质恰好包含 primary 时误绑主材质）
-            foreach (var nodePrefix in new[] { "p_wheel", "p_track", "p_suspend", "p_uplink", "p_skirt", "p_filler", "kit_" })
+            // 先排除明确的独立辅件子节点（防止轮子/腿段等子节点材质恰好包含 primary 时误绑主材质）
+            foreach (var nodePrefix in AuxNodePrefixes)
             {
                 if (n.StartsWith(nodePrefix, StringComparison.Ordinal))
                 {
