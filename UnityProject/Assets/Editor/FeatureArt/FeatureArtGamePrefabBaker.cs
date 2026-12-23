@@ -199,13 +199,24 @@ namespace BinGames.EditorTools.FeatureArt
                     else
                     {
                         var isAux = IsAuxNodeName(srcChild.name);
+                        var hasPrimaryTex = File.Exists(AbsFromAsset($"{packageDir}/{canonical}_albedo.png"));
                         for (var mIdx = 0; mIdx < srcMats.Length; mIdx++)
                         {
                             var sm = srcMats[mIdx];
                             var isSemantic = sm != null && sm.name.StartsWith("SEM_", StringComparison.OrdinalIgnoreCase);
-                            mapped[mIdx] = (isAux && !isSemantic)
-                                ? EnsureAuxMaterial(packageDir, canonical, sm, matCache)
-                                : EnsureHighPolySemanticMaterial(packageDir, canonical, sm, matCache);
+                            if (isAux && !isSemantic)
+                            {
+                                mapped[mIdx] = EnsureAuxMaterial(packageDir, canonical, sm, matCache);
+                            }
+                            else if (!isSemantic && hasPrimaryTex)
+                            {
+                                var rtMat = EnsureRuntimeMaterial(packageDir, canonical, out _);
+                                mapped[mIdx] = rtMat != null ? rtMat : EnsureHighPolySemanticMaterial(packageDir, canonical, sm, matCache);
+                            }
+                            else
+                            {
+                                mapped[mIdx] = EnsureHighPolySemanticMaterial(packageDir, canonical, sm, matCache);
+                            }
                         }
                     }
                     dstMr.sharedMaterials = mapped;
