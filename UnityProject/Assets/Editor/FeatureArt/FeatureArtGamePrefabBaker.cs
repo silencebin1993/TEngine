@@ -145,7 +145,7 @@ namespace BinGames.EditorTools.FeatureArt
 
         static readonly string[] AuxNodePrefixes =
         {
-            "p_wheel", "p_track", "p_suspend", "p_uplink", "p_skirt", "p_filler", "kit_",
+            "p_wheel", "p_fender", "p_track", "p_suspend", "p_uplink", "p_skirt", "p_filler", "kit_",
             "p_leg", "p_foot", "p_arm", "p_turret", "p_barrel", "p_door", "p_wing",
             "p_thruster", "p_rotor", "p_piston", "p_shield", "p_pod", "p_crest", "p_ring", "p_spade",
         };
@@ -204,7 +204,8 @@ namespace BinGames.EditorTools.FeatureArt
                         {
                             var sm = srcMats[mIdx];
                             var isSemantic = sm != null && sm.name.StartsWith("SEM_", StringComparison.OrdinalIgnoreCase);
-                            if (isAux && !isSemantic)
+                            var isKitMat = sm != null && sm.name.StartsWith("kit_", StringComparison.OrdinalIgnoreCase);
+                            if ((isAux || isKitMat) && !isSemantic)
                             {
                                 mapped[mIdx] = EnsureAuxMaterial(packageDir, canonical, sm, matCache);
                             }
@@ -780,7 +781,7 @@ namespace BinGames.EditorTools.FeatureArt
             var mRemainder = (!string.IsNullOrEmpty(c) && m.StartsWith(c, StringComparison.Ordinal))
                 ? m.Substring(c.Length)
                 : m;
-            foreach (var auxKw in new[] { "kit_", "mat_hardware", "mat_uplink", "wheel", "track", "suspend", "uplink", "ochre", "emissive", "aux_" })
+            foreach (var auxKw in new[] { "kit_", "mat_hardware", "mat_uplink", "wheel", "fender", "track", "suspend", "uplink", "ochre", "emissive", "aux_" })
             {
                 if (mRemainder.Contains(auxKw))
                 {
