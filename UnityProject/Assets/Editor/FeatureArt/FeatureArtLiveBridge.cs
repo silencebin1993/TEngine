@@ -422,6 +422,81 @@ namespace BinGames.EditorTools.FeatureArt
             }
         }
 
+        /// <summary>命令行批处理入口：离线（Unity 未启动）对 <c>-previewDir</c> / <c>-hipolyDir</c> 执行预览烘焙，
+        /// 成功打印 <c>[BATCH_PREVIEW_OK]</c> 并退出 0，失败打印 <c>[BATCH_PREVIEW_FAIL]</c> 并退出 1。</summary>
+        public static void BatchPreviewFromCommandLine()
+        {
+            var previewDir = (ReadCommandLineValue("-previewDir") ?? "").Replace('\\', '/').Trim().TrimEnd('/');
+            var hipolyDir = (ReadCommandLineValue("-hipolyDir") ?? "").Replace('\\', '/').Trim().TrimEnd('/');
+            var canonical = (ReadCommandLineValue("-canonical") ?? "").Trim();
+            if (string.IsNullOrEmpty(canonical) || (string.IsNullOrEmpty(previewDir) && string.IsNullOrEmpty(hipolyDir)))
+            {
+                Debug.LogError("[BATCH_PREVIEW_FAIL] 缺少必需参数 -canonical 以及 -previewDir / -hipolyDir 至少其一。");
+                ExitBatch(1);
+                return;
+            }
+
+            try
+            {
+                AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+                var prefabs = new List<string>();
+                if (!string.IsNullOrEmpty(previewDir))
+                {
+                    if (!FeatureArtGamePrefabBaker.TryBakePreviewPackage(previewDir, canonical, out var loPrefab, out var loErr) || loPrefab == null)
+                    {
+                        Debug.LogError($"[BATCH_PREVIEW_FAIL] preview 烘焙失败 {previewDir}: {loErr}");
+                        ExitBatch(1);
+                        return;
+                    }
+
+                    prefabs.Add(AssetDatabase.GetAssetPath(loPrefab).Replace('\\', '/'));
+                }
+
+                if (!string.IsNullOrEmpty(hipolyDir))
+                {
+                    if (!FeatureArtGamePrefabBaker.TryBakeHighPolyPreview(hipolyDir, canonical, out var hiPrefab, out var hiErr) || hiPrefab == null)
+                    {
+                        Debug.LogError($"[BATCH_PREVIEW_FAIL] hipoly 烘焙失败 {hipolyDir}: {hiErr}");
+                        ExitBatch(1);
+                        return;
+                    }
+
+                    prefabs.Add(AssetDatabase.GetAssetPath(hiPrefab).Replace('\\', '/'));
+                }
+
+                AssetDatabase.SaveAssets();
+                Debug.Log($"[BATCH_PREVIEW_OK] canonical={canonical} prefabs={string.Join(";", prefabs)}");
+                ExitBatch(0);
+            }
+            catch (Exception e)
+            {
+                Debug.LogError("[BATCH_PREVIEW_FAIL] " + e);
+                ExitBatch(1);
+            }
+        }
+
+        static string ReadCommandLineValue(string flag)
+        {
+            var args = Environment.GetCommandLineArgs();
+            for (var i = 0; i < args.Length - 1; i++)
+            {
+                if (string.Equals(args[i], flag, StringComparison.OrdinalIgnoreCase))
+                {
+                    return args[i + 1];
+                }
+            }
+
+            return null;
+        }
+
+        static void ExitBatch(int code)
+        {
+            if (Application.isBatchMode)
+            {
+                EditorApplication.Exit(code);
+            }
+        }
+
         [MenuItem("BinGames/功能美术/清空管线步骤预览缓存", false, 57)]
         public static void ClearStepPreviewCache()
         {
