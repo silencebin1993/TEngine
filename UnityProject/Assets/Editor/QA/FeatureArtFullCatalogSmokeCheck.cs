@@ -21,7 +21,32 @@ namespace BinGames.EditorTools.QA
         const string RawRoot = "Assets/GameRes/Raw";
         const string DefaultReportPath = "f:/Project/BinGames/production/qa/evidence/art_landing_m1/full_catalog_smoke_report.json";
         const string PreviewScenePath = "Assets/PresentationLab/Scenes/ArtPreview.unity";
-        const int ShotSize = 1024;
+        const int DefaultShotSize = 1536;
+        const float DefaultFillRatio = 0.86f;
+
+        [Serializable]
+        sealed class CloseupSpecRoot
+        {
+            public List<AssetShotSpec> assets = new List<AssetShotSpec>();
+        }
+
+        [Serializable]
+        sealed class AssetShotSpec
+        {
+            public string canonical;
+            public List<ShotAngleSpec> shots = new List<ShotAngleSpec>();
+        }
+
+        [Serializable]
+        sealed class ShotAngleSpec
+        {
+            public string tag;
+            public float azimuthDeg;
+            public float pitchDeg = 30f;
+            public float[] focusNorm;
+            public float fillRatio = DefaultFillRatio;
+            public float zoomMul = 1f;
+        }
 
         [Serializable]
         sealed class SmokeReport
@@ -234,6 +259,46 @@ namespace BinGames.EditorTools.QA
         {
             var packagesArg = ReadCommandLineValue("-packages");
             var outDir = ReadCommandLineValue("-outDir");
+            var shotSize = DefaultShotSize;
+            var shotSizeRaw = ReadCommandLineValue("-shotSize");
+            if (!string.IsNullOrWhiteSpace(shotSizeRaw) && int.TryParse(shotSizeRaw.Trim(), out var parsedSize))
+            {
+                shotSize = Mathf.Clamp(parsedSize, 512, 2048);
+            }
+
+            var closeupSpecMap = new Dictionary<string, List<ShotAngleSpec>>(StringComparer.OrdinalIgnoreCase);
+            var closeupSpecPath = ReadCommandLineValue("-closeupSpec");
+            if (!string.IsNullOrWhiteSpace(closeupSpecPath))
+            {
+                if (!File.Exists(closeupSpecPath))
+                {
+                    Debug.LogError($"[UNITY_PREVIEW_SHOTS_FAIL] -closeupSpec 文件不存在：{closeupSpecPath}");
+                    ExitBatch(1);
+                    return;
+                }
+
+                try
+                {
+                    var specRoot = JsonUtility.FromJson<CloseupSpecRoot>(File.ReadAllText(closeupSpecPath));
+                    if (specRoot?.assets != null)
+                    {
+                        foreach (var a in specRoot.assets)
+                        {
+                            if (a != null && !string.IsNullOrWhiteSpace(a.canonical) && a.shots != null && a.shots.Count > 0)
+                            {
+                                closeupSpecMap[a.canonical.Trim()] = a.shots;
+                            }
+                        }
+                    }
+                }
+                catch (Exception e)
+                {
+                    Debug.LogError($"[UNITY_PREVIEW_SHOTS_FAIL] 解析 -closeupSpec 失败：{e.Message}");
+                    ExitBatch(1);
+                    return;
+                }
+            }
+
             if (string.IsNullOrWhiteSpace(packagesArg) || string.IsNullOrWhiteSpace(outDir))
             {
                 Debug.LogError("[UNITY_PREVIEW_SHOTS_FAIL] 需要同时指定 -packages 和 -outDir。");
@@ -307,9 +372,10 @@ namespace BinGames.EditorTools.QA
 
             var rigRoot = new GameObject("__PreviewShotRig") { hideFlags = HideFlags.DontSave };
             var tempMaterials = new List<Material>();
-            var rt = new RenderTexture(ShotSize, ShotSize, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
-            var tex = new Texture2D(ShotSize, ShotSize, TextureFormat.RGB24, false, false);
+            var rt = new RenderTexture(shotSize, shotSize, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            var tex = new Texture2D(shotSize, shotSize, TextureFormat.RGB24, false, false);
             var failed = false;
+            var savedCount = 0;
 
             try
             {
@@ -352,7 +418,13 @@ namespace BinGames.EditorTools.QA
                 cam.targetTexture = rt;
                 cam.allowHDR = false;
 
-                var angles = new[] { (Tag: "045", AzimuthDeg: 45f), (Tag: "225", AzimuthDeg: 225f) };
+                var defaultAngles = new List<ShotAngleSpec>
+                {
+                    new ShotAngleSpec { tag = "045", azimuthDeg = 45f, pitchDeg = 30f, fillRatio = DefaultFillRatio, zoomMul = 1f },
+                    new ShotAngleSpec { tag = "225", azimuthDeg = 225f, pitchDeg = 30f, fillRatio = DefaultFillRatio, zoomMul = 1f },
+                    new ShotAngleSpec { tag = "macro_front", azimuthDeg = 35f, pitchDeg = 22f, focusNorm = new[] { 0.25f, 0.0f, 0.0f }, fillRatio = DefaultFillRatio, zoomMul = 0.46f },
+                    new ShotAngleSpec { tag = "macro_detail", azimuthDeg = 58f, pitchDeg = 36f, focusNorm = new[] { 0.0f, 0.15f, 0.05f }, fillRatio = DefaultFillRatio, zoomMul = 0.46f },
+                };
                 foreach (var pkgDir in packages)
                 {
                     var canonical = Path.GetFileName(pkgDir);
@@ -406,38 +478,57 @@ namespace BinGames.EditorTools.QA
                             }
                         }
 
-                        var radius = Mathf.Max(0.25f, bounds.extents.magnitude);
-                        var halfFovRad = Mathf.Deg2Rad * (fov * 0.5f);
-                        var dist = (radius / Mathf.Max(0.1f, Mathf.Sin(halfFovRad))) * 1.18f;
-                        var pitchRad = Mathf.Deg2Rad * 30f;
+                        var samplePoints = CollectWorldSamplePoints(instance, bounds, maxSamples: 2000);
+                        var shots = closeupSpecMap.TryGetValue(canonical, out var customShots) && customShots.Count > 0
+                            ? customShots
+                            : defaultAngles;
 
-                        foreach (var angle in angles)
+                        foreach (var angle in shots)
                         {
-                            var azRad = Mathf.Deg2Rad * angle.AzimuthDeg;
+                            var tag = string.IsNullOrWhiteSpace(angle.tag) ? "shot" : angle.tag.Trim();
+                            var pitchRad = Mathf.Deg2Rad * Mathf.Clamp(angle.pitchDeg, -10f, 85f);
+                            var azRad = Mathf.Deg2Rad * angle.azimuthDeg;
                             var dir = new Vector3(
                                 Mathf.Cos(pitchRad) * Mathf.Cos(azRad),
                                 Mathf.Sin(pitchRad),
-                                Mathf.Cos(pitchRad) * Mathf.Sin(azRad));
-                            cam.transform.position = bounds.center + dir * dist;
-                            cam.transform.LookAt(bounds.center, Vector3.up);
+                                Mathf.Cos(pitchRad) * Mathf.Sin(azRad)).normalized;
+
+                            var fill = angle.fillRatio > 0.1f ? Mathf.Clamp(angle.fillRatio, 0.3f, 0.96f) : DefaultFillRatio;
+                            var zoomMul = angle.zoomMul > 0.05f ? angle.zoomMul : 1f;
+                            var fitDist = ComputeTightFitDistance(samplePoints, bounds.center, dir, fov, cam.aspect, fill, nearClip);
+
+                            var target = bounds.center;
+                            if (angle.focusNorm != null && angle.focusNorm.Length == 3)
+                            {
+                                target = bounds.center + new Vector3(
+                                    bounds.extents.x * angle.focusNorm[0],
+                                    bounds.extents.y * angle.focusNorm[1],
+                                    bounds.extents.z * angle.focusNorm[2]);
+                            }
+
+                            var dist = Mathf.Max(nearClip + 0.08f, fitDist * zoomMul);
+                            // 防止微距镜头过近时把目标点前侧凸起物直接顶穿近平面
+                            cam.transform.position = target + dir * dist;
+                            cam.transform.LookAt(target, Vector3.up);
 
                             var prevActive = RenderTexture.active;
                             RenderTexture.active = rt;
                             cam.Render();
-                            tex.ReadPixels(new Rect(0, 0, ShotSize, ShotSize), 0, 0);
+                            tex.ReadPixels(new Rect(0, 0, shotSize, shotSize), 0, 0);
                             tex.Apply();
                             RenderTexture.active = prevActive;
 
                             if (!HasNonUniformPixels(tex, out var minLuma, out var maxLuma))
                             {
-                                Debug.LogError($"[UNITY_PREVIEW_SHOTS_FAIL] {canonical}_{angle.Tag} 渲染画面异常（近纯色/全黑，luma=[{minLuma:F3},{maxLuma:F3}]）。");
+                                Debug.LogError($"[UNITY_PREVIEW_SHOTS_FAIL] {canonical}_{tag} 渲染画面异常（近纯色/全黑，luma=[{minLuma:F3},{maxLuma:F3}]）。");
                                 failed = true;
                                 continue;
                             }
 
-                            var outPath = Path.Combine(outDir, $"{canonical}_{angle.Tag}.png");
+                            var outPath = Path.Combine(outDir, $"{canonical}_{tag}.png");
                             File.WriteAllBytes(outPath, tex.EncodeToPNG());
-                            Debug.Log($"[UNITY_PREVIEW_SHOT] saved={outPath} size={ShotSize}x{ShotSize} luma=[{minLuma:F3},{maxLuma:F3}]");
+                            savedCount++;
+                            Debug.Log($"[UNITY_PREVIEW_SHOT] saved={outPath} size={shotSize}x{shotSize} dist={dist:F3} fitDist={fitDist:F3} zoom={zoomMul:F2} luma=[{minLuma:F3},{maxLuma:F3}]");
                         }
                     }
                     finally
@@ -471,7 +562,7 @@ namespace BinGames.EditorTools.QA
                 return;
             }
 
-            Debug.Log($"[UNITY_PREVIEW_SHOTS_OK] 已输出 {packages.Count * 2} 张真机渲染图到 {outDir}");
+            Debug.Log($"[UNITY_PREVIEW_SHOTS_OK] 已输出 {savedCount} 张真机渲染图到 {outDir}");
             ExitBatch(0);
         }
 
@@ -795,6 +886,92 @@ namespace BinGames.EditorTools.QA
             }
 
             return null;
+        }
+
+        static List<Vector3> CollectWorldSamplePoints(GameObject instance, Bounds fallbackBounds, int maxSamples)
+        {
+            var pts = new List<Vector3>(maxSamples + 8);
+            var min = fallbackBounds.min;
+            var max = fallbackBounds.max;
+            for (var ix = 0; ix <= 1; ix++)
+                for (var iy = 0; iy <= 1; iy++)
+                    for (var iz = 0; iz <= 1; iz++)
+                        pts.Add(new Vector3(ix == 0 ? min.x : max.x, iy == 0 ? min.y : max.y, iz == 0 ? min.z : max.z));
+
+            var filters = instance.GetComponentsInChildren<MeshFilter>(true);
+            var totalVerts = 0;
+            foreach (var mf in filters)
+            {
+                if (mf != null && mf.sharedMesh != null)
+                {
+                    totalVerts += mf.sharedMesh.vertexCount;
+                }
+            }
+
+            if (totalVerts <= 0)
+            {
+                return pts;
+            }
+
+            var stride = Mathf.Max(1, totalVerts / Mathf.Max(1, maxSamples));
+            foreach (var mf in filters)
+            {
+                if (mf == null || mf.sharedMesh == null)
+                {
+                    continue;
+                }
+
+                var verts = mf.sharedMesh.vertices;
+                var l2w = mf.transform.localToWorldMatrix;
+                for (var i = 0; i < verts.Length; i += stride)
+                {
+                    pts.Add(l2w.MultiplyPoint3x4(verts[i]));
+                }
+            }
+
+            return pts;
+        }
+
+        static float ComputeTightFitDistance(
+            List<Vector3> worldPoints,
+            Vector3 target,
+            Vector3 camDirFromTarget,
+            float fovDeg,
+            float aspect,
+            float fillRatio,
+            float nearClip)
+        {
+            var forward = -camDirFromTarget.normalized;
+            var right = Vector3.Cross(Vector3.up, forward);
+            if (right.sqrMagnitude < 1e-6f)
+            {
+                right = Vector3.Cross(Vector3.forward, forward);
+            }
+            right.Normalize();
+            var up = Vector3.Cross(forward, right).normalized;
+
+            var tanY = Mathf.Tan(Mathf.Deg2Rad * (fovDeg * 0.5f)) * Mathf.Max(0.2f, fillRatio);
+            var tanX = tanY * Mathf.Max(0.2f, aspect);
+
+            var minDist = nearClip + 0.1f;
+            foreach (var p in worldPoints)
+            {
+                var rel = p - target;
+                var depthFromTarget = Vector3.Dot(rel, forward); // 负值表示比 target 更靠近相机
+                var px = Mathf.Abs(Vector3.Dot(rel, right));
+                var py = Mathf.Abs(Vector3.Dot(rel, up));
+
+                var dClip = -depthFromTarget + nearClip + 0.05f;
+                var dX = px / tanX - depthFromTarget;
+                var dY = py / tanY - depthFromTarget;
+                var req = Mathf.Max(dClip, Mathf.Max(dX, dY));
+                if (req > minDist)
+                {
+                    minDist = req;
+                }
+            }
+
+            return minDist;
         }
 
         static bool HasNonUniformPixels(Texture2D tex, out float minLuma, out float maxLuma)
