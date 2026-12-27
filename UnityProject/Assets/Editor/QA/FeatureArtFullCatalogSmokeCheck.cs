@@ -600,9 +600,30 @@ namespace BinGames.EditorTools.QA
                     }
                     break;
                 case "Texture":
-                    if (AssetDatabase.LoadAssetAtPath<Texture2D>(path) == null)
+                    var tex2d = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+                    if (tex2d == null)
                     {
                         res.errors.Add($"无法作为 Texture2D 加载：{path}");
+                    }
+                    else if (string.Equals(slot.key, "mch_player_legged_vat_position", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var ti = AssetImporter.GetAtPath(path) as TextureImporter;
+                        if (ti == null)
+                        {
+                            res.errors.Add($"VAT 贴图缺少 TextureImporter：{path}");
+                        }
+                        else
+                        {
+                            if (ti.sRGBTexture) res.errors.Add("VAT 位置贴图 sRGBTexture 必须为 false。");
+                            if (ti.mipmapEnabled) res.errors.Add("VAT 位置贴图 mipmapEnabled 必须为 false。");
+                            if (ti.filterMode != FilterMode.Point) res.errors.Add($"VAT 位置贴图 filterMode 必须为 Point（当前={ti.filterMode}）。");
+                            if (ti.wrapMode != TextureWrapMode.Clamp) res.errors.Add($"VAT 位置贴图 wrapMode 必须为 Clamp（当前={ti.wrapMode}）。");
+                            var def = ti.GetDefaultPlatformTextureSettings();
+                            if (def.textureCompression != TextureImporterCompression.Uncompressed)
+                            {
+                                res.errors.Add($"VAT 位置贴图必须 Uncompressed（当前={def.textureCompression}）。");
+                            }
+                        }
                     }
                     break;
                 case "MaterialOverride":
@@ -805,8 +826,11 @@ namespace BinGames.EditorTools.QA
 
             return (name == "Standard" && PresentationMaterials.IsBuiltIn)
                    || name == "Universal Render Pipeline/Lit"
+                   || name == "Universal Render Pipeline/Unlit"
+                   || name == "Universal Render Pipeline/Particles/Unlit"
                    || name == "BinGames/SimBioGlass"
-                   || name == "BinGames/SimInstancedUnlit";
+                   || name == "BinGames/SimInstancedUnlit"
+                   || name == "BinGames/UrpLeggedVatInstanced";
         }
 
         static Dictionary<string, List<string>> BuildRawAssetIndex()
