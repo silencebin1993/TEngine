@@ -73,6 +73,20 @@ namespace GameLogic.ArtBinding
             }
         }
 
+        public readonly struct BlueprintLoadResult
+        {
+            public readonly bool Ok;
+            public readonly FeatureArtPrefabBlueprint Blueprint;
+            public readonly string Error;
+
+            public BlueprintLoadResult(bool ok, FeatureArtPrefabBlueprint blueprint, string error = null)
+            {
+                Ok = ok;
+                Blueprint = blueprint;
+                Error = error;
+            }
+        }
+
         /// <summary>白模单位球半径（<see cref="BinGames.Sim.SimVisualLibrary"/> SphereUnit / BuildSphere），
         /// 用作绑定网格的目标半宽，使 <c>Radius * 2 * ScaleMul</c> 与现网体量一致。</summary>
         public const float UnitMeshRadius = 0.5f;
@@ -223,6 +237,66 @@ namespace GameLogic.ArtBinding
 
             track.Add(material);
             return new MaterialLoadResult(true, material);
+        }
+
+        /// <summary>加载多部件 Prefab 资源（不 Instantiate），调用 <see cref="FeatureArtPrefabBlueprint.FromPrefab"/>
+        /// 解析部件/关节/挂点与校验材质着色器。失败时释放资源并记录一次 Log.Error，返回 Ok=false。</summary>
+        public static async UniTask<BlueprintLoadResult> TryLoadPrefabBlueprintAsync(string location, List<UnityEngine.Object> track)
+        {
+            if (string.IsNullOrEmpty(location))
+            {
+                return new BlueprintLoadResult(false, null, "location 为空");
+            }
+
+            if (track == null)
+            {
+                const string trackErr = "track 列表为空，拒绝加载以防资源泄漏";
+                Log.Error($"[FeatureArtVisualBinder] 蓝图资源加载失败（{location}）：{trackErr}");
+                return new BlueprintLoadResult(false, null, trackErr);
+            }
+
+            GameObject prefab;
+            try
+            {
+                prefab = await GameModule.Resource.LoadAssetAsync<GameObject>(location);
+            }
+            catch (Exception e)
+            {
+                Log.Error($"[FeatureArtVisualBinder] 蓝图资源加载异常（{location}）：{e.Message}");
+                return new BlueprintLoadResult(false, null, e.Message);
+            }
+
+            if (prefab == null)
+            {
+                const string missingErr = "加载结果为 null";
+                Log.Error($"[FeatureArtVisualBinder] 蓝图资源加载失败（{location}）：{missingErr}");
+                return new BlueprintLoadResult(false, null, missingErr);
+            }
+
+            FeatureArtPrefabBlueprint blueprint =
+                FeatureArtPrefabBlueprint.FromPrefab(location, prefab, IsSimInstancedShader, out string error);
+            if (blueprint == null)
+            {
+                GameModule.Resource.UnloadAsset(prefab);
+                Log.Error($"[FeatureArtVisualBinder] 蓝图校验失败（{location}）：{error}");
+                return new BlueprintLoadResult(false, null, error);
+            }
+
+            track.Add(prefab);
+            return new BlueprintLoadResult(true, blueprint);
+        }
+
+        /// <summary>按槽位 id 解析并加载多部件蓝图（未绑定槽静默返回 Ok=false 供调用方回退白模）。</summary>
+        public static async UniTask<BlueprintLoadResult> TryResolveSlotBlueprintAsync(string slotId, List<UnityEngine.Object> track)
+        {
+            if (string.IsNullOrEmpty(slotId)
+                || !FeatureArtResolver.TryGetSlot(slotId, out FeatureArtSlot slot)
+                || string.IsNullOrEmpty(slot.location))
+            {
+                return new BlueprintLoadResult(false, null, $"槽位未绑定：{slotId}");
+            }
+
+            return await TryLoadPrefabBlueprintAsync(slot.location, track);
         }
     }
 }

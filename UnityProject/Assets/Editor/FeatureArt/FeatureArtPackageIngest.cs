@@ -72,13 +72,36 @@ namespace BinGames.EditorTools.FeatureArt
         {
             LastBoundPrefab = null;
             var data = FeatureArtCatalogIO.Load();
-            var result = IngestOne(data, packageDir);
+            var ws = File.Exists(FeatureArtWorkspaceStore.AbsolutePath) ? FeatureArtWorkspaceStore.Load() : null;
+            var result = IngestOne(data, ws, packageDir, saveImmediately: true, out _, out _, out _, out _, out _);
             log = result.Message;
             return result.Ok;
         }
 
+        /// <summary>菜单入口：对当前 Selection 里每个合法整包串行跑 S3～S7。</summary>
         static Result IngestOne(FeatureArtCatalogData data, string selectedDir)
         {
+            var ws = File.Exists(FeatureArtWorkspaceStore.AbsolutePath) ? FeatureArtWorkspaceStore.Load() : null;
+            return IngestOne(data, ws, selectedDir, saveImmediately: true, out _, out _, out _, out _, out _);
+        }
+
+        static Result IngestOne(
+            FeatureArtCatalogData data,
+            FeatureArtWorkspace ws,
+            string selectedDir,
+            bool saveImmediately,
+            out bool catalogChanged,
+            out bool wsChanged,
+            out string boundSlotId,
+            out string boundCanonical,
+            out GameObject boundPrefab)
+        {
+            catalogChanged = false;
+            wsChanged = false;
+            boundSlotId = null;
+            boundCanonical = null;
+            boundPrefab = null;
+
             selectedDir = (selectedDir ?? "").Replace('\\', '/').TrimEnd('/');
             if (!IsDirectChildOfPackageRoot(selectedDir))
             {
@@ -103,7 +126,7 @@ namespace BinGames.EditorTools.FeatureArt
 
                 NormalizeTextures(packageDir, canonical);
 
-                if (!FeatureArtGamePrefabBaker.TryBakePackage(packageDir, canonical, out var prefab, out var bakeErr) ||
+                if (!FeatureArtGamePrefabBaker.TryBakePackage(packageDir, canonical, saveAssets: saveImmediately, out var prefab, out var bakeErr) ||
                     prefab == null)
                 {
                     return new Result(packageDir, false, $"{canonical}：{bakeErr ?? "烘焙失败。"}");
@@ -117,8 +140,21 @@ namespace BinGames.EditorTools.FeatureArt
                     return new Result(packageDir, false, $"{canonical}：{bindReason}");
                 }
 
-                FeatureArtCatalogIO.Save(data);
-                SyncWorkspaceRequirementStatus(matched.id, canonical);
+                catalogChanged = true;
+                boundSlotId = matched.id;
+                boundCanonical = canonical;
+                boundPrefab = prefab;
+
+                if (saveImmediately)
+                {
+                    FeatureArtCatalogIO.Save(data);
+                    SyncWorkspaceRequirementStatus(matched.id, canonical);
+                }
+                else if (ws != null)
+                {
+                    wsChanged = SyncWorkspaceRequirementStatusInMemory(ws, matched.id, canonical);
+                }
+
                 LastBoundPrefab = prefab;
                 return new Result(packageDir, true,
                     wasOverwrite
@@ -259,6 +295,7 @@ namespace BinGames.EditorTools.FeatureArt
                 return;
             }
 
+            var moved = false;
             var prefix = canonical + "_";
             foreach (var ext in new[] { "*.png", "*.jpg", "*.jpeg", "*.tga" })
             {
@@ -277,10 +314,17 @@ namespace BinGames.EditorTools.FeatureArt
                     {
                         Debug.LogWarning($"[FeatureArtPackageIngest] 贴图改名失败 {assetPath} → {targetAsset}：{err}");
                     }
+                    else
+                    {
+                        moved = true;
+                    }
                 }
             }
 
-            AssetDatabase.Refresh();
+            if (moved)
+            {
+                AssetDatabase.Refresh();
+            }
         }
 
         /// <summary>S2：合法整包 = 路径落在 <see cref="FeatureArtGamePrefabBaker.PackageRoots"/> 的直接子文件夹。
@@ -338,46 +382,141 @@ namespace BinGames.EditorTools.FeatureArt
             }
         }
 
-        /// <summary>命令行批处理入口：解析 <c>-ingestPackages "dir1;dir2"</c>，逐包入库烘焙、打印校验摘要并更新
-        /// <c>FeatureArtWorkspace.json</c> 状态为"已绑定"。成功退出 0，失败打印 <c>[INGEST_FAIL]</c> 并退出 1。</summary>
+        sealed class IngestBatchItem
+        {
+            public string PackageDir;
+            public string Log;
+            public GameObject Prefab;
+        }
+
+        [Serializable]
+        sealed class BindManifest
+        {
+            public List<BindManifestEntry> bindings;
+        }
+
+        [Serializable]
+        sealed class BindManifestEntry
+        {
+            public string slotId;
+            public string assetPath;
+            public string location;
+        }
+
+        /// <summary>命令行批处理入口：同时支持 <c>-ingestPackages "dir1;dir2"</c> 与 <c>-ingestListFile &lt;abs_txt&gt;</c>
+        /// （每行一个目录，忽略空行和 # 注释）。批内复用同一份 catalog 与 workspace，仅在批末统一保存一次，
+        /// 随后执行含全部 aux_*/kit_* 辅材校验的 ValidateAndLogPackage。成功退出 0，否则退出 1。</summary>
         public static void BatchIngestFromCommandLine()
         {
-            var packagesArg = ReadCommandLineValue("-ingestPackages");
-            if (string.IsNullOrWhiteSpace(packagesArg))
+            var packages = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            void AddPackage(string raw)
             {
-                Debug.LogError("[INGEST_FAIL] 缺少命令行参数 -ingestPackages。");
-                ExitBatch(1);
-                return;
+                var p = (raw ?? "").Replace('\\', '/').Trim().TrimEnd('/');
+                if (!string.IsNullOrEmpty(p) && seen.Add(p))
+                {
+                    packages.Add(p);
+                }
             }
 
-            var packages = packagesArg
-                .Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries)
-                .Select(p => p.Replace('\\', '/').Trim().TrimEnd('/'))
-                .Where(p => !string.IsNullOrEmpty(p))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
+            var packagesArg = ReadCommandLineValue("-ingestPackages");
+            if (!string.IsNullOrWhiteSpace(packagesArg))
+            {
+                foreach (var p in packagesArg.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    AddPackage(p);
+                }
+            }
+
+            var listFileArg = ReadCommandLineValue("-ingestListFile");
+            if (!string.IsNullOrWhiteSpace(listFileArg))
+            {
+                if (!File.Exists(listFileArg))
+                {
+                    Debug.LogError($"[INGEST_FAIL] -ingestListFile 指定的文件不存在：{listFileArg}");
+                    ExitBatch(1);
+                    return;
+                }
+
+                foreach (var line in File.ReadAllLines(listFileArg))
+                {
+                    var trimmed = (line ?? "").Trim();
+                    if (string.IsNullOrEmpty(trimmed) || trimmed.StartsWith("#", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    AddPackage(trimmed);
+                }
+            }
+
             if (packages.Count == 0)
             {
-                Debug.LogError("[INGEST_FAIL] -ingestPackages 未包含任何有效整包目录。");
+                Debug.LogError("[INGEST_FAIL] 未指定有效整包目录（需提供 -ingestPackages 或 -ingestListFile）。");
                 ExitBatch(1);
                 return;
             }
 
             AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
 
+            var data = FeatureArtCatalogIO.Load();
+            var hasWorkspace = File.Exists(FeatureArtWorkspaceStore.AbsolutePath);
+            var ws = hasWorkspace ? FeatureArtWorkspaceStore.Load() : null;
+
+            var anyCatalogChanged = false;
+            var anyWsChanged = false;
             var failed = false;
+            var succeeded = new List<IngestBatchItem>();
+
             foreach (var pkg in packages)
             {
-                if (!TryIngestPackage(pkg, out var log))
+                var res = IngestOne(data, ws, pkg, saveImmediately: false, out var catChanged, out var wsChanged, out _, out _, out var prefab);
+                if (!res.Ok)
                 {
-                    Debug.LogError($"[INGEST_FAIL] {pkg}：{log}");
+                    Debug.LogError($"[INGEST_FAIL] {pkg}：{res.Message}");
                     failed = true;
                     continue;
                 }
 
-                if (!ValidateAndLogPackage(pkg, log, out var summary, out var err))
+                if (catChanged) anyCatalogChanged = true;
+                if (wsChanged) anyWsChanged = true;
+                succeeded.Add(new IngestBatchItem
                 {
-                    Debug.LogError($"[INGEST_FAIL] {pkg}：{err}");
+                    PackageDir = res.PackageDir,
+                    Log = res.Message,
+                    Prefab = prefab,
+                });
+            }
+
+            if (anyCatalogChanged)
+            {
+                FeatureArtCatalogIO.Save(data);
+            }
+
+            if (anyWsChanged && ws != null)
+            {
+                FeatureArtWorkspaceStore.Save();
+            }
+
+            if (succeeded.Count > 0 || anyCatalogChanged)
+            {
+                AssetDatabase.SaveAssets();
+                AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+            }
+
+            var reloadedCatalog = FeatureArtCatalogIO.Load();
+            var reloadedWs = hasWorkspace ? FeatureArtWorkspaceStore.Load() : null;
+
+            foreach (var item in succeeded)
+            {
+                var prefab = item.Prefab != null
+                    ? item.Prefab
+                    : AssetDatabase.LoadAssetAtPath<GameObject>(
+                        FeatureArtGamePrefabBaker.PrefabAssetPath(item.PackageDir, Path.GetFileName(item.PackageDir)));
+                if (!ValidateAndLogPackage(item.PackageDir, item.Log, prefab, reloadedCatalog, reloadedWs, out var summary, out var err))
+                {
+                    Debug.LogError($"[INGEST_FAIL] {item.PackageDir}：{err}");
                     failed = true;
                     continue;
                 }
@@ -393,6 +532,139 @@ namespace BinGames.EditorTools.FeatureArt
             }
 
             Debug.Log($"[INGEST_OK] BatchIngestFromCommandLine 全部通过（{packages.Count} 包）。");
+            ExitBatch(0);
+        }
+
+        /// <summary>命令行批处理绑槽入口：读取 <c>-bindManifest &lt;abs_json&gt;</c>
+        /// （格式：<c>{"bindings":[{"slotId":"custom.xxx","assetPath":"Assets/GameRes/Raw/..."}]}</c>），
+        /// 复用 <see cref="FeatureArtBindingWindow.TryBindCore"/> 校验并绑定，批末统一存盘。</summary>
+        public static void BatchBindSlotsFromCommandLine()
+        {
+            var manifestPath = ReadCommandLineValue("-bindManifest");
+            if (string.IsNullOrWhiteSpace(manifestPath) || !File.Exists(manifestPath))
+            {
+                Debug.LogError($"[BIND_FAIL] -bindManifest 缺失或文件不存在：{manifestPath}");
+                ExitBatch(1);
+                return;
+            }
+
+            BindManifest manifest;
+            try
+            {
+                manifest = JsonUtility.FromJson<BindManifest>(File.ReadAllText(manifestPath));
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[BIND_FAIL] 解析 manifest 失败：{e.Message}");
+                ExitBatch(1);
+                return;
+            }
+
+            if (manifest?.bindings == null || manifest.bindings.Count == 0)
+            {
+                Debug.LogError("[BIND_FAIL] manifest 中 bindings 为空。");
+                ExitBatch(1);
+                return;
+            }
+
+            AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+
+            var data = FeatureArtCatalogIO.Load();
+            var slotById = new Dictionary<string, FeatureArtSlot>(StringComparer.OrdinalIgnoreCase);
+            foreach (var s in data?.slots ?? Enumerable.Empty<FeatureArtSlot>())
+            {
+                if (s != null && !string.IsNullOrEmpty(s.id))
+                {
+                    slotById[s.id] = s;
+                }
+            }
+
+            var hasWorkspace = File.Exists(FeatureArtWorkspaceStore.AbsolutePath);
+            var ws = hasWorkspace ? FeatureArtWorkspaceStore.Load() : null;
+            var anyCatalogChanged = false;
+            var anyWsChanged = false;
+            var failed = false;
+            var boundCount = 0;
+
+            foreach (var entry in manifest.bindings)
+            {
+                if (entry == null || string.IsNullOrWhiteSpace(entry.slotId))
+                {
+                    Debug.LogError("[BIND_FAIL] manifest 存在空 slotId 条目。");
+                    failed = true;
+                    continue;
+                }
+
+                if (!slotById.TryGetValue(entry.slotId.Trim(), out var slot) || slot.retired)
+                {
+                    Debug.LogError($"[BIND_FAIL] 未找到有效槽位：{entry.slotId}");
+                    failed = true;
+                    continue;
+                }
+
+                UnityEngine.Object picked = null;
+                if (!string.IsNullOrWhiteSpace(entry.assetPath))
+                {
+                    var normPath = entry.assetPath.Replace('\\', '/').Trim();
+                    picked = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(normPath);
+                }
+                else if (!string.IsNullOrWhiteSpace(entry.location))
+                {
+                    var tempSlot = new FeatureArtSlot { bindKind = slot.bindKind, location = entry.location.Trim() };
+                    picked = FeatureArtBindingWindow.ResolveCurrentAsset(tempSlot, FeatureArtBindingWindow.ObjectFieldType(slot.bindKind));
+                }
+
+                if (picked == null)
+                {
+                    Debug.LogError($"[BIND_FAIL] {slot.id}：无法加载目标资产（assetPath={entry.assetPath}, location={entry.location}）。");
+                    failed = true;
+                    continue;
+                }
+
+                if (!FeatureArtBindingWindow.TryBindCore(slot, picked, out var bindReason))
+                {
+                    Debug.LogError($"[BIND_FAIL] {slot.id}：{bindReason}");
+                    failed = true;
+                    continue;
+                }
+
+                anyCatalogChanged = true;
+                boundCount++;
+                if (ws != null)
+                {
+                    if (SyncWorkspaceRequirementStatusInMemory(ws, slot.id, slot.location))
+                    {
+                        anyWsChanged = true;
+                    }
+                }
+
+                Debug.Log($"[BIND_SUMMARY] slot={slot.id} location={slot.location} asset={AssetDatabase.GetAssetPath(picked)}");
+            }
+
+            if (anyCatalogChanged)
+            {
+                FeatureArtCatalogIO.Save(data);
+            }
+
+            if (anyWsChanged && ws != null)
+            {
+                FeatureArtWorkspaceStore.Save();
+            }
+
+            if (anyCatalogChanged)
+            {
+                AssetDatabase.SaveAssets();
+                AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+            }
+
+            if (failed)
+            {
+                Debug.LogError("[BIND_FAIL] BatchBindSlotsFromCommandLine 存在失败项。");
+                ExitBatch(1);
+                return;
+            }
+
+            Debug.Log($"[BIND_OK] BatchBindSlotsFromCommandLine 全部通过（{boundCount} 槽）。");
             ExitBatch(0);
         }
 
@@ -418,21 +690,28 @@ namespace BinGames.EditorTools.FeatureArt
             }
         }
 
-        static bool ValidateAndLogPackage(string requestedPkgDir, string ingestLog, out string summary, out string error)
+        static bool ValidateAndLogPackage(
+            string requestedPkgDir,
+            string ingestLog,
+            GameObject prefab,
+            FeatureArtCatalogData catalog,
+            FeatureArtWorkspace ws,
+            out string summary,
+            out string error)
         {
             summary = null;
             error = null;
 
-            var prefab = LastBoundPrefab;
             if (prefab == null)
             {
-                error = "TryIngestPackage 返回成功但 LastBoundPrefab 为空。";
+                error = "TryIngestPackage 返回成功但 Prefab 为空。";
                 return false;
             }
 
             var prefabPath = AssetDatabase.GetAssetPath(prefab);
             var canonical = Path.GetFileNameWithoutExtension(prefabPath);
             var pkgDir = (Path.GetDirectoryName(prefabPath) ?? requestedPkgDir).Replace('\\', '/').TrimEnd('/');
+            var absDir = AbsFromAsset(pkgDir);
 
             var mfs = prefab.GetComponentsInChildren<MeshFilter>(true);
             var mrs = prefab.GetComponentsInChildren<MeshRenderer>(true);
@@ -445,6 +724,10 @@ namespace BinGames.EditorTools.FeatureArt
             var tris = 0;
             var hasBounds = false;
             var bounds = new Bounds();
+            var checkedMats = new HashSet<Material>();
+            var auxMatCount = 0;
+            var auxChecked = 0;
+            var cLower = canonical.ToLowerInvariant();
             for (var i = 0; i < mfs.Length; i++)
             {
                 var mf = mfs[i];
@@ -476,10 +759,43 @@ namespace BinGames.EditorTools.FeatureArt
 
                 foreach (var mm in mats)
                 {
+                    if (!checkedMats.Add(mm))
+                    {
+                        continue;
+                    }
+
+                    var shaderName = mm.shader != null ? mm.shader.name : "null";
+                    if (!string.Equals(shaderName, "Universal Render Pipeline/Lit", StringComparison.Ordinal))
+                    {
+                        error = $"材质 {mm.name} 的着色器为 {shaderName}（期望 Universal Render Pipeline/Lit）。";
+                        return false;
+                    }
+
                     if (!mm.enableInstancing)
                     {
                         error = $"材质 {mm.name} 未开启 enableInstancing。";
                         return false;
+                    }
+
+                    var mLower = (mm.name ?? "").ToLowerInvariant();
+                    var isAuxMat = mLower.StartsWith("aux_", StringComparison.Ordinal)
+                                   || mLower.StartsWith("kit_", StringComparison.Ordinal)
+                                   || mLower.StartsWith(cLower + "_aux_", StringComparison.Ordinal)
+                                   || mLower.StartsWith(cLower + "_kit_", StringComparison.Ordinal);
+                    if (isAuxMat)
+                    {
+                        auxMatCount++;
+                        if (HasMatchingAuxDiskAlbedo(absDir, canonical, mm.name))
+                        {
+                            auxChecked++;
+                            var auxBase = mm.HasProperty("_BaseMap") ? mm.GetTexture("_BaseMap") : null;
+                            var auxMain = mm.HasProperty("_MainTex") ? mm.GetTexture("_MainTex") : null;
+                            if (auxBase == null || auxMain == null)
+                            {
+                                error = $"辅材 {mm.name} 磁盘存在对应 albedo 贴图，但 _BaseMap={(auxBase != null)} _MainTex={(auxMain != null)}。";
+                                return false;
+                            }
+                        }
                     }
                 }
             }
@@ -501,6 +817,7 @@ namespace BinGames.EditorTools.FeatureArt
                 }
             }
 
+            var baseTex = mat.HasProperty("_BaseMap") ? mat.GetTexture("_BaseMap") : null;
             var mainTex = mat.HasProperty("_MainTex") ? mat.GetTexture("_MainTex") : null;
             var bumpTex = mat.HasProperty("_BumpMap") ? mat.GetTexture("_BumpMap") : null;
             var msTex = mat.HasProperty("_MetallicGlossMap") ? mat.GetTexture("_MetallicGlossMap") : null;
@@ -519,7 +836,6 @@ namespace BinGames.EditorTools.FeatureArt
             var hasDiskAlbedo = false;
             var hasDiskNormal = false;
             var hasDiskEmission = false;
-            var absDir = AbsFromAsset(pkgDir);
             var prefix = (canonical + "_").ToLowerInvariant();
             if (Directory.Exists(absDir))
             {
@@ -567,9 +883,9 @@ namespace BinGames.EditorTools.FeatureArt
                 return false;
             }
 
-            if (hasDiskAlbedo && mainTex == null)
+            if (hasDiskAlbedo && (baseTex == null || mainTex == null))
             {
-                error = $"存在漫反射贴图但材质 _MainTex 为空。";
+                error = $"存在漫反射贴图但材质 _BaseMap={(baseTex != null)} _MainTex={(mainTex != null)}。";
                 return false;
             }
 
@@ -585,7 +901,11 @@ namespace BinGames.EditorTools.FeatureArt
                 return false;
             }
 
-            var catalog = FeatureArtCatalogIO.Load();
+            if (catalog == null)
+            {
+                catalog = FeatureArtCatalogIO.Load();
+            }
+
             if (!TryFindSlotByFolderName(catalog, pkgDir, canonical, out var slot, out _))
             {
                 error = $"保存后无法从 catalog 重新定位槽位：{pkgDir}";
@@ -599,9 +919,8 @@ namespace BinGames.EditorTools.FeatureArt
             }
 
             var wsStatus = "NoWorkspaceFile";
-            if (File.Exists(FeatureArtWorkspaceStore.AbsolutePath))
+            if (ws != null)
             {
-                var ws = FeatureArtWorkspaceStore.Load();
                 var nodes = FindMatchingWorkspaceNodes(ws, slot.id, canonical);
                 if (nodes.Count == 0)
                 {
@@ -624,9 +943,11 @@ namespace BinGames.EditorTools.FeatureArt
 
             summary =
                 $"[INGEST_SUMMARY] pkg={pkgDir} canonical={canonical} slot={slot.id} location={slot.location} " +
-                $"parts={mfs.Length} tris={tris} sharedMesh.bounds.size=({bounds.size.x:F4}, {bounds.size.y:F4}, {bounds.size.z:F4}) " +
+                $"parts={mfs.Length} tris={tris} auxMats={auxMatCount} auxAlbedoChecked={auxChecked} " +
+                $"sharedMesh.bounds.size=({bounds.size.x:F4}, {bounds.size.y:F4}, {bounds.size.z:F4}) " +
                 $"sharedMesh.bounds.min=({bounds.min.x:F4}, {bounds.min.y:F4}, {bounds.min.z:F4}) " +
                 $"skt_count={sockets.Count} sockets=[{string.Join(", ", sockets)}] " +
+                $"_BaseMap={(baseTex != null ? baseTex.name : "null")} " +
                 $"_MainTex={(mainTex != null ? mainTex.name : "null")} " +
                 $"_BumpMap={(bumpTex != null ? bumpTex.name : "null")} NormalImporter={bumpImporterType} " +
                 $"_MetallicGlossMap={(msTex != null ? msTex.name : "null")} " +
@@ -636,18 +957,46 @@ namespace BinGames.EditorTools.FeatureArt
             return true;
         }
 
-        static int SyncWorkspaceRequirementStatus(string slotId, string canonical)
+        static bool HasMatchingAuxDiskAlbedo(string absDir, string canonical, string matName)
         {
-            if (!File.Exists(FeatureArtWorkspaceStore.AbsolutePath))
+            if (string.IsNullOrEmpty(absDir) || !Directory.Exists(absDir) || string.IsNullOrEmpty(matName))
             {
-                return 0;
+                return false;
             }
 
-            var ws = FeatureArtWorkspaceStore.Load();
+            var candidates = new List<string> { matName };
+            if (!matName.StartsWith(canonical + "_", StringComparison.OrdinalIgnoreCase))
+            {
+                candidates.Add($"{canonical}_{matName}");
+            }
+            else
+            {
+                candidates.Add(matName.Substring(canonical.Length + 1));
+            }
+
+            for (var i = 0; i < candidates.Count; i++)
+            {
+                var c = candidates[i];
+                if (File.Exists(Path.Combine(absDir, c + "_albedo.png")))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        static bool SyncWorkspaceRequirementStatusInMemory(FeatureArtWorkspace ws, string slotId, string canonical)
+        {
+            if (ws == null)
+            {
+                return false;
+            }
+
             var matched = FindMatchingWorkspaceNodes(ws, slotId, canonical);
             if (matched.Count == 0)
             {
-                return 0;
+                return false;
             }
 
             var changed = false;
@@ -710,6 +1059,27 @@ namespace BinGames.EditorTools.FeatureArt
             if (changed)
             {
                 ws.MarkContentChanged();
+            }
+
+            return changed;
+        }
+
+        static int SyncWorkspaceRequirementStatus(string slotId, string canonical)
+        {
+            if (!File.Exists(FeatureArtWorkspaceStore.AbsolutePath))
+            {
+                return 0;
+            }
+
+            var ws = FeatureArtWorkspaceStore.Load();
+            var matched = FindMatchingWorkspaceNodes(ws, slotId, canonical);
+            if (matched.Count == 0)
+            {
+                return 0;
+            }
+
+            if (SyncWorkspaceRequirementStatusInMemory(ws, slotId, canonical))
+            {
                 FeatureArtWorkspaceStore.Save();
             }
 

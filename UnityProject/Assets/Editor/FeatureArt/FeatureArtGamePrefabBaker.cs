@@ -34,7 +34,14 @@ namespace BinGames.EditorTools.FeatureArt
         /// <summary>在整包内烘焙/覆盖 <c>{canonical}.prefab</c> 与 <c>{canonical}_runtime.mat</c>。</summary>
         public static bool TryBakePackage(string packageDir, string canonical, out GameObject prefab, out string error)
         {
-            return TryBakePackageCore(packageDir, canonical, allowPreviewRoot: false, out prefab, out error);
+            return TryBakePackage(packageDir, canonical, saveAssets: true, out prefab, out error);
+        }
+
+        /// <summary>在整包内烘焙/覆盖 <c>{canonical}.prefab</c> 与 <c>{canonical}_runtime.mat</c>；
+        /// 批处理可传 <paramref name="saveAssets"/>=false 由调用方在批末统一存盘提速。</summary>
+        public static bool TryBakePackage(string packageDir, string canonical, bool saveAssets, out GameObject prefab, out string error)
+        {
+            return TryBakePackageCore(packageDir, canonical, allowPreviewRoot: false, saveAssets: saveAssets, out prefab, out error);
         }
 
         /// <summary>步骤临时预览专用烘焙（位于 <c>Assets/PresentationLab/ArtPreview/_StepPreview/</c>，不修改 catalog 与 workspace）。</summary>
@@ -50,7 +57,7 @@ namespace BinGames.EditorTools.FeatureArt
             }
 
             FeatureArtPackageIngest.NormalizeTextures(packageDir, canonical);
-            return TryBakePackageCore(packageDir, canonical, allowPreviewRoot: true, out prefab, out error);
+            return TryBakePackageCore(packageDir, canonical, allowPreviewRoot: true, saveAssets: true, out prefab, out error);
         }
 
         /// <summary>1M 级高模对照预览专用烘焙（位于 <c>Assets/PresentationLab/ArtPreview/_HighPoly/</c>）：
@@ -145,8 +152,10 @@ namespace BinGames.EditorTools.FeatureArt
 
         static readonly string[] AuxNodePrefixes =
         {
-            "p_wheel", "p_fender", "p_track", "p_suspend", "p_uplink", "p_skirt", "p_filler", "kit_",
-            "p_leg", "p_foot", "p_arm", "p_turret", "p_barrel", "p_door", "p_wing",
+            "p_aux", "p_drill", "p_blade", "p_turret", "p_cradle", "p_barrel", "p_mortar",
+            "p_arm", "p_leg", "p_foot", "p_head", "p_door", "p_wing", "p_jaw", "p_claw",
+            "p_cannon", "p_emitter", "p_module", "p_wheel", "p_fender", "p_track",
+            "p_suspend", "p_uplink", "p_skirt", "p_filler", "kit_",
             "p_thruster", "p_rotor", "p_piston", "p_shield", "p_pod", "p_crest", "p_ring", "p_spade",
         };
 
@@ -357,7 +366,7 @@ namespace BinGames.EditorTools.FeatureArt
             return mat;
         }
 
-        static bool TryBakePackageCore(string packageDir, string canonical, bool allowPreviewRoot, out GameObject prefab, out string error)
+        static bool TryBakePackageCore(string packageDir, string canonical, bool allowPreviewRoot, bool saveAssets, out GameObject prefab, out string error)
         {
             prefab = null;
             error = null;
@@ -464,9 +473,12 @@ namespace BinGames.EditorTools.FeatureArt
                 return false;
             }
 
-            AssetDatabase.SaveAssets();
-            AssetDatabase.Refresh();
-            prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+            if (saveAssets)
+            {
+                AssetDatabase.SaveAssets();
+                AssetDatabase.Refresh();
+                prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+            }
             return prefab != null;
         }
 
@@ -754,6 +766,12 @@ namespace BinGames.EditorTools.FeatureArt
                 return false;
             }
 
+            // 铁律：剥离 .001/_001 后若以 aux_ 或 kit_ 开头，无条件判为辅材，绝不混为主材质
+            if (m.StartsWith("aux_", StringComparison.Ordinal) || m.StartsWith("kit_", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
             // 先排除明确的独立辅件子节点（防止轮子/腿段等子节点材质恰好包含 primary 时误绑主材质）
             foreach (var nodePrefix in AuxNodePrefixes)
             {
@@ -832,6 +850,12 @@ namespace BinGames.EditorTools.FeatureArt
             var shader = Shader.Find(DefaultRuntimeShader);
             if (mat == null)
             {
+                if (shader == null)
+                {
+                    Debug.LogError($"[FeatureArtGamePrefabBaker] 找不到着色器 {DefaultRuntimeShader}，无法创建辅材 {matPath}");
+                    return null;
+                }
+
                 mat = new Material(shader) { name = $"{canonical}_{safeName}" };
                 AssetDatabase.CreateAsset(mat, matPath);
                 mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);

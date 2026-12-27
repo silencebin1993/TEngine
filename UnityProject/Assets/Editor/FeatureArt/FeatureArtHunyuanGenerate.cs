@@ -1497,6 +1497,10 @@ namespace BinGames.EditorTools.FeatureArt
             }
 
             var prefix = (name + "_").ToLowerInvariant();
+            Texture2D bestExact = null;
+            var bestExactRank = int.MaxValue;
+            Texture2D bestContains = null;
+            var bestContainsRank = int.MaxValue;
             foreach (var path in Directory.GetFiles(dir, name + "_*.png"))
             {
                 var file = Path.GetFileNameWithoutExtension(path) ?? "";
@@ -1528,32 +1532,62 @@ namespace BinGames.EditorTools.FeatureArt
                         continue;
                     }
 
-                    foreach (var h in hints)
-                    {
-                        if (suffix.Contains(h))
-                        {
-                            return tex;
-                        }
-                    }
-
                     if (fallback == null)
                     {
                         fallback = tex;
                     }
                 }
-                else
+
+                if (hints == null)
                 {
-                    foreach (var h in hints)
+                    continue;
+                }
+
+                for (var hi = 0; hi < hints.Length; hi++)
+                {
+                    var h = (hints[hi] ?? "").ToLowerInvariant();
+                    if (string.IsNullOrEmpty(h))
                     {
-                        if (suffix.Contains(h))
+                        continue;
+                    }
+
+                    var isExact = h.StartsWith("_", StringComparison.Ordinal)
+                        ? suffix == h
+                        : suffix == "_" + h;
+                    if (isExact)
+                    {
+                        if (hi < bestExactRank)
                         {
-                            return tex;
+                            bestExactRank = hi;
+                            bestExact = tex;
                         }
+                    }
+                    else if (suffix.Contains(h) && hi < bestContainsRank)
+                    {
+                        bestContainsRank = hi;
+                        bestContains = tex;
                     }
                 }
             }
 
-            return fallback;
+            if (bestExact != null)
+            {
+                return bestExact;
+            }
+
+            // 辅材/组件（ignoreAuxKitPrefix == false）扫描必须严格精确通道后缀命中，
+            // 禁止回退 Contains 或任意 fallback，防 aux_turret 错拿 aux_turret_cradle_* 贴图并误开 _EMISSION。
+            if (!ignoreAuxKitPrefix)
+            {
+                return null;
+            }
+
+            if (bestContains != null)
+            {
+                return bestContains;
+            }
+
+            return isAlbedo ? fallback : null;
         }
 
         static void DeleteTempFbm(string folder, string name)

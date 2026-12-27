@@ -7781,7 +7781,7 @@
             "notes": "载体：格斗·环绕。围绕转塔旋转的环形导轨，导轨上三到四片厚重刃块",
             "designId": "mch_player_blade_ring",
             "faction": "玩家",
-            "requirementStatus": "待制作",
+            "requirementStatus": "已绑定",
             "designSources": [
                 "production/design/art-rules/20-Midjourney与Gemini出图口径.md",
                 "production/design/art-rules/05-提示词-机器与角色.md:36",
@@ -7800,7 +7800,7 @@
             "notes": "载体：格斗·环绕。围绕转塔旋转的环形导轨，导轨上三到四片厚重刃块",
             "designId": "mch_player_blade_ring_base",
             "faction": "玩家",
-            "requirementStatus": "待制作",
+            "requirementStatus": "已绑定",
             "designSources": [
                 "production/design/art-rules/20-Midjourney与Gemini出图口径.md",
                 "production/design/art-rules/05-提示词-机器与角色.md:36",
@@ -11910,7 +11910,7 @@
             "notes": "固定的方形炮台，双联短管炮，炮塔上有测距仪",
             "designId": "enm_foundry_airburst_turret",
             "faction": "铸造",
-            "requirementStatus": "待验收",
+            "requirementStatus": "已绑定",
             "designSources": [
                 "production/design/art-rules/05-提示词-机器与角色.md:96",
                 "TEngine/UnityProject/DesignDocs/fullgame/FG09_Factions_Enemies_Leaders.md:105"
@@ -11928,7 +11928,7 @@
             "notes": "固定的方形炮台，双联短管炮，炮塔上有测距仪",
             "designId": "enm_foundry_airburst_turret_base",
             "faction": "铸造",
-            "requirementStatus": "待制作",
+            "requirementStatus": "已绑定",
             "designSources": [
                 "production/design/art-rules/05-提示词-机器与角色.md:96",
                 "TEngine/UnityProject/DesignDocs/fullgame/FG09_Factions_Enemies_Leaders.md:105"
@@ -16003,7 +16003,7 @@
             "notes": "研发类；规格：3×3，Bm。带扫描架的工作台，台上放着一件被拆开的敌方部件 持续功能：反破解队列；空闲时从残骸中提取技术数据（FG05）。占地：3×3 格。",
             "designId": "bld_player_analyzer",
             "faction": "玩家",
-            "requirementStatus": "待制作",
+            "requirementStatus": "已绑定",
             "designSources": [
                 "production/design/art-rules/07-提示词-建筑与物流.md:51",
                 "TEngine/UnityProject/DesignDocs/fullgame/FG04_Home_Economy_Automation.md:122"
@@ -16021,7 +16021,7 @@
             "notes": "研发类；规格：3×3，Bm。带扫描架的工作台，台上放着一件被拆开的敌方部件 持续功能：反破解队列；空闲时从残骸中提取技术数据（FG05）。占地：3×3 格。",
             "designId": "bld_player_analyzer_base",
             "faction": "玩家",
-            "requirementStatus": "待制作",
+            "requirementStatus": "已绑定",
             "designSources": [
                 "production/design/art-rules/07-提示词-建筑与物流.md:51",
                 "TEngine/UnityProject/DesignDocs/fullgame/FG04_Home_Economy_Automation.md:122"
