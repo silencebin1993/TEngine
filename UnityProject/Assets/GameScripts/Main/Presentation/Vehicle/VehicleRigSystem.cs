@@ -490,13 +490,18 @@ namespace BinGames.Presentation
     [BurstCompile(CompileSynchronously = true)]
     internal struct VehicleRigWriteJob : IJobParallelForTransform
     {
+        [ReadOnly] public NativeArray<int> NodeTargets;
         [ReadOnly] public NativeArray<RigPose> Poses;
         [ReadOnly] public NativeArray<float3> Bases;
 
         public void Execute(int index, TransformAccess t)
         {
-            RigPose p = Poses[index / 3];
-            if (p.Valid == 0 || !t.isValid)
+            if (!t.isValid)
+            {
+                return;
+            }
+            RigPose p = Poses[NodeTargets[index]];
+            if (p.Valid == 0)
             {
                 return;
             }
@@ -518,8 +523,10 @@ namespace BinGames.Presentation
         private NativeArray<RigPose> _poses;
         private NativeArray<VehicleRigSignals> _signals;
         private NativeArray<float3> _bases;
+        private NativeArray<int> _nodeTargets;
         private NativeArray<VehicleRigProfile> _profiles;
         private Transform[] _nodeList = new Transform[0];
+        private int _nodeCount;
         private int _seenVersion = -1;
         private int _seenProfiles = -1;
         private double _lastTime = double.NaN;
@@ -567,8 +574,10 @@ namespace BinGames.Presentation
             Dispose(ref _poses);
             Dispose(ref _signals);
             Dispose(ref _bases);
+            Dispose(ref _nodeTargets);
             Dispose(ref _profiles);
             _nodeList = new Transform[0];
+            _nodeCount = 0;
             LastJobCount = 0;
         }
 
@@ -642,8 +651,13 @@ namespace BinGames.Presentation
                 Inputs = _inputs, Profiles = _profiles, States = _states, Poses = _poses, Signals = _signals,
                 Dt = math.max(0f, dt), Alpha = math.saturate(frame.StepAlpha), Time = now, Amplitude = _amplitude,
             };
-            JobHandle h = dyn.Schedule(count, default);
-            h = new VehicleRigWriteJob { Poses = _poses, Bases = _bases }.Schedule(_nodes, h);
+            JobHandle h = count >= 32
+                ? dyn.ScheduleParallel(count, 16, default)
+                : dyn.Schedule(count, default);
+            if (_nodeCount > 0)
+            {
+                h = new VehicleRigWriteJob { NodeTargets = _nodeTargets, Poses = _poses, Bases = _bases }.Schedule(_nodes, h);
+            }
             h.Complete();
             NativeArray<RigState>.Copy(_states, 0, VehicleRigSystem.States, 0, count);
             NativeArray<RigPose>.Copy(_poses, 0, VehicleRigSystem.LastPoses, 0, count);
@@ -651,7 +665,7 @@ namespace BinGames.Presentation
             LastJobCount = count;
         }
 
-        // 登记变化时（挂上 / 摘下 / 换节点，不是每帧）：重排节点表，容量不够时按 2 倍扩
+        // 登记变化时（挂上 / 摘下 / 换节点，不是每帧）：紧凑收集非空节点并重排表，容量不够时按 2 倍扩
         private void SyncNodes(int count)
         {
             _seenVersion = VehicleRigSystem.Version;
@@ -663,31 +677,69 @@ namespace BinGames.Presentation
                 Dispose(ref _poses);
                 Dispose(ref _signals);
                 Dispose(ref _bases);
+                Dispose(ref _nodeTargets);
                 _inputs = new NativeArray<RigInput>(cap, Allocator.Persistent);
                 _states = new NativeArray<RigState>(cap, Allocator.Persistent);
                 _poses = new NativeArray<RigPose>(cap, Allocator.Persistent);
                 _signals = new NativeArray<VehicleRigSignals>(cap, Allocator.Persistent);
                 _bases = new NativeArray<float3>(cap * 3, Allocator.Persistent);
+                _nodeTargets = new NativeArray<int>(cap * 3, Allocator.Persistent);
             }
-            if (_nodeList.Length != count * 3)
-            {
-                _nodeList = new Transform[count * 3];
-            }
+
+            int nc = 0;
             for (int i = 0; i < count; i++)
             {
-                VehicleRigSystem.Entry e = VehicleRigSystem.Entries[i];
-                _nodeList[3 * i] = e.A;
-                _nodeList[3 * i + 1] = e.B;
-                _nodeList[3 * i + 2] = e.C;
-                _bases[3 * i] = e.BaseA;
-                _bases[3 * i + 1] = e.BaseB;
-                _bases[3 * i + 2] = e.BaseC;
+                ref VehicleRigSystem.Entry e = ref VehicleRigSystem.Entries[i];
+                if (e.A != null) nc++;
+                if (e.B != null) nc++;
+                if (e.C != null) nc++;
             }
-            if (!_nodes.isCreated)
+
+            if (_nodeList.Length != nc)
             {
-                _nodes = new TransformAccessArray(_nodeList);
+                _nodeList = new Transform[nc];
             }
-            else
+
+            int w = 0;
+            for (int i = 0; i < count; i++)
+            {
+                ref VehicleRigSystem.Entry e = ref VehicleRigSystem.Entries[i];
+                if (e.A != null)
+                {
+                    _nodeList[w] = e.A;
+                    _bases[w] = e.BaseA;
+                    _nodeTargets[w] = i;
+                    w++;
+                }
+                if (e.B != null)
+                {
+                    _nodeList[w] = e.B;
+                    _bases[w] = e.BaseB;
+                    _nodeTargets[w] = i;
+                    w++;
+                }
+                if (e.C != null)
+                {
+                    _nodeList[w] = e.C;
+                    _bases[w] = e.BaseC;
+                    _nodeTargets[w] = i;
+                    w++;
+                }
+            }
+
+            _nodeCount = w;
+            if (w > 0)
+            {
+                if (!_nodes.isCreated)
+                {
+                    _nodes = new TransformAccessArray(_nodeList);
+                }
+                else
+                {
+                    _nodes.SetTransforms(_nodeList);
+                }
+            }
+            else if (_nodes.isCreated)
             {
                 _nodes.SetTransforms(_nodeList);
             }

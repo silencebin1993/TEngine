@@ -173,6 +173,22 @@ namespace BinGames.Presentation
             normal = new float3(0f, 1f, 0f);
         }
 
+        public float SampleHeight(float2 xz)
+        {
+            if (HeightOnlyQuery != null)
+            {
+                return SafeHeight(HeightOnlyQuery(xz.x, xz.y));
+            }
+
+            if (FullQuery != null)
+            {
+                FullQuery(xz.x, xz.y, out float h, out _);
+                return SafeHeight(h);
+            }
+
+            return 0f;
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static float SafeHeight(float h) => math.isfinite(h) ? h : 0f;
     }
@@ -489,14 +505,12 @@ namespace BinGames.Presentation
                 uState.IdleTime = 0f;
             }
 
-            // 2. 计算 6 条腿当前帧的理想前瞻落点（基于精确 3D 髋投影半径钳制）与有符号后移量
-            float3 idealW0 = default, idealW1 = default, idealW2 = default, idealW3 = default, idealW4 = default, idealW5 = default;
-            float3 idealN0 = default, idealN1 = default, idealN2 = default, idealN3 = default, idealN4 = default, idealN5 = default;
-            float2 idealL0 = default, idealL1 = default, idealL2 = default, idealL3 = default, idealL4 = default, idealL5 = default;
+            // 2. 摆动中腿精修落点并维持 3D 可达圆钳制，支撑中腿计算局部坐标、伸展率、偏航余弦与有符号后移量
+            // （支撑腿的理想前瞻落点延后到实际起脚帧按需采样，纯只读数学逐位等价，大幅削减稳态与空闲期冗余采样）
             float2 fdirL0 = default, fdirL1 = default, fdirL2 = default, fdirL3 = default, fdirL4 = default, fdirL5 = default;
             float2 curL0 = default, curL1 = default, curL2 = default, curL3 = default, curL4 = default, curL5 = default;
             float str0 = 0f, str1 = 0f, str2 = 0f, str3 = 0f, str4 = 0f, str5 = 0f;
-            float yawErr0 = 0f, yawErr1 = 0f, yawErr2 = 0f, yawErr3 = 0f, yawErr4 = 0f, yawErr5 = 0f;
+            float yawCos0 = 1f, yawCos1 = 1f, yawCos2 = 1f, yawCos3 = 1f, yawCos4 = 1f, yawCos5 = 1f;
             float sBeh0 = 0f, sBeh1 = 0f, sBeh2 = 0f, sBeh3 = 0f, sBeh4 = 0f, sBeh5 = 0f;
 
             for (int i = 0; i < LegCount; i++)
@@ -504,35 +518,51 @@ namespace BinGames.Presentation
                 LeggedLegCalib c = calibs[legBase + i];
                 LeggedLegState ls = legStates[legBase + i];
 
-                float3 hipWorld = hullPos + math.mul(hullRot, c.HipLocalPos * hullScale);
-                float2 hipPlanarXZ = WorldXZToHullPlanar(hipWorld.xz, refXZ, fwdXZ, leftXZ) * invHullScale;
-
-                ComputeIdealTarget(
-                    ref sampler,
-                    refXZ, hipWorld, fwdXZ, leftXZ, hipPlanarXZ, hullScale, invHullScale,
-                    worldVel.xz, yawRateRad, halfStride, in c,
-                    out float3 targetW, out float3 targetN, out float2 targetLocalXZ, out float2 footDirLocal);
+                float2 footDirLocal = ComputeFootDirLocal(refXZ, fwdXZ, leftXZ, hullScale, worldVel.xz, yawRateRad, in c);
+                SetFloat2(i, footDirLocal, ref fdirL0, ref fdirL1, ref fdirL2, ref fdirL3, ref fdirL4, ref fdirL5);
 
                 // 摆动中腿：前 65% 平滑微调车身局部目标，后 35% 锁定平面落点并持续维持精确 3D 可达圆钳制（防大台阶/侧倾落地过伸）
                 if (ls.Grounded == 0)
                 {
+                    float3 hipWorld = hullPos + math.mul(hullRot, c.HipLocalPos * hullScale);
+                    float2 hipPlanarXZ = WorldXZToHullPlanar(hipWorld.xz, refXZ, fwdXZ, leftXZ) * invHullScale;
+
                     if (ls.SwingProgress < 0.65f)
                     {
+                        ComputeIdealTarget(
+                            ref sampler,
+                            refXZ, hipWorld, fwdXZ, leftXZ, hipPlanarXZ, hullScale, invHullScale,
+                            worldVel.xz, yawRateRad, halfStride, in c,
+                            out _, out _, out float2 targetLocalXZ, out _);
                         float refineWeight = (1f - ls.SwingProgress / 0.65f) * (1f - math.exp(-safeDt / 0.040f));
                         ls.SwingTargetLocalXZ = math.lerp(ls.SwingTargetLocalXZ, targetLocalXZ, refineWeight);
                     }
-                    float2 twXZ0 = HullPlanarToWorldXZ(refXZ, fwdXZ, leftXZ, ls.SwingTargetLocalXZ * hullScale);
-                    sampler.SampleSurface(twXZ0, out float tgy0, out float3 tgn0);
-                    ls.SwingTargetLocalXZ = ClampLocalFootTargetXZ(
-                        in c, ls.SwingTargetLocalXZ, refXZ, fwdXZ, leftXZ, hullScale, invHullScale, hipWorld, hipPlanarXZ, tgy0, tgn0);
 
-                    float2 twXZ = HullPlanarToWorldXZ(refXZ, fwdXZ, leftXZ, ls.SwingTargetLocalXZ * hullScale);
-                    sampler.SampleSurface(twXZ, out float tgy, out float3 tgn);
+                    float2 prevTargetXZ = ls.SwingTargetLocalXZ;
+                    float2 twXZ0 = HullPlanarToWorldXZ(refXZ, fwdXZ, leftXZ, prevTargetXZ * hullScale);
+                    sampler.SampleSurface(twXZ0, out float tgy0, out float3 tgn0);
+                    float2 clampedTargetXZ = ClampLocalFootTargetXZ(
+                        in c, prevTargetXZ, refXZ, fwdXZ, leftXZ, hullScale, invHullScale, hipWorld, hipPlanarXZ, tgy0, tgn0);
+                    ls.SwingTargetLocalXZ = clampedTargetXZ;
+
+                    float tgy;
+                    float3 tgn;
+                    if (clampedTargetXZ.x == prevTargetXZ.x && clampedTargetXZ.y == prevTargetXZ.y)
+                    {
+                        tgy = tgy0;
+                        tgn = tgn0;
+                    }
+                    else
+                    {
+                        float2 twXZ = HullPlanarToWorldXZ(refXZ, fwdXZ, leftXZ, clampedTargetXZ * hullScale);
+                        sampler.SampleSurface(twXZ, out tgy, out tgn);
+                    }
                     tgn = ClampNormalTilt(tgn);
                     ls.SwingTargetY = tgy;
                     ls.SwingTargetNormal = tgn;
                     ls.SwingTargetFootFwdWorld = ComputeChassisFootOutwardWorld(c.RestFootOutwardInHull, fwdXZ, leftXZ, tgn);
                     legStates[legBase + i] = ls;
+                    continue;
                 }
 
                 float2 curLocalXZ = WorldXZToHullPlanar(ls.PlantedWorldPos.xz, refXZ, fwdXZ, leftXZ) * invHullScale;
@@ -542,18 +572,13 @@ namespace BinGames.Presentation
 
                 float3 desiredOutW = ComputeChassisFootOutwardWorld(c.RestFootOutwardInHull, fwdXZ, leftXZ, ls.PlantedNormal);
                 float yawCos = math.clamp(math.dot(math.normalize(ls.PlantedFootFwdWorld), desiredOutW), -1f, 1f);
-                float yawErr = math.acos(yawCos);
 
                 // 有符号后移量：仅当脚掌相对 home 向运动反方向滞后时为正；刚落地在车前时为负，彻底杜绝落地同帧幽灵反弹
                 float signedBehind = -math.dot(curLocalXZ - c.HomeLocalPos.xz, footDirLocal) * hullScale;
 
-                SetFloat3(i, targetW, ref idealW0, ref idealW1, ref idealW2, ref idealW3, ref idealW4, ref idealW5);
-                SetFloat3(i, targetN, ref idealN0, ref idealN1, ref idealN2, ref idealN3, ref idealN4, ref idealN5);
-                SetFloat2(i, targetLocalXZ, ref idealL0, ref idealL1, ref idealL2, ref idealL3, ref idealL4, ref idealL5);
-                SetFloat2(i, footDirLocal, ref fdirL0, ref fdirL1, ref fdirL2, ref fdirL3, ref fdirL4, ref fdirL5);
                 SetFloat2(i, curLocalXZ, ref curL0, ref curL1, ref curL2, ref curL3, ref curL4, ref curL5);
                 SetFloat(i, stretch, ref str0, ref str1, ref str2, ref str3, ref str4, ref str5);
-                SetFloat(i, yawErr, ref yawErr0, ref yawErr1, ref yawErr2, ref yawErr3, ref yawErr4, ref yawErr5);
+                SetFloat(i, yawCos, ref yawCos0, ref yawCos1, ref yawCos2, ref yawCos3, ref yawCos4, ref yawCos5);
                 SetFloat(i, signedBehind, ref sBeh0, ref sBeh1, ref sBeh2, ref sBeh3, ref sBeh4, ref sBeh5);
             }
 
@@ -618,13 +643,27 @@ namespace BinGames.Presentation
                     // 落脚瞬间再做一次精确倾斜脚踝 3D 可达圆保护，保证陡坡/阶缘落地即零过伸、零拉扯漂移
                     float3 hipWorldL = hullPos + math.mul(hullRot, c.HipLocalPos * hullScale);
                     float2 hipPlanarL = WorldXZToHullPlanar(hipWorldL.xz, refXZ, fwdXZ, leftXZ) * invHullScale;
-                    float2 landXZ0 = HullPlanarToWorldXZ(refXZ, fwdXZ, leftXZ, ls.SwingTargetLocalXZ * hullScale);
+                    float2 prevLandXZ = ls.SwingTargetLocalXZ;
+                    float2 landXZ0 = HullPlanarToWorldXZ(refXZ, fwdXZ, leftXZ, prevLandXZ * hullScale);
                     sampler.SampleSurface(landXZ0, out float lgy0, out float3 lgn0);
-                    ls.SwingTargetLocalXZ = ClampLocalFootTargetXZ(
-                        in c, ls.SwingTargetLocalXZ, refXZ, fwdXZ, leftXZ, hullScale, invHullScale, hipWorldL, hipPlanarL, lgy0, lgn0);
+                    float2 clampedLandXZ = ClampLocalFootTargetXZ(
+                        in c, prevLandXZ, refXZ, fwdXZ, leftXZ, hullScale, invHullScale, hipWorldL, hipPlanarL, lgy0, lgn0);
+                    ls.SwingTargetLocalXZ = clampedLandXZ;
 
-                    float2 landXZ = HullPlanarToWorldXZ(refXZ, fwdXZ, leftXZ, ls.SwingTargetLocalXZ * hullScale);
-                    sampler.SampleSurface(landXZ, out float lgy, out float3 lgn);
+                    float2 landXZ;
+                    float lgy;
+                    float3 lgn;
+                    if (clampedLandXZ.x == prevLandXZ.x && clampedLandXZ.y == prevLandXZ.y)
+                    {
+                        landXZ = landXZ0;
+                        lgy = lgy0;
+                        lgn = lgn0;
+                    }
+                    else
+                    {
+                        landXZ = HullPlanarToWorldXZ(refXZ, fwdXZ, leftXZ, clampedLandXZ * hullScale);
+                        sampler.SampleSurface(landXZ, out lgy, out lgn);
+                    }
                     lgn = ClampNormalTilt(lgn);
 
                     ls.SwingProgress = 0f;
@@ -644,7 +683,7 @@ namespace BinGames.Presentation
 
                     SetFloat2(i, landedLocalXZ, ref curL0, ref curL1, ref curL2, ref curL3, ref curL4, ref curL5);
                     SetFloat(i, landedStretch, ref str0, ref str1, ref str2, ref str3, ref str4, ref str5);
-                    SetFloat(i, 0f, ref yawErr0, ref yawErr1, ref yawErr2, ref yawErr3, ref yawErr4, ref yawErr5);
+                    SetFloat(i, 1f, ref yawCos0, ref yawCos1, ref yawCos2, ref yawCos3, ref yawCos4, ref yawCos5);
                     SetFloat(i, landedSb, ref sBeh0, ref sBeh1, ref sBeh2, ref sBeh3, ref sBeh4, ref sBeh5);
                 }
 
@@ -670,6 +709,7 @@ namespace BinGames.Presentation
             }
 
             float frameMargin = math.min(0.030f * hullScale, vEff * safeDt * 0.34f);
+            float cosStanceYawTrigger = math.cos(StanceYawTriggerRad);
 
             for (int attempt = 0; attempt < 2; attempt++)
             {
@@ -684,7 +724,7 @@ namespace BinGames.Presentation
                 float maxSignedBehind = -999f;
                 float maxErrHome = 0f;
                 float maxStretchTrailing = 0f;
-                float maxYawErr = 0f;
+                float minYawCos = 1f;
                 float minGroupStanceTime = 999f;
 
                 for (int i = 0; i < LegCount; i++)
@@ -708,7 +748,7 @@ namespace BinGames.Presentation
                         {
                             maxStretchTrailing = math.max(maxStretchTrailing, GetFloat(i, str0, str1, str2, str3, str4, str5));
                         }
-                        maxYawErr = math.max(maxYawErr, GetFloat(i, yawErr0, yawErr1, yawErr2, yawErr3, yawErr4, yawErr5));
+                        minYawCos = math.min(minYawCos, GetFloat(i, yawCos0, yawCos1, yawCos2, yawCos3, yawCos4, yawCos5));
 
                         // 急弯通道防侵界（直行大起伏使用宽松迟滞 0.14 m，急弯收紧至 0.04 m 防 OBB 擦碰）
                         float absZ = math.abs(cl.y);
@@ -757,7 +797,7 @@ namespace BinGames.Presentation
 
                 bool triggerNormal = maxSignedBehind >= (halfStride - frameMargin)
                                      || maxStretchTrailing >= StretchTriggerThreshold
-                                     || maxYawErr >= StanceYawTriggerRad
+                                     || minYawCos <= cosStanceYawTrigger
                                      || groupLaneBreach;
 
                 // 起步破对称：6 脚均在站姿附近且开始移动时，优先放行 NextGroup 立即进入 180° 错相三角步态
@@ -819,6 +859,14 @@ namespace BinGames.Presentation
                         continue;
                     }
 
+                    float3 hipWorld = hullPos + math.mul(hullRot, c.HipLocalPos * hullScale);
+                    float2 hipPlanarXZ = WorldXZToHullPlanar(hipWorld.xz, refXZ, fwdXZ, leftXZ) * invHullScale;
+                    ComputeIdealTarget(
+                        ref sampler,
+                        refXZ, hipWorld, fwdXZ, leftXZ, hipPlanarXZ, hullScale, invHullScale,
+                        worldVel.xz, yawRateRad, halfStride, in c,
+                        out float3 launchTargetW, out float3 launchTargetN, out float2 launchTargetLocalXZ, out _);
+
                     LeggedLegState ls = legStates[legBase + i];
                     ls.Grounded = 0;
                     ls.SwingProgress = initProgress;
@@ -827,9 +875,9 @@ namespace BinGames.Presentation
                     ls.SwingStartY = ls.PlantedWorldPos.y;
                     ls.SwingStartNormal = ls.PlantedNormal;
                     ls.SwingStartFootFwdWorld = ls.PlantedFootFwdWorld;
-                    ls.SwingTargetLocalXZ = GetFloat2(i, idealL0, idealL1, idealL2, idealL3, idealL4, idealL5);
-                    ls.SwingTargetY = GetFloat3(i, idealW0, idealW1, idealW2, idealW3, idealW4, idealW5).y;
-                    ls.SwingTargetNormal = GetFloat3(i, idealN0, idealN1, idealN2, idealN3, idealN4, idealN5);
+                    ls.SwingTargetLocalXZ = launchTargetLocalXZ;
+                    ls.SwingTargetY = launchTargetW.y;
+                    ls.SwingTargetNormal = launchTargetN;
                     ls.SwingTargetFootFwdWorld = ComputeChassisFootOutwardWorld(c.RestFootOutwardInHull, fwdXZ, leftXZ, ls.SwingTargetNormal);
                     ls.SwingArcHeight = liftHeight;
                     legStates[legBase + i] = ls;
@@ -882,7 +930,7 @@ namespace BinGames.Presentation
 
                     float2 xz = HullPlanarToWorldXZ(refXZ, fwdXZ, leftXZ, swingLocalXZ * hullScale);
                     // 相对当前足下真实地表的严格单峰抬脚拱线：h(u) = sole.y - ground(xz) === arc * sin(pi * u)，全地形零刮地、零二次弹跳
-                    sampler.SampleSurface(xz, out float groundUnderY, out _);
+                    float groundUnderY = sampler.SampleHeight(xz);
                     float soleY = groundUnderY + ls.SwingArcHeight * sinArc;
                     soleWorldTarget = new float3(xz.x, soleY, xz.y);
 
@@ -910,6 +958,29 @@ namespace BinGames.Presentation
             }
 
             outUnitValid[unitIndex] = 1;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static float2 ComputeFootDirLocal(
+            float2 refXZ,
+            float2 fwdXZ,
+            float2 leftXZ,
+            float hullScale,
+            float2 velXZ,
+            float yawRateRad,
+            in LeggedLegCalib c)
+        {
+            float2 homeWorldXZ = HullPlanarToWorldXZ(refXZ, fwdXZ, leftXZ, c.HomeLocalPos.xz * hullScale);
+            float2 rWorld = homeWorldXZ - refXZ;
+            // Unity 左手系 RotateY(+yawRateRad)：v_rot = (+yawRate * r.z, -yawRate * r.x)
+            float2 footVelXZ = velXZ + new float2(yawRateRad * rWorld.y, -yawRateRad * rWorld.x);
+            float footSpeed = math.length(footVelXZ);
+            if (footSpeed > 0.05f)
+            {
+                float2 footDirWorld = footVelXZ / footSpeed;
+                return new float2(math.dot(footDirWorld, fwdXZ), math.dot(footDirWorld, leftXZ));
+            }
+            return new float2(1f, 0f);
         }
 
         private static void ComputeIdealTarget<TSampler>(
@@ -959,8 +1030,20 @@ namespace BinGames.Presentation
             clampedLocalXZ = ClampLocalFootTargetXZ(
                 in c, rawLocalXZ, refXZ, fwdXZ, leftXZ, hullScale, invHullScale, hipWorld, hipPlanarXZ, estGroundY, estNormal);
 
-            float2 finalWorldXZ = HullPlanarToWorldXZ(refXZ, fwdXZ, leftXZ, clampedLocalXZ * hullScale);
-            sampler.SampleSurface(finalWorldXZ, out float finalGroundY, out float3 finalNormal);
+            float2 finalWorldXZ;
+            float finalGroundY;
+            float3 finalNormal;
+            if (clampedLocalXZ.x == rawLocalXZ.x && clampedLocalXZ.y == rawLocalXZ.y)
+            {
+                finalWorldXZ = rawTargetWorldXZ;
+                finalGroundY = estGroundY;
+                finalNormal = estNormal;
+            }
+            else
+            {
+                finalWorldXZ = HullPlanarToWorldXZ(refXZ, fwdXZ, leftXZ, clampedLocalXZ * hullScale);
+                sampler.SampleSurface(finalWorldXZ, out finalGroundY, out finalNormal);
+            }
             targetNormal = ClampNormalTilt(finalNormal);
             targetWorld = new float3(finalWorldXZ.x, finalGroundY, finalWorldXZ.y);
         }
@@ -1290,34 +1373,6 @@ namespace BinGames.Presentation
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static float2 GetFloat2(int i, float2 a0, float2 a1, float2 a2, float2 a3, float2 a4, float2 a5)
-        {
-            switch (i)
-            {
-                case 0: return a0;
-                case 1: return a1;
-                case 2: return a2;
-                case 3: return a3;
-                case 4: return a4;
-                default: return a5;
-            }
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void SetFloat3(int i, float3 v, ref float3 a0, ref float3 a1, ref float3 a2, ref float3 a3, ref float3 a4, ref float3 a5)
-        {
-            switch (i)
-            {
-                case 0: a0 = v; break;
-                case 1: a1 = v; break;
-                case 2: a2 = v; break;
-                case 3: a3 = v; break;
-                case 4: a4 = v; break;
-                default: a5 = v; break;
-            }
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static float3 GetFloat3(int i, float3 a0, float3 a1, float3 a2, float3 a3, float3 a4, float3 a5)
         {
             switch (i)
             {
@@ -1733,7 +1788,17 @@ namespace BinGames.Presentation
                 s_entries[idx].RootNode.SetPositionAndRotation(worldPos, worldRot);
             }
 
-            s_unitInputs[idx] = new LeggedUnitInput
+            ref LeggedUnitInput cur = ref s_unitInputs[idx];
+            if (cur.InputMode == LeggedKinematicInputMode.WorldVelocity
+                && cur.WorldVelocity.x == worldVelocity.x
+                && cur.WorldVelocity.y == worldVelocity.y
+                && cur.WorldVelocity.z == worldVelocity.z
+                && cur.YawRateRad == yawRateRadPerSec)
+            {
+                return;
+            }
+
+            cur = new LeggedUnitInput
             {
                 WorldVelocity = worldVelocity,
                 ForwardSpeed = 0f,
@@ -1753,11 +1818,20 @@ namespace BinGames.Presentation
                 return;
             }
 
-            s_unitInputs[idx] = new LeggedUnitInput
+            float yawRad = math.radians(yawRateDegPerSec);
+            ref LeggedUnitInput cur = ref s_unitInputs[idx];
+            if (cur.InputMode == LeggedKinematicInputMode.BodySignals
+                && cur.ForwardSpeed == forwardSpeedMetersPerSec
+                && cur.YawRateRad == yawRad)
+            {
+                return;
+            }
+
+            cur = new LeggedUnitInput
             {
                 WorldVelocity = float3.zero,
                 ForwardSpeed = forwardSpeedMetersPerSec,
-                YawRateRad = math.radians(yawRateDegPerSec),
+                YawRateRad = yawRad,
                 InputMode = LeggedKinematicInputMode.BodySignals,
             };
             s_inputsDirty = true;
@@ -1771,7 +1845,12 @@ namespace BinGames.Presentation
                 return;
             }
 
-            s_unitInputs[idx] = default;
+            ref LeggedUnitInput cur = ref s_unitInputs[idx];
+            if (cur.InputMode == LeggedKinematicInputMode.AutoFromTransform)
+            {
+                return;
+            }
+            cur = default;
             s_inputsDirty = true;
         }
 

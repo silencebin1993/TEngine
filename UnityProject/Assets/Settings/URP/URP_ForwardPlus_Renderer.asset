@@ -90,14 +90,14 @@ MonoBehaviour:
   m_EditorClassIdentifier: Unity.RenderPipelines.Universal.Runtime::UnityEngine.Rendering.Universal.ScreenSpaceAmbientOcclusion
   m_Active: 1
   m_Settings:
-    AOMethod: 0
+    AOMethod: 1
     Downsample: 1
-    AfterOpaque: 0
-    Source: 1
-    NormalSamples: 1
-    Intensity: 1.15
+    AfterOpaque: 1
+    Source: 0
+    NormalSamples: 2
+    Intensity: 0.45
     DirectLightingStrength: 0.15
-    Radius: 1.6
+    Radius: 0.75
     Samples: 1
     BlurQuality: 0
     Falloff: 360

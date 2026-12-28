@@ -361,8 +361,13 @@ namespace BinGames.Presentation
                 return;
             }
 
-            // 平地快速通道：采样器全 0 且弹簧无残余时直接保持严格 0 误差，不触碰节点变换
-            if (SamplerIsFlat != 0 && s.Active == 0 && s.GroundY == 0f && s.GroundPitch == 0f && s.GroundRoll == 0f)
+            float hl = math.max(n.HalfLength, 0.1f);
+            float hw = math.max(n.HalfWidth, 0.1f);
+            float2 center = n.WorldPos.xz;
+            bool localFlat = SamplerIsFlat != 0 || Sampler.IsRegionFlat(center, hl + hw);
+
+            // 平地 / 越界零写入快速通道：采样区域全 0 且弹簧无残余时直接保持严格 0 误差，不触碰节点变换（避免无谓脏化包围盒）
+            if (localFlat && s.Active == 0 && s.GroundY == 0f && s.GroundPitch == 0f && s.GroundRoll == 0f)
             {
                 s.Init = 1;
                 States[i] = s;
@@ -371,13 +376,9 @@ namespace BinGames.Presentation
                 return;
             }
 
-            float hl = math.max(n.HalfLength, 0.1f);
-            float hw = math.max(n.HalfWidth, 0.1f);
-            float sinYaw = math.sin(n.YawRad);
-            float cosYaw = math.cos(n.YawRad);
+            math.sincos(n.YawRad, out float sinYaw, out float cosYaw);
             float2 fwd = new float2(sinYaw, cosYaw);
             float2 right = new float2(cosYaw, -sinYaw);
-            float2 center = n.WorldPos.xz;
 
             float hFL, hFR, hRL, hRR, hC;
             bool compliant = n.JounceMax > 1e-4f || n.DroopMax > 1e-4f;
@@ -395,7 +396,7 @@ namespace BinGames.Presentation
 
             if (!compliant)
             {
-                if (SamplerIsFlat != 0)
+                if (localFlat)
                 {
                     hFL = 0f;
                     hFR = 0f;
@@ -405,11 +406,11 @@ namespace BinGames.Presentation
                 }
                 else
                 {
-                    Sampler.SampleSurface(center + fwd * hl - right * hw, out hFL, out _);
-                    Sampler.SampleSurface(center + fwd * hl + right * hw, out hFR, out _);
-                    Sampler.SampleSurface(center - fwd * hl - right * hw, out hRL, out _);
-                    Sampler.SampleSurface(center - fwd * hl + right * hw, out hRR, out _);
-                    Sampler.SampleSurface(center, out hC, out _);
+                    hFL = Sampler.SampleHeight(center + fwd * hl - right * hw);
+                    hFR = Sampler.SampleHeight(center + fwd * hl + right * hw);
+                    hRL = Sampler.SampleHeight(center - fwd * hl - right * hw);
+                    hRR = Sampler.SampleHeight(center - fwd * hl + right * hw);
+                    hC = Sampler.SampleHeight(center);
                 }
 
                 float hFront = 0.5f * (hFL + hFR);
@@ -433,7 +434,7 @@ namespace BinGames.Presentation
             }
             else
             {
-                if (SamplerIsFlat != 0)
+                if (localFlat)
                 {
                     hFL = 0f;
                     hFM = 0f;
@@ -447,15 +448,15 @@ namespace BinGames.Presentation
                 }
                 else
                 {
-                    Sampler.SampleSurface(center + fwd * hl - right * hw, out hFL, out _);
-                    Sampler.SampleSurface(center + fwd * hl, out hFM, out _);
-                    Sampler.SampleSurface(center + fwd * hl + right * hw, out hFR, out _);
-                    Sampler.SampleSurface(center - right * hw, out hML, out _);
-                    Sampler.SampleSurface(center, out hC, out _);
-                    Sampler.SampleSurface(center + right * hw, out hMR, out _);
-                    Sampler.SampleSurface(center - fwd * hl - right * hw, out hRL, out _);
-                    Sampler.SampleSurface(center - fwd * hl, out hRM, out _);
-                    Sampler.SampleSurface(center - fwd * hl + right * hw, out hRR, out _);
+                    hFL = Sampler.SampleHeight(center + fwd * hl - right * hw);
+                    hFM = Sampler.SampleHeight(center + fwd * hl);
+                    hFR = Sampler.SampleHeight(center + fwd * hl + right * hw);
+                    hML = Sampler.SampleHeight(center - right * hw);
+                    hC = Sampler.SampleHeight(center);
+                    hMR = Sampler.SampleHeight(center + right * hw);
+                    hRL = Sampler.SampleHeight(center - fwd * hl - right * hw);
+                    hRM = Sampler.SampleHeight(center - fwd * hl);
+                    hRR = Sampler.SampleHeight(center - fwd * hl + right * hw);
                 }
 
                 // 正交 9 点最小二乘宏观支撑平面拟合
@@ -616,7 +617,7 @@ namespace BinGames.Presentation
                 minClearance = hullClr;
             }
 
-            if (SamplerIsFlat != 0
+            if (localFlat
                 && math.abs(s.GroundY) < SettleEpsilon
                 && math.abs(s.GroundYVel) < SettleEpsilon
                 && math.abs(s.GroundPitch) < SettleEpsilon
@@ -774,6 +775,9 @@ namespace BinGames.Presentation
         private GroundSpringState[] _rigStates = new GroundSpringState[0];
         private int[] _rigKeys = new int[0];
         private int[] _rigIndices = new int[0];
+        private int[] _rigKeysScratch = new int[0];
+        private GroundSpringState[] _rigStatesScratch = new GroundSpringState[0];
+        private readonly Dictionary<int, int> _oldRigKeyToIdx = new Dictionary<int, int>(32);
         private Transform[] _rootList = new Transform[0];
         private Transform[] _writeList = new Transform[0];
         private int _seenGroundVersion = -1;
@@ -864,6 +868,9 @@ namespace BinGames.Presentation
             _rigKeys = new int[0];
             _rigIndices = new int[0];
             _rigStates = new GroundSpringState[0];
+            _rigKeysScratch = new int[0];
+            _rigStatesScratch = new GroundSpringState[0];
+            _oldRigKeyToIdx.Clear();
             _groundCount = 0;
             _rigCount = 0;
             _totalCount = 0;
@@ -964,7 +971,7 @@ namespace BinGames.Presentation
             {
                 h = new VehicleGroundReadRootJob { RootTargets = _rootTargets, Inputs = _inputs }.Schedule(_rootTransforms);
             }
-            h = new VehicleGroundDynamicsJob
+            var dynJob = new VehicleGroundDynamicsJob
             {
                 Inputs = _inputs,
                 States = _states,
@@ -975,7 +982,10 @@ namespace BinGames.Presentation
                 MaxPitchDegOverride = _maxPitchDeg,
                 MaxRollDegOverride = _maxRollDeg,
                 SamplerIsFlat = isFlat ? (byte)1 : (byte)0,
-            }.Schedule(total, h);
+            };
+            h = total >= 32
+                ? dynJob.ScheduleParallel(total, 16, h)
+                : dynJob.Schedule(total, h);
             if (_writeCount > 0)
             {
                 h = new VehicleGroundWriteJob { WriteTargets = _writeTargets, Writes = _writes }.Schedule(_writeTransforms, h);
@@ -998,6 +1008,10 @@ namespace BinGames.Presentation
 
         private void RefreshInputs(float alpha)
         {
+            if (_groundCount > 0)
+            {
+                NativeArray<GroundSpringState>.Copy(VehicleGroundSystem.States, 0, _states, 0, _groundCount);
+            }
             for (int i = 0; i < _groundCount; i++)
             {
                 ref VehicleGroundSystem.Entry e = ref VehicleGroundSystem.Entries[i];
@@ -1018,39 +1032,41 @@ namespace BinGames.Presentation
                     DroopMax = e.DroopMax,
                     BellyClearance = e.BellyClearance,
                 };
-                _states[i] = VehicleGroundSystem.States[i];
             }
 
-            VehicleRigProfileFile prof = VehicleRigProfiles.Current;
-            for (int j = 0; j < _rigCount; j++)
+            if (_rigCount > 0)
             {
-                int slot = _groundCount + j;
-                int rigIdx = _rigIndices[j];
-                ref VehicleRigSystem.Entry re = ref VehicleRigSystem.Entries[rigIdx];
-                ref RigInput ri = ref VehicleRigSystem.Inputs[rigIdx];
-                ref RigPose rp = ref VehicleRigSystem.LastPoses[rigIdx];
-                VehicleRigProfile pr = VehicleRigProfiles.Of(prof, re.Archetype);
-
-                double2 simP = math.lerp(ri.Prev, ri.Pos, alpha);
-                bool hasRootTransform = (re.A != null && re.A.parent != null) || (re.B != null && re.B.parent != null);
-                quaternion rot = rp.Valid != 0 ? rp.Rotation : quaternion.identity;
-                float3 offset = rp.Valid != 0 ? rp.Offset : float3.zero;
-                _inputs[slot] = new GroundEntryInput
+                NativeArray<GroundSpringState>.Copy(_rigStates, 0, _states, _groundCount, _rigCount);
+                VehicleRigProfileFile prof = VehicleRigProfiles.Current;
+                for (int j = 0; j < _rigCount; j++)
                 {
-                    WorldPos = new float3((float)simP.x, 0f, (float)simP.y),
-                    YawRad = VehicleRigSystem.States[rigIdx].Yaw,
-                    HalfLength = math.max(pr.footHalfLength, 0.2f),
-                    HalfWidth = math.max(pr.footHalfWidth, 0.2f),
-                    BaseLocalPosA = (float3)re.BaseA + offset,
-                    BaseLocalRotA = rot,
-                    BaseLocalPosB = (float3)re.BaseB + offset,
-                    BaseLocalRotB = rot,
-                    IsRigEntry = 1,
-                    HasSynthetic = hasRootTransform ? (byte)0 : (byte)1,
-                    SameRootAsBody = 0,
-                    Valid = (re.A != null || re.B != null) && ri.Valid != 0 ? (byte)1 : (byte)0,
-                };
-                _states[slot] = _rigStates[j];
+                    int slot = _groundCount + j;
+                    int rigIdx = _rigIndices[j];
+                    ref VehicleRigSystem.Entry re = ref VehicleRigSystem.Entries[rigIdx];
+                    ref RigInput ri = ref VehicleRigSystem.Inputs[rigIdx];
+                    ref RigPose rp = ref VehicleRigSystem.LastPoses[rigIdx];
+                    VehicleRigProfile pr = VehicleRigProfiles.Of(prof, re.Archetype);
+
+                    double2 simP = math.lerp(ri.Prev, ri.Pos, alpha);
+                    bool hasRootTransform = (re.A != null && re.A.parent != null) || (re.B != null && re.B.parent != null);
+                    quaternion rot = rp.Valid != 0 ? rp.Rotation : quaternion.identity;
+                    float3 offset = rp.Valid != 0 ? rp.Offset : float3.zero;
+                    _inputs[slot] = new GroundEntryInput
+                    {
+                        WorldPos = new float3((float)simP.x, 0f, (float)simP.y),
+                        YawRad = VehicleRigSystem.States[rigIdx].Yaw,
+                        HalfLength = math.max(pr.footHalfLength, 0.2f),
+                        HalfWidth = math.max(pr.footHalfWidth, 0.2f),
+                        BaseLocalPosA = (float3)re.BaseA + offset,
+                        BaseLocalRotA = rot,
+                        BaseLocalPosB = (float3)re.BaseB + offset,
+                        BaseLocalRotB = rot,
+                        IsRigEntry = 1,
+                        HasSynthetic = hasRootTransform ? (byte)0 : (byte)1,
+                        SameRootAsBody = 0,
+                        Valid = (re.A != null || re.B != null) && ri.Valid != 0 ? (byte)1 : (byte)0,
+                    };
+                }
             }
         }
 
@@ -1110,6 +1126,8 @@ namespace BinGames.Presentation
                 _rigKeys = new int[rCap];
                 _rigIndices = new int[rCap];
                 _rigStates = new GroundSpringState[rCap];
+                _rigKeysScratch = new int[rCap];
+                _rigStatesScratch = new GroundSpringState[rCap];
             }
 
             // 仅收集非空 Transform，彻底消除 TransformAccessArray 添加 null 的性能警告
@@ -1128,36 +1146,48 @@ namespace BinGames.Presentation
                 }
             }
 
-            int dst = 0;
-            int[] nextRigKeys = new int[_rigKeys.Length];
-            GroundSpringState[] nextRigStates = new GroundSpringState[_rigStates.Length];
-            for (int i = 0; i < rSrcCount; i++)
+            if (rCount > 0)
             {
-                ref VehicleRigSystem.Entry re = ref VehicleRigSystem.Entries[i];
-                if (VehicleGroundSystem.ContainsKey(re.Key))
+                _oldRigKeyToIdx.Clear();
+                for (int i = 0; i < prevRigCount; i++)
                 {
-                    continue;
+                    _oldRigKeyToIdx[oldRigKeys[i]] = i;
                 }
-                Transform root = re.A != null && re.A.parent != null ? re.A.parent : (re.B != null && re.B.parent != null ? re.B.parent : null);
-                if (root != null)
+
+                int dst = 0;
+                int[] nextRigKeys = _rigKeysScratch;
+                GroundSpringState[] nextRigStates = _rigStatesScratch;
+                for (int i = 0; i < rSrcCount; i++)
                 {
-                    rootWrite++;
+                    ref VehicleRigSystem.Entry re = ref VehicleRigSystem.Entries[i];
+                    if (VehicleGroundSystem.ContainsKey(re.Key))
+                    {
+                        continue;
+                    }
+                    Transform root = re.A != null && re.A.parent != null ? re.A.parent : (re.B != null && re.B.parent != null ? re.B.parent : null);
+                    if (root != null)
+                    {
+                        rootWrite++;
+                    }
+                    if (re.A != null)
+                    {
+                        transformWrite++;
+                    }
+                    if (re.B != null)
+                    {
+                        transformWrite++;
+                    }
+                    nextRigKeys[dst] = re.Key;
+                    _rigIndices[dst] = i;
+                    nextRigStates[dst] = _oldRigKeyToIdx.TryGetValue(re.Key, out int oldIdx) ? oldRigStates[oldIdx] : default;
+                    dst++;
                 }
-                if (re.A != null)
-                {
-                    transformWrite++;
-                }
-                if (re.B != null)
-                {
-                    transformWrite++;
-                }
-                nextRigKeys[dst] = re.Key;
-                _rigIndices[dst] = i;
-                nextRigStates[dst] = FindOldRigState(re.Key, oldRigKeys, oldRigStates, prevRigCount);
-                dst++;
+                _oldRigKeyToIdx.Clear();
+                _rigKeysScratch = _rigKeys;
+                _rigStatesScratch = _rigStates;
+                _rigKeys = nextRigKeys;
+                _rigStates = nextRigStates;
             }
-            _rigKeys = nextRigKeys;
-            _rigStates = nextRigStates;
 
             if (_rootList.Length != rootWrite)
             {
@@ -1245,22 +1275,6 @@ namespace BinGames.Presentation
             {
                 _writeTransforms.SetTransforms(_writeList);
             }
-        }
-
-        private static GroundSpringState FindOldRigState(int key, int[] oldKeys, GroundSpringState[] oldStates, int count)
-        {
-            if (oldKeys == null || oldStates == null)
-            {
-                return default;
-            }
-            for (int i = 0; i < count; i++)
-            {
-                if (oldKeys[i] == key)
-                {
-                    return oldStates[i];
-                }
-            }
-            return default;
         }
 
         private void ResetStatesAndNodes()

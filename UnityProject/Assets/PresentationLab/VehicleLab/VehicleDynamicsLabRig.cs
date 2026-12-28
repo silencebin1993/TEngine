@@ -5,6 +5,7 @@
 // 所有生成物均带 HideFlags.DontSave。
 using System;
 using System.Collections.Generic;
+using System.Text;
 using BinGames.Presentation;
 using Unity.Mathematics;
 using UnityEditor;
@@ -115,14 +116,70 @@ namespace BinGames.PresentationLab
         private const float LaneDriveZMax = 33.5f;
         // VAT v2 展区默认推进速率：1.38 m/周期 × (24 fps / 32 帧) = 1.035 m/s（维持原 1.333s/周期观感）
         private const float VatShowcaseWalkSpeed = 1.035f;
+        // 与 UrpLeggedVatInstanced.shader 约定的全局锁相哨兵（speed < -99.0 时 p = frac(_VatPhase + _VatGlobalPhaseOffset)）
+        private const float VatGlobalPhaseLockSentinel = -100f;
+        private const float HudRefreshIntervalSeconds = 0.25f;
+        private const float StressWakeDistance = 55f;
+        private const float StressWakeDistanceSq = StressWakeDistance * StressWakeDistance;
 
         private const int TerrainSegX = 240;
         private const int TerrainSegZ = 300;
 
         private static readonly int VatPhasePropId = Shader.PropertyToID("_VatPhase");
         private static readonly int VatSpeedPropId = Shader.PropertyToID("_VatSpeed");
+        private static readonly int VatGlobalPhaseOffsetPropId = Shader.PropertyToID("_VatGlobalPhaseOffset");
         // 正式 Prefab 遵循 +X 车头、+Y 上、+Z 左；绕 Y 轴 -90° 后对齐测试跑道 +Z 前进方向
         private static readonly Quaternion ModelForwardToPlusZ = Quaternion.Euler(0f, -90f, 0f);
+        private static readonly Bounds StressPadBounds = new Bounds(
+            new Vector3(StressPadCenterX, 1.0f, StressPadCenterZ),
+            new Vector3(StressPadSizeX + 4f, 4.0f, StressPadSizeZ + 4f));
+
+        private readonly struct PresetButtonSpec
+        {
+            public readonly Rect Rect;
+            public readonly GUIContent Content;
+            public readonly LabCameraPreset Preset;
+
+            public PresetButtonSpec(float x, float y, float w, string label, LabCameraPreset preset)
+            {
+                Rect = new Rect(x, y, w, 24f);
+                Content = new GUIContent(label);
+                Preset = preset;
+            }
+        }
+
+        private const float HudPanelX = 10f;
+        private const float HudPanelY = 10f;
+        private const float HudPanelW = 680f;
+        private const float HudPanelH = 192f;
+        private static readonly Rect HudPanelRect = new Rect(HudPanelX, HudPanelY, HudPanelW, HudPanelH);
+        private static readonly Rect HudLabelRect = new Rect(HudPanelX + 10f, HudPanelY + 6f, HudPanelW - 20f, 88f);
+        private static readonly Rect HudPauseBtnRect = new Rect(HudPanelX + 470f, HudPanelY + 128f, 68f, 24f);
+        private static readonly Rect HudSlow025BtnRect = new Rect(HudPanelX + 542f, HudPanelY + 128f, 42f, 24f);
+        private static readonly Rect HudSlow050BtnRect = new Rect(HudPanelX + 586f, HudPanelY + 128f, 40f, 24f);
+        private static readonly Rect HudSlow100BtnRect = new Rect(HudPanelX + 628f, HudPanelY + 128f, 40f, 24f);
+        private static readonly Color HudActivePresetColor = new Color(0.75f, 0.96f, 0.65f);
+        private static readonly GUIContent HudPlayContent = new GUIContent("Play");
+        private static readonly GUIContent HudPauseContent = new GUIContent("Pause");
+        private static readonly GUIContent HudSlow025Content = new GUIContent("0.25");
+        private static readonly GUIContent HudSlow050Content = new GUIContent("0.5");
+        private static readonly GUIContent HudSlow100Content = new GUIContent("1.0");
+        private static readonly PresetButtonSpec[] HudPresetButtons =
+        {
+            new PresetButtonSpec(HudPanelX + 10f, HudPanelY + 98f, 126f, "1 Overview", LabCameraPreset.Overview),
+            new PresetButtonSpec(HudPanelX + 142f, HudPanelY + 98f, 126f, "2 Track4", LabCameraPreset.CompositeTrack),
+            new PresetButtonSpec(HudPanelX + 274f, HudPanelY + 98f, 126f, "3 StepClose", LabCameraPreset.StepCloseUp),
+            new PresetButtonSpec(HudPanelX + 406f, HudPanelY + 98f, 126f, "4 Vat100", LabCameraPreset.VatLegion),
+            new PresetButtonSpec(HudPanelX + 538f, HudPanelY + 98f, 130f, "5 Stress120", LabCameraPreset.Stress120),
+            new PresetButtonSpec(HudPanelX + 10f, HudPanelY + 128f, 92f, "6 VatClose", LabCameraPreset.VatCloseUp),
+            new PresetButtonSpec(HudPanelX + 106f, HudPanelY + 128f, 86f, "7 Slope", LabCameraPreset.SteepSlopeView),
+            new PresetButtonSpec(HudPanelX + 196f, HudPanelY + 128f, 86f, "8 Steps", LabCameraPreset.BigStepsView),
+            new PresetButtonSpec(HudPanelX + 286f, HudPanelY + 128f, 86f, "9 Wave", LabCameraPreset.BigWaveView),
+            new PresetButtonSpec(HudPanelX + 376f, HudPanelY + 128f, 86f, "0 Mogul", LabCameraPreset.CrossMogulView),
+            new PresetButtonSpec(HudPanelX + 10f, HudPanelY + 158f, 148f, "- WheelDeform", LabCameraPreset.WheelDeformCloseUp),
+            new PresetButtonSpec(HudPanelX + 164f, HudPanelY + 158f, 148f, "= TrackDeform", LabCameraPreset.TrackDeformCloseUp),
+            new PresetButtonSpec(HudPanelX + 318f, HudPanelY + 158f, 148f, "\\ SlopeSteps", LabCameraPreset.SlopeStepsCloseUp),
+        };
 
         private readonly struct TerrainSpec
         {
@@ -271,12 +328,29 @@ namespace BinGames.PresentationLab
         private readonly List<DemoVehicle> _stressVehicles = new List<DemoVehicle>(StressUnitTargetCount);
         private readonly List<Renderer> _laneVatRenderers = new List<Renderer>(LabTerrainCount);
         private float[] _vatPhases = Array.Empty<float>();
+        private float _vatGlobalPhase;
         private MaterialPropertyBlock _mpb;
+        private readonly Plane[] _frustumPlanes = new Plane[6];
+        private bool _stressWasSleeping;
         private double _simSeconds;
         private long _simTicks;
         private bool _moduleRegistered;
         private bool _prevVehGroundEnabled;
         private LabCameraPreset _appliedPreset = (LabCameraPreset)(-1);
+        private readonly StringBuilder _hudSb = new StringBuilder(512);
+        private readonly GUIContent _hudContent = new GUIContent(string.Empty);
+        private GUISkin _hudCachedSkin;
+        private GUIStyle _hudBoxStyle;
+        private GUIStyle _hudLabelStyle;
+        private GUIStyle _hudButtonStyle;
+        private double _nextHudRefreshUnscaledTime;
+        private bool _hudDirty = true;
+        private bool _hudLastPaused;
+        private float _hudLastSlowMo = -1f;
+        private LabCameraPreset _hudLastPreset = (LabCameraPreset)(-1);
+        private int _hudLastDemoCount = -1;
+        private int _hudLastStressCount = -1;
+        private int _hudLastVatCount = -1;
         private string _hudText = string.Empty;
 
         private struct WheelPart
@@ -336,7 +410,6 @@ namespace BinGames.PresentationLab
             public float VatPhase;
             public float PrevZ;
             public float CurrentSignedSpeed;
-            public float WheelAngleDeg;
             public float SpinAngleDeg;
             public ChassisDeformationRig DeformRig;
             public bool HasPositionOverride;
@@ -345,6 +418,8 @@ namespace BinGames.PresentationLab
 
         private void OnEnable()
         {
+            // OnGUI 全部使用固定 Rect，关闭 GUILayout 立砍每帧整趟 EventType.Layout 开销
+            useGUILayout = false;
             if (_content == null)
             {
                 Build();
@@ -353,6 +428,7 @@ namespace BinGames.PresentationLab
 
         private void OnDisable()
         {
+            ResetVatGlobalPhaseOffset();
             TeardownModule();
             if (gameObject.activeInHierarchy)
             {
@@ -362,6 +438,7 @@ namespace BinGames.PresentationLab
 
         private void OnDestroy()
         {
+            ResetVatGlobalPhaseOffset();
             TeardownModule();
             Clear();
         }
@@ -399,8 +476,9 @@ namespace BinGames.PresentationLab
 
             EnsureGroundModule(MicroReliefSurfaceSampler.CreateCompositeLab());
             ApplyCameraPreset(CameraPreset);
-            RefreshVatPropertyBlocks(0f);
+            InitializeVat100PropertyBlocks();
             StepSimulation(0f);
+            RefreshHudTextIfNeeded(force: true);
         }
 
         /// <summary>销毁全部程序生成物与临时网格，释放注册表中的台子车辆。</summary>
@@ -438,6 +516,19 @@ namespace BinGames.PresentationLab
             _laneVatRenderers.Clear();
             VatRenderers = Array.Empty<Renderer>();
             _vatPhases = Array.Empty<float>();
+            ResetVatGlobalPhaseOffset();
+            _stressWasSleeping = false;
+            _hudDirty = true;
+            _nextHudRefreshUnscaledTime = 0d;
+            _hudLastSlowMo = -1f;
+            _hudLastPreset = (LabCameraPreset)(-1);
+            _hudLastDemoCount = -1;
+            _hudLastStressCount = -1;
+            _hudLastVatCount = -1;
+            _hudCachedSkin = null;
+            _hudBoxStyle = null;
+            _hudLabelStyle = null;
+            _hudButtonStyle = null;
             _vatMergedMesh = null;
             SharedVatMaterial = null;
             SharedVatMaterials = Array.Empty<Material>();
@@ -524,12 +615,7 @@ namespace BinGames.PresentationLab
             }
 
             RefreshDemoTelemetry();
-
-            _hudText = $"M3 Vehicle Dynamics Lab (4 Terrains x 6 Chassis = {LaneDemoVehicleCount})\n" +
-                       $"Paused={Paused}  SlowMo={SlowMotion:F2}  Preset={CameraPreset}  SimTime={_simSeconds:F2}s\n" +
-                       $"TiltLimit={LabTiltMaxPitchDeg:F0}/{LabTiltMaxRollDeg:F0} deg  Max|P|={MaxDemoAbsPitchDeg:F1}  Max|R|={MaxDemoAbsRollDeg:F1}  MinClr={MinDemoUnderbodyClearance:F3}m\n" +
-                       $"Deform: WComp={MaxDemoWheelCompression:F3}m WExt={MaxDemoWheelExtension:F3}m Axle={MaxDemoAxleAngleDeg:F1}deg Belt={MaxDemoTrackBeltDeform:F3}m\n" +
-                       $"GroundJobs={GroundModule?.LastJobCount ?? 0}  Stress={StressUnitCount} (Formal={StressZoneUsingFormalAssets})  VAT={VatUnitCount} (Shared={VatAllInstancesShareMaterials})";
+            RefreshHudTextIfNeeded(force: false);
         }
 
         /// <summary>将指定地形×底盘的演示车临时定位到指定世界 Z（供离屏特写拍图稳定压石/阶梯，不污染正常 Play 循环）。</summary>
@@ -713,9 +799,12 @@ namespace BinGames.PresentationLab
                 return;
             }
 
-            if (Event.current.type == EventType.KeyDown)
+            Event evt = Event.current;
+            EventType type = evt.type;
+            if (type == EventType.KeyDown)
             {
-                switch (Event.current.keyCode)
+                bool handled = true;
+                switch (evt.keyCode)
                 {
                     case KeyCode.Alpha1: ApplyCameraPreset(LabCameraPreset.Overview); break;
                     case KeyCode.Alpha2: ApplyCameraPreset(LabCameraPreset.CompositeTrack); break;
@@ -732,65 +821,251 @@ namespace BinGames.PresentationLab
                     case KeyCode.Backslash: ApplyCameraPreset(LabCameraPreset.SlopeStepsCloseUp); break;
                     case KeyCode.P: Paused = !Paused; break;
                     case KeyCode.H: ShowHud = !ShowHud; break;
+                    default: handled = false; break;
+                }
+                if (handled)
+                {
+                    _hudDirty = true;
+                    evt.Use();
+                }
+                return;
+            }
+
+            // 仅处理重绘与鼠标点击/抬起/拖拽，彻底跳过 MouseMove / Used / ScrollWheel / Ignore
+            bool isRepaint = type == EventType.Repaint;
+            if (!isRepaint && type != EventType.MouseDown && type != EventType.MouseUp && type != EventType.MouseDrag)
+            {
+                return;
+            }
+            if (!isRepaint && GUIUtility.hotControl == 0 && !HudPanelRect.Contains(evt.mousePosition))
+            {
+                return;
+            }
+
+            EnsureHudStyles();
+            if (_hudDirty)
+            {
+                RefreshHudTextIfNeeded(force: true);
+            }
+
+            GUI.Box(HudPanelRect, GUIContent.none, _hudBoxStyle);
+            GUI.Label(HudLabelRect, _hudContent, _hudLabelStyle);
+
+            Color prevColor = GUI.color;
+            for (int i = 0; i < HudPresetButtons.Length; i++)
+            {
+                ref readonly PresetButtonSpec btn = ref HudPresetButtons[i];
+                bool active = CameraPreset == btn.Preset;
+                if (active)
+                {
+                    GUI.color = HudActivePresetColor;
+                }
+                if (GUI.Button(btn.Rect, btn.Content, _hudButtonStyle))
+                {
+                    ApplyCameraPreset(btn.Preset);
+                    _hudDirty = true;
+                }
+                if (active)
+                {
+                    GUI.color = prevColor;
                 }
             }
 
-            const float panelX = 10f;
-            const float panelY = 10f;
-            const float panelW = 680f;
-            const float panelH = 192f;
-            GUI.Box(new Rect(panelX, panelY, panelW, panelH), GUIContent.none);
-            GUI.Label(new Rect(panelX + 10f, panelY + 6f, panelW - 20f, 88f), _hudText);
-
-            float btnY1 = panelY + 98f;
-            DrawPresetButton(panelX + 10f, btnY1, 126f, "1 Overview", LabCameraPreset.Overview);
-            DrawPresetButton(panelX + 142f, btnY1, 126f, "2 Track4", LabCameraPreset.CompositeTrack);
-            DrawPresetButton(panelX + 274f, btnY1, 126f, "3 StepClose", LabCameraPreset.StepCloseUp);
-            DrawPresetButton(panelX + 406f, btnY1, 126f, "4 Vat100", LabCameraPreset.VatLegion);
-            DrawPresetButton(panelX + 538f, btnY1, 130f, "5 Stress120", LabCameraPreset.Stress120);
-
-            float btnY2 = panelY + 128f;
-            DrawPresetButton(panelX + 10f, btnY2, 92f, "6 VatClose", LabCameraPreset.VatCloseUp);
-            DrawPresetButton(panelX + 106f, btnY2, 86f, "7 Slope", LabCameraPreset.SteepSlopeView);
-            DrawPresetButton(panelX + 196f, btnY2, 86f, "8 Steps", LabCameraPreset.BigStepsView);
-            DrawPresetButton(panelX + 286f, btnY2, 86f, "9 Wave", LabCameraPreset.BigWaveView);
-            DrawPresetButton(panelX + 376f, btnY2, 86f, "0 Mogul", LabCameraPreset.CrossMogulView);
-
-            if (GUI.Button(new Rect(panelX + 470f, btnY2, 68f, 24f), Paused ? "Play" : "Pause"))
+            if (GUI.Button(HudPauseBtnRect, Paused ? HudPlayContent : HudPauseContent, _hudButtonStyle))
             {
                 Paused = !Paused;
+                _hudDirty = true;
             }
-            if (GUI.Button(new Rect(panelX + 542f, btnY2, 42f, 24f), "0.25"))
+            if (GUI.Button(HudSlow025BtnRect, HudSlow025Content, _hudButtonStyle))
             {
                 SlowMotion = 0.25f;
+                _hudDirty = true;
             }
-            if (GUI.Button(new Rect(panelX + 586f, btnY2, 40f, 24f), "0.5"))
+            if (GUI.Button(HudSlow050BtnRect, HudSlow050Content, _hudButtonStyle))
             {
                 SlowMotion = 0.5f;
+                _hudDirty = true;
             }
-            if (GUI.Button(new Rect(panelX + 628f, btnY2, 40f, 24f), "1.0"))
+            if (GUI.Button(HudSlow100BtnRect, HudSlow100Content, _hudButtonStyle))
             {
                 SlowMotion = 1.0f;
+                _hudDirty = true;
             }
-
-            float btnY3 = panelY + 158f;
-            DrawPresetButton(panelX + 10f, btnY3, 148f, "- WheelDeform", LabCameraPreset.WheelDeformCloseUp);
-            DrawPresetButton(panelX + 164f, btnY3, 148f, "= TrackDeform", LabCameraPreset.TrackDeformCloseUp);
-            DrawPresetButton(panelX + 318f, btnY3, 148f, "\\ SlopeSteps", LabCameraPreset.SlopeStepsCloseUp);
         }
 
-        private void DrawPresetButton(float x, float y, float w, string label, LabCameraPreset preset)
+        private void EnsureHudStyles()
         {
-            Color prev = GUI.color;
-            if (CameraPreset == preset)
+            GUISkin skin = GUI.skin;
+            if (_hudCachedSkin == skin && _hudBoxStyle != null)
             {
-                GUI.color = new Color(0.75f, 0.96f, 0.65f);
+                return;
             }
-            if (GUI.Button(new Rect(x, y, w, 24f), label))
+            _hudCachedSkin = skin;
+            _hudBoxStyle = skin.box;
+            _hudLabelStyle = skin.label;
+            _hudButtonStyle = skin.button;
+        }
+
+        private void RefreshHudTextIfNeeded(bool force)
+        {
+            if (!Application.isPlaying)
             {
-                ApplyCameraPreset(preset);
+                return;
             }
-            GUI.color = prev;
+            if (!ShowHud)
+            {
+                _hudDirty = true;
+                return;
+            }
+
+            bool stateChanged = _hudDirty
+                || _hudLastPaused != Paused
+                || Mathf.Abs(_hudLastSlowMo - SlowMotion) > 1e-4f
+                || _hudLastPreset != CameraPreset
+                || _hudLastDemoCount != LaneDemoVehicleCount
+                || _hudLastStressCount != StressUnitCount
+                || _hudLastVatCount != VatUnitCount;
+
+            double now = Time.unscaledTimeAsDouble;
+            if (!force && !stateChanged && now < _nextHudRefreshUnscaledTime)
+            {
+                return;
+            }
+
+            _nextHudRefreshUnscaledTime = now + HudRefreshIntervalSeconds;
+            _hudDirty = false;
+            _hudLastPaused = Paused;
+            _hudLastSlowMo = SlowMotion;
+            _hudLastPreset = CameraPreset;
+            _hudLastDemoCount = LaneDemoVehicleCount;
+            _hudLastStressCount = StressUnitCount;
+            _hudLastVatCount = VatUnitCount;
+
+            StringBuilder sb = _hudSb;
+            sb.Clear();
+            sb.Append("M3 Vehicle Dynamics Lab (4 Terrains x 6 Chassis = ");
+            AppendInt(sb, LaneDemoVehicleCount);
+            sb.Append(")\nPaused=");
+            sb.Append(Paused ? "True" : "False");
+            sb.Append("  SlowMo=");
+            AppendFixed(sb, SlowMotion, 2);
+            sb.Append("  Preset=");
+            sb.Append(GetPresetDisplayName(CameraPreset));
+            sb.Append("  SimTime=");
+            AppendFixed(sb, _simSeconds, 2);
+            sb.Append("s\nTiltLimit=");
+            AppendFixed(sb, LabTiltMaxPitchDeg, 0);
+            sb.Append('/');
+            AppendFixed(sb, LabTiltMaxRollDeg, 0);
+            sb.Append(" deg  Max|P|=");
+            AppendFixed(sb, MaxDemoAbsPitchDeg, 1);
+            sb.Append("  Max|R|=");
+            AppendFixed(sb, MaxDemoAbsRollDeg, 1);
+            sb.Append("  MinClr=");
+            AppendFixed(sb, MinDemoUnderbodyClearance, 3);
+            sb.Append("m\nDeform: WComp=");
+            AppendFixed(sb, MaxDemoWheelCompression, 3);
+            sb.Append("m WExt=");
+            AppendFixed(sb, MaxDemoWheelExtension, 3);
+            sb.Append("m Axle=");
+            AppendFixed(sb, MaxDemoAxleAngleDeg, 1);
+            sb.Append("deg Belt=");
+            AppendFixed(sb, MaxDemoTrackBeltDeform, 3);
+            sb.Append("m\nGroundJobs=");
+            AppendInt(sb, GroundModule?.LastJobCount ?? 0);
+            sb.Append("  Stress=");
+            AppendInt(sb, StressUnitCount);
+            sb.Append(" (Formal=");
+            sb.Append(StressZoneUsingFormalAssets ? "True" : "False");
+            sb.Append(")  VAT=");
+            AppendInt(sb, VatUnitCount);
+            sb.Append(" (Shared=");
+            sb.Append(VatAllInstancesShareMaterials ? "True" : "False");
+            sb.Append(')');
+
+            _hudText = sb.ToString();
+            _hudContent.text = _hudText;
+        }
+
+        private static string GetPresetDisplayName(LabCameraPreset preset)
+        {
+            switch (preset)
+            {
+                case LabCameraPreset.Overview: return "Overview";
+                case LabCameraPreset.CompositeTrack: return "CompositeTrack";
+                case LabCameraPreset.StepCloseUp: return "StepCloseUp";
+                case LabCameraPreset.VatLegion: return "VatLegion";
+                case LabCameraPreset.Stress120: return "Stress120";
+                case LabCameraPreset.VatCloseUp: return "VatCloseUp";
+                case LabCameraPreset.SteepSlopeView: return "SteepSlopeView";
+                case LabCameraPreset.BigStepsView: return "BigStepsView";
+                case LabCameraPreset.BigWaveView: return "BigWaveView";
+                case LabCameraPreset.CrossMogulView: return "CrossMogulView";
+                case LabCameraPreset.WheelDeformCloseUp: return "WheelDeformCloseUp";
+                case LabCameraPreset.TrackDeformCloseUp: return "TrackDeformCloseUp";
+                case LabCameraPreset.SlopeStepsCloseUp: return "SlopeStepsCloseUp";
+                default: return "Unknown";
+            }
+        }
+
+        private static void AppendInt(StringBuilder sb, long value)
+        {
+            if (value < 0)
+            {
+                sb.Append('-');
+                if (value == long.MinValue)
+                {
+                    sb.Append("9223372036854775808");
+                    return;
+                }
+                value = -value;
+            }
+            if (value == 0)
+            {
+                sb.Append('0');
+                return;
+            }
+            int start = sb.Length;
+            while (value > 0)
+            {
+                sb.Append((char)('0' + (value % 10)));
+                value /= 10;
+            }
+            int end = sb.Length - 1;
+            while (start < end)
+            {
+                char tmp = sb[start];
+                sb[start] = sb[end];
+                sb[end] = tmp;
+                start++;
+                end--;
+            }
+        }
+
+        private static void AppendFixed(StringBuilder sb, double value, int decimals)
+        {
+            if (double.IsNaN(value) || double.IsInfinity(value))
+            {
+                sb.Append('0');
+                return;
+            }
+            long scale = decimals <= 0 ? 1L : (decimals == 1 ? 10L : (decimals == 2 ? 100L : 1000L));
+            long scaled = (long)Math.Round(value * scale, MidpointRounding.AwayFromZero);
+            if (scaled < 0)
+            {
+                sb.Append('-');
+                scaled = -scaled;
+            }
+            AppendInt(sb, scaled / scale);
+            if (decimals <= 0)
+            {
+                return;
+            }
+            sb.Append('.');
+            long frac = scaled % scale;
+            if (decimals == 3 && frac < 100) sb.Append('0');
+            if (decimals >= 2 && frac < 10) sb.Append('0');
+            AppendInt(sb, frac);
         }
 
         private void EnsureGroundModule(MicroReliefSurfaceSampler sampler)
@@ -967,8 +1242,11 @@ namespace BinGames.PresentationLab
 
             GameObject go = CreateDontSaveObject("Grid_2m", _content);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
-            go.AddComponent<MeshRenderer>().sharedMaterial =
+            MeshRenderer gridMr = go.AddComponent<MeshRenderer>();
+            gridMr.sharedMaterial =
                 PresentationMaterials.Get(PresentationMaterialUse.Unlit, new Color(0.55f, 0.60f, 0.65f, 0.35f));
+            gridMr.shadowCastingMode = ShadowCastingMode.Off;
+            gridMr.receiveShadows = false;
         }
 
         private void BuildCompositeTrackMeshes()
@@ -1066,32 +1344,25 @@ namespace BinGames.PresentationLab
             GameObject go = CreateDontSaveObject(name, _content);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             Material laneMat = CreateMetricTrackMaterial(name + "_Mat", color, isStepLane, xMin, xMax, zMin, zMax);
-            go.AddComponent<MeshRenderer>().sharedMaterial = laneMat;
+            MeshRenderer laneMr = go.AddComponent<MeshRenderer>();
+            laneMr.sharedMaterial = laneMat;
+            laneMr.shadowCastingMode = ShadowCastingMode.Off;
+            laneMr.receiveShadows = true;
 
-            // 多级大阶梯按采样器常量自动绘制 6 条明黄阶缘警示条，紧贴曲面避免穿插
+            // 多级大阶梯按采样器常量自动合并绘制 6 条明黄阶缘警示条（1 Mesh + 1 MR），紧贴曲面避免穿插
             if (isStepLane)
             {
-                float[] riseZs =
+                float[] edgeZs =
                 {
                     MicroReliefSurfaceSampler.LabStepRiseZ1,
                     MicroReliefSurfaceSampler.LabStepRiseZ2,
                     MicroReliefSurfaceSampler.LabStepRiseZ3,
-                };
-                float[] fallZs =
-                {
                     MicroReliefSurfaceSampler.LabStepFallZ1,
                     MicroReliefSurfaceSampler.LabStepFallZ2,
                     MicroReliefSurfaceSampler.LabStepFallZ3,
                 };
                 Material stripMat = PresentationMaterials.Get(PresentationMaterialUse.Lit, new Color(0.95f, 0.78f, 0.14f));
-                for (int i = 0; i < riseZs.Length; i++)
-                {
-                    BuildStepEdgeRibbon(name + "_EdgeRise_" + (i + 1), sampler, xMin, xMax, riseZs[i], stripMat);
-                }
-                for (int i = 0; i < fallZs.Length; i++)
-                {
-                    BuildStepEdgeRibbon(name + "_EdgeFall_" + (i + 1), sampler, xMin, xMax, fallZs[i], stripMat);
-                }
+                BuildCombinedStepEdgeRibbons(name + "_StepEdgeRibbons", sampler, xMin, xMax, edgeZs, stripMat);
             }
         }
 
@@ -1172,47 +1443,55 @@ namespace BinGames.PresentationLab
             return mat;
         }
 
-        private void BuildStepEdgeRibbon(string stripName, MicroReliefSurfaceSampler sampler, float xMin, float xMax, float centerZ, Material mat)
+        private void BuildCombinedStepEdgeRibbons(string stripName, MicroReliefSurfaceSampler sampler, float xMin, float xMax, float[] centerZs, Material mat)
         {
             const int segX = 12;
             const int segZ = 4;
             const float halfDepth = 0.14f;
             const float liftY = 0.015f;
 
+            int stripCount = centerZs.Length;
             int cols = segX + 1;
             int rows = segZ + 1;
-            var verts = new Vector3[cols * rows];
-            var norms = new Vector3[cols * rows];
-            var tris = new int[segX * segZ * 6];
-
-            for (int r = 0; r < rows; r++)
-            {
-                float z = Mathf.Lerp(centerZ - halfDepth, centerZ + halfDepth, (float)r / segZ);
-                for (int c = 0; c < cols; c++)
-                {
-                    float x = Mathf.Lerp(xMin, xMax, (float)c / segX);
-                    sampler.SampleSurface(new float2(x, z), out float h, out float3 n);
-                    int idx = r * cols + c;
-                    verts[idx] = new Vector3(x, h + liftY, z);
-                    norms[idx] = new Vector3(n.x, n.y, n.z);
-                }
-            }
+            int vertsPerStrip = cols * rows;
+            int trisPerStrip = segX * segZ * 6;
+            var verts = new Vector3[stripCount * vertsPerStrip];
+            var norms = new Vector3[stripCount * vertsPerStrip];
+            var tris = new int[stripCount * trisPerStrip];
 
             int t = 0;
-            for (int r = 0; r < segZ; r++)
+            for (int s = 0; s < stripCount; s++)
             {
-                for (int c = 0; c < segX; c++)
+                float centerZ = centerZs[s];
+                int vBase = s * vertsPerStrip;
+                for (int r = 0; r < rows; r++)
                 {
-                    int a = r * cols + c;
-                    int b = a + 1;
-                    int d = a + cols;
-                    int e = d + 1;
-                    tris[t++] = a;
-                    tris[t++] = d;
-                    tris[t++] = b;
-                    tris[t++] = b;
-                    tris[t++] = d;
-                    tris[t++] = e;
+                    float z = Mathf.Lerp(centerZ - halfDepth, centerZ + halfDepth, (float)r / segZ);
+                    for (int c = 0; c < cols; c++)
+                    {
+                        float x = Mathf.Lerp(xMin, xMax, (float)c / segX);
+                        sampler.SampleSurface(new float2(x, z), out float h, out float3 n);
+                        int idx = vBase + r * cols + c;
+                        verts[idx] = new Vector3(x, h + liftY, z);
+                        norms[idx] = new Vector3(n.x, n.y, n.z);
+                    }
+                }
+
+                for (int r = 0; r < segZ; r++)
+                {
+                    for (int c = 0; c < segX; c++)
+                    {
+                        int a = vBase + r * cols + c;
+                        int b = a + 1;
+                        int d = a + cols;
+                        int e = d + 1;
+                        tris[t++] = a;
+                        tris[t++] = d;
+                        tris[t++] = b;
+                        tris[t++] = b;
+                        tris[t++] = d;
+                        tris[t++] = e;
+                    }
                 }
             }
 
@@ -1225,7 +1504,10 @@ namespace BinGames.PresentationLab
 
             GameObject go = CreateDontSaveObject(stripName, _content);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
-            go.AddComponent<MeshRenderer>().sharedMaterial = mat;
+            MeshRenderer mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = mat;
+            mr.shadowCastingMode = ShadowCastingMode.Off;
+            mr.receiveShadows = true;
         }
 
         private void BuildFlatSlab(string name, Vector3 pos, Vector3 scale, Color color)
@@ -1248,8 +1530,11 @@ namespace BinGames.PresentationLab
             GameObject go = CreateDontSaveObject(name, _content);
             go.transform.localPosition = new Vector3(pos.x, pos.y + scale.y * 0.5f, pos.z);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
-            go.AddComponent<MeshRenderer>().sharedMaterial =
+            MeshRenderer mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterial =
                 PresentationMaterials.Get(PresentationMaterialUse.Lit, color);
+            mr.shadowCastingMode = ShadowCastingMode.Off;
+            mr.receiveShadows = true;
         }
 
         private void BuildLaneDemoVehicles()
@@ -1290,7 +1575,7 @@ namespace BinGames.PresentationLab
                     else
                     {
                         GameObject prefab = chassisPrefabs[c];
-                        v = CreateFormalVehicle(group, demoName, LaneDemoKeyBase + seq, chassis.Archetype, prefab, chassis.MountWeapon ? weaponPrefab : null, chassis.IsHover, chassis.GroundOffsetY);
+                        v = CreateFormalVehicle(group, demoName, LaneDemoKeyBase + seq, chassis.Archetype, prefab, chassis.MountWeapon ? weaponPrefab : null, chassis.IsHover, chassis.GroundOffsetY, strictHullOnlyShadows: false);
                         v.TerrainIndex = t;
                         v.TerrainName = terrain.Name;
                         v.ChassisIndex = c;
@@ -1399,6 +1684,7 @@ namespace BinGames.PresentationLab
                 {
                     usingIk = true;
                     usingSharedVat = false;
+                    ApplyShadowPolicy(instance, strictHullOnly: false, isLeggedIk: true);
                 }
                 else if (VatUsingMergedAsset && _vatMergedMesh != null)
                 {
@@ -1410,9 +1696,15 @@ namespace BinGames.PresentationLab
                     vatGo.AddComponent<MeshFilter>().sharedMesh = _vatMergedMesh;
                     MeshRenderer mr = vatGo.AddComponent<MeshRenderer>();
                     mr.sharedMaterials = SharedVatMaterials;
+                    mr.shadowCastingMode = ShadowCastingMode.On;
+                    mr.receiveShadows = true;
                     vatRenderer = mr;
                     modelNode = vatGo.transform;
                     usingSharedVat = RendererMatchesSharedVatMaterials(mr);
+                }
+                else
+                {
+                    ApplyShadowPolicy(instance, strictHullOnly: false, isLeggedIk: true);
                 }
             }
             else if (VatUsingMergedAsset && _vatMergedMesh != null)
@@ -1425,6 +1717,8 @@ namespace BinGames.PresentationLab
                 MeshRenderer mr = vatGo.AddComponent<MeshRenderer>();
                 // 严格使用 sharedMaterials 共享 4 份 PBR VAT 材质，严禁克隆
                 mr.sharedMaterials = SharedVatMaterials;
+                mr.shadowCastingMode = ShadowCastingMode.On;
+                mr.receiveShadows = true;
                 vatRenderer = mr;
                 modelNode = vatGo.transform;
                 usingFormal = true;
@@ -1508,7 +1802,7 @@ namespace BinGames.PresentationLab
                     GameObject prefab = formalPrefabs[slot];
                     bool isHover = slot == 2;
 
-                    DemoVehicle v = CreateFormalVehicle(group, $"Stress_{idx:D3}", StressKeyBase + idx, arch, prefab, null, isHover, 0f);
+                    DemoVehicle v = CreateFormalVehicle(group, $"Stress_{idx:D3}", StressKeyBase + idx, arch, prefab, null, isHover, 0f, strictHullOnlyShadows: true);
                     float x = startX + c * pitchX;
                     float z = startZ + r * pitchZ;
                     v.LaneX = x;
@@ -1545,10 +1839,12 @@ namespace BinGames.PresentationLab
                 refGo.transform.localRotation = ModelForwardToPlusZ;
                 refGo.transform.localScale = Vector3.one;
                 StripCollidersAndMarkDontSave(refGo);
+                ApplyShadowPolicy(refGo, strictHullOnly: false, isLeggedIk: true);
             }
 
             var renderers = new Renderer[VatUnitTargetCount];
             _vatPhases = new float[VatUnitTargetCount];
+            ResetVatGlobalPhaseOffset();
 
             for (int i = 0; i < VatUnitTargetCount; i++)
             {
@@ -1564,6 +1860,8 @@ namespace BinGames.PresentationLab
                     go.AddComponent<MeshFilter>().sharedMesh = _vatMergedMesh;
                     var mr = go.AddComponent<MeshRenderer>();
                     mr.sharedMaterials = SharedVatMaterials;
+                    mr.shadowCastingMode = ShadowCastingMode.On;
+                    mr.receiveShadows = true;
                     renderers[i] = mr;
                 }
                 else if (leggedRefPrefab != null)
@@ -1571,6 +1869,7 @@ namespace BinGames.PresentationLab
                     go = Instantiate(leggedRefPrefab, group, false);
                     go.name = $"LeggedStaticFallback_{i:D3}";
                     StripCollidersAndMarkDontSave(go);
+                    ApplyShadowPolicy(go, strictHullOnly: false, isLeggedIk: true);
                     renderers[i] = go.GetComponentInChildren<MeshRenderer>();
                 }
                 else
@@ -1597,7 +1896,8 @@ namespace BinGames.PresentationLab
             GameObject chassisPrefab,
             GameObject weaponPrefab,
             bool isHover,
-            float groundOffsetY)
+            float groundOffsetY,
+            bool strictHullOnlyShadows)
         {
             GameObject root = CreateDontSaveObject(name, parent);
             GameObject bodyPivot = CreateDontSaveObject("BodyPivot", root.transform);
@@ -1631,6 +1931,8 @@ namespace BinGames.PresentationLab
                         StripCollidersAndMarkDontSave(weaponGo);
                     }
                 }
+
+                ApplyShadowPolicy(instance, strictHullOnlyShadows, isLeggedIk: false);
 
                 _mpb ??= new MaterialPropertyBlock();
                 Transform[] all = instance.GetComponentsInChildren<Transform>(true);
@@ -1790,17 +2092,44 @@ namespace BinGames.PresentationLab
             }
         }
 
+        private bool ShouldUpdateStressVehicles()
+        {
+            if (LabCamera == null || CameraPreset == LabCameraPreset.Stress120)
+            {
+                return true;
+            }
+
+            if (StressPadBounds.SqrDistance(LabCamera.transform.position) >= StressWakeDistanceSq)
+            {
+                return false;
+            }
+
+            GeometryUtility.CalculateFrustumPlanes(LabCamera, _frustumPlanes);
+            return GeometryUtility.TestPlanesAABB(_frustumPlanes, StressPadBounds);
+        }
+
         private void UpdateStressVehicles(float gameDt)
         {
-            if (gameDt <= 0f)
+            if (gameDt <= 0f || _stressVehicles.Count == 0)
             {
                 return;
             }
+
+            if (!ShouldUpdateStressVehicles())
+            {
+                _stressWasSleeping = true;
+                return;
+            }
+
+            bool wokeFromSleep = _stressWasSleeping;
+            _stressWasSleeping = false;
+            float simT = (float)_simSeconds * 0.8f;
+
             for (int i = 0; i < _stressVehicles.Count; i++)
             {
                 DemoVehicle v = _stressVehicles[i];
-                float z = v.ZMin + Mathf.Sin((float)_simSeconds * 0.8f + i * 0.23f) * 0.2f;
-                float signedSpeed = (z - v.PrevZ) / gameDt;
+                float z = v.ZMin + Mathf.Sin(simT + i * 0.23f) * 0.2f;
+                float signedSpeed = wokeFromSleep ? 0f : (z - v.PrevZ) / gameDt;
                 v.PrevZ = z;
                 v.Root.localPosition = new Vector3(v.LaneX, 0f, z);
                 DriveVehicleParts(v, gameDt, signedSpeed, 0f, i);
@@ -1809,7 +2138,8 @@ namespace BinGames.PresentationLab
 
         private void DriveVehicleParts(DemoVehicle v, float gameDt, float signedSpeed, float steerDeg, int index)
         {
-            if (gameDt > 0f && v.Belts != null && v.Belts.Length > 0)
+            bool hasMotion = Mathf.Abs(signedSpeed) > 1e-6f;
+            if (gameDt > 0f && hasMotion && v.Belts != null && v.Belts.Length > 0)
             {
                 _mpb ??= new MaterialPropertyBlock();
                 for (int b = 0; b < v.Belts.Length; b++)
@@ -1827,12 +2157,13 @@ namespace BinGames.PresentationLab
                 }
             }
 
-            if (gameDt > 0f && v.Wheels != null && v.Wheels.Length > 0)
+            bool hasSteer = Mathf.Abs(steerDeg) > 1e-4f;
+            if (gameDt > 0f && (hasMotion || hasSteer) && v.Wheels != null && v.Wheels.Length > 0)
             {
                 // 正式 Prefab 遵循 +X 车头、+Z 左轴：前进对应绕 +Z 负角滚动
-                float deltaDeg = (signedSpeed * gameDt / WheelRadius) * Mathf.Rad2Deg;
-                v.WheelAngleDeg = Mathf.Repeat(v.WheelAngleDeg - deltaDeg, 360f);
-                Quaternion steerRot = Quaternion.AngleAxis(Mathf.Clamp(steerDeg, -MaxSteerDeg, MaxSteerDeg), Vector3.up);
+                Quaternion steerRot = hasSteer
+                    ? Quaternion.AngleAxis(Mathf.Clamp(steerDeg, -MaxSteerDeg, MaxSteerDeg), Vector3.up)
+                    : Quaternion.identity;
 
                 for (int w = 0; w < v.Wheels.Length; w++)
                 {
@@ -1841,11 +2172,14 @@ namespace BinGames.PresentationLab
                     {
                         continue;
                     }
-                    float wheelDelta = (signedSpeed * gameDt / wp.Radius) * Mathf.Rad2Deg;
-                    wp.RollDeg = Mathf.Repeat(wp.RollDeg - wheelDelta, 360f);
-                    v.Wheels[w] = wp;
+                    if (hasMotion)
+                    {
+                        float wheelDelta = (signedSpeed * gameDt / wp.Radius) * Mathf.Rad2Deg;
+                        wp.RollDeg = Mathf.Repeat(wp.RollDeg - wheelDelta, 360f);
+                        v.Wheels[w] = wp;
+                    }
                     Quaternion spin = Quaternion.AngleAxis(wp.RollDeg, Vector3.forward);
-                    wp.Node.localRotation = (wp.IsFront && !wp.IsTrackWheel ? steerRot * spin : spin) * wp.BaseRot;
+                    wp.Node.localRotation = (hasSteer && wp.IsFront && !wp.IsTrackWheel ? steerRot * spin : spin) * wp.BaseRot;
                 }
             }
 
@@ -1937,8 +2271,15 @@ namespace BinGames.PresentationLab
             MaxDemoTrackBeltDeform = maxBeltDeform;
         }
 
-        private void UpdateVat100Showcase(float gameDt)
+        private void ResetVatGlobalPhaseOffset()
         {
+            _vatGlobalPhase = 0f;
+            Shader.SetGlobalFloat(VatGlobalPhaseOffsetPropId, 0f);
+        }
+
+        private void InitializeVat100PropertyBlocks()
+        {
+            ResetVatGlobalPhaseOffset();
             if (VatRenderers == null || VatRenderers.Length == 0 || !VatUsingMergedAsset)
             {
                 return;
@@ -1953,37 +2294,62 @@ namespace BinGames.PresentationLab
                     continue;
                 }
 
-                // 统一走 LeggedVatPhaseMath 锁相模式（_VatSpeed=0f），暂停即定帧零跳变、慢放等比
-                _vatPhases[i] = LeggedVatPhaseMath.AdvancePhaseBySpeed(_vatPhases[i], VatShowcaseWalkSpeed, gameDt);
-                LeggedVatPhaseMath.ApplyDrivenPhaseToRenderer(mr, _mpb, _vatPhases[i]);
+                // 每台仅初始化写 1 次静态错峰相位与全局锁相哨兵 (-100f)，严禁调用 Clear()
+                mr.GetPropertyBlock(_mpb);
+                _mpb.SetFloat(VatPhasePropId, LeggedVatPhaseMath.WrapPhase01(_vatPhases[i]));
+                _mpb.SetFloat(VatSpeedPropId, VatGlobalPhaseLockSentinel);
+                mr.SetPropertyBlock(_mpb);
             }
         }
 
-        private void RefreshVatPropertyBlocks(float speedFactor)
+        private void UpdateVat100Showcase(float gameDt)
         {
-            if (VatRenderers == null || VatRenderers.Length == 0 || !VatUsingMergedAsset)
+            if (gameDt <= 0f || VatRenderers == null || VatRenderers.Length == 0 || !VatUsingMergedAsset)
             {
                 return;
             }
-            _mpb ??= new MaterialPropertyBlock();
-            for (int i = 0; i < VatRenderers.Length; i++)
+
+            // 仅推进全局标量相位并写入 1 次全局 Shader uniform（0 次/帧 SetPropertyBlock），
+            // 与逐台 AdvancePhaseBySpeed 数学等价：暂停即定帧零跳变、慢放等比、零 _Time.y 依赖。
+            _vatGlobalPhase = LeggedVatPhaseMath.AdvancePhaseBySpeed(_vatGlobalPhase, VatShowcaseWalkSpeed, gameDt);
+            Shader.SetGlobalFloat(VatGlobalPhaseOffsetPropId, _vatGlobalPhase);
+        }
+
+        private static void ApplyShadowPolicy(GameObject root, bool strictHullOnly, bool isLeggedIk)
+        {
+            if (root == null)
             {
-                Renderer mr = VatRenderers[i];
+                return;
+            }
+
+            MeshRenderer[] renderers = root.GetComponentsInChildren<MeshRenderer>(true);
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                MeshRenderer mr = renderers[i];
                 if (mr == null)
                 {
                     continue;
                 }
-                if (speedFactor <= 0f)
+
+                string nodeName = mr.gameObject.name;
+                bool cast;
+                if (strictHullOnly)
                 {
-                    LeggedVatPhaseMath.ApplyDrivenPhaseToRenderer(mr, _mpb, _vatPhases[i]);
+                    cast = string.Equals(nodeName, "p_hull", StringComparison.OrdinalIgnoreCase);
                 }
                 else
                 {
-                    mr.GetPropertyBlock(_mpb);
-                    _mpb.SetFloat(VatPhasePropId, _vatPhases[i]);
-                    _mpb.SetFloat(VatSpeedPropId, speedFactor);
-                    mr.SetPropertyBlock(_mpb);
+                    cast = string.Equals(nodeName, "p_hull", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(nodeName, "p_cannon_barrel", StringComparison.OrdinalIgnoreCase)
+                        || nodeName.StartsWith("p_track_shell", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(nodeName, "p_drill", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(nodeName, "p_hover_skirt", StringComparison.OrdinalIgnoreCase)
+                        || (isLeggedIk && (nodeName.StartsWith("p_leg_upper", StringComparison.OrdinalIgnoreCase)
+                                        || nodeName.StartsWith("p_leg_lower", StringComparison.OrdinalIgnoreCase)));
                 }
+
+                mr.shadowCastingMode = cast ? ShadowCastingMode.On : ShadowCastingMode.Off;
+                mr.receiveShadows = true;
             }
         }
 

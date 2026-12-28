@@ -11,6 +11,8 @@ namespace BinGames.Presentation
     public interface ISurfaceSampler
     {
         void SampleSurface(float2 xz, out float height, out float3 normal);
+
+        float SampleHeight(float2 xz);
     }
 
     /// <summary>
@@ -25,6 +27,9 @@ namespace BinGames.Presentation
             height = 0f;
             normal = new float3(0f, 1f, 0f);
         }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public float SampleHeight(float2 xz) => 0f;
     }
 
     /// <summary>
@@ -231,6 +236,42 @@ namespace BinGames.Presentation
 
         /// <summary>当前采样器是否严格等价于全 0 平地。</summary>
         public bool IsFlat => Preset == SurfacePreset.Flat && MicroReliefEnabled == 0;
+
+        /// <summary>
+        /// O(1) 判断以 <paramref name="center"/> 为中心、<paramref name="radius"/> 为半宽的局部区域是否严格全 0 平地。
+        /// 用于跳过 CompositeLab 界外（如 Stress120 南侧平地）的冗余地表采样与零位移 Transform 写入。
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool IsRegionFlat(float2 center, float radius)
+        {
+            if (MicroReliefEnabled != 0)
+            {
+                return false;
+            }
+            if (Preset == SurfacePreset.Flat)
+            {
+                return true;
+            }
+            if (Preset == SurfacePreset.CompositeLab)
+            {
+                float r = math.max(radius, 0f);
+                if (center.y + r < LabZMin || center.y - r > LabZMax)
+                {
+                    return true;
+                }
+                if (center.x + r < LabSlopeXMin || center.x - r > LabMogulXMax)
+                {
+                    return true;
+                }
+                if ((center.x - r > LabSlopeXMax && center.x + r < LabStepsXMin)
+                    || (center.x - r > LabStepsXMax && center.x + r < LabWaveXMin)
+                    || (center.x - r > LabWaveXMax && center.x + r < LabMogulXMin))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
 
         /// <summary>创建斜坡采样器（用于 VehicleDynamicsLab）。</summary>
         public static MicroReliefSurfaceSampler CreateSlope(float angleDeg = 8f, float2 dir = default)
@@ -476,6 +517,172 @@ namespace BinGames.Presentation
             normal = (math.isfinite(lenSq) && lenSq > 1e-8f) ? nOut * math.rsqrt(lenSq) : new float3(0f, 1f, 0f);
         }
 
+        /// <summary>
+        /// 仅采样地表高度（跳过法线偏导与 rsqrt 计算），高度输出与 <see cref="SampleSurface"/> 保持数学等价（误差 &lt; 1e-6）。
+        /// </summary>
+        public float SampleHeight(float2 xz)
+        {
+            if (!math.all(math.isfinite(xz)))
+            {
+                return 0f;
+            }
+
+            if (Preset == SurfacePreset.Flat && MicroReliefEnabled == 0)
+            {
+                return 0f;
+            }
+
+            float h = 0f;
+
+            switch (Preset)
+            {
+                case SurfacePreset.Slope:
+                {
+                    float2 dir = math.lengthsq(SlopeDir) > 1e-6f ? math.normalize(SlopeDir) : new float2(0f, 1f);
+                    float tanA = math.tan(math.radians(math.clamp(SlopeAngleDeg, -30f, 30f)));
+                    h = math.dot(xz, dir) * tanA;
+                    break;
+                }
+                case SurfacePreset.Step015:
+                {
+                    float coord = StepAxis == 0 ? xz.y : xz.x;
+                    h = EvaluateStepHeight(coord, StepHeightMeters, StepStartCoord, StepEndCoord, StepEdgeWidth);
+                    break;
+                }
+                case SurfacePreset.Wave:
+                {
+                    h = EvaluateWaveHeight(xz, WaveDir, WaveAmplitude, WaveFrequency, WaveCrossAmplitude, WaveCrossFrequency);
+                    break;
+                }
+                case SurfacePreset.MicroRelief:
+                {
+                    MicroReliefField.Evaluate(xz, ReliefAmplitude, ReliefFrequency, ReliefOffset, out h, out _);
+                    return ClampMicroReliefDepth(h);
+                }
+                case SurfacePreset.CompositeLab:
+                {
+                    h = EvaluateCompositeLabHeight(xz);
+                    break;
+                }
+                case SurfacePreset.ObstacleTest:
+                {
+                    if (ObstacleHasStep != 0)
+                    {
+                        h = EvaluateStepHeight(xz.y, StepHeightMeters, StepStartCoord, StepEndCoord, StepEdgeWidth);
+                    }
+                    h += EvaluateBumpHeight(xz, ObstacleStonePos.x, ObstacleStonePos.y, ObstacleStoneRadii.x, ObstacleStoneRadii.y, ObstacleStoneHeight);
+                    h += EvaluateBumpHeight(xz, ObstacleDitchPos.x, ObstacleDitchPos.y, ObstacleDitchRadii.x, ObstacleDitchRadii.y, -ObstacleDitchDepth);
+                    break;
+                }
+            }
+
+            if (MicroReliefEnabled != 0)
+            {
+                MicroReliefField.Evaluate(xz, ReliefAmplitude, ReliefFrequency, ReliefOffset, out float rh, out _);
+                h += rh;
+            }
+
+            if (ClampDownwardOnly != 0)
+            {
+                h = ClampMicroReliefDepth(h);
+            }
+
+            return math.isfinite(h) ? h : 0f;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static float EvaluateStepHeight(float coord, float stepH, float startCoord, float endCoord, float edgeWidth)
+        {
+            float w = math.max(edgeWidth, 0.005f);
+            float hw = 0.5f * w;
+            float rise = SmoothStep01Height((coord - (startCoord - hw)) / w);
+            if (endCoord > startCoord)
+            {
+                float fall = SmoothStep01Height((coord - (endCoord - hw)) / w);
+                return stepH * (rise - fall);
+            }
+            return stepH * rise;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static float EvaluateWaveHeight(float2 xz, float2 rawDir, float amp, float freq, float crossAmp, float crossFreq)
+        {
+            float2 dir = math.lengthsq(rawDir) > 1e-6f ? math.normalize(rawDir) : new float2(0f, 1f);
+            float u = math.dot(xz, dir) * freq;
+            float h = amp * math.sin(u);
+            if (math.abs(crossAmp) > 1e-6f)
+            {
+                float2 perp = new float2(-dir.y, dir.x);
+                float v = math.dot(xz, perp) * crossFreq;
+                h += crossAmp * math.sin(v);
+            }
+            return h;
+        }
+
+        private static float EvaluateCompositeLabHeight(float2 xz)
+        {
+            if (xz.y < LabZMin || xz.y > LabZMax)
+            {
+                return 0f;
+            }
+
+            if (xz.x >= LabSlopeXMin && xz.x <= LabSlopeXMax)
+            {
+                float riseLen = LabSlopeRiseEndZ - LabSlopeRiseStartZ;
+                float fallLen = LabSlopeFallEndZ - LabSlopeFallStartZ;
+                float rise = SmoothStep01Height((xz.y - LabSlopeRiseStartZ) / riseLen);
+                float fall = SmoothStep01Height((xz.y - LabSlopeFallStartZ) / fallLen);
+                const float embeddedStepH = 0.18f;
+                const float embeddedEdgeW = 1.50f;
+                float baseH = LabSlopeHeight - 2f * embeddedStepH;
+                float sr1 = EvaluateStepHeight(xz.y, embeddedStepH, 5.5f, 28.5f, embeddedEdgeW);
+                float sr2 = EvaluateStepHeight(xz.y, embeddedStepH, 9.5f, 24.5f, embeddedEdgeW);
+                return baseH * (rise - fall) + sr1 + sr2 + EvaluateTerrainMicroFeaturesHeight(0, xz);
+            }
+
+            if (xz.x >= LabStepsXMin && xz.x <= LabStepsXMax)
+            {
+                float h1 = EvaluateStepHeight(xz.y, LabStepHeight, LabStepRiseZ1, LabStepFallZ1, LabStepEdgeWidth);
+                float h2 = EvaluateStepHeight(xz.y, LabStepHeight, LabStepRiseZ2, LabStepFallZ2, LabStepEdgeWidth);
+                float h3 = EvaluateStepHeight(xz.y, LabStepHeight, LabStepRiseZ3, LabStepFallZ3, LabStepEdgeWidth);
+                return h1 + h2 + h3 + EvaluateTerrainMicroFeaturesHeight(1, xz);
+            }
+
+            if (xz.x >= LabWaveXMin && xz.x <= LabWaveXMax)
+            {
+                float e1 = SmoothStep01Height((xz.y - LabWaveEnvFadeStartZ) / LabWaveEnvFadeWidth);
+                float e2 = SmoothStep01Height((xz.y - LabWaveEnvFadeEndZ) / LabWaveEnvFadeWidth);
+                float env = e1 * (1f - e2);
+                float freq = (2f * math.PI) / LabWaveWavelength;
+                float waveH = LabWaveAmplitude * math.sin(xz.y * freq);
+                return env * (LabWaveAmplitude + waveH) + EvaluateTerrainMicroFeaturesHeight(2, xz);
+            }
+
+            if (xz.x >= LabMogulXMin && xz.x <= LabMogulXMax)
+            {
+                float lx = xz.x - LabMogulXMid;
+                float fz = (2f * math.PI) / 9.0f;
+                float fx1 = (2f * math.PI) / 7.5f;
+                float fx2 = (2f * math.PI) / 8.5f;
+                float sz = math.sin((xz.y - 2f) * fz);
+                float cx1 = math.cos(lx * fx1);
+                float sx2 = math.sin(lx * fx2);
+                float core = 0.80f + 0.52f * sz * cx1 + 0.27f * sx2;
+
+                float ez1 = SmoothStep01Height((xz.y - LabMogulEnvFadeStartZ) / LabMogulEnvFadeWidth);
+                float ez2 = SmoothStep01Height((xz.y - LabMogulEnvFadeEndZ) / LabMogulEnvFadeWidth);
+                float envZ = ez1 * (1f - ez2);
+
+                float ex1 = SmoothStep01Height((xz.x - LabMogulXMin) / LabMogulEdgeFadeX);
+                float ex2 = SmoothStep01Height((xz.x - (LabMogulXMax - LabMogulEdgeFadeX)) / LabMogulEdgeFadeX);
+                float envX = ex1 * (1f - ex2);
+
+                return envX * envZ * core + EvaluateTerrainMicroFeaturesHeight(3, xz);
+            }
+
+            return 0f;
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void EvaluateStep(float coord, float stepH, float startCoord, float endCoord, float edgeWidth, out float h, out float dh)
         {
@@ -546,7 +753,7 @@ namespace BinGames.Presentation
                 EvaluateStep(xz.y, embeddedStepH, 9.5f, 24.5f, embeddedEdgeW, out float sr2, out float dsr2);
                 h = baseH * (rise - fall) + sr1 + sr2;
                 dhdz = baseH * (dRise / riseLen - dFall / fallLen) + dsr1 + dsr2;
-                EvaluateCompositeLabMicroFeatures(xz, out float mh, out float mdx, out float mdz);
+                EvaluateTerrainMicroFeatures(0, xz, out float mh, out float mdx, out float mdz);
                 h += mh;
                 dhdx += mdx;
                 dhdz += mdz;
@@ -561,7 +768,7 @@ namespace BinGames.Presentation
                 EvaluateStep(xz.y, LabStepHeight, LabStepRiseZ3, LabStepFallZ3, LabStepEdgeWidth, out float h3, out float d3);
                 h = h1 + h2 + h3;
                 dhdz = d1 + d2 + d3;
-                EvaluateCompositeLabMicroFeatures(xz, out float mh, out float mdx, out float mdz);
+                EvaluateTerrainMicroFeatures(1, xz, out float mh, out float mdx, out float mdz);
                 h += mh;
                 dhdx += mdx;
                 dhdz += mdz;
@@ -583,7 +790,7 @@ namespace BinGames.Presentation
                 float baseH = LabWaveAmplitude + waveH;
                 h = env * baseH;
                 dhdz = dEnv * baseH + env * waveDhdz;
-                EvaluateCompositeLabMicroFeatures(xz, out float mh, out float mdx, out float mdz);
+                EvaluateTerrainMicroFeatures(2, xz, out float mh, out float mdx, out float mdz);
                 h += mh;
                 dhdx += mdx;
                 dhdz += mdz;
@@ -622,12 +829,201 @@ namespace BinGames.Presentation
                 h = envX * envZ * core;
                 dhdx = (dEnvX * core + envX * dCoreDx) * envZ;
                 dhdz = (dEnvZ * core + envZ * dCoreDz) * envX;
-                EvaluateCompositeLabMicroFeatures(xz, out float mh, out float mdx, out float mdz);
+                EvaluateTerrainMicroFeatures(3, xz, out float mh, out float mdx, out float mdz);
                 h += mh;
                 dhdx += mdx;
                 dhdz += mdz;
                 return;
             }
+        }
+
+        /// <summary>
+        /// O(1) 车道二叉树定位：6 条车道支撑区 [laneOffset±1.08m] 间距 ≥ 2.34m 严格两两不交，
+        /// 任意 X 最多命中 1 条车道且仅 1 侧轮迹（|dx| ∈ (0.16, 1.08)），结果与遍历全部 6 车道逐位一致。
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ResolveLabLane(float relX, out int laneIdx, out float laneOffset)
+        {
+            if (relX < -0.30f)
+            {
+                if (relX < -9.35f) { laneIdx = 0; laneOffset = LabLaneOffset0; }
+                else if (relX < -4.85f) { laneIdx = 1; laneOffset = LabLaneOffset1; }
+                else { laneIdx = 2; laneOffset = LabLaneOffset2; }
+            }
+            else
+            {
+                if (relX < 4.45f) { laneIdx = 3; laneOffset = LabLaneOffset3; }
+                else if (relX < 9.25f) { laneIdx = 4; laneOffset = LabLaneOffset4; }
+                else { laneIdx = 5; laneOffset = LabLaneOffset5; }
+            }
+        }
+
+        /// <summary>
+        /// O(1) X+Z 空间剪枝查找唯一候选微观路障（全部 180 个 bump 支撑矩形两两严格不交，0.0 ULP 数学等价）。
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool TryResolveTerrainMicroBump(
+            int terrainIdx, float2 xz,
+            out float cx, out float cz, out float rx, out float rz, out float amp)
+        {
+            float z = xz.y;
+            float centerX;
+            if (terrainIdx == 0)
+            {
+                if (z < 14.0f || z > 20.5f)
+                {
+                    cx = cz = rx = rz = amp = 0f;
+                    return false;
+                }
+                centerX = 0.5f * (LabSlopeXMin + LabSlopeXMax);
+            }
+            else if (terrainIdx == 1)
+            {
+                if (z < 12.2f || z > 24.8f)
+                {
+                    cx = cz = rx = rz = amp = 0f;
+                    return false;
+                }
+                centerX = 0.5f * (LabStepsXMin + LabStepsXMax);
+            }
+            else
+            {
+                if (z < 10.8f || z > 23.2f)
+                {
+                    cx = cz = rx = rz = amp = 0f;
+                    return false;
+                }
+                centerX = terrainIdx == 2 ? (0.5f * (LabWaveXMin + LabWaveXMax)) : LabMogulXMid;
+            }
+
+            ResolveLabLane(xz.x - centerX, out int laneIdx, out float laneOffset);
+            float laneX = centerX + laneOffset;
+            float dx = xz.x - laneX;
+            float absDx = math.abs(dx);
+            // 全部 bump rx=0.46f、轮迹半距 0.62f → 有效支撑严格在 |dx| ∈ (0.16f, 1.08f)
+            if (absDx >= 1.08f || absDx <= 0.16f)
+            {
+                cx = cz = rx = rz = amp = 0f;
+                return false;
+            }
+
+            bool isRight = dx > 0f;
+            cx = isRight ? (laneX + LabWheelTrackHalfOffset) : (laneX - LabWheelTrackHalfOffset);
+            rx = 0.46f;
+
+            if (terrainIdx == 0)
+            {
+                // 陡坡山脊 5 组互不重叠 Z 带：14.85 / 16.15 (rz=0.40), 17.65 / 18.60 / 19.75 (rz=0.38)
+                if (z < 16.90f)
+                {
+                    rz = 0.40f;
+                    if (z < 15.50f)
+                    {
+                        cz = 14.85f;
+                        amp = isRight ? 0.160f : -0.155f;
+                    }
+                    else
+                    {
+                        cz = 16.15f;
+                        amp = isRight ? -0.155f : 0.160f;
+                    }
+                }
+                else
+                {
+                    rz = 0.38f;
+                    if (z < 18.12f)
+                    {
+                        cz = 17.65f;
+                        amp = isRight ? -0.100f : 0.105f;
+                    }
+                    else if (z < 19.18f)
+                    {
+                        cz = 18.60f;
+                        amp = isRight ? 0.105f : -0.100f;
+                    }
+                    else
+                    {
+                        cz = 19.75f;
+                        amp = isRight ? 0.105f : -0.100f;
+                    }
+                }
+                return math.abs(z - cz) < rz;
+            }
+
+            bool isSideA = isRight == ((laneIdx & 1) != 0);
+            rz = 0.40f;
+
+            if (terrainIdx == 1)
+            {
+                // 多级大阶梯 4 组互不重叠 Z 带：13.0 / 17.8 / 19.1 / 24.0
+                if (z < 18.45f)
+                {
+                    if (z < 15.40f)
+                    {
+                        cz = 13.0f;
+                        amp = isSideA ? 0.105f : -0.100f;
+                    }
+                    else
+                    {
+                        cz = 17.8f;
+                        amp = isSideA ? -0.100f : 0.105f;
+                    }
+                }
+                else
+                {
+                    if (z < 21.55f)
+                    {
+                        cz = 19.1f;
+                        amp = isSideA ? 0.105f : -0.100f;
+                    }
+                    else
+                    {
+                        cz = 24.0f;
+                        amp = isSideA ? -0.100f : 0.105f;
+                    }
+                }
+                return math.abs(z - cz) < rz;
+            }
+
+            // 大波浪 & 交叉侧倾 3 组互不重叠 Z 带：11.5 / 17.5 / 22.5
+            if (z < 14.50f)
+            {
+                cz = 11.5f;
+                amp = isSideA ? 0.105f : -0.100f;
+            }
+            else if (z < 20.00f)
+            {
+                cz = 17.5f;
+                amp = isSideA ? -0.100f : 0.105f;
+            }
+            else
+            {
+                cz = 22.5f;
+                amp = isSideA ? 0.105f : -0.100f;
+            }
+            return math.abs(z - cz) < rz;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void EvaluateTerrainMicroFeatures(int terrainIdx, float2 xz, out float mh, out float mdhdx, out float mdhdz)
+        {
+            mh = 0f;
+            mdhdx = 0f;
+            mdhdz = 0f;
+            if (TryResolveTerrainMicroBump(terrainIdx, xz, out float cx, out float cz, out float rx, out float rz, out float amp))
+            {
+                AccumulateBump(xz, cx, cz, rx, rz, amp, ref mh, ref mdhdx, ref mdhdz);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static float EvaluateTerrainMicroFeaturesHeight(int terrainIdx, float2 xz)
+        {
+            if (TryResolveTerrainMicroBump(terrainIdx, xz, out float cx, out float cz, out float rx, out float rz, out float amp))
+            {
+                return EvaluateBumpHeight(xz, cx, cz, rx, rz, amp);
+            }
+            return 0f;
         }
 
         private static void EvaluateCompositeLabMicroFeatures(float2 xz, out float mh, out float mdhdx, out float mdhdz)
@@ -642,105 +1038,51 @@ namespace BinGames.Presentation
                 return;
             }
 
-            if (xz.x >= LabSlopeXMin && xz.x <= LabSlopeXMax)
-            {
-                if (xz.y < 14.0f || xz.y > 20.5f)
-                {
-                    return;
-                }
-                const float centerX = 0.5f * (LabSlopeXMin + LabSlopeXMax);
-                for (int i = 0; i < LabLaneCount; i++)
-                {
-                    float laneX = centerX + GetLabLaneOffset(i);
-                    float leftX = laneX - LabWheelTrackHalfOffset;
-                    float rightX = laneX + LabWheelTrackHalfOffset;
-                    // 第 1 组交叉轴炮弹坑（间隔 1.30m 匹配轮式轴距 1.32m）
-                    AccumulateBump(xz, rightX, 14.85f, 0.46f, 0.40f, 0.160f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, leftX, 14.85f, 0.46f, 0.40f, -0.155f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, rightX, 16.15f, 0.46f, 0.40f, -0.155f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, leftX, 16.15f, 0.46f, 0.40f, 0.160f, ref mh, ref mdhdx, ref mdhdz);
-                    // 第 2 组履带 S 形大波浪区（间隔 0.95m 落在履带 1.18m 接地底段两端）
-                    AccumulateBump(xz, rightX, 17.65f, 0.46f, 0.38f, -0.100f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, leftX, 17.65f, 0.46f, 0.38f, 0.105f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, rightX, 18.60f, 0.46f, 0.38f, 0.105f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, leftX, 18.60f, 0.46f, 0.38f, -0.100f, ref mh, ref mdhdx, ref mdhdz);
-                    // 第 3 组山顶后段交叉石沟
-                    AccumulateBump(xz, rightX, 19.75f, 0.46f, 0.38f, 0.105f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, leftX, 19.75f, 0.46f, 0.38f, -0.100f, ref mh, ref mdhdx, ref mdhdz);
-                }
-                return;
-            }
+            int terrainIdx;
+            if (xz.x >= LabSlopeXMin && xz.x <= LabSlopeXMax) terrainIdx = 0;
+            else if (xz.x >= LabStepsXMin && xz.x <= LabStepsXMax) terrainIdx = 1;
+            else if (xz.x >= LabWaveXMin && xz.x <= LabWaveXMax) terrainIdx = 2;
+            else if (xz.x >= LabMogulXMin && xz.x <= LabMogulXMax) terrainIdx = 3;
+            else return;
 
-            if (xz.x >= LabStepsXMin && xz.x <= LabStepsXMax)
-            {
-                if (xz.y < 12.2f || xz.y > 24.8f)
-                {
-                    return;
-                }
-                const float centerX = 0.5f * (LabStepsXMin + LabStepsXMax);
-                for (int i = 0; i < LabLaneCount; i++)
-                {
-                    float laneX = centerX + GetLabLaneOffset(i);
-                    float s = (i & 1) == 0 ? 1f : -1f;
-                    float sideA = laneX - s * LabWheelTrackHalfOffset;
-                    float sideB = laneX + s * LabWheelTrackHalfOffset;
-                    AccumulateBump(xz, sideA, 13.0f, 0.46f, 0.40f, 0.105f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideB, 13.0f, 0.46f, 0.40f, -0.100f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideB, 17.8f, 0.46f, 0.40f, 0.105f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideA, 17.8f, 0.46f, 0.40f, -0.100f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideA, 19.1f, 0.46f, 0.40f, 0.105f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideB, 19.1f, 0.46f, 0.40f, -0.100f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideB, 24.0f, 0.46f, 0.40f, 0.105f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideA, 24.0f, 0.46f, 0.40f, -0.100f, ref mh, ref mdhdx, ref mdhdz);
-                }
-                return;
-            }
+            EvaluateTerrainMicroFeatures(terrainIdx, xz, out mh, out mdhdx, out mdhdz);
+        }
 
-            if (xz.x >= LabWaveXMin && xz.x <= LabWaveXMax)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static float EvaluateBumpHeight(float2 xz, float cx, float cz, float rx, float rz, float amp)
+        {
+            if (math.abs(amp) <= 1e-6f || rx <= 1e-4f || rz <= 1e-4f)
             {
-                if (xz.y < 10.8f || xz.y > 23.2f)
-                {
-                    return;
-                }
-                const float centerX = 0.5f * (LabWaveXMin + LabWaveXMax);
-                for (int i = 0; i < LabLaneCount; i++)
-                {
-                    float laneX = centerX + GetLabLaneOffset(i);
-                    float s = (i & 1) == 0 ? 1f : -1f;
-                    float sideA = laneX - s * LabWheelTrackHalfOffset;
-                    float sideB = laneX + s * LabWheelTrackHalfOffset;
-                    AccumulateBump(xz, sideA, 11.5f, 0.46f, 0.40f, 0.105f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideB, 11.5f, 0.46f, 0.40f, -0.100f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideB, 17.5f, 0.46f, 0.40f, 0.105f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideA, 17.5f, 0.46f, 0.40f, -0.100f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideA, 22.5f, 0.46f, 0.40f, 0.105f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideB, 22.5f, 0.46f, 0.40f, -0.100f, ref mh, ref mdhdx, ref mdhdz);
-                }
-                return;
+                return 0f;
             }
+            float ux = (xz.x - cx) / rx;
+            if (math.abs(ux) >= 1f)
+            {
+                return 0f;
+            }
+            float uz = (xz.y - cz) / rz;
+            if (math.abs(uz) >= 1f)
+            {
+                return 0f;
+            }
+            float bx = 0.5f + 0.5f * math.cos(math.PI * ux);
+            float bz = 0.5f + 0.5f * math.cos(math.PI * uz);
+            float b = bx * bz;
+            return amp * (b * (2f - b));
+        }
 
-            if (xz.x >= LabMogulXMin && xz.x <= LabMogulXMax)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static float SmoothStep01Height(float x)
+        {
+            if (x <= 0f)
             {
-                if (xz.y < 10.8f || xz.y > 23.2f)
-                {
-                    return;
-                }
-                const float centerX = LabMogulXMid;
-                for (int i = 0; i < LabLaneCount; i++)
-                {
-                    float laneX = centerX + GetLabLaneOffset(i);
-                    float s = (i & 1) == 0 ? 1f : -1f;
-                    float sideA = laneX - s * LabWheelTrackHalfOffset;
-                    float sideB = laneX + s * LabWheelTrackHalfOffset;
-                    AccumulateBump(xz, sideA, 11.5f, 0.46f, 0.40f, 0.105f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideB, 11.5f, 0.46f, 0.40f, -0.100f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideB, 17.5f, 0.46f, 0.40f, 0.105f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideA, 17.5f, 0.46f, 0.40f, -0.100f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideA, 22.5f, 0.46f, 0.40f, 0.105f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideB, 22.5f, 0.46f, 0.40f, -0.100f, ref mh, ref mdhdx, ref mdhdz);
-                }
-                return;
+                return 0f;
             }
+            if (x >= 1f)
+            {
+                return 1f;
+            }
+            return x * x * (3f - 2f * x);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
