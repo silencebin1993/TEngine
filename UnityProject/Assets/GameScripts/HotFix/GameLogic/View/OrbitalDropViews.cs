@@ -29,11 +29,14 @@ namespace GameLogic.View
 
         /// <summary>自检 / 冒烟读：画着的落点圈数与第 i 个的圆盘 / 火球。</summary>
         public static int VisibleCount { get; private set; }
+        /// <summary>S-33 PL-VFX-05：PL 接管轨道坠落三段表现时置 true，防止新旧叠画（默认 false）。</summary>
+        public static bool PlOverride;
         public static GameObject DiskAt(int i) => i >= 0 && i < Disks.Count ? Disks[i] : null;
         public static GameObject BallAt(int i) => i >= 0 && i < Balls.Count ? Balls[i] : null;
 
         public static void FrameUpdate(CampaignState state, Transform root)
         {
+            if (PlOverride) { Clear(); return; } // S-33 PL-VFX-05
             if (state == null || root == null)
             {
                 return;

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "eliteScale": 1.15,
+  "bossScale": 1.60,
+  "bossPhasePulseSeconds": 0.40,
+  "airborneMinHeight": 0.60,
+  "factions": [
+    { "id": "silent", "hoverHeight": 0.0, "forwardLeanDeg": 0, "chargeRecoilMeters": 0.0, "deploySinkMeters": 0.0, "revealFromScaleY": 0.2, "aaElevationDeg": 0 },
+    { "id": "foundry", "hoverHeight": 0.0, "forwardLeanDeg": 2, "chargeRecoilMeters": 0.14, "deploySinkMeters": 0.08, "revealFromScaleY": 1.0, "aaElevationDeg": 65 },
+    { "id": "clarity", "hoverHeight": 0.0, "forwardLeanDeg": 0, "chargeRecoilMeters": 0.05, "deploySinkMeters": 0.04, "revealFromScaleY": 1.0, "aaElevationDeg": 0 },
+    { "id": "overclock", "hoverHeight": 0.0, "forwardLeanDeg": 6, "chargeRecoilMeters": 0.08, "deploySinkMeters": 0.0, "revealFromScaleY": 1.0, "aaElevationDeg": 0 },
+    { "id": "fleet", "hoverHeight": 0.75, "forwardLeanDeg": 0, "chargeRecoilMeters": 0.06, "deploySinkMeters": 0.0, "revealFromScaleY": 1.0, "aaElevationDeg": 0 }
+  ]
+}

@@ -103,6 +103,12 @@ namespace GameLogic.EditorTools
             ("FogSoftEdge", Group3AValidate.FogSoftEdge),
             ("Scatter", Group3AValidate.Scatter),
             ("PatchFusion", Group3AValidate.PatchFusion),
+            // Group 3B
+            ("VfxWreck", Group3BValidate.VfxWreck),
+            ("VfxDeath", Group3BValidate.VfxDeath),
+            ("VfxWorldEvent", Group3BValidate.VfxWorldEvent),
+            ("VfxMatter", Group3BValidate.VfxMatter),
+            ("EnemyRig", Group3BValidate.EnemyRig),
         };
 
         private static StringBuilder _report;

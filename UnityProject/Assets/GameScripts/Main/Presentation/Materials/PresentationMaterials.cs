@@ -114,6 +114,20 @@ namespace BinGames.Presentation
             return FindShader(PresentationMaterialUse.Lit);
         }
 
+        /// <summary>PL 唯一具名着色器查找入口：禁止在其它 PL 文件直接调用 Shader.Find。</summary>
+        public static Shader FindNamedShader(string shaderName, PresentationMaterialUse fallback = PresentationMaterialUse.Unlit)
+        {
+            if (!string.IsNullOrEmpty(shaderName))
+            {
+                Shader s = Shader.Find(shaderName);
+                if (s != null)
+                {
+                    return s;
+                }
+            }
+            return FindShader(fallback);
+        }
+
         public static Material Get(PresentationMaterialUse use, Color color)
         {
             if (Cache.TryGetValue((use, color), out Material existing) && existing != null)

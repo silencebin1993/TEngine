@@ -62,9 +62,13 @@ namespace GameLogic.View
             }
         }
 
+        /// <summary>S-34 PL-VEH-08：PL 接管敌方剪影时返回 true，跳过原拼法（默认 null）。</summary>
+        public static System.Func<GameObject, Renderer, string, bool> PlEnemyOverride;
+
         /// <summary>给敌人挂剪影（FG9-DATA-01：阵营与剪影键来自敌人表 faction / silhouette，不按敌人 ID）。</summary>
         public static void ApplyEnemy(GameObject hitbox, Renderer hitboxRenderer, string enemyTypeId)
         {
+            if (PlEnemyOverride != null && PlEnemyOverride(hitbox, hitboxRenderer, enemyTypeId)) return; // S-34 PL-VEH-08
             Transform parts = Begin(hitbox, hitboxRenderer);
             Material mat = hitboxRenderer.sharedMaterial;
             string silhouette = SilhouetteOf(enemyTypeId);
