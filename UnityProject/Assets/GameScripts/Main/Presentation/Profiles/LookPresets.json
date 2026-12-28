@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "defaultPreset": "B_WarmDust",
+  "presets": [
+    { "id": "A_ColdAsh", "exposure": 1.0, "contrast": 1.05, "saturation": 0.85, "bloomIntensity": 0.25, "fogDensity": 0.008, "ambientScale": 1.0, "nightFloor": 0.28 },
+    { "id": "B_WarmDust", "exposure": 1.04, "contrast": 1.08, "saturation": 0.92, "bloomIntensity": 0.30, "fogDensity": 0.010, "ambientScale": 1.05, "nightFloor": 0.30 },
+    { "id": "C_HighContrast", "exposure": 1.02, "contrast": 1.18, "saturation": 0.98, "bloomIntensity": 0.38, "fogDensity": 0.006, "ambientScale": 0.95, "nightFloor": 0.26 }
+  ]
+}

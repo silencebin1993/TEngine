@@ -137,6 +137,11 @@ namespace GameLogic.EditorTools
             ("Chassis", Group4CValidate.Chassis),
             ("TrackTrail", Group4CValidate.TrackTrail),
             ("LiquidRipples", Group4CValidate.LiquidRipples),
+            // Group 5A
+            ("LookReadability", Group5AValidate.LookReadability),
+            ("MatPalette", Group5AValidate.MatPalette),
+            ("MatDamage", Group5AValidate.MatDamage),
+            ("MatContact", Group5AValidate.MatContact),
         };
 
         private static StringBuilder _report;

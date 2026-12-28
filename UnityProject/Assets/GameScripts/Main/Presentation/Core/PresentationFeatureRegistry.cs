@@ -111,6 +111,14 @@ namespace BinGames.Presentation
         public const string TrackTrailId = "pl.tracktrail";
         /// <summary>PL-LIQ-04 涉液涟漪与 V 形尾迹。</summary>
         public const string RipplesId = "pl.ripples";
+        /// <summary>PL-LOOK-01 三套整体观感预设（默认 B_WarmDust）。</summary>
+        public const string LookId = "pl.look";
+        /// <summary>PL-MAT-01 写实 PBR-lite 色板与 VAT 着色器。</summary>
+        public const string MatPaletteId = "pl.matpalette";
+        /// <summary>PL-MAT-02 受损 2 级与可选磨损。</summary>
+        public const string MatDamageId = "pl.matdamage";
+        /// <summary>PL-MAT-04 接地软阴影与接缝压暗。</summary>
+        public const string ContactShadowId = "pl.contactshadow";
 
         private static readonly PresentationFeature[] Table =
         {
@@ -147,6 +155,10 @@ namespace BinGames.Presentation
             new PresentationFeature(ChassisId, "ChassisProfiles", true, false, "-"),
             new PresentationFeature(TrackTrailId, "TrackTrail", true, false, "-"),
             new PresentationFeature(RipplesId, "LiquidRipples", true, false, "-"),
+            new PresentationFeature(LookId, "LookPresets", true, false, "-"),
+            new PresentationFeature(MatPaletteId, "PalettePbrLite", true, false, "-"),
+            new PresentationFeature(MatDamageId, "DamageTiers", true, false, "-"),
+            new PresentationFeature(ContactShadowId, "ContactShadows", true, false, "-"),
         };
 
         private static readonly Dictionary<string, bool> State = new Dictionary<string, bool>(StringComparer.Ordinal);
