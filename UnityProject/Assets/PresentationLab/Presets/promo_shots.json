@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "resolutions": ["1920x1080", "3840x2160"],
+  "shots": [
+    { "id": "Ns01FirstRaid", "title": "FirstRaid", "ortho": 30 },
+    { "id": "Ns02MorphUplink", "title": "MorphUplink", "ortho": 16 },
+    { "id": "Ns03ReactionChain", "title": "ReactionChain", "ortho": 22 },
+    { "id": "Ns04FactoryPulse", "title": "FactoryPulse", "ortho": 28 },
+    { "id": "Ns05SilentNight", "title": "SilentNight", "ortho": 30 },
+    { "id": "Ns06WhiteTide", "title": "WhiteTide", "ortho": 36 },
+    { "id": "Ns07BossIntro", "title": "BossIntro", "ortho": 20 },
+    { "id": "Ns08ExpeditionDepart", "title": "ExpeditionDepart", "ortho": 32 }
+  ]
+}

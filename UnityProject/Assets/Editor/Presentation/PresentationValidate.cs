@@ -113,6 +113,12 @@ namespace GameLogic.EditorTools
             ("LogPipeFlow", Group3CValidate.LogPipeFlow),
             ("LogBeltDetail", Group3CValidate.LogBeltDetail),
             ("MatIndicators", Group3CValidate.MatIndicators),
+            // Group 3D
+            ("HealthReadout", Group3DValidate.HealthReadout),
+            ("UnitGauges", Group3DValidate.UnitGauges),
+            ("ThreatIndicator", Group3DValidate.ThreatIndicator),
+            ("UiMotion", Group3DValidate.UiMotion),
+            ("PhotoMode", Group3DValidate.PhotoMode),
         };
 
         private static StringBuilder _report;

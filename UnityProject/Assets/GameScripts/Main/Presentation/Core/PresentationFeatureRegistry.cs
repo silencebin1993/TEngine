@@ -81,6 +81,14 @@ namespace BinGames.Presentation
         public const string BeltDetailId = "pl.beltdetail";
         /// <summary>PL-MAT-03 选中圈、命令涟漪与网点体积幽灵（SelectionDecalRenderer / BuildGhostView）。</summary>
         public const string IndicatorsId = "pl.indicators";
+        /// <summary>PL-HUD-01a/01c 血量读数、冷却环、叠层与读条。</summary>
+        public const string HudId = "pl.hud";
+        /// <summary>PL-HUD-02 威胁方向边缘箭头与抵达圈。</summary>
+        public const string ThreatId = "pl.threat";
+        /// <summary>PL-UI-01 UI Toolkit 轻量动效预设。</summary>
+        public const string UiMotionId = "pl.uimotion";
+        /// <summary>PL-CAM-04 拍照模式与宣传机位。</summary>
+        public const string PhotoModeId = "pl.photomode";
 
         private static readonly PresentationFeature[] Table =
         {
@@ -102,6 +110,10 @@ namespace BinGames.Presentation
             new PresentationFeature(PipeFlowId, "PipeFlowOverlay", true, false, "-"),
             new PresentationFeature(BeltDetailId, "BeltDetailOverlay", true, false, "-"),
             new PresentationFeature(IndicatorsId, "SelectionIndicators", true, false, "-", PresentationAccessUse.Colorblind),
+            new PresentationFeature(HudId, "WorldHudReadouts", true, false, "-", PresentationAccessUse.Colorblind),
+            new PresentationFeature(ThreatId, "ThreatIndicators", true, false, "-", PresentationAccessUse.Flash | PresentationAccessUse.Colorblind),
+            new PresentationFeature(UiMotionId, "UiMotion", true, false, "-", PresentationAccessUse.Shake | PresentationAccessUse.SlowMotion | PresentationAccessUse.Nudge),
+            new PresentationFeature(PhotoModeId, "PhotoMode", true, false, "-"),
         };
 
         private static readonly Dictionary<string, bool> State = new Dictionary<string, bool>(StringComparer.Ordinal);
