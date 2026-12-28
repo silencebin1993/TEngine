@@ -123,6 +123,25 @@ namespace GameLogic.View.Presentation.Turret
             }
         }
 
+        /// <summary>正式 3D 炮塔模型挂载完成后重新绑定骨骼节点，使 j_turret_yaw / j_turret_pitch / p_cannon_barrel 立即生效。</summary>
+        public static void RebindAllFromSite(CombatSite site, CampaignState state, TurretFireArc defaultArc = TurretFireArc.Direct)
+        {
+            if (site == null || site.IsDisposed || state == null)
+            {
+                return;
+            }
+            SyncFromSettings();
+            var records = TurretService.All(state);
+            for (int i = 0; i < records.Count; i++)
+            {
+                TurretRecord r = records[i];
+                if (r != null)
+                {
+                    BindTurretFromService(site, r, defaultArc);
+                }
+            }
+        }
+
         public static void PushTurretObservation(
             int key,
             int revision,

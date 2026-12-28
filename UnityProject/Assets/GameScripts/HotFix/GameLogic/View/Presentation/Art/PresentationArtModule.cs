@@ -40,6 +40,7 @@ namespace GameLogic.View.Presentation.Art
                 _seenScarRevision = -1;
                 _seenTexVersion = -1;
                 FormalArtRuntimeBridge.ClearAllBindings();
+                FormalArtRuntimeBridge.ReleaseCachedVatAssets();
                 ArtViewFactory.BumpWorldGeneration();
                 GroundScarVisuals.Clear();
                 PresentationArt.ReleaseGroundScarTextures();

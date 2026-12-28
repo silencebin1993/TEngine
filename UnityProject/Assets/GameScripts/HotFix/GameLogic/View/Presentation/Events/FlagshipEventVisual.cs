@@ -193,7 +193,7 @@ namespace GameLogic.View.Presentation.Events
             GameObject beamGo = WorldEventVisualBase.CreateVisualObject(
                 "FlagshipBombBeam",
                 WorldEventVisualBase.GetCylinderMesh(),
-                WorldEventVisualBase.SharedGlowMaterial,
+                WorldEventVisualBase.SharedBeamMaterial,
                 BombBeamColor);
             beamGo.transform.position = ViewOrigin.ToView(targetPos + Vector3.up * GroundShadowY);
             beamGo.transform.localScale = new Vector3(0.65f, Mathf.Max(8f, SilhouetteAltitude > 0f ? SilhouetteAltitude : Phase1Altitude), 0.65f);
@@ -469,7 +469,7 @@ namespace GameLogic.View.Presentation.Events
                 _shadowGo = WorldEventVisualBase.CreateVisualObject(
                     "FlagshipGroundShadow",
                     WorldEventVisualBase.GetDiscMesh(),
-                    WorldEventVisualBase.SharedTransparentMaterial,
+                    WorldEventVisualBase.SharedRadialMaterial,
                     ShadowColor);
                 _shadowRenderer = _shadowGo.GetComponent<Renderer>();
 

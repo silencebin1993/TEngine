@@ -647,6 +647,9 @@ namespace GameLogic.View.Presentation.Building
     [PresentationTime(TimeDomain.Game)]
     public sealed class BuildingWorkAnimModule : IPresentationModule
     {
+        /// <summary>可选只读状态同步钩子（由 FormalArtRuntimeBridge 安装，用于将真实建筑的通电/欠电/损坏状态同步至工作动效）。</summary>
+        public static Action OnBeforeTick;
+
         public string Id => PresentationFeatureRegistry.BldAnimId;
 
         public void OnEnable()
@@ -677,6 +680,10 @@ namespace GameLogic.View.Presentation.Building
             if (!BuildingWorkAnimSystem.IsEnabled || frame.Paused || frame.GameDt <= 0f)
             {
                 return;
+            }
+            if (frame.InWorld && BuildingWorkAnimSystem.RegisteredCount > 0)
+            {
+                OnBeforeTick?.Invoke();
             }
             BuildingWorkAnimSystem.Tick(frame.GameDt);
         }

@@ -396,6 +396,11 @@ namespace GameLogic.EditorTools
                 PresentationFeatureRegistry.ResetToDefaults();
                 PresentationFeatureRegistry.Set(PresentationFeatureRegistry.HostId, true);
                 PresentationFeatureRegistry.Set(c.Feature, on);
+                if (c.InWorld && !GameLogic.View.Presentation.Art.PresentationArt.IsEnabled)
+                {
+                    GameLogic.View.Presentation.Art.ArtViewFactory.ClearAll();
+                    GameLogic.View.Presentation.Art.GroundScarVisuals.Clear();
+                }
                 foreach (IPresentationModule m in c.Modules)
                 {
                     PresentationHost.Register(m);

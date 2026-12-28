@@ -2,11 +2,13 @@
 using System;
 using System.Collections.Generic;
 using BinGames.Presentation;
+using BinGames.Sim;
 using Cysharp.Threading.Tasks;
 using GameLogic.Campaign.Feedback;
 using GameLogic.Settings;
 using GameLogic.View.Presentation.Art;
 using UnityEngine;
+using Object = UnityEngine.Object;
 
 namespace GameLogic.View.Presentation.Vfx
 {
@@ -153,6 +155,33 @@ namespace GameLogic.View.Presentation.Vfx
         private static readonly Dictionary<string, string> CarrierPrefabs = BuildCarrierMap();
         private static readonly Dictionary<string, string> LogisticsPrefabs = BuildLogisticsMap();
 
+        private const int MaxPooledPerBucket = 8;
+        private const int ActiveMapSize = 1024; // 2 的幂，开放寻址零 GC 查找
+        private const int ActiveMapMask = ActiveMapSize - 1;
+        private const string PoolRootName = "[VfxPool]";
+
+        private sealed class VisualNode
+        {
+            public int RecipeId;
+            public GameObject Go;
+            public Transform Transform;
+            public ParticleSystem[] Systems;
+            public Color[] BaseColors;
+            public bool[] HasConstantColor;
+            public bool InUse;
+        }
+
+        private static readonly GameObject[] LoadedPrefabsById = new GameObject[ExpectedPrefabCount];
+        private static readonly VisualNode[][] BucketFreeStacks = CreateBucketFreeStacks();
+        private static readonly int[] BucketFreeCounts = new int[ExpectedPrefabCount];
+        private static readonly int[] BucketCreatedCounts = new int[ExpectedPrefabCount];
+
+        private static readonly int[] ActiveMapHandles = new int[ActiveMapSize];
+        private static readonly VisualNode[] ActiveMapNodes = new VisualNode[ActiveMapSize];
+        private static readonly List<VisualNode> AllCreatedNodes = new List<VisualNode>(64);
+        private static GameObject _vfxRoot;
+        private static int _activeVisualCount;
+
         private static int _loadGeneration = 1;
         private static bool _installed;
 
@@ -164,6 +193,12 @@ namespace GameLogic.View.Presentation.Vfx
 
         /// <summary>Number of cached prefab references currently held (released to 0 on Unbind/Rebuild).</summary>
         public static int LoadedPrefabCount => LoadedPrefabs.Count;
+
+        /// <summary>当前正在场景中激活播放的正式 URP 粒子实例数（用于自动化验证与防残留检查）。</summary>
+        public static int ActiveVisualCount => _activeVisualCount;
+
+        /// <summary>是否启用正式粒子预制体实例化（运行期默认 true；无头微基准测试可按需保持 true 以走池复用）。</summary>
+        public static bool VisualPlaybackEnabled { get; set; } = true;
 
         /// <summary>Optional read-only diagnostic counter of moments routed into VfxPool via OnLocatedCue.</summary>
         public static int RoutedCueCount { get; private set; }
@@ -181,7 +216,7 @@ namespace GameLogic.View.Presentation.Vfx
             VfxPoolModule.OnModuleRebuild = HandleRebuild;
         }
 
-        /// <summary>Binds FeedbackCues.OnLocatedCue and FeedbackVfxPresenter.IsClaimedByPL.</summary>
+        /// <summary>Binds FeedbackCues.OnLocatedCue, FeedbackVfxPresenter.IsClaimedByPL, and VfxPool visual lifecycle hooks.</summary>
         public static void Bind()
         {
             if (IsBound)
@@ -201,16 +236,23 @@ namespace GameLogic.View.Presentation.Vfx
 
             FeedbackCues.OnLocatedCue = HandleLocatedCue;
             FeedbackVfxPresenter.IsClaimedByPL = IsCueClaimed;
+            VfxPool.OnSpawned = HandlePoolSpawned;
+            VfxPool.OnDespawned = HandlePoolDespawned;
+            VfxPool.OnCleared = HandlePoolCleared;
         }
 
-        /// <summary>Unbinds all hooks, clears VfxPool, clears claimed flags, and releases all loaded prefab references.</summary>
+        /// <summary>Unbinds all hooks, clears VfxPool, destroys pooled visuals, clears claimed flags, and releases all loaded prefab references.</summary>
         public static void Unbind()
         {
             IsBound = false;
             FeedbackCues.OnLocatedCue = null;
             FeedbackVfxPresenter.IsClaimedByPL = null;
+            if (VfxPool.OnSpawned == HandlePoolSpawned) VfxPool.OnSpawned = null;
+            if (VfxPool.OnDespawned == HandlePoolDespawned) VfxPool.OnDespawned = null;
+            if (VfxPool.OnCleared == HandlePoolCleared) VfxPool.OnCleared = null;
             Array.Clear(ClaimedMoments, 0, ClaimedMoments.Length);
             VfxPool.Clear();
+            DestroyAllVisualNodes();
             ReleaseAllPrefabs();
         }
 
@@ -401,6 +443,10 @@ namespace GameLogic.View.Presentation.Vfx
             }
 
             LoadedPrefabs[prefabName] = loaded;
+            if (PrefabToRecipeId.TryGetValue(prefabName, out int rid) && rid >= 0 && rid < ExpectedPrefabCount)
+            {
+                LoadedPrefabsById[rid] = loaded;
+            }
             return loaded;
         }
 
@@ -418,6 +464,32 @@ namespace GameLogic.View.Presentation.Vfx
             }
             LoadedPrefabs.Clear();
             InFlightPrefabs.Clear();
+            Array.Clear(LoadedPrefabsById, 0, LoadedPrefabsById.Length);
+        }
+
+        /// <summary>非 Play 离屏验证/截帧时推进当前所有激活粒子系统的模拟时间。</summary>
+        public static void SimulateActiveParticles(float dt)
+        {
+            if (dt <= 0f || _activeVisualCount <= 0)
+            {
+                return;
+            }
+            for (int i = 0; i < ActiveMapSize; i++)
+            {
+                VisualNode node = ActiveMapNodes[i];
+                if (node == null || !node.InUse || node.Systems == null)
+                {
+                    continue;
+                }
+                for (int s = 0; s < node.Systems.Length; s++)
+                {
+                    ParticleSystem ps = node.Systems[s];
+                    if (ps != null)
+                    {
+                        ps.Simulate(dt, false, false, true);
+                    }
+                }
+            }
         }
 
         /// <summary>Resets diagnostic counters and clears pool/bindings for isolated unit tests.</summary>
@@ -433,7 +505,354 @@ namespace GameLogic.View.Presentation.Vfx
             VfxPool.Clear();
             if (reason == RebuildReason.Reload || reason == RebuildReason.SiteSwitch)
             {
+                DestroyAllVisualNodes();
                 ReleaseAllPrefabs();
+            }
+        }
+
+        private static VisualNode[][] CreateBucketFreeStacks()
+        {
+            var stacks = new VisualNode[ExpectedPrefabCount][];
+            for (int i = 0; i < ExpectedPrefabCount; i++)
+            {
+                stacks[i] = new VisualNode[MaxPooledPerBucket];
+            }
+            return stacks;
+        }
+
+        private static Transform EnsurePoolRoot()
+        {
+            if (_vfxRoot == null)
+            {
+                _vfxRoot = new GameObject(PoolRootName);
+                _vfxRoot.transform.SetParent(PresentationHost.Root, false);
+                if (!Application.isPlaying)
+                {
+                    _vfxRoot.hideFlags = HideFlags.DontSave;
+                }
+            }
+            return _vfxRoot.transform;
+        }
+
+        private static void HandlePoolSpawned(in VfxInstance instance)
+        {
+            if (!VisualPlaybackEnabled)
+            {
+                return;
+            }
+            int rid = instance.RecipeId;
+            if (rid < 0 || rid >= ExpectedPrefabCount)
+            {
+                return;
+            }
+
+            VisualNode node = AcquireNode(rid);
+            if (node == null || node.Go == null)
+            {
+                return;
+            }
+
+            node.InUse = true;
+            node.Transform.position = ViewOrigin.ToView(instance.Position);
+            float scale = instance.Scale > 0.01f ? instance.Scale : 1f;
+            node.Transform.localScale = new Vector3(scale, scale, scale);
+            ApplyNodeFlashScale(node, instance.AlphaScale);
+            if (!node.Go.activeSelf)
+            {
+                node.Go.SetActive(true);
+            }
+            if (node.Systems != null)
+            {
+                for (int i = 0; i < node.Systems.Length; i++)
+                {
+                    ParticleSystem ps = node.Systems[i];
+                    if (ps != null)
+                    {
+                        ps.Clear(false);
+                        ps.Play(false);
+                    }
+                }
+            }
+
+            if (InsertActiveHandle(instance.Handle, node))
+            {
+                _activeVisualCount++;
+            }
+            else
+            {
+                ReturnNodeToFreeStack(node);
+            }
+        }
+
+        private static void HandlePoolDespawned(in VfxInstance instance)
+        {
+            if (_activeVisualCount <= 0)
+            {
+                return;
+            }
+            if (RemoveActiveHandle(instance.Handle, out VisualNode node))
+            {
+                _activeVisualCount = Mathf.Max(0, _activeVisualCount - 1);
+                ReturnNodeToFreeStack(node);
+            }
+        }
+
+        private static void HandlePoolCleared()
+        {
+            if (_activeVisualCount <= 0)
+            {
+                return;
+            }
+            for (int i = 0; i < ActiveMapSize; i++)
+            {
+                VisualNode node = ActiveMapNodes[i];
+                if (node != null)
+                {
+                    ActiveMapHandles[i] = 0;
+                    ActiveMapNodes[i] = null;
+                    ReturnNodeToFreeStack(node);
+                }
+            }
+            _activeVisualCount = 0;
+        }
+
+        private static VisualNode AcquireNode(int recipeId)
+        {
+            int freeCount = BucketFreeCounts[recipeId];
+            if (freeCount > 0)
+            {
+                VisualNode reused = BucketFreeStacks[recipeId][--freeCount];
+                BucketFreeStacks[recipeId][freeCount] = null;
+                BucketFreeCounts[recipeId] = freeCount;
+                if (reused != null && reused.Go != null)
+                {
+                    return reused;
+                }
+            }
+
+            if (BucketCreatedCounts[recipeId] >= MaxPooledPerBucket)
+            {
+                return null;
+            }
+
+            GameObject prefab = LoadedPrefabsById[recipeId];
+            if (prefab == null)
+            {
+                string prefabName = AllPrefabNames[recipeId];
+#if UNITY_EDITOR
+                if (!Application.isPlaying)
+                {
+                    // 编辑态同步加载（与离屏采图同一帧生效），仍通过资源表管理
+                    string path = $"Assets/GameRes/Raw/Effects/{prefabName}.prefab";
+                    prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                    if (prefab != null)
+                    {
+                        LoadedPrefabsById[recipeId] = prefab;
+                    }
+                }
+#endif
+                if (prefab == null)
+                {
+                    PreloadPrefabAsync(prefabName).Forget();
+                    return null;
+                }
+            }
+
+            Transform root = EnsurePoolRoot();
+            GameObject inst = Object.Instantiate(prefab, root, false);
+            inst.name = $"{AllPrefabNames[recipeId]}_{BucketCreatedCounts[recipeId]}";
+            if (!Application.isPlaying)
+            {
+                Transform[] all = inst.GetComponentsInChildren<Transform>(true);
+                for (int i = 0; i < all.Length; i++)
+                {
+                    all[i].gameObject.hideFlags = HideFlags.DontSave;
+                }
+            }
+
+            ParticleSystem[] systems = inst.GetComponentsInChildren<ParticleSystem>(true);
+            var baseColors = new Color[systems.Length];
+            var hasConst = new bool[systems.Length];
+            for (int i = 0; i < systems.Length; i++)
+            {
+                ParticleSystem.MainModule main = systems[i].main;
+                main.stopAction = ParticleSystemStopAction.None;
+                if (main.startColor.mode == ParticleSystemGradientMode.Color)
+                {
+                    hasConst[i] = true;
+                    baseColors[i] = main.startColor.color;
+                }
+            }
+
+            var node = new VisualNode
+            {
+                RecipeId = recipeId,
+                Go = inst,
+                Transform = inst.transform,
+                Systems = systems,
+                BaseColors = baseColors,
+                HasConstantColor = hasConst,
+                InUse = false,
+            };
+            BucketCreatedCounts[recipeId]++;
+            AllCreatedNodes.Add(node);
+            return node;
+        }
+
+        private static void ApplyNodeFlashScale(VisualNode node, float alphaScale)
+        {
+            if (node.Systems == null)
+            {
+                return;
+            }
+            for (int i = 0; i < node.Systems.Length; i++)
+            {
+                if (!node.HasConstantColor[i] || node.Systems[i] == null)
+                {
+                    continue;
+                }
+                Color c = node.BaseColors[i];
+                c.a = Mathf.Clamp01(c.a * alphaScale);
+                ParticleSystem.MainModule main = node.Systems[i].main;
+                main.startColor = c;
+            }
+        }
+
+        private static void ReturnNodeToFreeStack(VisualNode node)
+        {
+            if (node == null)
+            {
+                return;
+            }
+            node.InUse = false;
+            if (node.Systems != null)
+            {
+                for (int i = 0; i < node.Systems.Length; i++)
+                {
+                    ParticleSystem ps = node.Systems[i];
+                    if (ps != null)
+                    {
+                        ps.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
+                    }
+                }
+            }
+            if (node.Go != null && node.Go.activeSelf)
+            {
+                node.Go.SetActive(false);
+            }
+
+            int rid = node.RecipeId;
+            if (rid >= 0 && rid < ExpectedPrefabCount)
+            {
+                int fc = BucketFreeCounts[rid];
+                if (fc < MaxPooledPerBucket)
+                {
+                    BucketFreeStacks[rid][fc] = node;
+                    BucketFreeCounts[rid] = fc + 1;
+                }
+            }
+        }
+
+        private static bool InsertActiveHandle(int handle, VisualNode node)
+        {
+            if (handle <= 0)
+            {
+                return false;
+            }
+            int idx = handle & ActiveMapMask;
+            for (int probe = 0; probe < ActiveMapSize; probe++)
+            {
+                int slot = (idx + probe) & ActiveMapMask;
+                int existing = ActiveMapHandles[slot];
+                if (existing == 0 || existing == handle)
+                {
+                    ActiveMapHandles[slot] = handle;
+                    ActiveMapNodes[slot] = node;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool RemoveActiveHandle(int handle, out VisualNode node)
+        {
+            node = null;
+            if (handle <= 0)
+            {
+                return false;
+            }
+            int idx = handle & ActiveMapMask;
+            for (int probe = 0; probe < ActiveMapSize; probe++)
+            {
+                int slot = (idx + probe) & ActiveMapMask;
+                int existing = ActiveMapHandles[slot];
+                if (existing == 0)
+                {
+                    return false;
+                }
+                if (existing == handle)
+                {
+                    node = ActiveMapNodes[slot];
+                    ActiveMapHandles[slot] = 0;
+                    ActiveMapNodes[slot] = null;
+                    // 回填开放寻址后续簇，防止删除产生断链
+                    int next = (slot + 1) & ActiveMapMask;
+                    while (ActiveMapHandles[next] != 0)
+                    {
+                        int moveHandle = ActiveMapHandles[next];
+                        VisualNode moveNode = ActiveMapNodes[next];
+                        ActiveMapHandles[next] = 0;
+                        ActiveMapNodes[next] = null;
+                        InsertActiveHandle(moveHandle, moveNode);
+                        next = (next + 1) & ActiveMapMask;
+                    }
+                    return node != null;
+                }
+            }
+            return false;
+        }
+
+        private static void DestroyAllVisualNodes()
+        {
+            Array.Clear(ActiveMapHandles, 0, ActiveMapHandles.Length);
+            Array.Clear(ActiveMapNodes, 0, ActiveMapNodes.Length);
+            _activeVisualCount = 0;
+
+            for (int b = 0; b < ExpectedPrefabCount; b++)
+            {
+                Array.Clear(BucketFreeStacks[b], 0, MaxPooledPerBucket);
+                BucketFreeCounts[b] = 0;
+                BucketCreatedCounts[b] = 0;
+            }
+
+            for (int i = 0; i < AllCreatedNodes.Count; i++)
+            {
+                VisualNode node = AllCreatedNodes[i];
+                if (node?.Go != null)
+                {
+                    if (Application.isPlaying)
+                    {
+                        Object.Destroy(node.Go);
+                    }
+                    else
+                    {
+                        Object.DestroyImmediate(node.Go);
+                    }
+                }
+            }
+            AllCreatedNodes.Clear();
+
+            if (_vfxRoot != null)
+            {
+                if (Application.isPlaying)
+                {
+                    Object.Destroy(_vfxRoot);
+                }
+                else
+                {
+                    Object.DestroyImmediate(_vfxRoot);
+                }
+                _vfxRoot = null;
             }
         }
 

@@ -489,6 +489,42 @@ namespace GameLogic.EditorTools
             ArtContentMap realMap = LoadRealMapOrNull();
             Expect(realMap != null && realMap.IsValid && realMap.EntryCount >= 200,
                 $"真实 art_content_map.json 可正常加载且 0 重复（valid={realMap?.IsValid}, entries={realMap?.EntryCount ?? 0}, err={realMap?.ErrorReason}）");
+
+            // 验证关开关后 PresentationArt.Undress 仍可安全清理先前装配的实体并归零句柄 + 全平台 VAT 异步加载与恢复静态腿渲染器
+            var vatSource = new EditorArtAssetSource();
+            ArtViewFactory.SetAssetSource(vatSource);
+            ArtViewFactory.SetContentMap(realMap);
+            GameObject toggleTarget = CreateCubeHitbox("test_undress_after_off", new Vector3(3f, 2f, 3f));
+            try
+            {
+                PresentationFeatureRegistry.Set(PresentationFeatureRegistry.HostId, true);
+                PresentationFeatureRegistry.Set(PresentationFeatureRegistry.ArtId, true);
+                ArtInstanceHandle dressed = ArtViewFactory.DressAsync(toggleTarget, "building", SecondarySampleContentId, ArtAnchorLayout.BuildingCube).GetAwaiter().GetResult();
+                bool dressedOk = dressed != null && dressed.HasActiveArt && !toggleTarget.GetComponent<MeshRenderer>().enabled;
+                PresentationFeatureRegistry.Set(PresentationFeatureRegistry.ArtId, false);
+                PresentationArt.Undress(toggleTarget);
+                bool cleanedAfterOff = !ArtViewFactory.HasActiveVisual(toggleTarget)
+                                       && toggleTarget.GetComponent<MeshRenderer>().enabled
+                                       && vatSource.ActiveHandleCount == 0;
+                Expect(dressedOk && cleanedAfterOff,
+                    $"先开后关 pl.art 后调用 PresentationArt.Undress 仍完整释放句柄并还原渲染器（dressed={dressedOk}, cleaned={cleanedAfterOff}, handles={vatSource.ActiveHandleCount}）");
+
+                PresentationFeatureRegistry.Set(PresentationFeatureRegistry.ArtId, true);
+                FormalArtRuntimeBridge.Install();
+                bool vatPreloaded = FormalArtRuntimeBridge.PreloadLeggedVatAssetsAsync().GetAwaiter().GetResult();
+                int handlesWithVat = vatSource.ActiveHandleCount;
+                FormalArtRuntimeBridge.ReleaseCachedVatAssets();
+                FormalArtRuntimeBridge.Uninstall();
+                Expect(vatPreloaded && handlesWithVat == 5 && vatSource.ActiveHandleCount == 0,
+                    $"全平台六足 VAT 5 资产（1 网格 + 4 材质）经 IArtAssetSource 加载与归零释放：loaded={vatPreloaded}, peakHandles={handlesWithVat}, afterRelease={vatSource.ActiveHandleCount}");
+            }
+            finally
+            {
+                ArtViewFactory.Undress(toggleTarget);
+                Object.DestroyImmediate(toggleTarget);
+                FormalArtRuntimeBridge.Uninstall();
+                ArtViewFactory.ResetOverrides();
+            }
         }
 
         private static ArtContentMap LoadRealMapOrNull()

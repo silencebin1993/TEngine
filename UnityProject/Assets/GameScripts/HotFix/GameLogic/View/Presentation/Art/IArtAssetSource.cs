@@ -16,6 +16,8 @@ namespace GameLogic.View.Presentation.Art
         UniTask<GameObject> LoadPrefabAsync(string location);
         UniTask<Texture2D> LoadTextureAsync(string location);
         UniTask<TextAsset> LoadTextAsync(string location);
+        UniTask<Mesh> LoadMeshAsync(string location);
+        UniTask<Material> LoadMaterialAsync(string location);
         void Release(UnityEngine.Object asset);
         int ActiveHandleCount { get; }
         int GetRefCount(string location);
@@ -61,6 +63,10 @@ namespace GameLogic.View.Presentation.Art
 
         public UniTask<TextAsset> LoadTextAsync(string location) => LoadInternalAsync<TextAsset>(location);
 
+        public UniTask<Mesh> LoadMeshAsync(string location) => LoadInternalAsync<Mesh>(location);
+
+        public UniTask<Material> LoadMaterialAsync(string location) => LoadInternalAsync<Material>(location);
+
         private async UniTask<T> LoadInternalAsync<T>(string location) where T : UnityEngine.Object
         {
             if (string.IsNullOrEmpty(location))
@@ -104,6 +110,14 @@ namespace GameLogic.View.Presentation.Art
                 if (typeof(T) == typeof(TextAsset))
                 {
                     return (await _editorFallback.LoadTextAsync(location)) as T;
+                }
+                if (typeof(T) == typeof(Mesh))
+                {
+                    return (await _editorFallback.LoadMeshAsync(location)) as T;
+                }
+                if (typeof(T) == typeof(Material))
+                {
+                    return (await _editorFallback.LoadMaterialAsync(location)) as T;
                 }
                 return null;
             }
@@ -205,6 +219,8 @@ namespace GameLogic.View.Presentation.Art
         private Dictionary<string, string> _prefabIndex;
         private Dictionary<string, string> _textureIndex;
         private Dictionary<string, string> _textIndex;
+        private Dictionary<string, string> _meshIndex;
+        private Dictionary<string, string> _materialIndex;
         private int _activeHandleCount;
 
         /// <summary>测试钩子：在返回资源前等待（用于验证异步加载途中销毁/切区防复活）。</summary>
@@ -250,6 +266,8 @@ namespace GameLogic.View.Presentation.Art
             _prefabIndex = null;
             _textureIndex = null;
             _textIndex = null;
+            _meshIndex = null;
+            _materialIndex = null;
         }
 
         public void ResetTracking()
@@ -265,6 +283,10 @@ namespace GameLogic.View.Presentation.Art
         public UniTask<Texture2D> LoadTextureAsync(string location) => LoadInternalAsync<Texture2D>(location);
 
         public UniTask<TextAsset> LoadTextAsync(string location) => LoadInternalAsync<TextAsset>(location);
+
+        public UniTask<Mesh> LoadMeshAsync(string location) => LoadInternalAsync<Mesh>(location);
+
+        public UniTask<Material> LoadMaterialAsync(string location) => LoadInternalAsync<Material>(location);
 
         private async UniTask<T> LoadInternalAsync<T>(string location) where T : UnityEngine.Object
         {
@@ -368,6 +390,16 @@ namespace GameLogic.View.Presentation.Art
             {
                 _textIndex ??= BuildIndex("t:TextAsset", ".json");
                 index = _textIndex;
+            }
+            else if (typeof(T) == typeof(Mesh))
+            {
+                _meshIndex ??= BuildIndex("t:Mesh", ".asset");
+                index = _meshIndex;
+            }
+            else if (typeof(T) == typeof(Material))
+            {
+                _materialIndex ??= BuildIndex("t:Material", ".mat");
+                index = _materialIndex;
             }
             else
             {

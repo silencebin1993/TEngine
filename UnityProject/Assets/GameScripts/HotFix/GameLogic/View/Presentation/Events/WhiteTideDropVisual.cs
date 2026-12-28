@@ -136,7 +136,7 @@ namespace GameLogic.View.Presentation.Events
                 GameObject beamGo = WorldEventVisualBase.CreateVisualObject(
                     "WhiteTideDropBeam",
                     WorldEventVisualBase.GetCylinderMesh(),
-                    WorldEventVisualBase.SharedGlowMaterial,
+                    WorldEventVisualBase.SharedBeamMaterial,
                     BeamColor);
                 beamGo.transform.position = ViewOrigin.ToView(impactPos + Vector3.up * GroundY);
                 beamGo.transform.localScale = new Vector3(0.42f, BeamHeight, 0.42f);
@@ -342,11 +342,11 @@ namespace GameLogic.View.Presentation.Events
 
                 GameObject dotGo = WorldEventVisualBase.CreateVisualObject(
                     "WhiteTideFleetDot",
-                    WorldEventVisualBase.GetSphereShellMesh(),
-                    WorldEventVisualBase.SharedGlowMaterial,
+                    WorldEventVisualBase.GetDiscMesh(),
+                    WorldEventVisualBase.SharedRadialMaterial,
                     FleetDotColor);
                 dotGo.transform.position = ViewOrigin.ToView(worldPos);
-                dotGo.transform.localScale = Vector3.one * (i == 0 ? 1.25f : 0.85f);
+                dotGo.transform.localScale = Vector3.one * (i == 0 ? 1.5f : 1.05f);
 
                 _fleetDots.Add(new FleetDot
                 {

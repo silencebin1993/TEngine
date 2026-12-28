@@ -12,6 +12,7 @@ namespace GameLogic.View.Presentation.Art
         BuildingCube,
         UnitCapsule,
         TurretHead,
+        PropCylinder,
     }
 
     /// <summary>运行时正式美术装配工厂（PL-ART-01）：映射校验、接地反缩放、朝向对齐、多部件装配、异步取消防复活、诊断表。</summary>
@@ -168,6 +169,17 @@ namespace GameLogic.View.Presentation.Art
 
             int id = hitbox.GetInstanceID();
             return ActiveHandles.TryGetValue(id, out ArtInstanceHandle handle) && handle != null && handle.HasActiveArt;
+        }
+
+        public static bool HasAnyRecord(GameObject hitbox)
+        {
+            if (hitbox == null)
+            {
+                return false;
+            }
+
+            int id = hitbox.GetInstanceID();
+            return ActiveHandles.ContainsKey(id) || ManagedLeases.ContainsKey(id) || RecordsById.ContainsKey(id);
         }
 
         public static bool TryGetHandle(GameObject hitbox, out ArtInstanceHandle handle)
@@ -731,6 +743,16 @@ namespace GameLogic.View.Presentation.Art
                     float iz = Mathf.Abs(ps.z) > 1e-5f ? 1f / ps.z : 1f;
                     anchor.localPosition = new Vector3(0f, -0.5f, 0f);
                     anchor.localScale = new Vector3(ix, iy, iz);
+                    break;
+
+                case ArtAnchorLayout.PropCylinder:
+                    // Unity Cylinder 原始高度为 2.0（[-1, +1]）：反缩放父节点并下移 -1.0 使正式模型精确接地 y=0、1:1 原比例。
+                    Vector3 cs = hitboxTransform.localScale;
+                    float cix = Mathf.Abs(cs.x) > 1e-5f ? 1f / cs.x : 1f;
+                    float ciy = Mathf.Abs(cs.y) > 1e-5f ? 1f / cs.y : 1f;
+                    float ciz = Mathf.Abs(cs.z) > 1e-5f ? 1f / cs.z : 1f;
+                    anchor.localPosition = new Vector3(0f, -1f, 0f);
+                    anchor.localScale = new Vector3(cix, ciy, ciz);
                     break;
 
                 case ArtAnchorLayout.UnitCapsule:

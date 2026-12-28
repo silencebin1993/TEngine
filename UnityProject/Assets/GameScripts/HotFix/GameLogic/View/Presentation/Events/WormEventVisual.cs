@@ -101,8 +101,8 @@ namespace GameLogic.View.Presentation.Events
             GameObject dustGo = WorldEventVisualBase.CreateVisualObject(
                 "WormDustPlume",
                 WorldEventVisualBase.GetCylinderMesh(),
-                WorldEventVisualBase.SharedTransparentMaterial,
-                new Color(DustColor.r, DustColor.g, DustColor.b, 0.15f));
+                WorldEventVisualBase.SharedBeamMaterial,
+                new Color(DustColor.r, DustColor.g, DustColor.b, 0.25f));
             dustGo.transform.position = ViewOrigin.ToView(pos);
             dustGo.transform.localScale = new Vector3(0.6f, 0.2f, 0.6f);
 
@@ -166,7 +166,7 @@ namespace GameLogic.View.Presentation.Events
             GameObject dustGo = WorldEventVisualBase.CreateVisualObject(
                 "WormDiveDust",
                 WorldEventVisualBase.GetCylinderMesh(),
-                WorldEventVisualBase.SharedTransparentMaterial,
+                WorldEventVisualBase.SharedBeamMaterial,
                 DustColor);
             dustGo.transform.position = ViewOrigin.ToView(pos);
             dustGo.transform.localScale = new Vector3(1.5f, 2.2f, 1.5f);

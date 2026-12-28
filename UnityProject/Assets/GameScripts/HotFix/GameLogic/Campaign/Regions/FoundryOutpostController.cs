@@ -1248,6 +1248,7 @@ namespace GameLogic.Campaign.Regions
             }
             Renderer renderer = go.GetComponent<Renderer>();
             renderer.sharedMaterial = ViewMaterials.Standard(color);
+            if (!isMarkerRing) PresentationArt.DressProp(go, "poi_crate");
         }
 
         private static Color CrateColor(CampaignState state, string crateId)

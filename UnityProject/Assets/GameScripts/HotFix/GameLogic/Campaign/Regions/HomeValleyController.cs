@@ -1957,6 +1957,7 @@ namespace GameLogic.Campaign.Regions
             go.transform.localScale = new Vector3(2.5f, 0.5f, 2.5f);
             Renderer renderer = go.GetComponent<Renderer>();
             renderer.sharedMaterial = ViewMaterials.Standard(new Color(0.45f, 0.35f, 0.25f));
+            PresentationArt.DressProp(go, "wreckage_home", ArtAnchorLayout.PropCylinder);
         }
 
         /// <summary>ER3-WRK-01 Build：尚未建成的建造位占位（半透明，与 <see cref="BuildBeaconSlotVisual"/>
@@ -1986,6 +1987,7 @@ namespace GameLogic.Campaign.Regions
             go.transform.localScale = new Vector3(0.9f, 0.7f, 0.9f);
             Renderer renderer = go.GetComponent<Renderer>();
             renderer.sharedMaterial = ViewMaterials.Standard(new Color(0.85f, 0.75f, 0.35f));
+            PresentationArt.DressItem(go, item.ResourceType);
         }
 
         /// <summary>ER4-PRIM-05：低威胁残骸靶占位可视化（同 <see cref="BuildWreckageVisual"/> 手法，
@@ -2005,6 +2007,7 @@ namespace GameLogic.Campaign.Regions
             go.transform.localScale = new Vector3(1.6f, 0.6f, 1.6f);
             Renderer renderer = go.GetComponent<Renderer>();
             renderer.sharedMaterial = ViewMaterials.Standard(new Color(0.8f, 0.2f, 0.2f));
+            PresentationArt.DressProp(go, "combat_target_home", ArtAnchorLayout.PropCylinder);
         }
 
         /// <summary>目标 HP 比例→颜色：满血深红（危险靶标配色，与"可拆解残骸"的棕色区分），

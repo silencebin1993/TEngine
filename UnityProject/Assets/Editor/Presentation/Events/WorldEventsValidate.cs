@@ -8,6 +8,7 @@ using GameLogic.Settings;
 using GameLogic.View;
 using GameLogic.View.Presentation.Art;
 using GameLogic.View.Presentation.Events;
+using GameLogic.View.Presentation.Vfx;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -328,6 +329,9 @@ namespace GameLogic.EditorTools
                 // ── Per-event sub-switch off suppresses spawn & clears residuals ──
                 VerifySubSwitchIsolation(mod, ghostTarget.transform, ref simT, ref frame);
 
+                // ── Campaign live read-only sync triggers events automatically from CampaignState ──
+                VerifyCampaignAutoSync(mod, ref simT, ref frame);
+
                 // Full clear check
                 mod.ClearAll();
                 Expect(WorldEventsPresentationModule.TotalActiveObjectCount == 0 && !WorldEventVisualBase.EventsRootExists,
@@ -401,6 +405,55 @@ namespace GameLogic.EditorTools
                 $"All 8 sub-switches suppress spawn & clear residuals when off (total={WorldEventsPresentationModule.TotalActiveObjectCount}{(failures.Count > 0 ? ", fails=" + string.Join(",", failures) : "")})");
         }
 
+        private static void VerifyCampaignAutoSync(WorldEventsPresentationModule mod, ref double simT, ref int frame)
+        {
+            CampaignState savedSession = CampaignSession.Current;
+            int savedSlot = CampaignSession.ActiveSlotIndex;
+            try
+            {
+                mod.ClearAll();
+                CampaignState state = CampaignState.CreateNew("m5_auto_sync", "Standard", 2026);
+                state.Vibration.Worms = new[]
+                {
+                    new WormRecord { Serial = 11, State = GameLogic.Campaign.Env.WormEventService.StateWarned, HotX = 3f, HotY = -2f },
+                };
+                state.DirectorEvents.Active = new[]
+                {
+                    new EventDirectorInstanceRecord { Serial = 21, EventId = GameLogic.Campaign.Env.OrbitalDropService.EventId, State = 1, X = -4f, Y = 2f },
+                    new EventDirectorInstanceRecord { Serial = 22, EventId = GameLogic.Campaign.Env.DecoyTerminalService.EventId, State = 1, X = 6f, Y = 5f },
+                };
+                state.Progress.Flagship.Phase = GameLogic.Campaign.Endgame.FlagshipService.PhaseOrbital;
+                state.Progress.Mega.StageIndex = 2;
+                state.BuildingRecords = new[]
+                {
+                    new BuildingRecord { BuildingId = "home:megastructure_site", BuildingTypeId = "megastructure_site", Position = new Vector2(12f, 0f) },
+                };
+
+                CampaignSession.Set(0, state);
+                simT = AdvanceFrames(simT, ref frame, 0.1f);
+
+                bool wormAuto = mod.Worm.ActiveEntryCount > 0;
+                bool orbitalAuto = mod.Orbital.ActiveDropCount > 0;
+                bool decoyAuto = mod.FindVisual<DecoyTerminalVisual>().DecoyCount > 0;
+                bool flagshipAuto = mod.FindVisual<FlagshipEventVisual>().CurrentPhase == 1;
+                bool megaAuto = mod.FindVisual<BossMegaEventVisual>().MegastructureStage == 3;
+                Expect(wormAuto && orbitalAuto && decoyAuto && flagshipAuto && megaAuto,
+                    $"主战役状态只读同步自动触发世界事件：worm={wormAuto}, orbital={orbitalAuto}, decoy={decoyAuto}, flagship={flagshipAuto}, mega={megaAuto}");
+            }
+            finally
+            {
+                mod.ClearAll();
+                if (savedSession != null)
+                {
+                    CampaignSession.Set(savedSlot, savedSession);
+                }
+                else
+                {
+                    CampaignSession.Clear();
+                }
+            }
+        }
+
         // ── GPU 55-deg Campaign Integration Captures (run without -nographics) ──
 
         public static void CaptureM5ShotsFromCommandLine()
@@ -432,6 +485,7 @@ namespace GameLogic.EditorTools
             try
             {
                 GameSettings.SetFlashReductionEnabled(false);
+                VfxCueBinding.Bind();
                 report.shots.Add(CaptureCampaignHomeScarsShot("campaign_55_home_scars", "campaign_55_home_scars.png"));
                 report.shots.Add(CaptureWormOrbitalShot("event_worm_orbital", "event_worm_orbital.png"));
                 report.shots.Add(CaptureWhiteTideFlagshipShot("event_whitetide_flagship", "event_whitetide_flagship.png"));
@@ -456,6 +510,7 @@ namespace GameLogic.EditorTools
                 ArtViewFactory.ResetOverrides();
                 WorldEventVisualBase.DestroyEventsRoot();
                 WorldEventVisualBase.ReleaseSharedResources();
+                VfxCueBinding.Unbind();
                 BinGames.Presentation.VfxPool.Clear();
                 GameSettings.SetFlashReductionEnabled(savedFlash);
                 PresentationFeatureRegistry.Set(PresentationFeatureRegistry.HostId, savedHost);
@@ -724,6 +779,10 @@ namespace GameLogic.EditorTools
             {
                 simT += FixedDt;
                 PresentationHost.Tick(new PresentationFrame(FixedDt, FixedDt, simT, frame++, 0f, false, true, "m5evt", null, 1f, 1f, simT));
+                if (VfxCueBinding.ActiveVisualCount > 0)
+                {
+                    VfxCueBinding.SimulateActiveParticles(FixedDt);
+                }
             }
             return simT;
         }

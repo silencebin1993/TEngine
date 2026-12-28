@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using GameLogic.Campaign;
 using GameLogic.Campaign.Economy;
+using GameLogic.View.Presentation.Art;
 using UnityEngine;
 
 namespace GameLogic.View
@@ -59,7 +60,8 @@ namespace GameLogic.View
                 {
                     continue;
                 }
-                Ensure(PacketId(p), root, new Vector3(p.X, 0.3f, p.Y), PrimitiveType.Cube, new Vector3(0.7f, 0.35f, 0.7f), new Color(0.35f, 0.85f, 0.9f));
+                if (Ensure(PacketId(p), root, new Vector3(p.X, 0.3f, p.Y), PrimitiveType.Cube, new Vector3(0.7f, 0.35f, 0.7f), new Color(0.35f, 0.85f, 0.9f)))
+                    PresentationArt.DressItem(_views[PacketId(p)].gameObject, "data_core");
             }
             foreach (RegionQuestItemRecord q in s.RegionQuestItems ?? Array.Empty<RegionQuestItemRecord>())
             {
@@ -70,7 +72,8 @@ namespace GameLogic.View
                 if (Campaign.Env.HeritageService.IsHeritage(q))
                 {
                     // FG8-EXP-04（B05 状态可见）：地上的人类遗产（留在遗迹 / 携带者阵亡掉下）占位标记：浅金色方块，美术阶段替换（DEBT-FG8EXP04-02）。
-                    Ensure("heritage_" + q.SalvageInstanceId, root, new Vector3(q.Position.x, 0.35f, q.Position.y), PrimitiveType.Cube, new Vector3(0.55f, 0.7f, 0.55f), new Color(0.95f, 0.82f, 0.45f));
+                    if (Ensure("heritage_" + q.SalvageInstanceId, root, new Vector3(q.Position.x, 0.35f, q.Position.y), PrimitiveType.Cube, new Vector3(0.55f, 0.7f, 0.55f), new Color(0.95f, 0.82f, 0.45f)))
+                        PresentationArt.DressItem(_views["heritage_" + q.SalvageInstanceId].gameObject, "human_legacy");
                     continue;
                 }
                 if (!BlackBoxService.IsBlackBox(q))
@@ -87,6 +90,7 @@ namespace GameLogic.View
                     beacon.transform.localScale = new Vector3(0.5f, 0.5f, 0.5f);
                     beacon.GetComponent<Renderer>().sharedMaterial = ViewMaterials.Standard(new Color(1f, 0.55f, 0.15f));
                     UnityObjects.Release(beacon.GetComponent<Collider>());
+                    PresentationArt.DressItem(_views[id].gameObject, "black_box");
                 }
             }
             if (includeGround)
@@ -95,7 +99,8 @@ namespace GameLogic.View
                 {
                     if (g != null && g.RegionId == regionId && g.Amount > 0)
                     {
-                        Ensure(GroundId(g), root, new Vector3(g.Position.x, 0.3f, g.Position.y), PrimitiveType.Cube, new Vector3(0.8f, 0.6f, 0.8f), new Color(0.85f, 0.75f, 0.35f));
+                        if (Ensure(GroundId(g), root, new Vector3(g.Position.x, 0.3f, g.Position.y), PrimitiveType.Cube, new Vector3(0.8f, 0.6f, 0.8f), new Color(0.85f, 0.75f, 0.35f)))
+                            PresentationArt.DressItem(_views[GroundId(g)].gameObject, g.ResourceType);
                     }
                 }
             }

@@ -22,6 +22,7 @@ namespace GameLogic.View.Presentation
         private static bool _installed;
         private static bool _weaponHooked;
         private static readonly Dictionary<int, int> HitboxToLogicId = new Dictionary<int, int>(32);
+        private static readonly Dictionary<int, Transform> LogicIdToBodyRoot = new Dictionary<int, Transform>(32);
 
         public static void Install()
         {
@@ -44,6 +45,16 @@ namespace GameLogic.View.Presentation
                 return false;
             }
             return HitboxToLogicId.TryGetValue(hitbox.GetInstanceID(), out logicId);
+        }
+
+        public static bool TryGetBodyRoot(int logicId, out Transform bodyRoot)
+        {
+            if (logicId != 0 && LogicIdToBodyRoot.TryGetValue(logicId, out bodyRoot) && bodyRoot != null)
+            {
+                return true;
+            }
+            bodyRoot = null;
+            return false;
         }
 
         public static VehicleArchetype ArchetypeOf(string chassisId)
@@ -82,6 +93,7 @@ namespace GameLogic.View.Presentation
             Transform artAnchor = view.transform.Find(ArtViewFactory.AnchorName);
             Transform silhouette = view.transform.Find(PlaceholderSilhouette.PartsName);
             HitboxToLogicId[view.gameObject.GetInstanceID()] = marker.LogicId;
+            LogicIdToBodyRoot[marker.LogicId] = view.transform;
             PresentationCombatBridge.RegisterVehicleRig(marker.Site, marker.LogicId, view, marker.UnitId, ArchetypeOf(marker.ChassisId),
                 silhouette, MorphRigOf(marker.LogicId, view));
             if (artAnchor != null)
@@ -102,6 +114,7 @@ namespace GameLogic.View.Presentation
             {
                 HitboxToLogicId.Remove(view.gameObject.GetInstanceID());
             }
+            LogicIdToBodyRoot.Remove(logicId);
             VehicleRigSystem.Unregister(logicId, view);
         }
 

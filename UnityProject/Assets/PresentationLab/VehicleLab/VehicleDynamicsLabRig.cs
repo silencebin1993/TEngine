@@ -80,6 +80,7 @@ namespace BinGames.PresentationLab
 
         private Transform _content;
         private readonly List<Mesh> _ownedMeshes = new List<Mesh>(16);
+        private readonly List<Object> _ownedAssets = new List<Object>(16);
         private readonly List<DemoVehicle> _laneDemos = new List<DemoVehicle>(8);
         private readonly List<DemoVehicle> _stressVehicles = new List<DemoVehicle>(StressUnitTargetCount);
         private float[] _vatPhases = Array.Empty<float>();
@@ -200,6 +201,14 @@ namespace BinGames.PresentationLab
                 }
             }
             _ownedMeshes.Clear();
+            for (int i = 0; i < _ownedAssets.Count; i++)
+            {
+                if (_ownedAssets[i] != null)
+                {
+                    Kill(_ownedAssets[i]);
+                }
+            }
+            _ownedAssets.Clear();
             _laneDemos.Clear();
             _stressVehicles.Clear();
             VatRenderers = Array.Empty<Renderer>();
@@ -256,9 +265,9 @@ namespace BinGames.PresentationLab
             {
                 case LabCameraPreset.Overview:
                     LabCamera.orthographic = false;
-                    LabCamera.fieldOfView = 42f;
-                    LabCamera.transform.position = new Vector3(16f, 44f, -52f);
-                    LabCamera.transform.LookAt(new Vector3(14f, 0.5f, 0f));
+                    LabCamera.fieldOfView = 44f;
+                    LabCamera.transform.position = new Vector3(14f, 48f, -62f);
+                    LabCamera.transform.LookAt(new Vector3(14f, 0.5f, -4f));
                     break;
                 case LabCameraPreset.CompositeTrack:
                     LabCamera.orthographic = false;
@@ -269,8 +278,8 @@ namespace BinGames.PresentationLab
                 case LabCameraPreset.StepCloseUp:
                     LabCamera.orthographic = false;
                     LabCamera.fieldOfView = 34f;
-                    LabCamera.transform.position = new Vector3(10.2f, 3.2f, 2.5f);
-                    LabCamera.transform.LookAt(new Vector3(4.5f, 0.6f, 8.2f));
+                    LabCamera.transform.position = new Vector3(10.8f, 3.4f, 0.8f);
+                    LabCamera.transform.LookAt(new Vector3(4.2f, 0.55f, 5.8f));
                     break;
                 case LabCameraPreset.VatLegion:
                     LabCamera.orthographic = false;
@@ -280,9 +289,9 @@ namespace BinGames.PresentationLab
                     break;
                 case LabCameraPreset.Stress120:
                     LabCamera.orthographic = false;
-                    LabCamera.fieldOfView = 42f;
-                    LabCamera.transform.position = new Vector3(0f, 30f, -56f);
-                    LabCamera.transform.LookAt(new Vector3(0f, 0.4f, -20f));
+                    LabCamera.fieldOfView = 44f;
+                    LabCamera.transform.position = new Vector3(-4.8f, 36f, -68f);
+                    LabCamera.transform.LookAt(new Vector3(-4.8f, 0.4f, -26f));
                     break;
                 case LabCameraPreset.VatCloseUp:
                     LabCamera.orthographic = false;
@@ -425,8 +434,8 @@ namespace BinGames.PresentationLab
             BuildLaneMesh("Lane_Step015", sampler, 0f, 10f, -2f, 20f, 10, 120, new Color(0.45f, 0.39f, 0.34f));
             BuildLaneMesh("Lane_Wave", sampler, 10f, 20f, -2f, 20f, 10, 120, new Color(0.34f, 0.41f, 0.47f));
 
-            // Stress 120 flat floor (3.8m x 3.4m spacing -> zero overlap across all 4 formal chassis classes)
-            BuildFlatSlab("Stress120_Pad", new Vector3(0f, -0.05f, -21f), new Vector3(50f, 0.1f, 38f), new Color(0.25f, 0.27f, 0.30f));
+            // Stress 120 flat floor (4.4m x 4.6m spacing, shifted left to x=-4.8 so rightmost col stays 4.8m clear of Vat100 reference)
+            BuildFlatSlab("Stress120_Pad", new Vector3(-4.8f, -0.05f, -26.5f), new Vector3(58f, 0.1f, 50f), new Color(0.25f, 0.27f, 0.30f));
             // VAT 100 flat floor (3.6m spacing -> zero leg interpenetration + side-by-side static reference)
             BuildFlatSlab("Vat100_Pad", new Vector3(44f, -0.05f, 0f), new Vector3(42f, 0.1f, 44f), new Color(0.24f, 0.27f, 0.31f));
         }
@@ -436,8 +445,10 @@ namespace BinGames.PresentationLab
             int cols = segX + 1;
             int rows = segZ + 1;
             var verts = new Vector3[cols * rows];
+            var uvs = new Vector2[cols * rows];
             var norms = new Vector3[cols * rows];
             var tris = new int[segX * segZ * 6];
+            bool isStepLane = name.Contains("Step");
 
             for (int r = 0; r < rows; r++)
             {
@@ -448,6 +459,7 @@ namespace BinGames.PresentationLab
                     sampler.SampleSurface(new float2(x, z), out float h, out float3 n);
                     int idx = r * cols + c;
                     verts[idx] = new Vector3(x, h, z);
+                    uvs[idx] = new Vector2((x - xMin) * 0.5f, (z - zMin) * 0.5f);
                     norms[idx] = new Vector3(n.x, n.y, n.z);
                 }
             }
@@ -472,6 +484,7 @@ namespace BinGames.PresentationLab
 
             var mesh = new Mesh { name = name, hideFlags = HideFlags.DontSave };
             mesh.vertices = verts;
+            mesh.uv = uvs;
             mesh.normals = norms;
             mesh.triangles = tris;
             mesh.RecalculateBounds();
@@ -479,8 +492,84 @@ namespace BinGames.PresentationLab
 
             GameObject go = CreateDontSaveObject(name, _content);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            Material laneMat = CreateMetricTrackMaterial(name + "_Mat", color, isStepLane);
+            go.AddComponent<MeshRenderer>().sharedMaterial = laneMat;
+
+            // 在 0.15m 台阶跑道上升沿 (z=4) 与下降沿 (z=14) 叠加高对比度米制警示条，肉眼清晰可读台阶落差
+            if (isStepLane)
+            {
+                BuildStepEdgeStrip(name + "_EdgeRise", 0.5f * (xMin + xMax), 4.0f, xMax - xMin, 0.155f);
+                BuildStepEdgeStrip(name + "_EdgeFall", 0.5f * (xMin + xMax), 14.0f, xMax - xMin, 0.155f);
+            }
+        }
+
+        private Material CreateMetricTrackMaterial(string matName, Color tint, bool isStepLane)
+        {
+            const int size = 128;
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, true)
+            {
+                name = matName + "_GridTex",
+                wrapMode = TextureWrapMode.Repeat,
+                filterMode = FilterMode.Bilinear,
+                anisoLevel = 4,
+                hideFlags = HideFlags.DontSave,
+            };
+            Color dark = new Color(tint.r * 0.84f, tint.g * 0.84f, tint.b * 0.84f, 1f);
+            Color light = new Color(Mathf.Min(1f, tint.r * 1.12f), Mathf.Min(1f, tint.g * 1.12f), Mathf.Min(1f, tint.b * 1.12f), 1f);
+            Color line = isStepLane
+                ? new Color(0.92f, 0.78f, 0.34f, 1f)
+                : new Color(Mathf.Min(1f, tint.r * 1.42f), Mathf.Min(1f, tint.g * 1.42f), Mathf.Min(1f, tint.b * 1.42f), 1f);
+
+            var pixels = new Color[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    bool majorLine = x < 3 || y < 3;
+                    bool checker = ((x / 64) + (y / 64)) % 2 == 0;
+                    pixels[y * size + x] = majorLine ? line : (checker ? light : dark);
+                }
+            }
+            tex.SetPixels(pixels);
+            tex.Apply(true, true);
+            _ownedAssets.Add(tex);
+
+            var mat = new Material(PresentationMaterials.FindShader(PresentationMaterialUse.Lit))
+            {
+                name = matName,
+                color = Color.white,
+                hideFlags = HideFlags.DontSave,
+                enableInstancing = true,
+            };
+            if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", tex);
+            if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", tex);
+            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.16f);
+            _ownedAssets.Add(mat);
+            return mat;
+        }
+
+        private void BuildStepEdgeStrip(string stripName, float centerX, float z, float width, float y)
+        {
+            var mesh = new Mesh { name = stripName + "_Mesh", hideFlags = HideFlags.DontSave };
+            float hw = width * 0.5f;
+            const float hz = 0.09f;
+            mesh.vertices = new[]
+            {
+                new Vector3(-hw, 0f, -hz),
+                new Vector3(hw, 0f, -hz),
+                new Vector3(-hw, 0f, hz),
+                new Vector3(hw, 0f, hz),
+            };
+            mesh.normals = new[] { Vector3.up, Vector3.up, Vector3.up, Vector3.up };
+            mesh.triangles = new[] { 0, 2, 1, 1, 2, 3 };
+            mesh.RecalculateBounds();
+            _ownedMeshes.Add(mesh);
+
+            GameObject go = CreateDontSaveObject(stripName, _content);
+            go.transform.localPosition = new Vector3(centerX, y, z);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
             go.AddComponent<MeshRenderer>().sharedMaterial =
-                PresentationMaterials.Get(PresentationMaterialUse.Lit, color);
+                PresentationMaterials.Get(PresentationMaterialUse.Lit, new Color(0.92f, 0.72f, 0.18f));
         }
 
         private void BuildFlatSlab(string name, Vector3 pos, Vector3 scale, Color color)
@@ -520,7 +609,7 @@ namespace BinGames.PresentationLab
             {
                 ("Demo_Flat_Wheeled", -15f, VehicleArchetype.Wheel, wheeledPrefab, false, 2.4f, 0.0f, true),
                 ("Demo_Slope_Tracked", -5f, VehicleArchetype.Track, trackedPrefab, false, 1.8f, 0.35f, true),
-                ("Demo_Step_Burrow", 5f, VehicleArchetype.Track, burrowPrefab, false, 1.6f, 0.52f, false),
+                ("Demo_Step_Burrow", 5f, VehicleArchetype.Track, burrowPrefab, false, 1.6f, 0.24f, true),
                 ("Demo_Wave_Hover", 15f, VehicleArchetype.Hover, hoverPrefab, true, 2.1f, 0.85f, true),
             };
 
@@ -591,8 +680,8 @@ namespace BinGames.PresentationLab
                     bool isHover = slot == 2;
 
                     DemoVehicle v = CreateFormalVehicle(group, $"Stress_{idx:D3}", StressKeyBase + idx, arch, prefab, null, isHover);
-                    float x = -20.9f + c * 3.8f;
-                    float z = -36.3f + r * 3.4f;
+                    float x = -29.0f + c * 4.4f;
+                    float z = -47.2f + r * 4.6f;
                     v.LaneX = x;
                     v.ZMin = z;
                     v.ZMax = z;
@@ -677,7 +766,8 @@ namespace BinGames.PresentationLab
 
                 go.transform.localPosition = new Vector3(x, 0f, z);
                 go.transform.localRotation = ModelForwardToPlusZ; // Align +X forward to +Z lane
-                _vatPhases[i] = (i * 0.137f) % 1f;
+                // 0.25 起始相位让最前排 0 号对照机处于三足高抬 (+0.184m) 迈步帧，与静态参考机同框直观展示真实步态与贴图一致性
+                _vatPhases[i] = (0.25f + i * 0.137f) % 1f;
             }
 
             VatRenderers = renderers;

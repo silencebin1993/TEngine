@@ -63,6 +63,20 @@ namespace BinGames.Presentation
             return shader;
         }
 
+        /// <summary>返回支持每实例 MPB 颜色与透明渐隐贴图的 URP 柔光着色器（找不到退回 FallbackShader），供世界事件柔光柱/软边投影复用。</summary>
+        public static Shader FindSoftParticleShader()
+        {
+            if (!IsBuiltIn)
+            {
+                Shader s = Shader.Find("BinGames/UrpEventSoftUnlit");
+                if (s != null)
+                {
+                    return s;
+                }
+            }
+            return FindShader(PresentationMaterialUse.Transparent);
+        }
+
         public static Material Get(PresentationMaterialUse use, Color color)
         {
             if (Cache.TryGetValue((use, color), out Material existing) && existing != null)

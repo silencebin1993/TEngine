@@ -2,6 +2,8 @@
 using System;
 using System.Collections.Generic;
 using BinGames.Presentation;
+using Cysharp.Threading.Tasks;
+using GameLogic.Campaign;
 using GameLogic.Settings;
 
 namespace GameLogic.View.Presentation.Events
@@ -15,6 +17,7 @@ namespace GameLogic.View.Presentation.Events
     {
         private readonly List<IWorldEventVisual> _visuals = new List<IWorldEventVisual>(8);
         private readonly WorldEventSubFlags _subFlags;
+        private readonly CampaignWorldEventsSync _campaignSync = new CampaignWorldEventsSync();
         private double _lastSmoothSeconds = double.NaN;
         private bool _enabled;
 
@@ -146,7 +149,12 @@ namespace GameLogic.View.Presentation.Events
             _enabled = true;
             _lastSmoothSeconds = double.NaN;
             ActiveInstance = this;
+            _campaignSync.Reset();
             SyncAllVisualEnabledStates();
+            if (UnityEngine.Application.isPlaying)
+            {
+                WorldEventVisualBase.PreloadFormalPrefabsAsync().Forget();
+            }
         }
 
         public void OnDisable()
@@ -195,6 +203,11 @@ namespace GameLogic.View.Presentation.Events
             }
             _lastSmoothSeconds = now;
 
+            if (frame.InWorld && CampaignSession.Current != null)
+            {
+                _campaignSync.Sync(this, CampaignSession.Current, now);
+            }
+
             bool flashReduced = GameSettings.FlashReductionEnabled;
             int count = _visuals.Count;
             for (int i = 0; i < count; i++)
@@ -210,6 +223,7 @@ namespace GameLogic.View.Presentation.Events
         /// <summary>Clears all 8 registered visuals and destroys the shared [WorldEvents] root and resources.</summary>
         public void ClearAll()
         {
+            _campaignSync.Reset();
             int count = _visuals.Count;
             for (int i = 0; i < count; i++)
             {

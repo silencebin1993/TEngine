@@ -1,6 +1,7 @@
 using GameLogic.Campaign;
 using GameLogic.Campaign.Env;
 using GameLogic.Core;
+using GameLogic.View.Presentation.Art;
 using UnityEngine;
 
 namespace GameLogic.View
@@ -93,6 +94,7 @@ namespace GameLogic.View
             _body = Box("CaravanBody", new Vector3(1.8f, 1.6f, 3.2f), ViewMaterials.Standard(BodyColor));
             _cab = Box("CaravanCab", new Vector3(1.6f, 1.2f, 1.0f), ViewMaterials.Standard(CabColor));
             _flag = Box("CaravanFlag", new Vector3(0.05f, 0.7f, 1.0f), ViewMaterials.Standard(FlagColor));
+            PresentationArt.DressProp(_body, "event_caravan", ArtAnchorLayout.BuildingCube);
         }
 
         private static GameObject Box(string name, Vector3 scale, Material mat)
@@ -118,9 +120,10 @@ namespace GameLogic.View
         private static void SetActive(bool on)
         {
             Visible = on && _body != null;
+            bool formal = PresentationArt.HasActiveVisual(_body);
             _body?.SetActive(on);
-            _cab?.SetActive(on);
-            _flag?.SetActive(on);
+            _cab?.SetActive(on && !formal);
+            _flag?.SetActive(on && !formal);
         }
 
         /// <summary>离开家园 / 自检收尾：对象随 root 销毁（这里清登记）。</summary>

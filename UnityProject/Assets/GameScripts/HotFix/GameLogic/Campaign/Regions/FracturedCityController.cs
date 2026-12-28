@@ -1162,6 +1162,7 @@ namespace GameLogic.Campaign.Regions
             }
             Renderer renderer = go.GetComponent<Renderer>();
             renderer.sharedMaterial = ViewMaterials.Standard(color);
+            if (!isMarkerRing) PresentationArt.DressProp(go, "poi_crate");
         }
 
         private static Color CrateColor(CampaignState state, string crateId)
@@ -1182,6 +1183,7 @@ namespace GameLogic.Campaign.Regions
             go.transform.localScale = new Vector3(1.5f, 1.5f, 1.5f);
             Renderer renderer = go.GetComponent<Renderer>();
             renderer.sharedMaterial = ViewMaterials.Standard(destroyed ? new Color(0.3f, 0.3f, 0.3f) : new Color(0.8f, 0.2f, 0.6f));
+            PresentationArt.DressProp(go, "poi_listening_node", ArtAnchorLayout.PropCylinder);
 
             // 干扰场半径可视化环（半透明，随节点摧毁一起消失于 SyncWorldVisuals）。
             GameObject field = GameObject.CreatePrimitive(PrimitiveType.Cylinder);

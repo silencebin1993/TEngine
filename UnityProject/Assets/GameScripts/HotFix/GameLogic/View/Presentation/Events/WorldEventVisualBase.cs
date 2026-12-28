@@ -2,6 +2,8 @@
 using System;
 using System.Collections.Generic;
 using BinGames.Presentation;
+using Cysharp.Threading.Tasks;
+using GameLogic.View.Presentation.Art;
 using UnityEngine;
 using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
@@ -176,7 +178,11 @@ namespace GameLogic.View.Presentation.Events
         private static Material _sharedTransparentMaterial;
         private static Material _sharedUnlitMaterial;
         private static Material _sharedGlowMaterial;
+        private static Material _sharedBeamMaterial;
+        private static Material _sharedRadialMaterial;
         private static Material _sharedLitMaterial;
+        private static Texture2D _softBeamTex;
+        private static Texture2D _softRadialTex;
         private static MaterialPropertyBlock _sharedMpb;
 
         private static Mesh _ringMesh;
@@ -186,9 +192,32 @@ namespace GameLogic.View.Presentation.Events
         private static Mesh _sphereShellMesh;
         private static readonly Dictionary<int, Mesh> CustomRingMeshes = new Dictionary<int, Mesh>(4);
         private static readonly Dictionary<string, GameObject> FormalPrefabCache = new Dictionary<string, GameObject>(16, StringComparer.Ordinal);
+        private static readonly HashSet<string> FormalPrefabInFlight = new HashSet<string>(16, StringComparer.Ordinal);
+        private static readonly List<GameObject> OwnedRuntimePrefabs = new List<GameObject>(16);
+        private static IArtAssetSource _runtimePrefabSource;
+        private static int _prefabLoadGeneration = 1;
 
         /// <summary>Optional runtime prefab resolver hook (e.g. YooAsset cache); Editor automatically resolves AssetDatabase paths.</summary>
         public static Func<string, GameObject> FormalPrefabResolver;
+
+        private static readonly string[] AllFormalEventPrefabPaths =
+        {
+            WormHeadPrefabPath,
+            DropPodPrefabPath,
+            CaravanPrefabPath,
+            DecoyTerminalPrefabPath,
+            WhiteTideLandingPodPrefabPath,
+            FlagshipHullPrefabPath,
+            "Assets/GameRes/Raw/Actor/Building/bld_player_megastructure_foundation/bld_player_megastructure_foundation.prefab",
+            "Assets/GameRes/Raw/Actor/Building/bld_player_megastructure_energy/bld_player_megastructure_energy.prefab",
+            "Assets/GameRes/Raw/Actor/Building/bld_player_megastructure_antenna/bld_player_megastructure_antenna.prefab",
+            "Assets/GameRes/Raw/Actor/Building/bld_player_megastructure_calibration/bld_player_megastructure_calibration.prefab",
+            "Assets/GameRes/Raw/Actor/Building/bld_player_megastructure_ignition/bld_player_megastructure_ignition.prefab",
+            "Assets/GameRes/Raw/Actor/Enemy/Boss/bos_foundry_core_body/bos_foundry_core_body.prefab",
+            "Assets/GameRes/Raw/Actor/Enemy/Boss/bos_silent_overmind_body/bos_silent_overmind_body.prefab",
+            "Assets/GameRes/Raw/Actor/Enemy/Boss/bos_pristine_baptistery_body/bos_pristine_baptistery_body.prefab",
+            "Assets/GameRes/Raw/Actor/Enemy/Boss/bos_overclocked_mainframe_body/bos_overclocked_mainframe_body.prefab",
+        };
 
         /// <summary>Formal 3D asset paths used by M5 world event visuals.</summary>
         public const string WormHeadPrefabPath = "Assets/GameRes/Raw/Actor/Enemy/enm_neutral_boring_worm_base/enm_neutral_boring_worm_base.prefab";
@@ -225,6 +254,73 @@ namespace GameLogic.View.Presentation.Events
             return "Assets/GameRes/Raw/Actor/Enemy/Boss/bos_foundry_core_body/bos_foundry_core_body.prefab";
         }
 
+        /// <summary>全平台（Editor + Player Build）异步预加载 M5 全部 15 个正式 3D 事件 Prefab（经 YooAsset 文件名地址，释放时成对归零）。</summary>
+        public static async UniTask PreloadFormalPrefabsAsync()
+        {
+            for (int i = 0; i < AllFormalEventPrefabPaths.Length; i++)
+            {
+                await PreloadFormalPrefabOneAsync(AllFormalEventPrefabPaths[i]);
+            }
+        }
+
+        private static async UniTask PreloadFormalPrefabOneAsync(string assetPath)
+        {
+            if (string.IsNullOrEmpty(assetPath))
+            {
+                return;
+            }
+            if (FormalPrefabCache.TryGetValue(assetPath, out GameObject existing) && existing != null)
+            {
+                return;
+            }
+            if (!FormalPrefabInFlight.Add(assetPath))
+            {
+                return;
+            }
+
+            int gen = _prefabLoadGeneration;
+            IArtAssetSource source = ArtViewFactory.ActiveSource;
+            string location = System.IO.Path.GetFileNameWithoutExtension(assetPath);
+            GameObject loaded = null;
+            try
+            {
+                if (source != null && !string.IsNullOrEmpty(location))
+                {
+                    loaded = await source.LoadPrefabAsync(location);
+                }
+            }
+            catch (Exception)
+            {
+                loaded = null;
+            }
+            finally
+            {
+                if (gen == _prefabLoadGeneration)
+                {
+                    FormalPrefabInFlight.Remove(assetPath);
+                }
+            }
+
+            if (loaded == null)
+            {
+                return;
+            }
+            if (gen != _prefabLoadGeneration)
+            {
+                source.Release(loaded);
+                return;
+            }
+            if (FormalPrefabCache.TryGetValue(assetPath, out GameObject raced) && raced != null)
+            {
+                source.Release(loaded);
+                return;
+            }
+
+            _runtimePrefabSource ??= source;
+            OwnedRuntimePrefabs.Add(loaded);
+            FormalPrefabCache[assetPath] = loaded;
+        }
+
         /// <summary>
         /// Instantiates a formal 3D prefab under EventsRoot (stripped of colliders, zero cloned materials, DontSave in edit mode).
         /// Returns null when the asset is unavailable so callers can cleanly fall back to procedural meshes.
@@ -247,7 +343,14 @@ namespace GameLogic.View.Presentation.Events
                     prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
                 }
 #endif
-                FormalPrefabCache[assetPath] = prefab;
+                if (prefab != null)
+                {
+                    FormalPrefabCache[assetPath] = prefab;
+                }
+                else
+                {
+                    PreloadFormalPrefabOneAsync(assetPath).Forget();
+                }
             }
             if (prefab == null)
             {
@@ -363,6 +466,32 @@ namespace GameLogic.View.Presentation.Events
                     _sharedGlowMaterial = CreateSharedMaterial(PresentationMaterialUse.Glow, "PL_WorldEvents_Glow", 3000);
                 }
                 return _sharedGlowMaterial;
+            }
+        }
+
+        /// <summary>纵向柔和渐变光柱/尾迹/尘柱材质（底部柔入、顶部透明淡出，杜绝硬边塑料圆柱）。</summary>
+        public static Material SharedBeamMaterial
+        {
+            get
+            {
+                if (_sharedBeamMaterial == null)
+                {
+                    _sharedBeamMaterial = CreateSoftTexturedMaterial("PL_WorldEvents_SoftBeam", EnsureSoftBeamTexture(), additive: true);
+                }
+                return _sharedBeamMaterial;
+            }
+        }
+
+        /// <summary>径向高斯柔边材质（用于旗舰地面投影与高空舰队柔和光点，杜绝硬边纯色圆盘/塑料球）。</summary>
+        public static Material SharedRadialMaterial
+        {
+            get
+            {
+                if (_sharedRadialMaterial == null)
+                {
+                    _sharedRadialMaterial = CreateSoftTexturedMaterial("PL_WorldEvents_SoftRadial", EnsureSoftRadialTexture(), additive: false);
+                }
+                return _sharedRadialMaterial;
             }
         }
 
@@ -574,14 +703,37 @@ namespace GameLogic.View.Presentation.Events
         /// <summary>Releases all shared materials, MPB, and cached procedural meshes.</summary>
         public static void ReleaseSharedResources()
         {
+            _prefabLoadGeneration++;
+            if (_runtimePrefabSource != null)
+            {
+                for (int i = 0; i < OwnedRuntimePrefabs.Count; i++)
+                {
+                    if (OwnedRuntimePrefabs[i] != null)
+                    {
+                        _runtimePrefabSource.Release(OwnedRuntimePrefabs[i]);
+                    }
+                }
+            }
+            OwnedRuntimePrefabs.Clear();
+            _runtimePrefabSource = null;
+            FormalPrefabInFlight.Clear();
+
             DestroyObjectSafe(_sharedTransparentMaterial);
             DestroyObjectSafe(_sharedUnlitMaterial);
             DestroyObjectSafe(_sharedGlowMaterial);
+            DestroyObjectSafe(_sharedBeamMaterial);
+            DestroyObjectSafe(_sharedRadialMaterial);
             DestroyObjectSafe(_sharedLitMaterial);
+            DestroyObjectSafe(_softBeamTex);
+            DestroyObjectSafe(_softRadialTex);
             _sharedTransparentMaterial = null;
             _sharedUnlitMaterial = null;
             _sharedGlowMaterial = null;
+            _sharedBeamMaterial = null;
+            _sharedRadialMaterial = null;
             _sharedLitMaterial = null;
+            _softBeamTex = null;
+            _softRadialTex = null;
             _sharedMpb = null;
 
             DestroyObjectSafe(_ringMesh);
@@ -601,6 +753,102 @@ namespace GameLogic.View.Presentation.Events
             }
             CustomRingMeshes.Clear();
             FormalPrefabCache.Clear();
+        }
+
+        private static Material CreateSoftTexturedMaterial(string matName, Texture2D tex, bool additive)
+        {
+            Shader shader = PresentationMaterials.FindSoftParticleShader();
+            var mat = new Material(shader)
+            {
+                name = matName,
+                hideFlags = HideFlags.DontSave,
+                enableInstancing = true,
+                color = Color.white,
+                renderQueue = (int)RenderQueue.Transparent,
+            };
+            if (mat.HasProperty("_BaseMap"))
+            {
+                mat.SetTexture("_BaseMap", tex);
+            }
+            if (mat.HasProperty("_SrcBlend"))
+            {
+                mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            }
+            if (mat.HasProperty("_DstBlend"))
+            {
+                mat.SetFloat("_DstBlend", (float)(additive ? BlendMode.One : BlendMode.OneMinusSrcAlpha));
+            }
+            return mat;
+        }
+
+        private static Texture2D EnsureSoftBeamTexture()
+        {
+            if (_softBeamTex != null)
+            {
+                return _softBeamTex;
+            }
+            const int w = 32;
+            const int h = 64;
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, false, true)
+            {
+                name = "PL_EventSoftBeamTex",
+                wrapModeU = TextureWrapMode.Repeat,
+                wrapModeV = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear,
+                hideFlags = HideFlags.DontSave,
+            };
+            var px = new Color[w * h];
+            for (int y = 0; y < h; y++)
+            {
+                float v = y / (float)(h - 1);
+                // 底部 0..0.12 柔和渐入，中段通透，顶部 0.35..1.0 平滑消散至 0
+                float bottomFade = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(v / 0.12f));
+                float topFade = Mathf.Pow(1f - Mathf.SmoothStep(0.28f, 1f, v), 1.7f);
+                float vAlpha = bottomFade * topFade;
+                for (int x = 0; x < w; x++)
+                {
+                    float u = x / (float)w;
+                    float streak = 0.72f + 0.28f * Mathf.Sin(u * Mathf.PI * 6f);
+                    px[y * w + x] = new Color(1f, 1f, 1f, Mathf.Clamp01(vAlpha * streak));
+                }
+            }
+            tex.SetPixels(px);
+            tex.Apply(false, true);
+            _softBeamTex = tex;
+            return tex;
+        }
+
+        private static Texture2D EnsureSoftRadialTexture()
+        {
+            if (_softRadialTex != null)
+            {
+                return _softRadialTex;
+            }
+            const int size = 64;
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false, true)
+            {
+                name = "PL_EventSoftRadialTex",
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear,
+                hideFlags = HideFlags.DontSave,
+            };
+            var px = new Color[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                float dy = (y / (float)(size - 1)) * 2f - 1f;
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = (x / (float)(size - 1)) * 2f - 1f;
+                    float r = Mathf.Sqrt(dx * dx + dy * dy);
+                    float a = Mathf.Clamp01(1f - r);
+                    a = a * a * (3f - 2f * a);
+                    px[y * size + x] = new Color(1f, 1f, 1f, a);
+                }
+            }
+            tex.SetPixels(px);
+            tex.Apply(false, true);
+            _softRadialTex = tex;
+            return tex;
         }
 
         private static Material CreateSharedMaterial(PresentationMaterialUse use, string matName, int renderQueue)
@@ -665,15 +913,20 @@ namespace GameLogic.View.Presentation.Events
         {
             var mesh = new Mesh { name = "PL_EventDisc", hideFlags = HideFlags.DontSave };
             var verts = new Vector3[segments + 1];
+            var uvs = new Vector2[segments + 1];
             var norms = new Vector3[segments + 1];
             var tris = new int[segments * 3];
 
             verts[0] = Vector3.zero;
+            uvs[0] = new Vector2(0.5f, 0.5f);
             norms[0] = Vector3.up;
             for (int i = 0; i < segments; i++)
             {
                 float angle = (i / (float)segments) * Mathf.PI * 2f;
-                verts[i + 1] = new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle));
+                float c = Mathf.Cos(angle);
+                float s = Mathf.Sin(angle);
+                verts[i + 1] = new Vector3(c, 0f, s);
+                uvs[i + 1] = new Vector2(0.5f + c * 0.5f, 0.5f + s * 0.5f);
                 norms[i + 1] = Vector3.up;
                 int ti = i * 3;
                 int next = (i + 1) % segments + 1;
@@ -683,6 +936,7 @@ namespace GameLogic.View.Presentation.Events
             }
 
             mesh.vertices = verts;
+            mesh.uv = uvs;
             mesh.normals = norms;
             mesh.triangles = tris;
             mesh.RecalculateBounds();
@@ -694,17 +948,21 @@ namespace GameLogic.View.Presentation.Events
             var mesh = new Mesh { name = "PL_EventColumn", hideFlags = HideFlags.DontSave };
             int vertCount = segments * 2;
             var verts = new Vector3[vertCount];
+            var uvs = new Vector2[vertCount];
             var norms = new Vector3[vertCount];
             var tris = new int[segments * 6];
 
             for (int i = 0; i < segments; i++)
             {
-                float angle = (i / (float)segments) * Mathf.PI * 2f;
+                float u = i / (float)segments;
+                float angle = u * Mathf.PI * 2f;
                 float c = Mathf.Cos(angle);
                 float s = Mathf.Sin(angle);
                 int vi = i * 2;
                 verts[vi] = new Vector3(c * bottomR, 0f, s * bottomR);
                 verts[vi + 1] = new Vector3(c * topR, 1f, s * topR);
+                uvs[vi] = new Vector2(u, 0f);
+                uvs[vi + 1] = new Vector2(u, 1f);
                 var n = new Vector3(c, 0f, s);
                 norms[vi] = n;
                 norms[vi + 1] = n;
@@ -720,6 +978,7 @@ namespace GameLogic.View.Presentation.Events
             }
 
             mesh.vertices = verts;
+            mesh.uv = uvs;
             mesh.normals = norms;
             mesh.triangles = tris;
             mesh.RecalculateBounds();

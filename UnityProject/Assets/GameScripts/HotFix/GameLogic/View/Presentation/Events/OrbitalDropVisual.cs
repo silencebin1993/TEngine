@@ -126,7 +126,7 @@ namespace GameLogic.View.Presentation.Events
             GameObject trailGo = WorldEventVisualBase.CreateVisualObject(
                 "OrbitalMeteorTrail",
                 WorldEventVisualBase.GetCylinderMesh(),
-                WorldEventVisualBase.SharedTransparentMaterial,
+                WorldEventVisualBase.SharedBeamMaterial,
                 TrailColor);
             trailGo.transform.position = ViewOrigin.ToView(impactPos + Vector3.up * SpawnAltitude);
             trailGo.transform.localScale = new Vector3(0.42f, 6.0f, 0.42f);

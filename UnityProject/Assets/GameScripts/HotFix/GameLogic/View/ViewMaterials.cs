@@ -33,17 +33,20 @@ namespace GameLogic.View
             {
                 return existing;
             }
-            Shader shader = Shader.Find(shaderName);
+            string effectiveShader = (color.a < 0.995f && !BinGames.Presentation.PresentationMaterials.IsBuiltIn && shaderName == StandardShader)
+                ? BinGames.Presentation.PresentationMaterials.ShaderName(BinGames.Presentation.PresentationMaterialUse.Transparent)
+                : shaderName;
+            Shader shader = Shader.Find(effectiveShader);
             if (shader == null)
             {
                 // PL-RP-02：Player 里 shader 被剥离时不抛 ArgumentNullException，退到常驻包含的实例化无光照 shader（两套管线都能画）
-                Debug.LogError($"[ViewMaterials] 找不到 shader {shaderName}，退回 {BinGames.Presentation.PresentationMaterials.FallbackShader}");
+                Debug.LogError($"[ViewMaterials] 找不到 shader {effectiveShader}，退回 {BinGames.Presentation.PresentationMaterials.FallbackShader}");
                 shader = Shader.Find(BinGames.Presentation.PresentationMaterials.FallbackShader);
             }
             var material = new Material(shader)
             {
                 color = color,
-                name = $"ViewMaterial {shaderName} #{key:X8}",
+                name = $"ViewMaterial {effectiveShader} #{key:X8}",
                 hideFlags = HideFlags.DontSave,
             };
             Cache[(shaderName, key)] = material;

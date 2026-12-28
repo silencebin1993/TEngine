@@ -1172,6 +1172,9 @@ namespace BinGames.Presentation
         private double _lastTime = double.NaN;
         private static TurretRigModule s_owner;
 
+        /// <summary>可选只读状态同步钩子（由热更层 TurretRigAdapter / FormalArtRuntimeBridge 注册，零修改模拟内核）。</summary>
+        public static Action OnBeforeTick;
+
         public string Id => PresentationFeatureRegistry.TurretRigId;
 
         public bool IsOwner => ReferenceEquals(s_owner, this);
@@ -1224,6 +1227,10 @@ namespace BinGames.Presentation
             if (!IsOwner)
             {
                 return;
+            }
+            if (frame.InWorld && OnBeforeTick != null)
+            {
+                OnBeforeTick.Invoke();
             }
             int count = TurretRigSystem.Count;
             if (count == 0)

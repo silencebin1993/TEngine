@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using GameLogic.Campaign;
 using GameLogic.Campaign.Regions;
 using GameLogic.Core;
+using GameLogic.View.Presentation.Art;
 using UnityEngine;
 
 namespace GameLogic.View
@@ -87,6 +88,7 @@ namespace GameLogic.View
             Renderer r = go.GetComponent<Renderer>();
             r.sharedMaterial = ViewMaterials.Standard(new Color(0.95f, 0.78f, 0.25f));
             r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            PresentationArt.DressProp(go, "event_drop_pod", ArtAnchorLayout.BuildingCube);
             Pods.Add(go);
             return go;
         }

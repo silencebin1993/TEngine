@@ -132,7 +132,8 @@ namespace GameLogic.View.Presentation.Events
             Vector3 pos,
             int phase,
             double nowSeconds,
-            float telegraphSeconds = DefaultTelegraphSeconds)
+            float telegraphSeconds = DefaultTelegraphSeconds,
+            bool spawnStandaloneModel = true)
         {
             if (!_enabled)
             {
@@ -158,11 +159,11 @@ namespace GameLogic.View.Presentation.Events
 
             GameObject ringGo = WorldEventVisualBase.CreateVisualObject(
                 "BossPhaseWarnRing",
-                WorldEventVisualBase.GetRingMesh(32, 0.74f, 1.0f),
+                WorldEventVisualBase.GetRingMesh(32, 0.86f, 1.0f),
                 WorldEventVisualBase.SharedTransparentMaterial,
                 factionColor);
             ringGo.transform.position = ViewOrigin.ToView(pos + Vector3.up * GroundY);
-            ringGo.transform.localScale = new Vector3(3.4f, 1f, 3.4f);
+            ringGo.transform.localScale = new Vector3(5.6f, 1f, 5.6f);
 
             var chunks = new DetachedChunk[DetachChunkCount];
             for (int i = 0; i < DetachChunkCount; i++)
@@ -187,9 +188,11 @@ namespace GameLogic.View.Presentation.Events
                 };
             }
 
-            GameObject bossModelGo = WorldEventVisualBase.TryInstantiateFormalPrefab(
-                WorldEventVisualBase.BossPrefabPathForFaction(faction),
-                $"BossFormal_{faction}");
+            GameObject bossModelGo = spawnStandaloneModel
+                ? WorldEventVisualBase.TryInstantiateFormalPrefab(
+                    WorldEventVisualBase.BossPrefabPathForFaction(faction),
+                    $"BossFormal_{faction}")
+                : null;
             if (bossModelGo != null)
             {
                 bossModelGo.transform.position = ViewOrigin.ToView(pos);
@@ -265,7 +268,7 @@ namespace GameLogic.View.Presentation.Events
                 {
                     float pulse = WorldEventVisualBase.EvaluatePulse01(nowSeconds, bossHz, flashReduced);
                     float progress = Mathf.Clamp01((float)(elapsed / entry.TelegraphSeconds));
-                    float radius = Mathf.Lerp(2.4f, 4.4f, progress);
+                    float radius = Mathf.Lerp(5.4f, 6.6f, progress);
                     if (entry.RingGo != null)
                     {
                         entry.RingGo.transform.localScale = new Vector3(radius, 1f, radius);
@@ -304,7 +307,7 @@ namespace GameLogic.View.Presentation.Events
 
                     if (entry.RingGo != null)
                     {
-                        float shockRadius = Mathf.Lerp(3.0f, 8.6f, t);
+                        float shockRadius = Mathf.Lerp(5.6f, 9.6f, t);
                         entry.RingGo.transform.localScale = new Vector3(shockRadius, 1f, shockRadius);
                     }
                     if (entry.RingRenderer != null)
@@ -339,7 +342,7 @@ namespace GameLogic.View.Presentation.Events
                 }
             }
 
-            if (_megaStage > 0 && _megaPlinthGo != null)
+            if (_megaStage > 0 && (_megaFormalGo != null || _megaPlinthGo != null))
             {
                 UpdateMegastructureTransforms(nowSeconds, flashReduced);
             }
@@ -398,13 +401,13 @@ namespace GameLogic.View.Presentation.Events
 
             if (_megaFormalGo != null)
             {
-                // 正式巨构已加载时，叠加简洁能量核心光柱表达阶段能量上升，不生成杂乱的圆柱/方块替身
+                // 正式巨构已加载时，叠加顶部渐隐柔光能量束表达阶段能量上升，不生成硬边塑料圆柱
                 if (_megaCoreColumnGo == null)
                 {
                     _megaCoreColumnGo = WorldEventVisualBase.CreateVisualObject(
                         "MegaCoreColumn",
                         WorldEventVisualBase.GetCylinderMesh(),
-                        WorldEventVisualBase.SharedGlowMaterial,
+                        WorldEventVisualBase.SharedBeamMaterial,
                         MegaLitColor);
                     _megaCoreColumnRenderer = _megaCoreColumnGo.GetComponent<Renderer>();
                     ActiveObjectCount++;

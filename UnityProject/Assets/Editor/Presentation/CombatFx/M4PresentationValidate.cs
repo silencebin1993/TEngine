@@ -544,6 +544,18 @@ namespace GameLogic.EditorTools
                        Mathf.Abs(outAmp - 0.70f) <= 1e-4f,
                     $"降低闪光系数：alpha×{reducedInst.AlphaScale:F2}、amp×{reducedInst.AmplitudeScale:F2}、scale(2.0→{reducedInst.Scale:F2})");
 
+                // 3e-2. 真实 63-Prefab 粒子实例化池闭环：Spawn 激活场景 ParticleSystem，到期 Tick 归零零残留
+                BinGames.Presentation.VfxPool.Clear();
+                int visHandle = VfxCueBinding.SpawnByPrefab("vfx_attack_explosion", VfxPriority.P0_AlertBoss, Vector3.zero, 1.5f, 0.25f);
+                int activeVisualsOnSpawn = VfxCueBinding.ActiveVisualCount;
+                for (int f = 0; f < 30; f++)
+                {
+                    BinGames.Presentation.VfxPool.Tick(FixedDt);
+                }
+                int activeVisualsAfterExpire = VfxCueBinding.ActiveVisualCount;
+                Expect(visHandle > 0 && activeVisualsOnSpawn >= 1 && activeVisualsAfterExpire == 0,
+                    $"VfxPool 真实正式粒子实例化池闭环：Spawn 激活={activeVisualsOnSpawn}(>=1)、到期回收={activeVisualsAfterExpire}(==0)");
+
                 // 3f. pl.vfx 关时 OnLocatedCue / IsClaimedByPL 置空
                 bool boundOn = FeedbackCues.OnLocatedCue != null && FeedbackVfxPresenter.IsClaimedByPL != null;
                 PresentationFeatureRegistry.Set(PresentationFeatureRegistry.VfxId, false);

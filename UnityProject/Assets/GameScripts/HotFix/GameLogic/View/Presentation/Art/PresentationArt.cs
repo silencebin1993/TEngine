@@ -91,10 +91,35 @@ namespace GameLogic.View.Presentation.Art
                 baseId).Forget();
         }
 
-        public static void Undress(GameObject hitbox)
+        public static void DressProp(GameObject hitbox, string propContentId, ArtAnchorLayout layout = ArtAnchorLayout.BuildingCube)
         {
             if (!IsEnabled) return;
+            if (hitbox == null || string.IsNullOrEmpty(propContentId)) return;
+
+            ArtViewFactory.DressAsync(
+                hitbox,
+                "env",
+                propContentId,
+                layout).Forget();
+        }
+
+        public static void DressItem(GameObject hitbox, string itemContentId)
+        {
+            if (!IsEnabled) return;
+            if (hitbox == null || string.IsNullOrEmpty(itemContentId)) return;
+
+            ArtViewFactory.DressAsync(
+                hitbox,
+                "item",
+                itemContentId,
+                ArtAnchorLayout.BuildingCube).Forget();
+        }
+
+        public static void Undress(GameObject hitbox)
+        {
             if (hitbox == null) return;
+            // 即使运行期先开后关 pl.art / pl.host，只要先前为该命中盒装配过正式资产，仍须成对释放句柄与还原渲染器
+            if (!IsEnabled && !ArtViewFactory.HasAnyRecord(hitbox)) return;
 
             ArtViewFactory.Undress(hitbox);
         }

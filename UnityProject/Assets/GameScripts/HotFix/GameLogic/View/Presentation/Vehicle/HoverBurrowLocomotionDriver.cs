@@ -196,16 +196,7 @@ namespace GameLogic.View.Presentation.Vehicle
 
             if (_spinners.Count > 0)
             {
-                for (int i = 0; i < _thrusters.Count; i++)
-            {
-                ThrusterSlot ts = _thrusters[i];
-                if (ts.Node != null)
-                {
-                    ts.Node.localRotation = ts.BaseLocalRotation;
-                }
-            }
-
-            for (int i = 0; i < _spinners.Count; i++)
+                for (int i = 0; i < _spinners.Count; i++)
                 {
                     SpinnerSlot slot = _spinners[i];
                     if (slot.Node != null)
