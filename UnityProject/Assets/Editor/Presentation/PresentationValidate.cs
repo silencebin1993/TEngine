@@ -82,6 +82,9 @@ namespace GameLogic.EditorTools
             // PL-LOG-02 / PL-LOG-03 Group 1C
             ("LogStatus", Group1CValidate.LogStatus),
             ("LogLifecycle", Group1CValidate.LogLifecycle),
+            // PL-NS-01 / PL-SHOW-01 Group 1D
+            ("NorthStarDoc", Group1DValidate.NorthStarDoc),
+            ("ShowJourney", Group1DValidate.ShowJourney),
         };
 
         private static StringBuilder _report;
