@@ -59,6 +59,8 @@ namespace BinGames.Presentation
         public const string VfxId = "pl.vfx";
         /// <summary>M4 / PL-LOG-02 建筑工作动效（BuildingWorkAnimModule）：正式游戏登记，PL 分支开、合主线关。</summary>
         public const string BldAnimId = "pl.bldanim";
+        /// <summary>M5 / PL-EVT-01 世界事件演出调度与八项事件视觉（WorldEventsPresentationModule）：正式游戏登记，PL 分支开、合主线关。</summary>
+        public const string EventsId = "pl.events";
 
         private static readonly PresentationFeature[] Table =
         {
@@ -73,6 +75,7 @@ namespace BinGames.Presentation
             new PresentationFeature(MorphId, "MorphShowcaseModule", true, false, "-"),
             new PresentationFeature(VfxId, "VfxPoolModule", true, false, "-"),
             new PresentationFeature(BldAnimId, "BuildingWorkAnimModule", true, false, "-"),
+            new PresentationFeature(EventsId, "WorldEventsPresentationModule", true, false, "-"),
         };
 
         private static readonly Dictionary<string, bool> State = new Dictionary<string, bool>(StringComparer.Ordinal);

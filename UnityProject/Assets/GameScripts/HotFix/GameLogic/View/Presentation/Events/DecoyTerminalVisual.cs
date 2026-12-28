@@ -1,0 +1,367 @@
+// M5 / PL-EVT-01 Event 5: Decoy Terminal flaw glint and ambush shockwave visual.
+using System.Collections.Generic;
+using BinGames.Presentation;
+using BinGames.Sim;
+using GameLogic.View.Presentation.Vfx;
+using UnityEngine;
+
+namespace GameLogic.View.Presentation.Events
+{
+    /// <summary>
+    /// Decoy terminal presentation visual:
+    /// 1) Subtle pulsing flaw glint at the decoy terminal (pulse strictly &lt;= 2.0 Hz);
+    /// 2) Ambush warning ring (telegraph &gt;= 0.8 s) followed by P0 ambush shockwave burst.
+    /// Zero colliders, zero cloned materials, zero GC when idle, cleans to 0 objects.
+    /// </summary>
+    public sealed class DecoyTerminalVisual : IWorldEventVisual
+    {
+        public const float DecoyGlintPulseHz = 1.8f;
+        public const float MaxDecoyPulseHz = 2.0f;
+        public const float DefaultDecoyDuration = 6.0f;
+        public const float DefaultAmbushTelegraphSeconds = 0.8f;
+        public const float AmbushShockwaveSeconds = 0.65f;
+        public const float GroundY = 0.09f;
+
+        private static readonly Color GlintCoreColor = new Color(1.0f, 0.78f, 0.25f, 0.88f);
+        private static readonly Color GlintRingColor = new Color(0.98f, 0.62f, 0.16f, 0.55f);
+        private static readonly Color AmbushWarnColor = new Color(1.0f, 0.26f, 0.14f, 0.90f);
+        private static readonly Color AmbushShockColor = new Color(1.0f, 0.44f, 0.16f, 0.92f);
+
+        private struct DecoyEntry
+        {
+            public Vector3 WorldPos;
+            public double StartSeconds;
+            public float Duration;
+            public GameObject CoreGo;
+            public Renderer CoreRenderer;
+            public GameObject RingGo;
+            public Renderer RingRenderer;
+        }
+
+        private struct AmbushEntry
+        {
+            public Vector3 WorldPos;
+            public double StartSeconds;
+            public float TelegraphSeconds;
+            public float TotalDuration;
+            public bool ShockwaveFired;
+            public GameObject RingGo;
+            public Renderer RingRenderer;
+            public GameObject ColumnGo;
+            public Renderer ColumnRenderer;
+        }
+
+        private readonly List<DecoyEntry> _decoys = new List<DecoyEntry>(4);
+        private readonly List<AmbushEntry> _ambushes = new List<AmbushEntry>(4);
+        private bool _enabled = true;
+
+        public string EventId => WorldEventIds.Decoy;
+
+        public bool Enabled
+        {
+            get => _enabled;
+            set
+            {
+                if (_enabled == value)
+                {
+                    return;
+                }
+                _enabled = value;
+                if (!_enabled)
+                {
+                    Clear();
+                }
+            }
+        }
+
+        public int ActiveObjectCount { get; private set; }
+        public int DecoyCount => _decoys.Count;
+        public int AmbushCount => _ambushes.Count;
+        public int AmbushShockwaveCount { get; private set; }
+        public float LastTelegraphSeconds { get; private set; }
+        public float LastPulseHz { get; private set; }
+
+        /// <summary>Spawns a subtle flaw glint beacon at a decoy terminal (pulse capped &lt;= 2.0 Hz).</summary>
+        public void TriggerDecoy(Vector3 pos, double nowSeconds)
+        {
+            TriggerDecoy(pos, nowSeconds, DefaultDecoyDuration);
+        }
+
+        /// <summary>Spawns a subtle flaw glint beacon at a decoy terminal with explicit duration.</summary>
+        public void TriggerDecoy(Vector3 pos, double nowSeconds, float duration)
+        {
+            if (!_enabled)
+            {
+                return;
+            }
+
+            float safeDuration = duration > 0.2f ? duration : DefaultDecoyDuration;
+            float clampedHz = Mathf.Min(WorldEventVisualBase.ClampPulseHz(DecoyGlintPulseHz), MaxDecoyPulseHz);
+            LastPulseHz = clampedHz;
+
+            GameObject coreGo = WorldEventVisualBase.CreateVisualObject(
+                "DecoyFlawCore",
+                WorldEventVisualBase.GetSphereShellMesh(),
+                WorldEventVisualBase.SharedGlowMaterial,
+                GlintCoreColor);
+            coreGo.transform.position = ViewOrigin.ToView(pos + Vector3.up * 0.65f);
+            coreGo.transform.localScale = Vector3.one * 0.34f;
+
+            GameObject ringGo = WorldEventVisualBase.CreateVisualObject(
+                "DecoyFlawRing",
+                WorldEventVisualBase.GetRingMesh(24, 0.72f, 1.0f),
+                WorldEventVisualBase.SharedTransparentMaterial,
+                GlintRingColor);
+            ringGo.transform.position = ViewOrigin.ToView(pos + Vector3.up * GroundY);
+            ringGo.transform.localScale = new Vector3(1.1f, 1f, 1.1f);
+
+            _decoys.Add(new DecoyEntry
+            {
+                WorldPos = pos,
+                StartSeconds = nowSeconds,
+                Duration = safeDuration,
+                CoreGo = coreGo,
+                CoreRenderer = coreGo.GetComponent<Renderer>(),
+                RingGo = ringGo,
+                RingRenderer = ringGo.GetComponent<Renderer>(),
+            });
+            ActiveObjectCount += 2;
+        }
+
+        /// <summary>Triggers the decoy ambush sequence with warning ring clamped &gt;= 0.8 s and P0 VfxPool shockwave.</summary>
+        public void TriggerAmbush(Vector3 pos, double nowSeconds)
+        {
+            TriggerAmbush(pos, nowSeconds, DefaultAmbushTelegraphSeconds);
+        }
+
+        /// <summary>Triggers the decoy ambush sequence with requested telegraph clamped &gt;= 0.8 s.</summary>
+        public void TriggerAmbush(Vector3 pos, double nowSeconds, float telegraphSeconds)
+        {
+            if (!_enabled)
+            {
+                return;
+            }
+
+            float safeTelegraph = WorldEventVisualBase.ClampTelegraphSeconds(telegraphSeconds);
+            LastTelegraphSeconds = safeTelegraph;
+            LastPulseHz = Mathf.Min(WorldEventVisualBase.ClampPulseHz(DecoyGlintPulseHz), MaxDecoyPulseHz);
+
+            VfxCueBinding.SpawnByPrefab(
+                "vfx_warning_ground",
+                VfxPriority.P0_AlertBoss,
+                pos + Vector3.up * GroundY,
+                2.4f,
+                safeTelegraph,
+                ProceduralVfxRecipe.WarningCircle);
+
+            GameObject ringGo = WorldEventVisualBase.CreateVisualObject(
+                "DecoyAmbushRing",
+                WorldEventVisualBase.GetRingMesh(32, 0.76f, 1.0f),
+                WorldEventVisualBase.SharedTransparentMaterial,
+                AmbushWarnColor);
+            ringGo.transform.position = ViewOrigin.ToView(pos + Vector3.up * GroundY);
+            ringGo.transform.localScale = new Vector3(2.8f, 1f, 2.8f);
+
+            GameObject columnGo = WorldEventVisualBase.CreateVisualObject(
+                "DecoyAmbushColumn",
+                WorldEventVisualBase.GetCylinderMesh(),
+                WorldEventVisualBase.SharedGlowMaterial,
+                AmbushShockColor);
+            columnGo.transform.position = ViewOrigin.ToView(pos + Vector3.up * GroundY);
+            columnGo.transform.localScale = new Vector3(0.8f, 0.1f, 0.8f);
+            columnGo.SetActive(false);
+
+            _ambushes.Add(new AmbushEntry
+            {
+                WorldPos = pos,
+                StartSeconds = nowSeconds,
+                TelegraphSeconds = safeTelegraph,
+                TotalDuration = safeTelegraph + AmbushShockwaveSeconds,
+                ShockwaveFired = false,
+                RingGo = ringGo,
+                RingRenderer = ringGo.GetComponent<Renderer>(),
+                ColumnGo = columnGo,
+                ColumnRenderer = columnGo.GetComponent<Renderer>(),
+            });
+            ActiveObjectCount += 2;
+        }
+
+        public void Tick(double nowSeconds, float dt, bool flashReduced)
+        {
+            if (_decoys.Count == 0 && _ambushes.Count == 0)
+            {
+                return;
+            }
+
+            float hz = Mathf.Min(WorldEventVisualBase.ClampPulseHz(DecoyGlintPulseHz), MaxDecoyPulseHz);
+            bool anyRemoved = false;
+
+            for (int i = _decoys.Count - 1; i >= 0; i--)
+            {
+                DecoyEntry entry = _decoys[i];
+                double elapsed = nowSeconds - entry.StartSeconds;
+                if (elapsed >= entry.Duration)
+                {
+                    DestroyDecoyObjects(in entry);
+                    _decoys.RemoveAt(i);
+                    anyRemoved = true;
+                    continue;
+                }
+
+                float pulse = WorldEventVisualBase.EvaluatePulse01(nowSeconds, hz, flashReduced);
+                float coreScale = 0.28f + 0.12f * pulse;
+                if (entry.CoreGo != null)
+                {
+                    entry.CoreGo.transform.localScale = Vector3.one * coreScale;
+                }
+                if (entry.CoreRenderer != null)
+                {
+                    Color c = GlintCoreColor;
+                    c.a = WorldEventVisualBase.ApplyFlashAlpha(0.55f + 0.35f * pulse, flashReduced);
+                    WorldEventVisualBase.ApplyColor(entry.CoreRenderer, c, c * 1.4f);
+                }
+
+                float ringScale = 0.95f + 0.45f * pulse;
+                if (entry.RingGo != null)
+                {
+                    entry.RingGo.transform.localScale = new Vector3(ringScale, 1f, ringScale);
+                }
+                if (entry.RingRenderer != null)
+                {
+                    Color rc = GlintRingColor;
+                    rc.a = WorldEventVisualBase.ApplyFlashAlpha(0.28f + 0.32f * (1f - pulse), flashReduced);
+                    WorldEventVisualBase.ApplyColor(entry.RingRenderer, rc);
+                }
+            }
+
+            for (int i = _ambushes.Count - 1; i >= 0; i--)
+            {
+                AmbushEntry entry = _ambushes[i];
+                double elapsed = nowSeconds - entry.StartSeconds;
+                if (elapsed >= entry.TotalDuration)
+                {
+                    DestroyAmbushObjects(in entry);
+                    _ambushes.RemoveAt(i);
+                    anyRemoved = true;
+                    continue;
+                }
+
+                if (elapsed < entry.TelegraphSeconds)
+                {
+                    float pulse = WorldEventVisualBase.EvaluatePulse01(nowSeconds, hz, flashReduced);
+                    float progress = Mathf.Clamp01((float)(elapsed / entry.TelegraphSeconds));
+                    float ringRadius = Mathf.Lerp(1.8f, 3.6f, progress);
+                    if (entry.RingGo != null)
+                    {
+                        entry.RingGo.transform.localScale = new Vector3(ringRadius, 1f, ringRadius);
+                    }
+                    if (entry.RingRenderer != null)
+                    {
+                        Color wc = AmbushWarnColor;
+                        wc.a = WorldEventVisualBase.ApplyFlashAlpha(0.45f + 0.45f * pulse, flashReduced);
+                        WorldEventVisualBase.ApplyColor(entry.RingRenderer, wc);
+                    }
+                }
+                else
+                {
+                    if (!entry.ShockwaveFired)
+                    {
+                        entry.ShockwaveFired = true;
+                        AmbushShockwaveCount++;
+                        VfxCueBinding.SpawnByPrefab(
+                            "vfx_attack_explosion",
+                            VfxPriority.P0_AlertBoss,
+                            entry.WorldPos + Vector3.up * GroundY,
+                            3.0f,
+                            AmbushShockwaveSeconds,
+                            ProceduralVfxRecipe.Burst);
+                        if (entry.ColumnGo != null)
+                        {
+                            entry.ColumnGo.SetActive(true);
+                        }
+                    }
+
+                    float t = Mathf.Clamp01((float)((elapsed - entry.TelegraphSeconds) / AmbushShockwaveSeconds));
+                    float fade = 1f - t;
+                    float ringRadius = Mathf.Lerp(1.6f, 6.2f, t);
+                    if (entry.RingGo != null)
+                    {
+                        entry.RingGo.transform.localScale = new Vector3(ringRadius, 1f, ringRadius);
+                    }
+                    if (entry.RingRenderer != null)
+                    {
+                        Color sc = AmbushShockColor;
+                        sc.a = WorldEventVisualBase.ApplyFlashAlpha(0.92f * fade, flashReduced);
+                        WorldEventVisualBase.ApplyColor(entry.RingRenderer, sc, sc * 1.2f);
+                    }
+                    if (entry.ColumnGo != null)
+                    {
+                        float colW = Mathf.Lerp(2.2f, 0.45f, t);
+                        float colH = Mathf.Lerp(4.2f, 0.3f, t);
+                        entry.ColumnGo.transform.localScale = new Vector3(colW, colH, colW);
+                    }
+                    if (entry.ColumnRenderer != null)
+                    {
+                        Color cc = AmbushShockColor;
+                        cc.a = WorldEventVisualBase.ApplyFlashAlpha(0.75f * fade, flashReduced);
+                        WorldEventVisualBase.ApplyColor(entry.ColumnRenderer, cc, cc * 1.3f);
+                    }
+                    _ambushes[i] = entry;
+                }
+            }
+
+            if (anyRemoved && _decoys.Count == 0 && _ambushes.Count == 0)
+            {
+                WorldEventVisualBase.DestroyEventsRootIfEmpty();
+            }
+        }
+
+        public void Clear()
+        {
+            for (int i = 0; i < _decoys.Count; i++)
+            {
+                DecoyEntry entry = _decoys[i];
+                DestroyDecoyObjects(in entry);
+            }
+            _decoys.Clear();
+
+            for (int i = 0; i < _ambushes.Count; i++)
+            {
+                AmbushEntry entry = _ambushes[i];
+                DestroyAmbushObjects(in entry);
+            }
+            _ambushes.Clear();
+
+            ActiveObjectCount = 0;
+            WorldEventVisualBase.DestroyEventsRootIfEmpty();
+        }
+
+        private void DestroyDecoyObjects(in DecoyEntry entry)
+        {
+            if (entry.CoreGo != null)
+            {
+                WorldEventVisualBase.DestroyObjectSafe(entry.CoreGo);
+                ActiveObjectCount = Mathf.Max(0, ActiveObjectCount - 1);
+            }
+            if (entry.RingGo != null)
+            {
+                WorldEventVisualBase.DestroyObjectSafe(entry.RingGo);
+                ActiveObjectCount = Mathf.Max(0, ActiveObjectCount - 1);
+            }
+        }
+
+        private void DestroyAmbushObjects(in AmbushEntry entry)
+        {
+            if (entry.RingGo != null)
+            {
+                WorldEventVisualBase.DestroyObjectSafe(entry.RingGo);
+                ActiveObjectCount = Mathf.Max(0, ActiveObjectCount - 1);
+            }
+            if (entry.ColumnGo != null)
+            {
+                WorldEventVisualBase.DestroyObjectSafe(entry.ColumnGo);
+                ActiveObjectCount = Mathf.Max(0, ActiveObjectCount - 1);
+            }
+        }
+    }
+}

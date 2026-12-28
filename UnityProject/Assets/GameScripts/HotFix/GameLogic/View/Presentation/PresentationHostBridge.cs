@@ -29,6 +29,7 @@ namespace GameLogic.View.Presentation
             new Morph.MorphShowcaseModule(), // PL-MORPH-01
             new VfxPoolModule(), // PL-VFX-01 / PL-VFX-02
             new Building.BuildingWorkAnimModule(), // PL-LOG-02 / PL-LOG-03
+            new Events.WorldEventsPresentationModule(), // M5 / PL-EVT-01
         };
 
         private static bool _registered;

@@ -70,6 +70,8 @@ namespace GameLogic.EditorTools
             ("MorphShowcase", M4PresentationValidate.MorphShowcase),
             ("VfxPool", M4PresentationValidate.VfxPool),
             ("BuildingWorkAnim", M4PresentationValidate.BuildingWorkAnim),
+            // M5 / PL-EVT-01 World events quantitative validate
+            ("WorldEvents", WorldEventsValidate.Run),
         };
 
         private static StringBuilder _report;
