@@ -42,6 +42,7 @@ namespace BinGames.PresentationLab
         public int ChassisIndex;
         public bool UsingFormalAsset;
         public bool UsingSharedVatMaterials;
+        public bool UsingIk;
         public float GroundOffsetY;
         public float HalfLength;
         public float HalfWidth;
@@ -112,7 +113,8 @@ namespace BinGames.PresentationLab
         private const float HoverBobAmplitudeY = 0.035f;
         private const float LaneDriveZMin = 2.5f;
         private const float LaneDriveZMax = 33.5f;
-        private const float LaneVatPhaseSpeedScale = 0.45f;
+        // VAT v2 展区默认推进速率：1.38 m/周期 × (24 fps / 32 帧) = 1.035 m/s（维持原 1.333s/周期观感）
+        private const float VatShowcaseWalkSpeed = 1.035f;
 
         private const int TerrainSegX = 240;
         private const int TerrainSegZ = 300;
@@ -242,6 +244,7 @@ namespace BinGames.PresentationLab
         public int VatUnitCount { get; private set; }
         public bool VatUsingMergedAsset { get; private set; }
         public bool VatAllInstancesShareMaterials { get; private set; }
+        public bool LaneLeggedUsingIk { get; private set; }
         public bool LaneDemosUsingFormalAssets { get; private set; }
         public bool StressZoneUsingFormalAssets { get; private set; }
         public Vector3 StressPadCenter => new Vector3(StressPadCenterX, 0f, StressPadCenterZ);
@@ -309,6 +312,7 @@ namespace BinGames.PresentationLab
             public int ChassisIndex;
             public bool UsingFormalAsset;
             public bool UsingSharedVatMaterials;
+            public bool UsingIk;
             public float GroundOffsetY;
             public float HalfLength;
             public float HalfWidth;
@@ -331,6 +335,7 @@ namespace BinGames.PresentationLab
             public float Phase;
             public float VatPhase;
             public float PrevZ;
+            public float CurrentSignedSpeed;
             public float WheelAngleDeg;
             public float SpinAngleDeg;
             public ChassisDeformationRig DeformRig;
@@ -394,7 +399,7 @@ namespace BinGames.PresentationLab
 
             EnsureGroundModule(MicroReliefSurfaceSampler.CreateCompositeLab());
             ApplyCameraPreset(CameraPreset);
-            RefreshVatPropertyBlocks(1f);
+            RefreshVatPropertyBlocks(0f);
             StepSimulation(0f);
         }
 
@@ -438,6 +443,7 @@ namespace BinGames.PresentationLab
             SharedVatMaterials = Array.Empty<Material>();
             VatUsingMergedAsset = false;
             VatAllInstancesShareMaterials = false;
+            LaneLeggedUsingIk = false;
             LaneDemosUsingFormalAssets = false;
             StressZoneUsingFormalAssets = false;
             StressUnitCount = 0;
@@ -465,8 +471,9 @@ namespace BinGames.PresentationLab
 
             UpdateLaneDemos(gameDt);
             UpdateStressVehicles(gameDt);
-            RefreshVatPropertyBlocks(Paused ? 0f : Mathf.Clamp(SlowMotion, 0.05f, 1f));
+            UpdateVat100Showcase(gameDt);
 
+            bool anyLeggedIk = false;
             if (GroundModule != null && _moduleRegistered)
             {
                 var frame = new PresentationFrame(clampedReal, gameDt, _simTicks / 60.0, _simTicks, alpha,
@@ -476,8 +483,44 @@ namespace BinGames.PresentationLab
                 MicroReliefSurfaceSampler activeSampler = GroundModule.ActiveSampler;
                 for (int i = 0; i < _laneDemos.Count; i++)
                 {
-                    _laneDemos[i].DeformRig?.Update(gameDt, in activeSampler);
+                    DemoVehicle v = _laneDemos[i];
+                    if (v.UsingIk)
+                    {
+                        anyLeggedIk = true;
+                        LeggedIkGaitSystem.SetKinematicInput(
+                            v.Key,
+                            v.Root.position,
+                            v.Root.rotation,
+                            new float3(0f, 0f, v.CurrentSignedSpeed),
+                            0f);
+                    }
+                    else
+                    {
+                        v.DeformRig?.Update(gameDt, in activeSampler);
+                    }
                 }
+            }
+            else
+            {
+                for (int i = 0; i < _laneDemos.Count; i++)
+                {
+                    DemoVehicle v = _laneDemos[i];
+                    if (v.UsingIk)
+                    {
+                        anyLeggedIk = true;
+                        LeggedIkGaitSystem.SetKinematicInput(
+                            v.Key,
+                            v.Root.position,
+                            v.Root.rotation,
+                            new float3(0f, 0f, v.CurrentSignedSpeed),
+                            0f);
+                    }
+                }
+            }
+
+            if (anyLeggedIk)
+            {
+                LeggedIkGaitSystem.StepAll(gameDt);
             }
 
             RefreshDemoTelemetry();
@@ -783,6 +826,10 @@ namespace BinGames.PresentationLab
         {
             for (int i = 0; i < _laneDemos.Count; i++)
             {
+                if (_laneDemos[i].UsingIk)
+                {
+                    LeggedIkGaitSystem.Unregister(_laneDemos[i].Key, this);
+                }
                 VehicleGroundSystem.Unregister(_laneDemos[i].Key, this);
             }
             for (int i = 0; i < _stressVehicles.Count; i++)
@@ -1216,6 +1263,7 @@ namespace BinGames.PresentationLab
             }
 
             bool allFormal = true;
+            bool allLeggedIk = true;
             int seq = 0;
             for (int t = 0; t < TerrainSpecs.Length; t++)
             {
@@ -1230,9 +1278,13 @@ namespace BinGames.PresentationLab
                     if (chassis.IsLeggedVat)
                     {
                         v = CreateLeggedVatDemoVehicle(group, demoName, LaneDemoKeyBase + seq, t, terrain.Name, c, chassis, chassisPrefabs[c]);
-                        if (v.VatRenderer != null)
+                        if (!v.UsingIk)
                         {
-                            _laneVatRenderers.Add(v.VatRenderer);
+                            allLeggedIk = false;
+                            if (v.VatRenderer != null)
+                            {
+                                _laneVatRenderers.Add(v.VatRenderer);
+                            }
                         }
                     }
                     else
@@ -1274,12 +1326,13 @@ namespace BinGames.PresentationLab
                     VehicleGroundSystem.SetChassisCompliance(v.Key, jounce, droop, bellyClearance);
 
                     var deformRig = new ChassisDeformationRig();
-                    ChassisDeformKind deformKind = ResolveChassisDeformKind(chassis);
+                    // 方案 1：实时真锁脚 IK 六足由 LeggedIkGaitSystem 驱动 18 关节贴合地形，不再叠加 VAT 四角 Y 偏移
+                    ChassisDeformKind deformKind = v.UsingIk ? ChassisDeformKind.None : ResolveChassisDeformKind(chassis);
                     deformRig.Bind(
                         v.ModelNode,
                         deformKind,
                         createWheeledAxleLinks: true,
-                        leggedVatRenderer: chassis.IsLeggedVat ? v.VatRenderer : null,
+                        leggedVatRenderer: (!v.UsingIk && chassis.IsLeggedVat) ? v.VatRenderer : null,
                         halfLength: chassis.HalfLength,
                         halfWidth: chassis.HalfWidth);
                     v.DeformRig = deformRig;
@@ -1295,6 +1348,7 @@ namespace BinGames.PresentationLab
                         ChassisIndex = v.ChassisIndex,
                         UsingFormalAsset = v.UsingFormalAsset,
                         UsingSharedVatMaterials = v.UsingSharedVatMaterials,
+                        UsingIk = v.UsingIk,
                         GroundOffsetY = v.GroundOffsetY,
                         HalfLength = v.HalfLength,
                         HalfWidth = v.HalfWidth,
@@ -1305,6 +1359,7 @@ namespace BinGames.PresentationLab
                 }
             }
 
+            LaneLeggedUsingIk = allLeggedIk;
             LaneDemosUsingFormalAssets = allFormal && _laneDemos.Count == DemoVehicleTargetCount;
         }
 
@@ -1324,8 +1379,42 @@ namespace BinGames.PresentationLab
             Renderer vatRenderer = null;
             bool usingFormal = false;
             bool usingSharedVat = false;
+            bool usingIk = false;
 
-            if (VatUsingMergedAsset && _vatMergedMesh != null)
+            if (fallbackPrefab != null)
+            {
+                GameObject instance = Instantiate(fallbackPrefab, bodyPivot.transform, false);
+                instance.name = fallbackPrefab.name;
+                instance.transform.localPosition = new Vector3(0f, spec.GroundOffsetY, 0f);
+                instance.transform.localRotation = ModelForwardToPlusZ;
+                instance.transform.localScale = Vector3.one;
+                StripCollidersAndMarkDontSave(instance);
+                modelNode = instance.transform;
+                usingFormal = true;
+
+                // 方案 1：北侧 4 条大起伏跑道六足默认走原生 18 关节世界空间锁脚 2-Link IK（零材质克隆）
+                if (LeggedIkGaitSystem.HasValidHexapodRig(instance.transform)
+                    && LeggedIkGaitSystem.Register(key, root.transform, instance.transform, this))
+                {
+                    usingIk = true;
+                    usingSharedVat = false;
+                }
+                else if (VatUsingMergedAsset && _vatMergedMesh != null)
+                {
+                    Kill(instance);
+                    GameObject vatGo = CreateDontSaveObject("mch_player_legged_vat", bodyPivot.transform);
+                    vatGo.transform.localPosition = new Vector3(0f, spec.GroundOffsetY, 0f);
+                    vatGo.transform.localRotation = ModelForwardToPlusZ;
+                    vatGo.transform.localScale = Vector3.one;
+                    vatGo.AddComponent<MeshFilter>().sharedMesh = _vatMergedMesh;
+                    MeshRenderer mr = vatGo.AddComponent<MeshRenderer>();
+                    mr.sharedMaterials = SharedVatMaterials;
+                    vatRenderer = mr;
+                    modelNode = vatGo.transform;
+                    usingSharedVat = RendererMatchesSharedVatMaterials(mr);
+                }
+            }
+            else if (VatUsingMergedAsset && _vatMergedMesh != null)
             {
                 GameObject vatGo = CreateDontSaveObject("mch_player_legged_vat", bodyPivot.transform);
                 vatGo.transform.localPosition = new Vector3(0f, spec.GroundOffsetY, 0f);
@@ -1340,18 +1429,6 @@ namespace BinGames.PresentationLab
                 usingFormal = true;
                 usingSharedVat = RendererMatchesSharedVatMaterials(mr);
             }
-            else if (fallbackPrefab != null)
-            {
-                GameObject instance = Instantiate(fallbackPrefab, bodyPivot.transform, false);
-                instance.name = fallbackPrefab.name;
-                instance.transform.localPosition = new Vector3(0f, spec.GroundOffsetY, 0f);
-                instance.transform.localRotation = ModelForwardToPlusZ;
-                instance.transform.localScale = Vector3.one;
-                StripCollidersAndMarkDontSave(instance);
-                modelNode = instance.transform;
-                usingFormal = true;
-                usingSharedVat = false;
-            }
 
             return new DemoVehicle
             {
@@ -1363,6 +1440,7 @@ namespace BinGames.PresentationLab
                 ChassisIndex = chassisIndex,
                 UsingFormalAsset = usingFormal,
                 UsingSharedVatMaterials = usingSharedVat,
+                UsingIk = usingIk,
                 GroundOffsetY = spec.GroundOffsetY,
                 HalfLength = spec.HalfLength,
                 HalfWidth = spec.HalfWidth,
@@ -1683,17 +1761,15 @@ namespace BinGames.PresentationLab
                     signedSpeed = gameDt > 1e-5f ? (z - v.PrevZ) / gameDt : v.Speed;
                 }
                 v.PrevZ = z;
+                v.CurrentSignedSpeed = Paused ? 0f : signedSpeed;
                 v.Root.localPosition = new Vector3(v.LaneX, 0f, z);
 
                 if (v.IsLeggedVat)
                 {
-                    if (v.VatRenderer != null && VatUsingMergedAsset)
+                    if (!v.UsingIk && v.VatRenderer != null && VatUsingMergedAsset)
                     {
-                        float vatSpeed = Paused ? 0f : Mathf.Clamp(signedSpeed * LaneVatPhaseSpeedScale, -1.6f, 1.6f);
-                        v.VatRenderer.GetPropertyBlock(_mpb);
-                        _mpb.SetFloat(VatPhasePropId, v.VatPhase);
-                        _mpb.SetFloat(VatSpeedPropId, vatSpeed);
-                        v.VatRenderer.SetPropertyBlock(_mpb);
+                        v.VatPhase = LeggedVatPhaseMath.AdvancePhaseBySpeed(v.VatPhase, v.CurrentSignedSpeed, gameDt);
+                        LeggedVatPhaseMath.ApplyDrivenPhaseToRenderer(v.VatRenderer, _mpb, v.VatPhase);
                     }
                     continue;
                 }
@@ -1849,6 +1925,28 @@ namespace BinGames.PresentationLab
             MaxDemoTrackBeltDeform = maxBeltDeform;
         }
 
+        private void UpdateVat100Showcase(float gameDt)
+        {
+            if (VatRenderers == null || VatRenderers.Length == 0 || !VatUsingMergedAsset)
+            {
+                return;
+            }
+
+            _mpb ??= new MaterialPropertyBlock();
+            for (int i = 0; i < VatRenderers.Length; i++)
+            {
+                Renderer mr = VatRenderers[i];
+                if (mr == null)
+                {
+                    continue;
+                }
+
+                // 统一走 LeggedVatPhaseMath 锁相模式（_VatSpeed=0f），暂停即定帧零跳变、慢放等比
+                _vatPhases[i] = LeggedVatPhaseMath.AdvancePhaseBySpeed(_vatPhases[i], VatShowcaseWalkSpeed, gameDt);
+                LeggedVatPhaseMath.ApplyDrivenPhaseToRenderer(mr, _mpb, _vatPhases[i]);
+            }
+        }
+
         private void RefreshVatPropertyBlocks(float speedFactor)
         {
             if (VatRenderers == null || VatRenderers.Length == 0 || !VatUsingMergedAsset)
@@ -1863,10 +1961,17 @@ namespace BinGames.PresentationLab
                 {
                     continue;
                 }
-                _mpb.Clear();
-                _mpb.SetFloat(VatPhasePropId, _vatPhases[i]);
-                _mpb.SetFloat(VatSpeedPropId, speedFactor);
-                mr.SetPropertyBlock(_mpb);
+                if (speedFactor <= 0f)
+                {
+                    LeggedVatPhaseMath.ApplyDrivenPhaseToRenderer(mr, _mpb, _vatPhases[i]);
+                }
+                else
+                {
+                    mr.GetPropertyBlock(_mpb);
+                    _mpb.SetFloat(VatPhasePropId, _vatPhases[i]);
+                    _mpb.SetFloat(VatSpeedPropId, speedFactor);
+                    mr.SetPropertyBlock(_mpb);
+                }
             }
         }
 

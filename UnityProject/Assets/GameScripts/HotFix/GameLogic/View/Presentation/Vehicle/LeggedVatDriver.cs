@@ -31,9 +31,12 @@ namespace GameLogic.View.Presentation.Vehicle
         public const float DefaultNominalWalkSpeed = 1.6f;
         public const float StopSpeedEpsilon = 0.02f;
 
-        public static readonly int VatPhaseId = Shader.PropertyToID("_VatPhase");
-        public static readonly int VatSpeedId = Shader.PropertyToID("_VatSpeed");
-        public static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+        /// <summary>重烘大步幅匀速直线 VAT v2 的精确理论无滑步物理步距（米/周期），与 LeggedVatPhaseMath 对齐。</summary>
+        public static float DefaultStrideMetersPerCycle => LeggedVatPhaseMath.DefaultStrideMetersPerCycle;
+
+        public static readonly int VatPhaseId = LeggedVatPhaseMath.VatPhaseId;
+        public static readonly int VatSpeedId = LeggedVatPhaseMath.VatSpeedId;
+        public static readonly int BaseColorId = LeggedVatPhaseMath.BaseColorId;
 
         private static readonly MaterialPropertyBlock SharedMpb = new MaterialPropertyBlock();
 
@@ -41,23 +44,17 @@ namespace GameLogic.View.Presentation.Vehicle
         private float _phase;
         private float _lastVatSpeed;
         private float _nominalWalkSpeed = DefaultNominalWalkSpeed;
+        private float _strideMetersPerCycle = LeggedVatPhaseMath.DefaultStrideMetersPerCycle;
         private bool _usingMergedVat;
+        private bool _phaseDirty;
 
         public Renderer TargetRenderer => _renderer;
         public float Phase => _phase;
         public float LastVatSpeed => _lastVatSpeed;
+        public float StrideMetersPerCycle => _strideMetersPerCycle;
         public bool UsingMergedVat => _usingMergedVat;
 
-        public static float DeterministicPhase(int instanceKey)
-        {
-            unchecked
-            {
-                uint h = (uint)(instanceKey * 747796405 + 2891336453u);
-                h = ((h >> ((int)((h >> 28) + 4))) ^ h) * 277803737u;
-                h = (h >> 22) ^ h;
-                return (h & 0xFFFFu) / 65536f;
-            }
-        }
+        public static float DeterministicPhase(int instanceKey) => LeggedVatPhaseMath.DeterministicPhase(instanceKey);
 
         public static float ComputeSpeedScale(float moveSpeed, float nominalWalkSpeed = DefaultNominalWalkSpeed)
         {
@@ -220,17 +217,23 @@ namespace GameLogic.View.Presentation.Vehicle
             Renderer targetRenderer,
             float phase,
             bool usingMergedVat = true,
-            float nominalWalkSpeed = DefaultNominalWalkSpeed)
+            float nominalWalkSpeed = DefaultNominalWalkSpeed,
+            float strideMetersPerCycle = -1f)
         {
             _renderer = targetRenderer;
-            _phase = Mathf.Repeat(phase, 1f);
+            _phase = LeggedVatPhaseMath.WrapPhase01(phase);
             _lastVatSpeed = 0f;
             _usingMergedVat = usingMergedVat && targetRenderer != null;
             _nominalWalkSpeed = Mathf.Max(0.1f, nominalWalkSpeed);
+            _strideMetersPerCycle = strideMetersPerCycle >= LeggedVatPhaseMath.MinStrideMetersPerCycle
+                ? strideMetersPerCycle
+                : LeggedVatPhaseMath.DefaultStrideMetersPerCycle;
+            _phaseDirty = false;
 
             if (_usingMergedVat)
             {
-                ApplyInstanceProps(_renderer, _phase, 0f);
+                // 切入 Shader 位移锁相模式（_VatSpeed = 0f，p = frac(_VatPhase)，完全不依赖 _Time.y）
+                LeggedVatPhaseMath.ApplyDrivenPhaseToRenderer(_renderer, SharedMpb, _phase);
             }
         }
 
@@ -240,10 +243,11 @@ namespace GameLogic.View.Presentation.Vehicle
             Mesh mergedMesh,
             Material[] sharedVatMaterials,
             float phase,
-            float nominalWalkSpeed = DefaultNominalWalkSpeed)
+            float nominalWalkSpeed = DefaultNominalWalkSpeed,
+            float strideMetersPerCycle = -1f)
         {
             bool applied = TryApplyMergedVatSetup(meshFilter, meshRenderer, mergedMesh, sharedVatMaterials, phase, 0f);
-            Bind(applied ? meshRenderer : null, phase, applied, nominalWalkSpeed);
+            Bind(applied ? meshRenderer : null, phase, applied, nominalWalkSpeed, strideMetersPerCycle);
         }
 
         public void BindWithAssets(
@@ -252,10 +256,11 @@ namespace GameLogic.View.Presentation.Vehicle
             Mesh mergedMesh,
             Material sharedVatMaterial,
             float phase,
-            float nominalWalkSpeed = DefaultNominalWalkSpeed)
+            float nominalWalkSpeed = DefaultNominalWalkSpeed,
+            float strideMetersPerCycle = -1f)
         {
             bool applied = TryApplyMergedVatSetup(meshFilter, meshRenderer, mergedMesh, sharedVatMaterial, phase, 0f);
-            Bind(applied ? meshRenderer : null, phase, applied, nominalWalkSpeed);
+            Bind(applied ? meshRenderer : null, phase, applied, nominalWalkSpeed, strideMetersPerCycle);
         }
 
         public void Update(float dt, in VehicleRigSignals signals)
@@ -271,20 +276,36 @@ namespace GameLogic.View.Presentation.Vehicle
                 return;
             }
 
-            float targetVatSpeed = dt <= 0f ? 0f : ComputeSpeedScale(moveSpeed, _nominalWalkSpeed);
-            if (!Mathf.Approximately(targetVatSpeed, _lastVatSpeed))
+            _lastVatSpeed = 0f;
+            if (dt <= 0f || Mathf.Abs(moveSpeed) <= StopSpeedEpsilon)
             {
-                _lastVatSpeed = targetVatSpeed;
-                ApplyInstanceProps(_renderer, _phase, targetVatSpeed);
+                // 暂停或静止时严格冻结在当前相位，零跳帧、零弹回
+                if (_phaseDirty)
+                {
+                    LeggedVatPhaseMath.ApplyDrivenPhaseToRenderer(_renderer, SharedMpb, _phase);
+                    _phaseDirty = false;
+                }
+                return;
+            }
+
+            // 按真实有符号位移积分相位：前进递增、倒车反播，无 3.0 倍速截断
+            float nextPhase = LeggedVatPhaseMath.AdvancePhaseBySpeed(_phase, moveSpeed, dt, _strideMetersPerCycle);
+            if (!Mathf.Approximately(nextPhase, _phase) || _phaseDirty)
+            {
+                _phase = nextPhase;
+                _phaseDirty = false;
+                LeggedVatPhaseMath.ApplyDrivenPhaseToRenderer(_renderer, SharedMpb, _phase);
             }
         }
 
         public void Reset()
         {
             _lastVatSpeed = 0f;
+            _phaseDirty = false;
             if (_usingMergedVat && _renderer != null)
             {
-                ApplyInstanceProps(_renderer, _phase, 0f);
+                // 保持当前相位冻结，绝不跳回初始帧
+                LeggedVatPhaseMath.ApplyDrivenPhaseToRenderer(_renderer, SharedMpb, _phase);
             }
         }
     }

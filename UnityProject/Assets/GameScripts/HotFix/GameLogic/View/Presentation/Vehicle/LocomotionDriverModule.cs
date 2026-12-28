@@ -11,6 +11,7 @@ namespace GameLogic.View.Presentation.Vehicle
         Tracked = 1,
         LeggedVat = 2,
         HoverBurrow = 3,
+        LeggedIk = 4,
     }
 
     /// <summary>
@@ -147,6 +148,27 @@ namespace GameLogic.View.Presentation.Vehicle
             AddEntry(CreateEntry(key, targetRenderer.transform, LocomotionKind.LeggedVat, legged: driver, deform: deform));
         }
 
+        /// <summary>
+        /// 登记实战真锁脚六足（保留原生 18 关节与 19 个共享材质节点，走 LeggedIkGaitSystem Burst 2-Link IK，不挂接 ChassisDeformationRig VAT 偏移）。
+        /// </summary>
+        public bool RegisterLeggedIk(int key, Transform root, Transform modelNode = null)
+        {
+            Unregister(key);
+            if (root == null)
+            {
+                return false;
+            }
+
+            Transform resolvedModel = modelNode != null ? modelNode : ResolveModelTransform(root);
+            if (!LeggedIkGaitSystem.Register(key, root, resolvedModel, this))
+            {
+                return false;
+            }
+
+            AddEntry(CreateEntry(key, root, LocomotionKind.LeggedIk, deform: null));
+            return true;
+        }
+
         public void RegisterHoverBurrow(
             int key,
             Transform root,
@@ -225,6 +247,10 @@ namespace GameLogic.View.Presentation.Vehicle
             }
 
             VehicleEntry entry = _entries[idx];
+            if (entry.Kind == LocomotionKind.LeggedIk)
+            {
+                LeggedIkGaitSystem.RebindKey(oldKey, newKey);
+            }
             _indexOfKey.Remove(oldKey);
             entry.Key = newKey;
             _indexOfKey[newKey] = idx;
@@ -264,6 +290,10 @@ namespace GameLogic.View.Presentation.Vehicle
 
             VehicleEntry removed = _entries[idx];
             ResetEntry(removed);
+            if (removed.Kind == LocomotionKind.LeggedIk)
+            {
+                LeggedIkGaitSystem.Unregister(removed.Key, this);
+            }
             removed.DeformRig?.Dispose();
             removed.DeformRig = null;
             _indexOfKey.Remove(key);
@@ -284,9 +314,14 @@ namespace GameLogic.View.Presentation.Vehicle
         {
             for (int i = 0; i < _entries.Count; i++)
             {
-                ResetEntry(_entries[i]);
-                _entries[i].DeformRig?.Dispose();
-                _entries[i].DeformRig = null;
+                VehicleEntry entry = _entries[i];
+                ResetEntry(entry);
+                if (entry.Kind == LocomotionKind.LeggedIk)
+                {
+                    LeggedIkGaitSystem.Unregister(entry.Key, this);
+                }
+                entry.DeformRig?.Dispose();
+                entry.DeformRig = null;
             }
 
             _entries.Clear();
@@ -352,12 +387,32 @@ namespace GameLogic.View.Presentation.Vehicle
             VehicleGroundModule ground = VehicleGroundModule.Owner;
             bool hasNonFlatGround = ground != null && !ground.ActiveSampler.IsFlat;
             MicroReliefSurfaceSampler sampler = hasNonFlatGround ? ground.ActiveSampler : default;
+            bool anyLeggedIk = false;
 
             for (int i = 0; i < _entries.Count; i++)
             {
                 VehicleEntry entry = _entries[i];
                 if (entry.Root == null)
                 {
+                    continue;
+                }
+
+                if (entry.Kind == LocomotionKind.LeggedIk)
+                {
+                    anyLeggedIk = true;
+                    if (entry.HasSyntheticSignals)
+                    {
+                        LeggedIkGaitSystem.SetBodySignals(entry.Key, entry.SyntheticSignals.MoveSpeed, entry.SyntheticSignals.TurnRate);
+                    }
+                    else if (VehicleRigSystem.TryGetSignals(entry.Key, out VehicleRigSignals rigSignals))
+                    {
+                        LeggedIkGaitSystem.SetBodySignals(entry.Key, rigSignals.MoveSpeed, rigSignals.TurnRate);
+                    }
+                    else
+                    {
+                        // 无 Rig 信号时交由 LeggedIkGaitSystem 基于真实 Transform 做零延迟差分
+                        LeggedIkGaitSystem.ClearKinematicInput(entry.Key);
+                    }
                     continue;
                 }
 
@@ -384,6 +439,11 @@ namespace GameLogic.View.Presentation.Vehicle
                 {
                     entry.DeformRig.Update(dt, in sampler);
                 }
+            }
+
+            if (anyLeggedIk && !LeggedIkGaitModule.IsOwnerActive)
+            {
+                LeggedIkGaitSystem.StepAll(dt);
             }
         }
 
@@ -523,6 +583,10 @@ namespace GameLogic.View.Presentation.Vehicle
             entry.Legged?.Reset();
             entry.HoverBurrow?.Reset();
             entry.DeformRig?.Reset();
+            if (entry.Kind == LocomotionKind.LeggedIk)
+            {
+                LeggedIkGaitSystem.ClearKinematicInput(entry.Key);
+            }
         }
     }
 }

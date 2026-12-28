@@ -81,6 +81,14 @@ namespace GameLogic.EditorTools
             CheckSimHashOnOff();
             CheckBigReliefMultiChassisLab();
             CheckChassisDeformationAndObstacles();
+            CheckLeggedGaitProbes();
+        }
+
+        // ── 8. 六足步态定量：VAT 位移锁相 + 实战 IK 锁脚（滑步 mm / 跨距 / 抬脚 / 邻脚 / 帧跳变 / 零 GC），详见 LeggedGaitValidate ──
+
+        private static void CheckLeggedGaitProbes()
+        {
+            LeggedGaitValidate.RunNumericProbes(Expect, Line);
         }
 
         // ── 0. 登记一致性检查 ──
@@ -926,7 +934,7 @@ namespace GameLogic.EditorTools
                 bool[] seenTerrainChassis = new bool[VehicleDynamicsLabRig.LabTerrainCount * VehicleDynamicsLabRig.DemoChassisTypeCount];
                 int formalCount = 0;
                 int leggedCount = 0;
-                int leggedSharedCount = 0;
+                int leggedIkCount = 0;
                 for (int i = 0; i < summary.Count; i++)
                 {
                     DemoChassisInfo info = summary[i];
@@ -939,7 +947,7 @@ namespace GameLogic.EditorTools
                     if (info.ChassisId == "mch_player_legged_base")
                     {
                         leggedCount++;
-                        if (info.UsingSharedVatMaterials) leggedSharedCount++;
+                        if (info.UsingIk && !info.UsingSharedVatMaterials) leggedIkCount++;
                     }
                 }
 
@@ -957,9 +965,11 @@ namespace GameLogic.EditorTools
                                 rig.VatUsingMergedAsset &&
                                 rig.VatAllInstancesShareMaterials &&
                                 leggedCount == 4 &&
-                                leggedSharedCount == 4;
+                                leggedIkCount == 4 &&
+                                rig.LaneLeggedUsingIk &&
+                                rig.VatUnitCount == VehicleDynamicsLabRig.VatUnitTargetCount;
                 Expect(layoutOk,
-                    $"大起伏实验室编制（4地形×6底盘=24台正式资产、VAT共享零克隆）：terrains={rig.TerrainCount}/4, vehicles={rig.LaneDemoVehicleCount}/24, distinctPairs={distinctPairs}/24, formal={formalCount}/24, laneFormal={rig.LaneDemosUsingFormalAssets}, vatMerged={rig.VatUsingMergedAsset}, vatShared={rig.VatAllInstancesShareMaterials}, leggedShared={leggedSharedCount}/{leggedCount}");
+                    $"大起伏实验室编制（4地形×6底盘=24台正式资产；跑道六足走实战 IK 锁脚、Vat100 军团 VAT 共享零克隆）：terrains={rig.TerrainCount}/4, vehicles={rig.LaneDemoVehicleCount}/24, distinctPairs={distinctPairs}/24, formal={formalCount}/24, laneFormal={rig.LaneDemosUsingFormalAssets}, laneLeggedIk={rig.LaneLeggedUsingIk} ({leggedIkCount}/{leggedCount}), vat100={rig.VatUnitCount}/{VehicleDynamicsLabRig.VatUnitTargetCount}, vatMerged={rig.VatUsingMergedAsset}, vatShared={rig.VatAllInstancesShareMaterials}");
 
                 float minClearance = float.MaxValue;
                 float[] minY = { float.MaxValue, float.MaxValue, float.MaxValue, float.MaxValue };

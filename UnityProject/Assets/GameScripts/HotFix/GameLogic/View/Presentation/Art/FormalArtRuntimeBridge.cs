@@ -309,9 +309,20 @@ namespace GameLogic.View.Presentation.Art
 
                     if (lower.Contains("legged"))
                     {
-                        // 全平台统一入口：缓存命中则立即挂接 4 材质 VAT，未命中则经 IArtAssetSource 异步加载完再挂接
-                        anyBound = true;
-                        AttachLeggedVatOverlayAsync(rec, hitbox, anchor, logicKey).Forget();
+                        Transform modelChild = anchor.childCount > 0 ? anchor.GetChild(0) : anchor;
+                        if (LeggedIkGaitSystem.HasValidHexapodRig(anchor)
+                            && LocomotionDriverModule.ActiveInstance.RegisterLeggedIk(logicKey, anchor, modelChild))
+                        {
+                            // 方案 1：实战玩家六足保持原生 18 关节 + 19 共享材质节点激活，直走世界空间锁脚 2-Link IK
+                            rec.LocomotionKey = logicKey;
+                            anyBound = true;
+                        }
+                        else
+                        {
+                            // 安全回退：若资产不具备完整 6×3 腿部层级，经 IArtAssetSource 异步挂接位移锁相 4 材质 VAT
+                            anyBound = true;
+                            AttachLeggedVatOverlayAsync(rec, hitbox, anchor, logicKey).Forget();
+                        }
                     }
                     else if (hasTrackNodes || lower.Contains("track") || lower.Contains("colossus"))
                     {
