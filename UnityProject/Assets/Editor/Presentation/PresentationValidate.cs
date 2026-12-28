@@ -590,7 +590,7 @@ namespace GameLogic.EditorTools
 
         // ── Lab：场景存在、生成物齐全、生成物不存进场景、关掉无残留 ──
 
-        [MenuItem("QA/表现泳道/打开 Lab 场景")]
+        // 仅保留给程序与自动化自检调用，不向用户展示顶部菜单入口
         public static void OpenLab()
         {
             if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())

@@ -157,6 +157,12 @@ public class MainToolbarDropdownSceneSelector
     private static List<(string sceneName, string scenePath)> m_defaultScenes;
     private static List<(string sceneName, string scenePath)> m_otherScenes;
 
+    // 仅供程序与自动化自检使用的内部场景，不在顶部场景切换下拉菜单中展示
+    private static readonly HashSet<string> s_hiddenScenePaths = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase)
+    {
+        "Assets/PresentationLab/Scenes/PresentationLab.unity",
+    };
+
     private static string initScenePath = "Assets/Scenes";
     // 内容仓迁移后场景目录为 GameRes/Raw/Scenes；旧的 AssetRaw 已删除（见 CLAUDE.md 路径约束）。
     private static string defaultScenePath = "Assets/GameRes/Raw/Scenes";
@@ -268,6 +274,10 @@ public class MainToolbarDropdownSceneSelector
         foreach (var guid in guids)
         {
             var scenePath = AssetDatabase.GUIDToAssetPath(guid);
+            if (s_hiddenScenePaths.Contains(scenePath))
+            {
+                continue;
+            }
             var sceneName = Path.GetFileNameWithoutExtension(scenePath);
             allScenes.Add((sceneName, scenePath));
         }

@@ -106,6 +106,12 @@ namespace TEngine
 
     static class SceneSwitcher
     {
+        // 仅供程序与自动化自检使用的内部场景，不在顶部场景切换下拉菜单中展示
+        private static readonly HashSet<string> s_hiddenScenePaths = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase)
+        {
+            "Assets/PresentationLab/Scenes/PresentationLab.unity",
+        };
+
         public static bool PromptSaveCurrentScene()
         {
             // 检查当前场景是否有未保存的更改
@@ -162,6 +168,10 @@ namespace TEngine
             foreach (var guid in guids)
             {
                 var scenePath = AssetDatabase.GUIDToAssetPath(guid);
+                if (s_hiddenScenePaths.Contains(scenePath))
+                {
+                    continue;
+                }
                 var sceneName = Path.GetFileNameWithoutExtension(scenePath);
                 allScenes.Add((sceneName, scenePath));
             }
