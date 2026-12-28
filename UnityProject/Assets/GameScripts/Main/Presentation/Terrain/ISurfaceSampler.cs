@@ -655,18 +655,18 @@ namespace BinGames.Presentation
                     float leftX = laneX - LabWheelTrackHalfOffset;
                     float rightX = laneX + LabWheelTrackHalfOffset;
                     // 第 1 组交叉轴炮弹坑（间隔 1.30m 匹配轮式轴距 1.32m）
-                    AccumulateBump(xz, rightX, 14.85f, 0.46f, 0.40f, 0.175f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, leftX, 14.85f, 0.46f, 0.40f, -0.165f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, rightX, 16.15f, 0.46f, 0.40f, -0.165f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, leftX, 16.15f, 0.46f, 0.40f, 0.175f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, rightX, 14.85f, 0.46f, 0.40f, 0.160f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, leftX, 14.85f, 0.46f, 0.40f, -0.155f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, rightX, 16.15f, 0.46f, 0.40f, -0.155f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, leftX, 16.15f, 0.46f, 0.40f, 0.160f, ref mh, ref mdhdx, ref mdhdz);
                     // 第 2 组履带 S 形大波浪区（间隔 0.95m 落在履带 1.18m 接地底段两端）
-                    AccumulateBump(xz, rightX, 17.65f, 0.46f, 0.38f, -0.155f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, leftX, 17.65f, 0.46f, 0.38f, 0.165f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, rightX, 18.60f, 0.46f, 0.38f, 0.165f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, leftX, 18.60f, 0.46f, 0.38f, -0.155f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, rightX, 17.65f, 0.46f, 0.38f, -0.100f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, leftX, 17.65f, 0.46f, 0.38f, 0.105f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, rightX, 18.60f, 0.46f, 0.38f, 0.105f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, leftX, 18.60f, 0.46f, 0.38f, -0.100f, ref mh, ref mdhdx, ref mdhdz);
                     // 第 3 组山顶后段交叉石沟
-                    AccumulateBump(xz, rightX, 19.75f, 0.46f, 0.38f, 0.165f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, leftX, 19.75f, 0.46f, 0.38f, -0.155f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, rightX, 19.75f, 0.46f, 0.38f, 0.105f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, leftX, 19.75f, 0.46f, 0.38f, -0.100f, ref mh, ref mdhdx, ref mdhdz);
                 }
                 return;
             }
@@ -684,14 +684,14 @@ namespace BinGames.Presentation
                     float s = (i & 1) == 0 ? 1f : -1f;
                     float sideA = laneX - s * LabWheelTrackHalfOffset;
                     float sideB = laneX + s * LabWheelTrackHalfOffset;
-                    AccumulateBump(xz, sideA, 13.0f, 0.46f, 0.40f, 0.165f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideB, 13.0f, 0.46f, 0.40f, -0.155f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideB, 17.8f, 0.46f, 0.40f, 0.165f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideA, 17.8f, 0.46f, 0.40f, -0.155f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideA, 19.1f, 0.46f, 0.40f, 0.165f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideB, 19.1f, 0.46f, 0.40f, -0.155f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideB, 24.0f, 0.46f, 0.40f, 0.165f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideA, 24.0f, 0.46f, 0.40f, -0.155f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideA, 13.0f, 0.46f, 0.40f, 0.105f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideB, 13.0f, 0.46f, 0.40f, -0.100f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideB, 17.8f, 0.46f, 0.40f, 0.105f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideA, 17.8f, 0.46f, 0.40f, -0.100f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideA, 19.1f, 0.46f, 0.40f, 0.105f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideB, 19.1f, 0.46f, 0.40f, -0.100f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideB, 24.0f, 0.46f, 0.40f, 0.105f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideA, 24.0f, 0.46f, 0.40f, -0.100f, ref mh, ref mdhdx, ref mdhdz);
                 }
                 return;
             }
@@ -709,12 +709,12 @@ namespace BinGames.Presentation
                     float s = (i & 1) == 0 ? 1f : -1f;
                     float sideA = laneX - s * LabWheelTrackHalfOffset;
                     float sideB = laneX + s * LabWheelTrackHalfOffset;
-                    AccumulateBump(xz, sideA, 11.5f, 0.46f, 0.40f, 0.155f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideB, 11.5f, 0.46f, 0.40f, -0.145f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideB, 17.5f, 0.46f, 0.40f, 0.155f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideA, 17.5f, 0.46f, 0.40f, -0.145f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideA, 22.5f, 0.46f, 0.40f, 0.155f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideB, 22.5f, 0.46f, 0.40f, -0.145f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideA, 11.5f, 0.46f, 0.40f, 0.105f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideB, 11.5f, 0.46f, 0.40f, -0.100f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideB, 17.5f, 0.46f, 0.40f, 0.105f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideA, 17.5f, 0.46f, 0.40f, -0.100f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideA, 22.5f, 0.46f, 0.40f, 0.105f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideB, 22.5f, 0.46f, 0.40f, -0.100f, ref mh, ref mdhdx, ref mdhdz);
                 }
                 return;
             }
@@ -732,12 +732,12 @@ namespace BinGames.Presentation
                     float s = (i & 1) == 0 ? 1f : -1f;
                     float sideA = laneX - s * LabWheelTrackHalfOffset;
                     float sideB = laneX + s * LabWheelTrackHalfOffset;
-                    AccumulateBump(xz, sideA, 11.5f, 0.46f, 0.40f, 0.155f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideB, 11.5f, 0.46f, 0.40f, -0.145f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideB, 17.5f, 0.46f, 0.40f, 0.155f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideA, 17.5f, 0.46f, 0.40f, -0.145f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideA, 22.5f, 0.46f, 0.40f, 0.155f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideB, 22.5f, 0.46f, 0.40f, -0.145f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideA, 11.5f, 0.46f, 0.40f, 0.105f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideB, 11.5f, 0.46f, 0.40f, -0.100f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideB, 17.5f, 0.46f, 0.40f, 0.105f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideA, 17.5f, 0.46f, 0.40f, -0.100f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideA, 22.5f, 0.46f, 0.40f, 0.105f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideB, 22.5f, 0.46f, 0.40f, -0.100f, ref mh, ref mdhdx, ref mdhdz);
                 }
                 return;
             }

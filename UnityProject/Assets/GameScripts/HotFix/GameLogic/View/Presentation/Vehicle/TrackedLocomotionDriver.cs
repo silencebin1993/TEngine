@@ -459,7 +459,7 @@ namespace GameLogic.View.Presentation.Vehicle
 
         private static bool IsRollerName(string lower)
         {
-            if (lower.Contains("fender") || lower.Contains("frame") || lower.Contains("belt"))
+            if (lower.Contains("fender") || lower.Contains("frame") || lower.Contains("belt") || lower.Contains("bogie"))
             {
                 return false;
             }

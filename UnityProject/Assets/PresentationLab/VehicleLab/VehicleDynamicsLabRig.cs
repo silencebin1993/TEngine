@@ -1140,14 +1140,14 @@ namespace BinGames.PresentationLab
                     {
                         float u = Mathf.Clamp01((micro - 0.010f) / (0.075f - 0.010f));
                         float w = u * u * (3f - 2f * u);
-                        Color stoneCol = Color.Lerp(stoneLow, stoneHigh, Mathf.Clamp01(micro / 0.175f));
+                        Color stoneCol = Color.Lerp(stoneLow, stoneHigh, Mathf.Clamp01(micro / 0.160f));
                         baseCol = Color.Lerp(baseCol, stoneCol, w);
                     }
                     else if (micro < -0.005f)
                     {
                         float u = Mathf.Clamp01((-micro - 0.010f) / (0.075f - 0.010f));
                         float w = u * u * (3f - 2f * u);
-                        Color ditchCol = Color.Lerp(ditchLow, ditchHigh, Mathf.Clamp01(-micro / 0.165f));
+                        Color ditchCol = Color.Lerp(ditchLow, ditchHigh, Mathf.Clamp01(-micro / 0.160f));
                         baseCol = Color.Lerp(baseCol, ditchCol, w);
                     }
 
@@ -1317,8 +1317,9 @@ namespace BinGames.PresentationLab
                     v.VatPhase = (0.25f + seq * 0.137f) % 1f;
 
                     float range = v.ZMax - v.ZMin;
-                    float initZ = v.ZMin + Mathf.PingPong(v.Phase * range, range);
+                    float initZ = v.ZMin + EvalSoftPingPong(v.Phase * range, range);
                     v.PrevZ = initZ;
+                    v.CurrentSignedSpeed = 0f;
                     v.Root.localPosition = new Vector3(laneX, 0f, initZ);
 
                     VehicleGroundSystem.Register(v.Key, this, chassis.HalfLength, chassis.HalfWidth, chassis.Archetype, v.BodyPivot, v.Root);
@@ -1657,7 +1658,7 @@ namespace BinGames.PresentationLab
                         continue;
                     }
 
-                    if (!lower.Contains("fender") && !lower.Contains("frame") && !lower.Contains("belt")
+                    if (!lower.Contains("fender") && !lower.Contains("frame") && !lower.Contains("belt") && !lower.Contains("bogie")
                         && (lower.Contains("sprocket") || lower.Contains("idler") || lower.Contains("wheel") || lower.Contains("roller")))
                     {
                         bool isTrackWheel = arch == VehicleArchetype.Track
@@ -1715,19 +1716,22 @@ namespace BinGames.PresentationLab
             switch (label)
             {
                 case "Wheeled":
-                    jounce = 0.18f; droop = 0.18f; bellyClearance = 0.14f;
+                    jounce = 0.155f; droop = 0.160f; bellyClearance = 0.110f;
+                    break;
+                case "Burrow":
+                    jounce = 0.068f; droop = 0.080f; bellyClearance = 0.065f;
                     break;
                 case "Colossus":
-                    jounce = 0.175f; droop = 0.150f; bellyClearance = 0.14f;
+                    jounce = 0.095f; droop = 0.095f; bellyClearance = 0.075f;
                     break;
                 case "Hover":
-                    jounce = 0.16f; droop = 0.12f; bellyClearance = 0.12f;
+                    jounce = 0.140f; droop = 0.110f; bellyClearance = 0.100f;
                     break;
                 case "Legged":
-                    jounce = 0.17f; droop = 0.17f; bellyClearance = 0.16f;
+                    jounce = 0.150f; droop = 0.150f; bellyClearance = 0.140f;
                     break;
-                default: // Tracked / Burrow
-                    jounce = 0.145f; droop = 0.130f; bellyClearance = 0.12f;
+                default: // Tracked
+                    jounce = 0.085f; droop = 0.085f; bellyClearance = 0.070f;
                     break;
             }
         }
@@ -1756,12 +1760,20 @@ namespace BinGames.PresentationLab
                 else
                 {
                     float range = Mathf.Max(0.1f, v.ZMax - v.ZMin);
-                    float ping = Mathf.PingPong((float)_simSeconds * v.Speed + v.Phase * range, range);
-                    z = v.ZMin + ping;
-                    signedSpeed = gameDt > 1e-5f ? (z - v.PrevZ) / gameDt : v.Speed;
+                    float zOffset = EvalSoftPingPong((float)_simSeconds * v.Speed + v.Phase * range, range, out float exactSpeedFactor);
+                    z = v.ZMin + zOffset;
+                    signedSpeed = gameDt > 1e-5f ? (z - v.PrevZ) / gameDt : v.Speed * exactSpeedFactor;
                 }
                 v.PrevZ = z;
-                v.CurrentSignedSpeed = Paused ? 0f : signedSpeed;
+                if (Paused || v.HasPositionOverride)
+                {
+                    v.CurrentSignedSpeed = 0f;
+                }
+                else if (gameDt > 1e-5f)
+                {
+                    float alpha = 1f - Mathf.Exp(-gameDt * 18f);
+                    v.CurrentSignedSpeed += (signedSpeed - v.CurrentSignedSpeed) * alpha;
+                }
                 v.Root.localPosition = new Vector3(v.LaneX, 0f, z);
 
                 if (v.IsLeggedVat)
@@ -1986,6 +1998,49 @@ namespace BinGames.PresentationLab
                 }
             }
             return false;
+        }
+
+        // C2 连续往返缓冲：中部保持匀速巡航，两端 ramp 距离内用 sin² 速度曲线平滑减速至 0 并反向加速，消除 PingPong 折返阶跃冲击
+        private static float EvalSoftPingPong(float distance, float range) => EvalSoftPingPong(distance, range, out _);
+
+        private static float EvalSoftPingPong(float distance, float range, out float speedFactor)
+        {
+            if (range <= 0.1f)
+            {
+                speedFactor = 0f;
+                return 0f;
+            }
+
+            float ramp = Mathf.Min(2.5f, range * 0.25f);
+            float span = range + ramp;
+            float period = span * 2f;
+            float u = Mathf.Repeat(distance, period);
+            bool reverse = u > span;
+            float x = reverse ? (period - u) : u;
+            float dir = reverse ? -1f : 1f;
+
+            float pos;
+            float spd;
+            if (x < ramp)
+            {
+                float k = x / ramp;
+                pos = 0.5f * ramp * (k - Mathf.Sin(k * Mathf.PI) / Mathf.PI);
+                spd = 0.5f * (1f - Mathf.Cos(k * Mathf.PI));
+            }
+            else if (x > range)
+            {
+                float k = (span - x) / ramp;
+                pos = range - 0.5f * ramp * (k - Mathf.Sin(k * Mathf.PI) / Mathf.PI);
+                spd = 0.5f * (1f - Mathf.Cos(k * Mathf.PI));
+            }
+            else
+            {
+                pos = x - 0.5f * ramp;
+                spd = 1f;
+            }
+
+            speedFactor = dir * spd;
+            return pos;
         }
 
         private static float ResolveTrackTileLength(Renderer renderer)

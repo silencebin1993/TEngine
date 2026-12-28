@@ -35,11 +35,16 @@ namespace BinGames.Presentation
     /// </summary>
     public sealed class ChassisDeformationRig : IDisposable
     {
-        private const float WheeledJounceMax = 0.18f;
-        private const float WheeledDroopMax = 0.18f;
-        private const float WheeledMaxCamberDeg = 7.5f;
-        private const float TrackedFallbackJounce = 0.155f;
-        private const float TrackedFallbackDroop = 0.140f;
+        private const float WheeledJounceMax = 0.155f;
+        private const float WheeledDroopMax = 0.160f;
+        private const float WheeledMaxCamberDeg = 6.5f;
+        private const float TrackedStandardJounce = 0.085f;
+        private const float TrackedStandardDroop = 0.085f;
+        private const float TrackedColossusJounce = 0.095f;
+        private const float TrackedColossusDroop = 0.095f;
+        private const float TrackedBurrowJounce = 0.068f;
+        private const float TrackedBurrowDroop = 0.080f;
+        private const float MaxBogiePitchRad = 15f * Mathf.Deg2Rad;
         private const float OmegaCompress = 38f;
         private const float OmegaRebound = 22f;
         private const float OmegaBeltCompress = 32f;
@@ -53,8 +58,7 @@ namespace BinGames.Presentation
         private const float SettleEps = 1e-4f;
 
         private static readonly MaterialPropertyBlock s_mpb = new MaterialPropertyBlock();
-        private static readonly Color ControlArmColor = new Color(0.36f, 0.39f, 0.44f, 1f);
-        private static readonly Color ShockRodColor = new Color(0.84f, 0.87f, 0.90f, 1f);
+        private static readonly Color ControlArmColor = new Color(0.20f, 0.22f, 0.25f, 1f);
 
         private static Mesh s_sharedCylinderMesh;
 
@@ -74,20 +78,33 @@ namespace BinGames.Presentation
             public float TravelVel;
             public int SideIndex;
             public Transform ControlArm;
-            public Transform ShockAbsorber;
             public Vector3 InnerHingeLocal;
-            public Vector3 UpperShockLocal;
             public Transform Fender;
             public Vector3 FenderRestLocalPos;
             public Vector3 FenderTravelAxis;
+        }
+
+        private struct BogieElement
+        {
+            public Transform Transform;
+            public Vector3 RestLocalPos;
+            public Quaternion RestLocalRot;
+            public int WheelStart;
+            public int WheelCount;
+            public float PivotX;
+            public float PivotY;
+            public float JounceMax;
+            public float DroopMax;
+            public float Lift;
+            public float LiftVel;
+            public float PitchRad;
+            public float PitchVel;
         }
 
         private struct TrackBeltSide
         {
             public Renderer Renderer;
             public Transform Transform;
-            public Renderer ShellRenderer;
-            public Vector4 ShellDeformParams;
             public float BottomY;
             public float HeightSpan;
             public float XMin;
@@ -116,6 +133,7 @@ namespace BinGames.Presentation
 
         // Tracked
         private TrackBeltSide[] _belts = Array.Empty<TrackBeltSide>();
+        private BogieElement[] _bogies = Array.Empty<BogieElement>();
 
         // Hover
         private Transform _hoverSkirt;
@@ -136,8 +154,10 @@ namespace BinGames.Presentation
         // 绑定阶段复用缓冲（不在 Update 中分配）
         private static readonly List<Transform> s_scanTransforms = new List<Transform>(64);
         private static readonly List<Transform> s_fenderScan = new List<Transform>(8);
+        private static readonly List<Transform> s_bogieScan = new List<Transform>(8);
         private static readonly List<WheelElement> s_leftWheels = new List<WheelElement>(8);
         private static readonly List<WheelElement> s_rightWheels = new List<WheelElement>(8);
+        private static readonly List<BogieElement> s_bogiesTemp = new List<BogieElement>(4);
 
         public ChassisDeformKind Kind => _kind;
         public ChassisDeformTelemetry Telemetry => _telemetry;
@@ -256,9 +276,23 @@ namespace BinGames.Presentation
                 {
                     w.Fender.localPosition = w.FenderRestLocalPos;
                 }
-                if (w.ControlArm != null || w.ShockAbsorber != null)
+                if (w.ControlArm != null)
                 {
                     UpdateWheeledLinkTransforms(ref w);
+                }
+            }
+
+            for (int i = 0; i < _bogies.Length; i++)
+            {
+                ref BogieElement bg = ref _bogies[i];
+                bg.Lift = 0f;
+                bg.LiftVel = 0f;
+                bg.PitchRad = 0f;
+                bg.PitchVel = 0f;
+                if (bg.Transform != null)
+                {
+                    bg.Transform.localPosition = bg.RestLocalPos;
+                    bg.Transform.localRotation = bg.RestLocalRot;
                 }
             }
 
@@ -270,10 +304,6 @@ namespace BinGames.Presentation
                 if (b.Renderer != null && b.HasWrittenMpb)
                 {
                     WriteTrackBeltMpb(b.Renderer, Vector4.zero, b.DeformParams);
-                    if (b.ShellRenderer != null)
-                    {
-                        WriteTrackBeltMpb(b.ShellRenderer, Vector4.zero, b.ShellDeformParams);
-                    }
                     b.HasWrittenMpb = false;
                 }
             }
@@ -322,6 +352,7 @@ namespace BinGames.Presentation
             _ownedLinks.Clear();
             _wheels = Array.Empty<WheelElement>();
             _belts = Array.Empty<TrackBeltSide>();
+            _bogies = Array.Empty<BogieElement>();
             _hoverSkirt = null;
             _hoverParent = null;
             _leggedRenderer = null;
@@ -339,13 +370,11 @@ namespace BinGames.Presentation
             s_fenderScan.Clear();
 
             Material armMat = null;
-            Material shockMat = null;
             Mesh cylMesh = null;
             if (createAxleLinks)
             {
                 cylMesh = GetOrCreateCylinderMesh();
                 armMat = PresentationMaterials.Get(PresentationMaterialUse.Lit, ControlArmColor);
-                shockMat = PresentationMaterials.Get(PresentationMaterialUse.Lit, ShockRodColor);
             }
 
             for (int i = 0; i < s_scanTransforms.Count; i++)
@@ -401,12 +430,9 @@ namespace BinGames.Presentation
                 {
                     Vector3 wheelInRoot = root.InverseTransformPoint(t.position);
                     float absZ = Mathf.Abs(wheelInRoot.z);
-                    elem.InnerHingeLocal = new Vector3(wheelInRoot.x, wheelInRoot.y - 0.02f, sideSign * Mathf.Min(absZ * 0.42f, 0.28f));
-                    elem.UpperShockLocal = new Vector3(wheelInRoot.x, wheelInRoot.y + 0.26f, sideSign * Mathf.Min(absZ * 0.64f, 0.43f));
+                    elem.InnerHingeLocal = new Vector3(wheelInRoot.x, wheelInRoot.y - 0.02f, sideSign * Mathf.Min(absZ * 0.36f, 0.25f));
                     elem.ControlArm = CreateLinkObject(root, name + "_arm", cylMesh, armMat);
-                    elem.ShockAbsorber = CreateLinkObject(root, name + "_shock", cylMesh, shockMat);
                     _ownedLinks.Add(elem.ControlArm.gameObject);
-                    _ownedLinks.Add(elem.ShockAbsorber.gameObject);
                     UpdateWheeledLinkTransforms(ref elem);
                 }
 
@@ -426,13 +452,14 @@ namespace BinGames.Presentation
             root.GetComponentsInChildren(true, s_scanTransforms);
             s_leftWheels.Clear();
             s_rightWheels.Clear();
+            s_bogieScan.Clear();
+            s_bogiesTemp.Clear();
 
             TrackBeltSide leftBelt = default;
             TrackBeltSide rightBelt = default;
-            Renderer leftShell = null;
-            Renderer rightShell = null;
             bool hasLeftBelt = false;
             bool hasRightBelt = false;
+            bool hasDrill = false;
 
             for (int i = 0; i < s_scanTransforms.Count; i++)
             {
@@ -442,21 +469,13 @@ namespace BinGames.Presentation
                     continue;
                 }
                 string name = t.name;
-                if (StartsWithIgnoreCase(name, "p_track_shell_"))
+                if (ContainsIgnoreCase(name, "p_drill") || ContainsIgnoreCase(name, "j_drill"))
                 {
-                    Renderer sr = t.GetComponent<Renderer>();
-                    if (sr != null && sr.sharedMaterial != null && sr.sharedMaterial.HasProperty(PresentationMaterials.TrackDeformOffsetPropId))
-                    {
-                        Vector3 sPosInRoot = root.InverseTransformPoint(t.position);
-                        if (ClassifyIsLeft(name, sPosInRoot.z))
-                        {
-                            leftShell = sr;
-                        }
-                        else
-                        {
-                            rightShell = sr;
-                        }
-                    }
+                    hasDrill = true;
+                }
+                if (StartsWithIgnoreCase(name, "p_bogie_"))
+                {
+                    s_bogieScan.Add(t);
                     continue;
                 }
                 if (StartsWithIgnoreCase(name, "p_track_belt_"))
@@ -532,28 +551,18 @@ namespace BinGames.Presentation
             SortWheelsByLocalX(s_leftWheels);
             SortWheelsByLocalX(s_rightWheels);
 
-            // 按同侧履带高度自适应净空上限（巨像级 vs 中型履带），防穿透上链
-            ComputeTrackedTravelLimits(hasLeftBelt, leftBelt.HeightSpan, out float jounceL, out float droopL);
-            ComputeTrackedTravelLimits(hasRightBelt, rightBelt.HeightSpan, out float jounceR, out float droopR);
+            // 按实测白色侧裙净空严格分档限幅（Burrow / Colossus / 标准履带）
+            ComputeTrackedTravelLimits(hasDrill, hasLeftBelt, leftBelt.HeightSpan, out float jounceL, out float droopL);
+            ComputeTrackedTravelLimits(hasDrill, hasRightBelt, rightBelt.HeightSpan, out float jounceR, out float droopR);
 
             // 将 4 站接地锚定精准对齐首尾负重轮心（钳制在原 mesh.bounds X 范围内），避免带端收口吃掉接地变形幅度
             if (hasLeftBelt)
             {
                 AnchorBeltGroundSpan(ref leftBelt, s_leftWheels);
-                if (leftShell != null)
-                {
-                    leftBelt.ShellRenderer = leftShell;
-                    leftBelt.ShellDeformParams = new Vector4(leftBelt.BottomY + 0.22f, 0.30f, leftBelt.XMin, leftBelt.XMax);
-                }
             }
             if (hasRightBelt)
             {
                 AnchorBeltGroundSpan(ref rightBelt, s_rightWheels);
-                if (rightShell != null)
-                {
-                    rightBelt.ShellRenderer = rightShell;
-                    rightBelt.ShellDeformParams = new Vector4(rightBelt.BottomY + 0.22f, 0.30f, rightBelt.XMin, rightBelt.XMax);
-                }
             }
 
             float leftBeltBottomInRootY = hasLeftBelt
@@ -608,10 +617,68 @@ namespace BinGames.Presentation
                 _belts[bIdx++] = rightBelt;
             }
 
+            // 绑定独立刚体三角平衡摇臂（p_bogie_rear_l/r、p_bogie_front_l/r），仅对摇臂与圆轮施加纯刚体旋转+平移
+            for (int i = 0; i < s_bogieScan.Count; i++)
+            {
+                Transform bt = s_bogieScan[i];
+                Vector3 bPosInRoot = root.InverseTransformPoint(bt.position);
+                bool bLeft = ClassifyIsLeft(bt.name, bPosInRoot.z);
+                int sideStart = bLeft ? 0 : s_leftWheels.Count;
+                int sideCount = bLeft ? s_leftWheels.Count : s_rightWheels.Count;
+                if (sideCount <= 0)
+                {
+                    continue;
+                }
+                int wStart, wCount;
+                if (sideCount >= 2)
+                {
+                    // 按空间最近 X 质心匹配对应半组负重轮（免疫 FBX 导入 ±X 命名翻转）
+                    int half = sideCount / 2;
+                    float lowMeanX = 0f;
+                    for (int k = 0; k < half; k++)
+                    {
+                        lowMeanX += _wheels[sideStart + k].RestLocalPos.x;
+                    }
+                    lowMeanX /= half;
+
+                    int highCount = sideCount - half;
+                    float highMeanX = 0f;
+                    for (int k = half; k < sideCount; k++)
+                    {
+                        highMeanX += _wheels[sideStart + k].RestLocalPos.x;
+                    }
+                    highMeanX /= highCount;
+
+                    bool pickHigh = Mathf.Abs(bt.localPosition.x - highMeanX) < Mathf.Abs(bt.localPosition.x - lowMeanX);
+                    wStart = pickHigh ? (sideStart + half) : sideStart;
+                    wCount = pickHigh ? highCount : half;
+                }
+                else
+                {
+                    wStart = sideStart;
+                    wCount = sideCount;
+                }
+                s_bogiesTemp.Add(new BogieElement
+                {
+                    Transform = bt,
+                    RestLocalPos = bt.localPosition,
+                    RestLocalRot = bt.localRotation,
+                    WheelStart = wStart,
+                    WheelCount = wCount,
+                    PivotX = bt.localPosition.x,
+                    PivotY = bt.localPosition.y,
+                    JounceMax = bLeft ? jounceL : jounceR,
+                    DroopMax = bLeft ? droopL : droopR,
+                });
+            }
+            _bogies = s_bogiesTemp.Count > 0 ? s_bogiesTemp.ToArray() : Array.Empty<BogieElement>();
+            s_bogiesTemp.Clear();
+            s_bogieScan.Clear();
+
             s_leftWheels.Clear();
             s_rightWheels.Clear();
             s_scanTransforms.Clear();
-            _telemetry.ActiveElementCount = totalWheels + beltCount;
+            _telemetry.ActiveElementCount = totalWheels + beltCount + _bogies.Length;
         }
 
         private void BindHover(Transform root)
@@ -712,7 +779,7 @@ namespace BinGames.Presentation
                 w.AppliedCamber = camber;
                 w.LastWrittenLocalRot = written;
 
-                if (w.ControlArm != null || w.ShockAbsorber != null)
+                if (w.ControlArm != null)
                 {
                     float axleDeg = UpdateWheeledLinkTransforms(ref w);
                     if (axleDeg > maxAxleDeg)
@@ -803,6 +870,138 @@ namespace BinGames.Presentation
                 }
             }
 
+            // 存在独立刚体平衡摇臂（p_bogie_*）时：基于同组负重轮位移拟合刚体 Lift + Pitch，并将摇臂与 3 颗正圆轮子严格同步刚体旋转平移
+            if (_bogies.Length > 0)
+            {
+                for (int bi = 0; bi < _bogies.Length; bi++)
+                {
+                    ref BogieElement bg = ref _bogies[bi];
+                    if (bg.Transform == null || bg.WheelCount <= 0)
+                    {
+                        continue;
+                    }
+                    int start = bg.WheelStart;
+                    int count = bg.WheelCount;
+                    float sumD = 0f;
+                    for (int k = 0; k < count; k++)
+                    {
+                        sumD += _wheels[start + k].Travel;
+                    }
+                    float targetLift = sumD / count;
+                    float targetPitch = 0f;
+                    if (!isFlat && count >= 2)
+                    {
+                        float dFirst = _wheels[start].Travel;
+                        float dLast = _wheels[start + count - 1].Travel;
+                        float xFirst = _wheels[start].RestLocalPos.x;
+                        float xLast = _wheels[start + count - 1].RestLocalPos.x;
+                        targetPitch = Mathf.Clamp(
+                            Mathf.Atan2(dLast - dFirst, Mathf.Max(xLast - xFirst, 0.1f)),
+                            -MaxBogiePitchRad,
+                            MaxBogiePitchRad);
+
+                        // 校验两端轮位严格落在 [-DroopMax, +JounceMax] 净空内，超限同步收敛倾角与垂移
+                        float rx0 = xFirst - bg.PivotX;
+                        float rx1 = xLast - bg.PivotX;
+                        float maxArmX = Mathf.Max(Mathf.Abs(rx0), Mathf.Abs(rx1));
+                        if (maxArmX > 1e-4f)
+                        {
+                            float halfBudget = 0.5f * (bg.JounceMax + bg.DroopMax);
+                            float sinP = Mathf.Sin(targetPitch);
+                            float dy0 = targetLift + rx0 * sinP;
+                            float dy1 = targetLift + rx1 * sinP;
+                            if (dy0 > bg.JounceMax || dy0 < -bg.DroopMax || dy1 > bg.JounceMax || dy1 < -bg.DroopMax)
+                            {
+                                float maxAllowedSin = Mathf.Clamp(
+                                    Mathf.Min(bg.JounceMax - targetLift, targetLift + bg.DroopMax) / maxArmX,
+                                    0f,
+                                    Mathf.Min(halfBudget / maxArmX, 1f));
+                                if (maxAllowedSin < Mathf.Abs(sinP))
+                                {
+                                    targetPitch = Mathf.Sign(targetPitch) * Mathf.Asin(maxAllowedSin);
+                                }
+                                sinP = Mathf.Sin(targetPitch);
+                                float loLift = -bg.DroopMax - Mathf.Min(rx0 * sinP, rx1 * sinP);
+                                float hiLift = bg.JounceMax - Mathf.Max(rx0 * sinP, rx1 * sinP);
+                                targetLift = loLift <= hiLift ? Mathf.Clamp(targetLift, loLift, hiLift) : 0f;
+                            }
+                        }
+                    }
+
+                    if (isFlat)
+                    {
+                        targetLift = 0f;
+                        targetPitch = 0f;
+                    }
+
+                    if (dt > 0f)
+                    {
+                        float omegaLift = targetLift > bg.Lift ? OmegaCompress : OmegaRebound;
+                        Spring(ref bg.Lift, ref bg.LiftVel, targetLift, omegaLift, dt);
+                        Spring(ref bg.PitchRad, ref bg.PitchVel, targetPitch, 30f, dt);
+                    }
+                    else
+                    {
+                        bg.Lift = targetLift;
+                        bg.PitchRad = targetPitch;
+                        bg.LiftVel = 0f;
+                        bg.PitchVel = 0f;
+                    }
+                    bg.PitchRad = Mathf.Clamp(bg.PitchRad, -MaxBogiePitchRad, MaxBogiePitchRad);
+                    bg.Lift = Mathf.Clamp(bg.Lift, -bg.DroopMax, bg.JounceMax);
+
+                    if (isFlat && Mathf.Abs(bg.Lift) < SettleEps && Mathf.Abs(bg.LiftVel) < SettleEps
+                        && Mathf.Abs(bg.PitchRad) < SettleEps && Mathf.Abs(bg.PitchVel) < SettleEps)
+                    {
+                        bg.Lift = 0f;
+                        bg.LiftVel = 0f;
+                        bg.PitchRad = 0f;
+                        bg.PitchVel = 0f;
+                    }
+                    else if (Mathf.Abs(bg.Lift) >= SettleEps || Mathf.Abs(bg.PitchRad) >= SettleEps)
+                    {
+                        residual = true;
+                    }
+
+                    bg.Transform.localPosition = bg.RestLocalPos + new Vector3(0f, bg.Lift, 0f);
+                    bg.Transform.localRotation = Quaternion.AngleAxis(bg.PitchRad * Mathf.Rad2Deg, Vector3.forward) * bg.RestLocalRot;
+
+                    float cosA = Mathf.Cos(bg.PitchRad);
+                    float sinA = Mathf.Sin(bg.PitchRad);
+                    for (int k = 0; k < count; k++)
+                    {
+                        ref WheelElement w = ref _wheels[start + k];
+                        if (w.Transform == null)
+                        {
+                            continue;
+                        }
+                        Vector3 rel = w.RestLocalPos - bg.RestLocalPos;
+                        Vector3 moved = bg.RestLocalPos + new Vector3(
+                            rel.x * cosA - rel.y * sinA,
+                            rel.x * sinA + rel.y * cosA + bg.Lift,
+                            rel.z);
+                        w.Transform.localPosition = moved;
+                        w.Travel = moved.y - w.RestLocalPos.y;
+                    }
+                }
+
+                // 以刚体摇臂驱动后的最终圆轮位重算遥测峰值
+                maxComp = 0f;
+                maxExt = 0f;
+                for (int i = 0; i < _wheels.Length; i++)
+                {
+                    float tr = _wheels[i].Travel;
+                    if (tr > maxComp)
+                    {
+                        maxComp = tr;
+                    }
+                    else if (-tr > maxExt)
+                    {
+                        maxExt = -tr;
+                    }
+                }
+            }
+
             for (int bIdx = 0; bIdx < _belts.Length; bIdx++)
             {
                 ref TrackBeltSide b = ref _belts[bIdx];
@@ -827,30 +1026,10 @@ namespace BinGames.Presentation
                 StepBeltStation(ref b.S3, ref b.V3, t3, dt, b.JounceMax, b.DroopMax);
 
                 // 钢链相邻站限差，避免相邻站反相拉断履带块
-                float maxAdjDiff = Mathf.Clamp((b.XMax - b.XMin) * 0.44f / 3f, 0.135f, 0.210f);
+                float maxAdjDiff = Mathf.Clamp((b.XMax - b.XMin) * 0.36f / 3f, 0.095f, 0.145f);
                 LimitAdjacentStationDelta(ref b.S0, ref b.S1, maxAdjDiff, b.DroopMax, b.JounceMax);
                 LimitAdjacentStationDelta(ref b.S1, ref b.S2, maxAdjDiff, b.DroopMax, b.JounceMax);
                 LimitAdjacentStationDelta(ref b.S2, ref b.S3, maxAdjDiff, b.DroopMax, b.JounceMax);
-
-                // 当同侧存在可随动的摇臂壳时，将负重轮严格咬合到与履带/摇臂完全同源的 4 站曲线上，消除空心圆环脱节穿模
-                if (b.ShellRenderer != null && b.WheelCount > 0)
-                {
-                    float spanX = Mathf.Max(b.XMax - b.XMin, 1e-4f);
-                    int endW = b.WheelStart + b.WheelCount;
-                    for (int wi = b.WheelStart; wi < endW; wi++)
-                    {
-                        ref WheelElement w = ref _wheels[wi];
-                        if (w.Transform == null || w.Parent == null)
-                        {
-                            continue;
-                        }
-                        float xInBelt = b.Transform.InverseTransformPoint(w.Parent.TransformPoint(w.RestLocalPos)).x;
-                        float tNorm = Mathf.Clamp01((xInBelt - b.XMin) / spanX);
-                        float snapped = EvalBelt4Station(tNorm, b.S0, b.S1, b.S2, b.S3);
-                        w.Travel = snapped;
-                        w.Transform.localPosition = w.RestLocalPos + new Vector3(0f, snapped, 0f);
-                    }
-                }
 
                 float peak = Mathf.Max(
                     Mathf.Max(Mathf.Abs(b.S0), Mathf.Abs(b.S1)),
@@ -869,39 +1048,14 @@ namespace BinGames.Presentation
                     if (b.HasWrittenMpb)
                     {
                         WriteTrackBeltMpb(b.Renderer, Vector4.zero, b.DeformParams);
-                        if (b.ShellRenderer != null)
-                        {
-                            WriteTrackBeltMpb(b.ShellRenderer, Vector4.zero, b.ShellDeformParams);
-                        }
                         b.HasWrittenMpb = false;
                     }
                 }
                 else
                 {
                     residual = true;
-                    var offsets = new Vector4(b.S0, b.S1, b.S2, b.S3);
-                    WriteTrackBeltMpb(b.Renderer, offsets, b.DeformParams);
-                    if (b.ShellRenderer != null)
-                    {
-                        WriteTrackBeltMpb(b.ShellRenderer, offsets, b.ShellDeformParams);
-                    }
+                    WriteTrackBeltMpb(b.Renderer, new Vector4(b.S0, b.S1, b.S2, b.S3), b.DeformParams);
                     b.HasWrittenMpb = true;
-                }
-            }
-
-            // 存在随动摇臂壳时，以最终轮位重算遥测峰值，确保与实机轮毂位移 100% 一致
-            maxComp = 0f;
-            maxExt = 0f;
-            for (int i = 0; i < _wheels.Length; i++)
-            {
-                float tr = _wheels[i].Travel;
-                if (tr > maxComp)
-                {
-                    maxComp = tr;
-                }
-                else if (-tr > maxExt)
-                {
-                    maxExt = -tr;
                 }
             }
 
@@ -1112,11 +1266,7 @@ namespace BinGames.Presentation
             Vector3 hubInRoot = _modelRoot.InverseTransformPoint(w.Transform.position);
             if (w.ControlArm != null)
             {
-                PositionLinkBetween(w.ControlArm, w.InnerHingeLocal, hubInRoot, 0.056f);
-            }
-            if (w.ShockAbsorber != null)
-            {
-                PositionLinkBetween(w.ShockAbsorber, w.UpperShockLocal, hubInRoot + new Vector3(0f, 0.02f, 0f), 0.038f);
+                PositionLinkBetween(w.ControlArm, w.InnerHingeLocal, hubInRoot, 0.042f);
             }
             Vector3 armVec = hubInRoot - w.InnerHingeLocal;
             float horiz = Mathf.Sqrt(armVec.x * armVec.x + armVec.z * armVec.z);
@@ -1263,48 +1413,22 @@ namespace BinGames.Presentation
             }
         }
 
-        private static void ComputeTrackedTravelLimits(bool hasBelt, float heightSpan, out float jounce, out float droop)
+        private static void ComputeTrackedTravelLimits(bool hasDrill, bool hasBelt, float heightSpan, out float jounce, out float droop)
         {
-            if (!hasBelt)
+            if (hasDrill)
             {
-                jounce = TrackedFallbackJounce;
-                droop = TrackedFallbackDroop;
+                jounce = TrackedBurrowJounce;
+                droop = TrackedBurrowDroop;
                 return;
             }
-            if (heightSpan >= 0.50f)
+            if (hasBelt && heightSpan >= 0.54f)
             {
-                jounce = Mathf.Clamp(heightSpan * 0.34f, 0.155f, 0.175f);
-                droop = Mathf.Clamp(heightSpan * 0.29f, 0.130f, 0.150f);
+                jounce = TrackedColossusJounce;
+                droop = TrackedColossusDroop;
                 return;
             }
-            jounce = Mathf.Clamp(heightSpan * 0.33f, 0.125f, 0.145f);
-            droop = Mathf.Clamp(heightSpan * 0.29f, 0.110f, 0.130f);
-        }
-
-        private static float EvalBelt4Station(float t, float s0, float s1, float s2, float s3)
-        {
-            float u = Mathf.Clamp01(t) * 3f;
-            float a, b, f;
-            if (u < 1f)
-            {
-                a = s0;
-                b = s1;
-                f = u;
-            }
-            else if (u < 2f)
-            {
-                a = s1;
-                b = s2;
-                f = u - 1f;
-            }
-            else
-            {
-                a = s2;
-                b = s3;
-                f = u - 2f;
-            }
-            float s = f * f * (3f - 2f * f);
-            return Mathf.Lerp(a, b, s);
+            jounce = TrackedStandardJounce;
+            droop = TrackedStandardDroop;
         }
 
         private static void AnchorBeltGroundSpan(ref TrackBeltSide belt, List<WheelElement> sortedWheels)
