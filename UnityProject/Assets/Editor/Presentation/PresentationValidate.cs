@@ -93,6 +93,10 @@ namespace GameLogic.EditorTools
             ("TuningPanelText", Group2AValidate.TuningPanelText),
             ("Perf01Compare", Group2AValidate.Perf01Compare),
             ("Perf01Picking", Group2AValidate.Perf01Picking),
+            // PL-ART-02 / PL-INF-05 Group 2B
+            ("ArtGold", Group2BValidate.ArtGold),
+            ("AssetValidatorGolden", Group2BValidate.AssetValidatorGolden),
+            ("AssetValidatorNegative", Group2BValidate.AssetValidatorNegative),
         };
 
         private static StringBuilder _report;
