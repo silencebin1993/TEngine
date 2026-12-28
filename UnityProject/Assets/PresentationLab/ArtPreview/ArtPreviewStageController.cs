@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using BinGames.Presentation;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -42,9 +43,13 @@ namespace BinGames.PresentationLab.ArtPreview
     {
         All = 0,
         Mechs = 1,
-        Components = 2,
-        StepPreviews = 3,
-        Others = 4
+        WeaponModules = 2,
+        Buildings = 3,
+        Enemies = 4,
+        Bosses = 5,
+        LogisticsItems = 6,
+        EnvironmentLandmarks = 7,
+        StepPreviews = 8
     }
 
     public enum ShadingInspectMode
@@ -69,6 +74,8 @@ namespace BinGames.PresentationLab.ArtPreview
     public sealed class ArtPreviewStageController : MonoBehaviour
     {
         private const int MaxBatchCount = 1023;
+        private const string SearchFieldControlName = "ArtPreviewSearchField";
+        private const string ReviewNoteControlName = "ArtPreviewReviewNote";
         private static readonly int[] SwarmCountPresets = { 1, 10, 50, 100, 250, 500, 1000 };
 
         [Header("模式与资产")]
@@ -107,6 +114,11 @@ namespace BinGames.PresentationLab.ArtPreview
         private readonly List<ArtTurretOption> _turretOptions = new List<ArtTurretOption>();
         private readonly List<int> _filteredIndices = new List<int>();
         private readonly ArtPreviewPerfMonitor _perf = new ArtPreviewPerfMonitor();
+        private readonly ArtPreviewReviewStore _reviewStore = new ArtPreviewReviewStore();
+        private string _searchQuery = string.Empty;
+        private string _reviewNoteDraft = string.Empty;
+        private string _reviewNoteAssetPath = string.Empty;
+        private bool _isTextInputFocused;
 
         private Transform _stageContent;
         private Transform _groundPlane;
@@ -235,6 +247,8 @@ namespace BinGames.PresentationLab.ArtPreview
                 ? _entries[SelectedAssetIndex].AssetPath
                 : null;
 
+            _reviewStore.Load();
+
             _entries.Clear();
             _entries.AddRange(ArtPreviewAssetCatalog.ScanAll());
 
@@ -257,6 +271,7 @@ namespace BinGames.PresentationLab.ArtPreview
                 if (foundIdx >= 0)
                 {
                     SelectedAssetIndex = foundIdx;
+                    SyncReviewDraftForCurrentAsset(force: true);
                     return;
                 }
             }
@@ -269,6 +284,43 @@ namespace BinGames.PresentationLab.ArtPreview
             {
                 SelectedAssetIndex = 0;
             }
+            SyncReviewDraftForCurrentAsset(force: true);
+        }
+
+        /// <summary>
+        /// 判断条目是否属于指定分类页签（全部 / 机体 / 武器模块 / 建筑 / 敌人 / 首领 / 物流道具 / 环境地标 / 步骤对比）。
+        /// </summary>
+        public static bool MatchesFilterTab(ArtPreviewEntry entry, AssetFilterTab tab)
+        {
+            if (entry == null)
+            {
+                return false;
+            }
+
+            var cat = entry.Category;
+            switch (tab)
+            {
+                case AssetFilterTab.All:
+                    return true;
+                case AssetFilterTab.Mechs:
+                    return cat == ArtAssetCategory.Combined || cat == ArtAssetCategory.Machine;
+                case AssetFilterTab.WeaponModules:
+                    return cat == ArtAssetCategory.WeaponModule;
+                case AssetFilterTab.Buildings:
+                    return cat == ArtAssetCategory.Building;
+                case AssetFilterTab.Enemies:
+                    return cat == ArtAssetCategory.Enemy;
+                case AssetFilterTab.Bosses:
+                    return cat == ArtAssetCategory.Boss;
+                case AssetFilterTab.LogisticsItems:
+                    return cat == ArtAssetCategory.LogisticsItem;
+                case AssetFilterTab.EnvironmentLandmarks:
+                    return cat == ArtAssetCategory.EnvironmentLandmark;
+                case AssetFilterTab.StepPreviews:
+                    return cat == ArtAssetCategory.StepPreview;
+                default:
+                    return false;
+            }
         }
 
         private void RebuildFilteredIndices()
@@ -276,32 +328,28 @@ namespace BinGames.PresentationLab.ArtPreview
             _filteredIndices.Clear();
             for (int i = 0; i < _entries.Count; i++)
             {
-                var cat = _entries[i].Category;
-                bool keep;
-                switch (FilterTab)
-                {
-                    case AssetFilterTab.Mechs:
-                        keep = cat == ArtAssetCategory.Combined || cat == ArtAssetCategory.Machine || cat == ArtAssetCategory.Player;
-                        break;
-                    case AssetFilterTab.Components:
-                        keep = cat == ArtAssetCategory.Component;
-                        break;
-                    case AssetFilterTab.StepPreviews:
-                        keep = cat == ArtAssetCategory.StepPreview;
-                        break;
-                    case AssetFilterTab.Others:
-                        keep = cat == ArtAssetCategory.Enemy || cat == ArtAssetCategory.Organ || cat == ArtAssetCategory.Summon || cat == ArtAssetCategory.Other;
-                        break;
-                    default:
-                        keep = true;
-                        break;
-                }
-
-                if (keep)
+                var entry = _entries[i];
+                if (MatchesFilterTab(entry, FilterTab) &&
+                    ArtPreviewAssetCatalog.MatchesSearch(entry, _searchQuery))
                 {
                     _filteredIndices.Add(i);
                 }
             }
+        }
+
+        private void SyncReviewDraftForCurrentAsset(bool force = false)
+        {
+            string assetPath = (_entries.Count > 0 && SelectedAssetIndex >= 0 && SelectedAssetIndex < _entries.Count)
+                ? (_entries[SelectedAssetIndex]?.AssetPath ?? string.Empty)
+                : string.Empty;
+
+            if (!force && string.Equals(_reviewNoteAssetPath, assetPath, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            _reviewNoteAssetPath = assetPath;
+            _reviewNoteDraft = string.IsNullOrEmpty(assetPath) ? string.Empty : _reviewStore.GetNote(assetPath);
         }
 
         private void SelectEntryIndex(int entryIdx, bool reframeCamera = true)
@@ -312,6 +360,7 @@ namespace BinGames.PresentationLab.ArtPreview
             }
 
             SelectedAssetIndex = Mathf.Clamp(entryIdx, 0, _entries.Count - 1);
+            SyncReviewDraftForCurrentAsset(force: true);
             _dirtyModel = true;
             SyncStageNow();
             if (reframeCamera)
@@ -362,17 +411,13 @@ namespace BinGames.PresentationLab.ArtPreview
                 return false;
             }
 
-            if (FilterTab != AssetFilterTab.All)
+            if (FilterTab != AssetFilterTab.All && !MatchesFilterTab(_entries[foundIdx], FilterTab))
             {
-                var cat = _entries[foundIdx].Category;
-                if (cat == ArtAssetCategory.StepPreview && FilterTab != AssetFilterTab.StepPreviews)
-                {
-                    FilterTab = AssetFilterTab.All;
-                }
-                else if (cat != ArtAssetCategory.StepPreview && FilterTab == AssetFilterTab.StepPreviews)
-                {
-                    FilterTab = AssetFilterTab.All;
-                }
+                FilterTab = AssetFilterTab.All;
+            }
+            if (!string.IsNullOrEmpty(_searchQuery) && !ArtPreviewAssetCatalog.MatchesSearch(_entries[foundIdx], _searchQuery))
+            {
+                _searchQuery = string.Empty;
             }
 
             RebuildFilteredIndices();
@@ -595,7 +640,7 @@ namespace BinGames.PresentationLab.ArtPreview
 
         private void HandleHotkeys()
         {
-            if (GUIUtility.keyboardControl != 0)
+            if (GUIUtility.keyboardControl != 0 || _isTextInputFocused)
             {
                 return;
             }
@@ -1136,7 +1181,7 @@ namespace BinGames.PresentationLab.ArtPreview
             }
 
             ClearInspectTempMaterials();
-            Shader urpLit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            Shader urpLit = PresentationMaterials.FindShader(PresentationMaterialUse.Lit);
             foreach (var kv in _originalMaterials)
             {
                 var mr = kv.Key;
@@ -1677,6 +1722,11 @@ namespace BinGames.PresentationLab.ArtPreview
 
                 DrawLeftControlPanel();
                 DrawRightPerfPanel();
+
+                string focusedControl = GUI.GetNameOfFocusedControl();
+                _isTextInputFocused =
+                    string.Equals(focusedControl, SearchFieldControlName, StringComparison.Ordinal) ||
+                    string.Equals(focusedControl, ReviewNoteControlName, StringComparison.Ordinal);
             }
             finally
             {
@@ -1745,7 +1795,7 @@ namespace BinGames.PresentationLab.ArtPreview
             float logicalW = Screen.width / Mathf.Max(0.5f, _uiScale);
             float logicalH = Screen.height / Mathf.Max(0.5f, _uiScale);
             float panelWidth = Mathf.Min(368f, logicalW * 0.42f);
-            float panelHeight = _panelCollapsed ? 38f : Mathf.Min(logicalH - 24f, 780f);
+            float panelHeight = _panelCollapsed ? 38f : Mathf.Min(logicalH - 24f, 840f);
             _leftPanelRect = new Rect(12f, 12f, panelWidth, panelHeight);
             GUI.Box(_leftPanelRect, GUIContent.none);
 
@@ -1785,13 +1835,40 @@ namespace BinGames.PresentationLab.ArtPreview
 
             GUILayout.Space(4f);
 
-            // 分类筛选标签页
+            // 分类筛选标签页（两行排布：5 + 4，覆盖全部 9 项）
             GUILayout.BeginHorizontal();
             if (ToggleButton("全部", FilterTab == AssetFilterTab.All)) { FilterTab = AssetFilterTab.All; RebuildFilteredIndices(); }
             if (ToggleButton("机体", FilterTab == AssetFilterTab.Mechs)) { FilterTab = AssetFilterTab.Mechs; RebuildFilteredIndices(); }
-            if (ToggleButton("武器", FilterTab == AssetFilterTab.Components)) { FilterTab = AssetFilterTab.Components; RebuildFilteredIndices(); }
-            if (ToggleButton("步骤", FilterTab == AssetFilterTab.StepPreviews)) { FilterTab = AssetFilterTab.StepPreviews; RebuildFilteredIndices(); }
-            if (ToggleButton("其它", FilterTab == AssetFilterTab.Others)) { FilterTab = AssetFilterTab.Others; RebuildFilteredIndices(); }
+            if (ToggleButton("武器模块", FilterTab == AssetFilterTab.WeaponModules)) { FilterTab = AssetFilterTab.WeaponModules; RebuildFilteredIndices(); }
+            if (ToggleButton("建筑", FilterTab == AssetFilterTab.Buildings)) { FilterTab = AssetFilterTab.Buildings; RebuildFilteredIndices(); }
+            if (ToggleButton("敌人", FilterTab == AssetFilterTab.Enemies)) { FilterTab = AssetFilterTab.Enemies; RebuildFilteredIndices(); }
+            GUILayout.EndHorizontal();
+
+            GUILayout.BeginHorizontal();
+            if (ToggleButton("首领", FilterTab == AssetFilterTab.Bosses)) { FilterTab = AssetFilterTab.Bosses; RebuildFilteredIndices(); }
+            if (ToggleButton("物流道具", FilterTab == AssetFilterTab.LogisticsItems)) { FilterTab = AssetFilterTab.LogisticsItems; RebuildFilteredIndices(); }
+            if (ToggleButton("环境地标", FilterTab == AssetFilterTab.EnvironmentLandmarks)) { FilterTab = AssetFilterTab.EnvironmentLandmarks; RebuildFilteredIndices(); }
+            if (ToggleButton("步骤对比", FilterTab == AssetFilterTab.StepPreviews)) { FilterTab = AssetFilterTab.StepPreviews; RebuildFilteredIndices(); }
+            GUILayout.EndHorizontal();
+
+            // 实时关键字搜索框 + 清空按钮
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("搜索", GUILayout.Width(30f));
+            GUI.SetNextControlName(SearchFieldControlName);
+            string nextSearch = GUILayout.TextField(_searchQuery ?? string.Empty, GUILayout.ExpandWidth(true));
+            if (!string.Equals(nextSearch, _searchQuery, StringComparison.Ordinal))
+            {
+                _searchQuery = nextSearch;
+                RebuildFilteredIndices();
+            }
+            if (GUILayout.Button("×", GUILayout.Width(24f)))
+            {
+                _searchQuery = string.Empty;
+                GUI.FocusControl(null);
+                GUIUtility.keyboardControl = 0;
+                _isTextInputFocused = false;
+                RebuildFilteredIndices();
+            }
             GUILayout.EndHorizontal();
 
             // 快捷切机 + 刷新
@@ -1807,23 +1884,83 @@ namespace BinGames.PresentationLab.ArtPreview
 
             // 常驻直接可见的可滚动机体选择列表（运行态点哪台秒切哪台）
             GUILayout.Label($"切换机体 / 资产 (共 {_filteredIndices.Count} 项，快捷键 [ ] 或 ← →)：");
-            _assetScroll = GUILayout.BeginScrollView(_assetScroll, GUI.skin.box, GUILayout.Height(165f));
+            _assetScroll = GUILayout.BeginScrollView(_assetScroll, GUI.skin.box, GUILayout.Height(148f));
             for (int k = 0; k < _filteredIndices.Count; k++)
             {
                 int idx = _filteredIndices[k];
                 var item = _entries[idx];
                 bool selected = idx == SelectedAssetIndex;
-                string label = selected ? $"▶ {item.DisplayName}" : item.DisplayName;
+                string badge = _reviewStore.GetBadge(item.AssetPath);
+                string displayLabel = string.IsNullOrEmpty(badge) ? item.DisplayName : $"{badge} {item.DisplayName}";
+                string label = selected ? $"▶ {displayLabel}" : displayLabel;
                 if (ToggleButton(label, selected) && !selected)
                 {
+                    GUI.FocusControl(null);
+                    GUIUtility.keyboardControl = 0;
+                    _isTextInputFocused = false;
                     SelectEntryIndex(idx);
                 }
             }
             if (_filteredIndices.Count == 0)
             {
-                GUILayout.Label("（当前分类下暂无模型，可点「刷新列表」）");
+                GUILayout.Label("（当前筛选/搜索下暂无模型，可清空搜索或点「刷新列表」）");
             }
             GUILayout.EndScrollView();
+
+            // 一键审查标记与简短备注（独立写入 art_review_decisions.json，不修改 hub/index.json）
+            if (curEntry != null && !string.IsNullOrEmpty(curEntry.AssetPath))
+            {
+                SyncReviewDraftForCurrentAsset();
+                ArtReviewStatus curStatus = _reviewStore.GetStatus(curEntry.AssetPath);
+                string curBadge = ArtPreviewReviewStore.StatusBadge(curStatus);
+                string statusText = string.IsNullOrEmpty(curBadge) ? "未标记" : curBadge;
+                GUILayout.Label($"<b>当前审查</b>: {statusText}  <size=11>{Path.GetFileNameWithoutExtension(curEntry.AssetPath)}</size>");
+
+                GUILayout.BeginHorizontal();
+                if (ToggleButtonColored("通过", curStatus == ArtReviewStatus.Pass, new Color(0.28f, 0.78f, 0.42f, 1f)))
+                {
+                    _reviewStore.SetDecision(curEntry.AssetPath, ArtReviewStatus.Pass, _reviewNoteDraft);
+                    GUI.FocusControl(null);
+                    GUIUtility.keyboardControl = 0;
+                    _isTextInputFocused = false;
+                }
+                if (ToggleButtonColored("小修", curStatus == ArtReviewStatus.MinorFix, new Color(0.92f, 0.68f, 0.22f, 1f)))
+                {
+                    _reviewStore.SetDecision(curEntry.AssetPath, ArtReviewStatus.MinorFix, _reviewNoteDraft);
+                    GUI.FocusControl(null);
+                    GUIUtility.keyboardControl = 0;
+                    _isTextInputFocused = false;
+                }
+                if (ToggleButtonColored("待重拼", curStatus == ArtReviewStatus.Rebake, new Color(0.88f, 0.34f, 0.32f, 1f)))
+                {
+                    _reviewStore.SetDecision(curEntry.AssetPath, ArtReviewStatus.Rebake, _reviewNoteDraft);
+                    GUI.FocusControl(null);
+                    GUIUtility.keyboardControl = 0;
+                    _isTextInputFocused = false;
+                }
+                if (GUILayout.Button("清除", GUILayout.Width(44f)))
+                {
+                    _reviewStore.Clear(curEntry.AssetPath);
+                    _reviewNoteDraft = string.Empty;
+                    GUI.FocusControl(null);
+                    GUIUtility.keyboardControl = 0;
+                    _isTextInputFocused = false;
+                }
+                GUILayout.EndHorizontal();
+
+                GUILayout.BeginHorizontal();
+                GUILayout.Label("备注", GUILayout.Width(30f));
+                GUI.SetNextControlName(ReviewNoteControlName);
+                _reviewNoteDraft = GUILayout.TextField(_reviewNoteDraft ?? string.Empty, GUILayout.ExpandWidth(true));
+                if (GUILayout.Button("保存", GUILayout.Width(44f)))
+                {
+                    _reviewStore.SetDecision(curEntry.AssetPath, curStatus, _reviewNoteDraft);
+                    GUI.FocusControl(null);
+                    GUIUtility.keyboardControl = 0;
+                    _isTextInputFocused = false;
+                }
+                GUILayout.EndHorizontal();
+            }
 
             GUILayout.Space(4f);
             GUILayout.Label("视角快捷切换（F 聚焦 / R 重置 / 滚轮可 0.2m 贴脸微距）：");
@@ -2075,10 +2212,15 @@ namespace BinGames.PresentationLab.ArtPreview
 
         private static bool ToggleButton(string text, bool active)
         {
+            return ToggleButtonColored(text, active, new Color(0.28f, 0.72f, 0.92f, 1f));
+        }
+
+        private static bool ToggleButtonColored(string text, bool active, Color activeColor)
+        {
             Color prev = GUI.backgroundColor;
             if (active)
             {
-                GUI.backgroundColor = new Color(0.28f, 0.72f, 0.92f, 1f);
+                GUI.backgroundColor = activeColor;
             }
             bool clicked = GUILayout.Button(text);
             GUI.backgroundColor = prev;
@@ -2087,7 +2229,7 @@ namespace BinGames.PresentationLab.ArtPreview
 
         private static Material CreateSolidStageMaterial(Color color, float smoothness)
         {
-            Shader shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            Shader shader = PresentationMaterials.FindShader(PresentationMaterialUse.Lit);
             var mat = new Material(shader) { hideFlags = HideFlags.DontSave };
             if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", color);
             if (mat.HasProperty("_Color")) mat.SetColor("_Color", color);
@@ -2098,7 +2240,7 @@ namespace BinGames.PresentationLab.ArtPreview
 
         private static Material CreateUnlitLineMaterial(Color color)
         {
-            Shader shader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color");
+            Shader shader = PresentationMaterials.FindShader(PresentationMaterialUse.Unlit);
             var mat = new Material(shader) { hideFlags = HideFlags.DontSave };
             if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", color);
             if (mat.HasProperty("_Color")) mat.SetColor("_Color", color);

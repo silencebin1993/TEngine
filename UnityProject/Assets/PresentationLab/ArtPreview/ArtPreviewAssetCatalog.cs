@@ -15,12 +15,13 @@ namespace BinGames.PresentationLab.ArtPreview
     {
         Combined,
         Machine,
-        StepPreview,
-        Component,
-        Player,
+        WeaponModule,
+        Building,
         Enemy,
-        Organ,
-        Summon,
+        Boss,
+        LogisticsItem,
+        EnvironmentLandmark,
+        StepPreview,
         Other
     }
 
@@ -69,18 +70,84 @@ namespace BinGames.PresentationLab.ArtPreview
     }
 
     /// <summary>
-    /// 扫描并汇总 Assets/GameRes/Raw/Actor 下的可预览预制体与默认整机组合。
+    /// 扫描并汇总 Assets/GameRes/Raw/Actor 与 Scenes/Environment 下的可预览预制体、步骤对比及默认整机组合。
     /// </summary>
     public static class ArtPreviewAssetCatalog
     {
         private const string ActorRoot = "Assets/GameRes/Raw/Actor";
+        private const string EnvironmentRoot = "Assets/GameRes/Raw/Scenes/Environment";
         private const string StepPreviewRoot = "Assets/PresentationLab/ArtPreview/_StepPreview";
         private const string HighPolyRoot = "Assets/PresentationLab/ArtPreview/_HighPoly";
         private const string DefaultChassisPath = "Assets/GameRes/Raw/Actor/Machine/mch_player_tracked_base/mch_player_tracked_base.prefab";
         private const string DefaultTurretPath = "Assets/GameRes/Raw/Actor/Machine/Components/mch_player_repeater_base/mch_player_repeater_base.prefab";
 
         /// <summary>
-        /// 扫描全部 Actor 预制体并置顶 1 号机整机预设。
+        /// 统计基础 3D 成品包总数（排除置顶整机预设与步骤对比预览）。
+        /// </summary>
+        public static int CountBasePackages(IReadOnlyList<ArtPreviewEntry> entries)
+        {
+            if (entries == null)
+            {
+                return 0;
+            }
+
+            int count = 0;
+            for (int i = 0; i < entries.Count; i++)
+            {
+                var entry = entries[i];
+                if (entry == null || entry.IsCombinedMechPreset)
+                {
+                    continue;
+                }
+                if (entry.Category == ArtAssetCategory.Combined || entry.Category == ArtAssetCategory.StepPreview)
+                {
+                    continue;
+                }
+                count++;
+            }
+            return count;
+        }
+
+        /// <summary>
+        /// 按关键字（大小写不敏感）匹配显示名/友好名、资产 ID（无扩展名文件名）或资产路径。
+        /// </summary>
+        public static bool MatchesSearch(ArtPreviewEntry entry, string query)
+        {
+            if (entry == null)
+            {
+                return false;
+            }
+            if (string.IsNullOrWhiteSpace(query))
+            {
+                return true;
+            }
+
+            string q = query.Trim();
+            if (!string.IsNullOrEmpty(entry.DisplayName) &&
+                entry.DisplayName.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return true;
+            }
+
+            if (!string.IsNullOrEmpty(entry.AssetPath))
+            {
+                if (entry.AssetPath.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return true;
+                }
+                string assetId = Path.GetFileNameWithoutExtension(entry.AssetPath);
+                if (!string.IsNullOrEmpty(assetId) &&
+                    assetId.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// 扫描全部 Actor、Environment 与 StepPreview 预制体并置顶 1 号机整机预设。
         /// </summary>
         public static List<ArtPreviewEntry> ScanAll()
         {
@@ -103,43 +170,16 @@ namespace BinGames.PresentationLab.ArtPreview
                 });
             }
 
-            if (!AssetDatabase.IsValidFolder(ActorRoot) && !AssetDatabase.IsValidFolder(StepPreviewRoot))
+            if (!AssetDatabase.IsValidFolder(ActorRoot) &&
+                !AssetDatabase.IsValidFolder(EnvironmentRoot) &&
+                !AssetDatabase.IsValidFolder(StepPreviewRoot))
             {
                 return entries;
             }
 
             var rawEntries = new List<ArtPreviewEntry>();
-            if (AssetDatabase.IsValidFolder(ActorRoot))
-            {
-                var guids = AssetDatabase.FindAssets("t:Prefab", new[] { ActorRoot });
-                foreach (var guid in guids)
-                {
-                    var path = AssetDatabase.GUIDToAssetPath(guid).Replace('\\', '/');
-                    if (string.IsNullOrEmpty(path) || path.Contains("/_"))
-                    {
-                        continue;
-                    }
-
-                    var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
-                    if (prefab == null)
-                    {
-                        continue;
-                    }
-
-                    var cat = ClassifyPath(path);
-                    var fileName = Path.GetFileNameWithoutExtension(path);
-                    rawEntries.Add(new ArtPreviewEntry
-                    {
-                        DisplayName = $"[{CategoryLabel(cat)}] {FriendlyAssetLabel(fileName)}",
-                        Category = cat,
-                        AssetPath = path,
-                        Prefab = prefab,
-                        DefaultTurretPrefab = defaultTurret,
-                        IsCombinedMechPreset = false,
-                        SourceGroup = cat.ToString()
-                    });
-                }
-            }
+            ScanPrefabFolder(ActorRoot, defaultTurret, rawEntries, isEnvironment: false);
+            ScanPrefabFolder(EnvironmentRoot, defaultTurret, rawEntries, isEnvironment: true);
 
             if (AssetDatabase.IsValidFolder(StepPreviewRoot))
             {
@@ -496,31 +536,105 @@ namespace BinGames.PresentationLab.ArtPreview
             return fullName;
         }
 
+        private static void ScanPrefabFolder(
+            string rootFolder,
+            GameObject defaultTurret,
+            List<ArtPreviewEntry> output,
+            bool isEnvironment)
+        {
+            if (!AssetDatabase.IsValidFolder(rootFolder))
+            {
+                return;
+            }
+
+            var guids = AssetDatabase.FindAssets("t:Prefab", new[] { rootFolder });
+            foreach (var guid in guids)
+            {
+                var path = AssetDatabase.GUIDToAssetPath(guid).Replace('\\', '/');
+                if (string.IsNullOrEmpty(path) || path.Contains("/_"))
+                {
+                    continue;
+                }
+
+                var fileName = Path.GetFileNameWithoutExtension(path);
+                if (IsHighPolyFileName(fileName))
+                {
+                    continue;
+                }
+
+                var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                if (prefab == null)
+                {
+                    continue;
+                }
+
+                var cat = ClassifyPath(path);
+                output.Add(new ArtPreviewEntry
+                {
+                    DisplayName = $"[{CategoryLabel(cat)}] {FriendlyAssetLabel(fileName)}",
+                    Category = cat,
+                    AssetPath = path,
+                    Prefab = prefab,
+                    DefaultTurretPrefab = defaultTurret,
+                    IsCombinedMechPreset = false,
+                    SourceGroup = isEnvironment ? "Environment" : cat.ToString()
+                });
+            }
+        }
+
+        private static bool IsHighPolyFileName(string fileName)
+        {
+            if (string.IsNullOrEmpty(fileName))
+            {
+                return false;
+            }
+            return fileName.EndsWith("__hipoly", StringComparison.OrdinalIgnoreCase) ||
+                   fileName.EndsWith("_hipoly", StringComparison.OrdinalIgnoreCase);
+        }
+
         private static ArtAssetCategory ClassifyPath(string path)
         {
-            if (path.Contains("/Machine/Components/", StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrEmpty(path))
             {
-                return ArtAssetCategory.Component;
+                return ArtAssetCategory.Other;
             }
-            if (path.Contains("/Machine/", StringComparison.OrdinalIgnoreCase))
+
+            string norm = path.Replace('\\', '/');
+            string fileName = Path.GetFileNameWithoutExtension(norm);
+
+            if (norm.Contains("/_StepPreview/", StringComparison.OrdinalIgnoreCase))
+            {
+                return ArtAssetCategory.StepPreview;
+            }
+            if (norm.Contains("/Scenes/Environment/", StringComparison.OrdinalIgnoreCase))
+            {
+                return ArtAssetCategory.EnvironmentLandmark;
+            }
+            if (norm.Contains("/Machine/Components/", StringComparison.OrdinalIgnoreCase))
+            {
+                return ArtAssetCategory.WeaponModule;
+            }
+            if (norm.Contains("/Machine/", StringComparison.OrdinalIgnoreCase))
             {
                 return ArtAssetCategory.Machine;
             }
-            if (path.Contains("/Player/", StringComparison.OrdinalIgnoreCase))
+            if (norm.Contains("/Building/", StringComparison.OrdinalIgnoreCase))
             {
-                return ArtAssetCategory.Player;
+                return ArtAssetCategory.Building;
             }
-            if (path.Contains("/Enemy/", StringComparison.OrdinalIgnoreCase))
+            if (norm.Contains("/Enemy/", StringComparison.OrdinalIgnoreCase))
             {
+                if (fileName.StartsWith("bos_", StringComparison.OrdinalIgnoreCase) ||
+                    norm.Contains("/Boss/", StringComparison.OrdinalIgnoreCase))
+                {
+                    return ArtAssetCategory.Boss;
+                }
                 return ArtAssetCategory.Enemy;
             }
-            if (path.Contains("/Organ/", StringComparison.OrdinalIgnoreCase))
+            if (norm.Contains("/Logistics/", StringComparison.OrdinalIgnoreCase) ||
+                norm.Contains("/Item/", StringComparison.OrdinalIgnoreCase))
             {
-                return ArtAssetCategory.Organ;
-            }
-            if (path.Contains("/Summon/", StringComparison.OrdinalIgnoreCase))
-            {
-                return ArtAssetCategory.Summon;
+                return ArtAssetCategory.LogisticsItem;
             }
             return ArtAssetCategory.Other;
         }
@@ -531,13 +645,14 @@ namespace BinGames.PresentationLab.ArtPreview
             {
                 case ArtAssetCategory.Combined: return 0;
                 case ArtAssetCategory.Machine: return 1;
-                case ArtAssetCategory.StepPreview: return 2;
-                case ArtAssetCategory.Component: return 3;
-                case ArtAssetCategory.Player: return 4;
-                case ArtAssetCategory.Enemy: return 5;
-                case ArtAssetCategory.Organ: return 6;
-                case ArtAssetCategory.Summon: return 7;
-                default: return 8;
+                case ArtAssetCategory.WeaponModule: return 2;
+                case ArtAssetCategory.Building: return 3;
+                case ArtAssetCategory.Enemy: return 4;
+                case ArtAssetCategory.Boss: return 5;
+                case ArtAssetCategory.LogisticsItem: return 6;
+                case ArtAssetCategory.EnvironmentLandmark: return 7;
+                case ArtAssetCategory.StepPreview: return 8;
+                default: return 9;
             }
         }
 
@@ -547,12 +662,13 @@ namespace BinGames.PresentationLab.ArtPreview
             {
                 case ArtAssetCategory.Combined: return "整机";
                 case ArtAssetCategory.Machine: return "机体";
-                case ArtAssetCategory.StepPreview: return "步骤对比";
-                case ArtAssetCategory.Component: return "组件";
-                case ArtAssetCategory.Player: return "玩家";
+                case ArtAssetCategory.WeaponModule: return "武器模块";
+                case ArtAssetCategory.Building: return "建筑";
                 case ArtAssetCategory.Enemy: return "敌人";
-                case ArtAssetCategory.Organ: return "器官";
-                case ArtAssetCategory.Summon: return "召唤";
+                case ArtAssetCategory.Boss: return "首领";
+                case ArtAssetCategory.LogisticsItem: return "物流道具";
+                case ArtAssetCategory.EnvironmentLandmark: return "环境地标";
+                case ArtAssetCategory.StepPreview: return "步骤对比";
                 default: return "其他";
             }
         }
