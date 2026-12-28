@@ -114,8 +114,8 @@ namespace BinGames.PresentationLab
         private const float LaneDriveZMax = 33.5f;
         private const float LaneVatPhaseSpeedScale = 0.45f;
 
-        private const int TerrainSegX = 160;
-        private const int TerrainSegZ = 240;
+        private const int TerrainSegX = 240;
+        private const int TerrainSegZ = 300;
 
         private static readonly int VatPhasePropId = Shader.PropertyToID("_VatPhase");
         private static readonly int VatSpeedPropId = Shader.PropertyToID("_VatSpeed");
@@ -535,29 +535,23 @@ namespace BinGames.PresentationLab
                 case LabCameraPreset.WheelDeformCloseUp:
                 {
                     DemoVehicle v = FindDemoVehicle(targetVehicleIndex, 0, 0);
-                    Vector3 basePos = v != null && v.Root != null ? v.Root.position : new Vector3(-59.6f, 0f, 14.94f);
-                    // 对准左前轮外侧（模型 +X->+Z, +Z->-X，左前轮位于 root + (-0.65, y, +0.66)）
-                    Vector3 wheelXZ = new Vector3(basePos.x - 0.65f, 0f, basePos.z + 0.66f);
-                    sampler.SampleSurface(new float2(wheelXZ.x, wheelXZ.z), out float gy, out _);
-                    Vector3 target = new Vector3(wheelXZ.x + 0.12f, gy + 0.25f, wheelXZ.z - 0.12f);
+                    Vector3 basePos = v != null && v.Root != null ? v.Root.position : new Vector3(-59.6f, 0f, 15.50f);
+                    sampler.SampleSurface(new float2(basePos.x, basePos.z), out float gy, out _);
                     LabCamera.orthographic = false;
-                    LabCamera.fieldOfView = 32f;
-                    LabCamera.transform.position = new Vector3(wheelXZ.x - 2.05f, gy + 0.56f, wheelXZ.z + 1.32f);
-                    LabCamera.transform.LookAt(target, Vector3.up);
+                    LabCamera.fieldOfView = 34f;
+                    LabCamera.transform.position = new Vector3(basePos.x + 2.85f, gy + 0.72f, basePos.z - 0.85f);
+                    LabCamera.transform.LookAt(new Vector3(basePos.x + 0.10f, gy + 0.42f, basePos.z + 0.05f), Vector3.up);
                     break;
                 }
                 case LabCameraPreset.TrackDeformCloseUp:
                 {
                     DemoVehicle v = FindDemoVehicle(targetVehicleIndex, 0, 1);
-                    Vector3 basePos = v != null && v.Root != null ? v.Root.position : new Vector3(-55.1f, 0f, 15.6f);
-                    // 对准左侧履带负重轮底面与石头拱弯接触区
-                    float trackSideX = basePos.x - 0.55f;
-                    sampler.SampleSurface(new float2(trackSideX, basePos.z), out float gy, out _);
-                    Vector3 target = new Vector3(trackSideX + 0.08f, gy + 0.24f, basePos.z);
+                    Vector3 basePos = v != null && v.Root != null ? v.Root.position : new Vector3(-55.1f, 0f, 18.12f);
+                    sampler.SampleSurface(new float2(basePos.x, basePos.z), out float gy, out _);
                     LabCamera.orthographic = false;
-                    LabCamera.fieldOfView = 32f;
-                    LabCamera.transform.position = new Vector3(trackSideX - 2.25f, gy + 0.50f, basePos.z + 1.05f);
-                    LabCamera.transform.LookAt(target, Vector3.up);
+                    LabCamera.fieldOfView = 34f;
+                    LabCamera.transform.position = new Vector3(basePos.x + 2.95f, gy + 0.62f, basePos.z - 0.55f);
+                    LabCamera.transform.LookAt(new Vector3(basePos.x + 0.15f, gy + 0.40f, basePos.z), Vector3.up);
                     break;
                 }
                 case LabCameraPreset.SlopeStepsCloseUp:
@@ -882,6 +876,14 @@ namespace BinGames.PresentationLab
             sun.shadows = LightShadows.Soft;
             sunGo.transform.rotation = Quaternion.Euler(42f, -40f, 0f);
 
+            GameObject fillGo = CreateDontSaveObject("LabFillLight", _content);
+            Light fill = fillGo.AddComponent<Light>();
+            fill.type = LightType.Directional;
+            fill.intensity = 0.50f;
+            fill.color = new Color(0.74f, 0.84f, 0.98f);
+            fill.shadows = LightShadows.None;
+            fillGo.transform.rotation = Quaternion.Euler(26f, 135f, 0f);
+
             RenderSettings.ambientMode = AmbientMode.Flat;
             RenderSettings.ambientLight = new Color(0.38f, 0.42f, 0.48f);
         }
@@ -982,7 +984,7 @@ namespace BinGames.PresentationLab
                     sampler.SampleSurface(new float2(x, z), out float h, out float3 n);
                     int idx = r * cols + c;
                     verts[idx] = new Vector3(x, h, z);
-                    uvs[idx] = new Vector2((x - xMin) * 0.5f, (z - zMin) * 0.5f);
+                    uvs[idx] = new Vector2((float)c / segX, (float)r / segZ);
                     norms[idx] = new Vector3(n.x, n.y, n.z);
                 }
             }
@@ -1016,50 +1018,8 @@ namespace BinGames.PresentationLab
 
             GameObject go = CreateDontSaveObject(name, _content);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
-            Material laneMat = CreateMetricTrackMaterial(name + "_Mat", color, isStepLane);
+            Material laneMat = CreateMetricTrackMaterial(name + "_Mat", color, isStepLane, xMin, xMax, zMin, zMax);
             go.AddComponent<MeshRenderer>().sharedMaterial = laneMat;
-
-            // 同源微观路障标识层（每地形合并为 1 个石头盖帽网格 + 1 个泥沟内衬网格，+3mm 微浮防闪烁，零 DrawCall 爆炸）
-            var stoneTris = new List<int>(256);
-            var ditchTris = new List<int>(256);
-            for (int r = 0; r < segZ; r++)
-            {
-                float z0 = Mathf.Lerp(zMin, zMax, (float)r / segZ);
-                float z1 = Mathf.Lerp(zMin, zMax, (float)(r + 1) / segZ);
-                float cz = 0.5f * (z0 + z1);
-                for (int c = 0; c < segX; c++)
-                {
-                    float x0 = Mathf.Lerp(xMin, xMax, (float)c / segX);
-                    float x1 = Mathf.Lerp(xMin, xMax, (float)(c + 1) / segX);
-                    float cx = 0.5f * (x0 + x1);
-                    float micro = MicroReliefSurfaceSampler.SampleCompositeLabMicroFeature(new float2(cx, cz));
-                    if (micro > 0.018f || micro < -0.018f)
-                    {
-                        int a = r * cols + c;
-                        int b = a + 1;
-                        int d = a + cols;
-                        int e = d + 1;
-                        List<int> dst = micro > 0.018f ? stoneTris : ditchTris;
-                        dst.Add(a);
-                        dst.Add(d);
-                        dst.Add(b);
-                        dst.Add(b);
-                        dst.Add(d);
-                        dst.Add(e);
-                    }
-                }
-            }
-
-            if (stoneTris.Count > 0)
-            {
-                Material stoneMat = PresentationMaterials.Get(PresentationMaterialUse.Lit, new Color(0.56f, 0.50f, 0.43f));
-                BuildMicroOverlayMesh(name + "_StoneCaps", verts, norms, stoneTris, 0.003f, stoneMat);
-            }
-            if (ditchTris.Count > 0)
-            {
-                Material ditchMat = PresentationMaterials.Get(PresentationMaterialUse.Lit, new Color(0.16f, 0.13f, 0.10f));
-                BuildMicroOverlayMesh(name + "_DitchLinings", verts, norms, ditchTris, 0.003f, ditchMat);
-            }
 
             // 多级大阶梯按采样器常量自动绘制 6 条明黄阶缘警示条，紧贴曲面避免穿插
             if (isStepLane)
@@ -1088,15 +1048,15 @@ namespace BinGames.PresentationLab
             }
         }
 
-        private Material CreateMetricTrackMaterial(string matName, Color tint, bool isStepLane)
+        private Material CreateMetricTrackMaterial(string matName, Color tint, bool isStepLane, float xMin, float xMax, float zMin, float zMax)
         {
-            const int size = 128;
+            const int size = 512;
             var tex = new Texture2D(size, size, TextureFormat.RGBA32, true)
             {
                 name = matName + "_GridTex",
-                wrapMode = TextureWrapMode.Repeat,
+                wrapMode = TextureWrapMode.Clamp,
                 filterMode = FilterMode.Bilinear,
-                anisoLevel = 4,
+                anisoLevel = 8,
                 hideFlags = HideFlags.DontSave,
             };
             Color dark = new Color(tint.r * 0.78f, tint.g * 0.78f, tint.b * 0.78f, 1f);
@@ -1104,15 +1064,47 @@ namespace BinGames.PresentationLab
             Color line = isStepLane
                 ? new Color(0.94f, 0.80f, 0.28f, 1f)
                 : new Color(Mathf.Min(1f, tint.r * 1.50f), Mathf.Min(1f, tint.g * 1.50f), Mathf.Min(1f, tint.b * 1.50f), 1f);
+            Color stoneLow = new Color(0.68f, 0.62f, 0.52f, 1f);
+            Color stoneHigh = new Color(0.82f, 0.76f, 0.66f, 1f);
+            Color ditchLow = new Color(0.20f, 0.16f, 0.12f, 1f);
+            Color ditchHigh = new Color(0.09f, 0.07f, 0.05f, 1f);
 
             var pixels = new Color[size * size];
-            for (int y = 0; y < size; y++)
+            for (int py = 0; py < size; py++)
             {
-                for (int x = 0; x < size; x++)
+                float wz = Mathf.Lerp(zMin, zMax, (py + 0.5f) / size);
+                float lz = wz - zMin;
+                float modZ = Mathf.Repeat(lz, 2f);
+                int cellZ = Mathf.FloorToInt(lz);
+                bool lineZ = modZ < 0.05f;
+
+                int rowOffset = py * size;
+                for (int px = 0; px < size; px++)
                 {
-                    bool majorLine = x < 3 || y < 3;
-                    bool checker = ((x / 64) + (y / 64)) % 2 == 0;
-                    pixels[y * size + x] = majorLine ? line : (checker ? light : dark);
+                    float wx = Mathf.Lerp(xMin, xMax, (px + 0.5f) / size);
+                    float lx = wx - xMin;
+                    float modX = Mathf.Repeat(lx, 2f);
+                    bool majorLine = modX < 0.05f || lineZ;
+                    bool checker = (Mathf.FloorToInt(lx) + cellZ) % 2 == 0;
+                    Color baseCol = majorLine ? line : (checker ? light : dark);
+
+                    float micro = MicroReliefSurfaceSampler.SampleCompositeLabMicroFeature(new float2(wx, wz));
+                    if (micro > 0.005f)
+                    {
+                        float u = Mathf.Clamp01((micro - 0.010f) / (0.075f - 0.010f));
+                        float w = u * u * (3f - 2f * u);
+                        Color stoneCol = Color.Lerp(stoneLow, stoneHigh, Mathf.Clamp01(micro / 0.175f));
+                        baseCol = Color.Lerp(baseCol, stoneCol, w);
+                    }
+                    else if (micro < -0.005f)
+                    {
+                        float u = Mathf.Clamp01((-micro - 0.010f) / (0.075f - 0.010f));
+                        float w = u * u * (3f - 2f * u);
+                        Color ditchCol = Color.Lerp(ditchLow, ditchHigh, Mathf.Clamp01(-micro / 0.165f));
+                        baseCol = Color.Lerp(baseCol, ditchCol, w);
+                    }
+
+                    pixels[rowOffset + px] = baseCol;
                 }
             }
             tex.SetPixels(pixels);
@@ -1185,52 +1177,6 @@ namespace BinGames.PresentationLab
             _ownedMeshes.Add(mesh);
 
             GameObject go = CreateDontSaveObject(stripName, _content);
-            go.AddComponent<MeshFilter>().sharedMesh = mesh;
-            go.AddComponent<MeshRenderer>().sharedMaterial = mat;
-        }
-
-        private void BuildMicroOverlayMesh(
-            string overlayName,
-            Vector3[] baseVerts,
-            Vector3[] baseNorms,
-            List<int> sourceTris,
-            float liftY,
-            Material mat)
-        {
-            var remap = new int[baseVerts.Length];
-            for (int i = 0; i < remap.Length; i++)
-            {
-                remap[i] = -1;
-            }
-            var outVerts = new List<Vector3>(sourceTris.Count / 2);
-            var outNorms = new List<Vector3>(sourceTris.Count / 2);
-            var outTris = new int[sourceTris.Count];
-
-            for (int i = 0; i < sourceTris.Count; i++)
-            {
-                int srcIdx = sourceTris[i];
-                int dstIdx = remap[srcIdx];
-                if (dstIdx < 0)
-                {
-                    dstIdx = outVerts.Count;
-                    remap[srcIdx] = dstIdx;
-                    Vector3 v = baseVerts[srcIdx];
-                    v.y += liftY;
-                    outVerts.Add(v);
-                    outNorms.Add(baseNorms[srcIdx]);
-                }
-                outTris[i] = dstIdx;
-            }
-
-            var mesh = new Mesh { name = overlayName + "_Mesh", hideFlags = HideFlags.DontSave };
-            mesh.indexFormat = IndexFormat.UInt32;
-            mesh.SetVertices(outVerts);
-            mesh.SetNormals(outNorms);
-            mesh.triangles = outTris;
-            mesh.RecalculateBounds();
-            _ownedMeshes.Add(mesh);
-
-            GameObject go = CreateDontSaveObject(overlayName, _content);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             go.AddComponent<MeshRenderer>().sharedMaterial = mat;
         }
@@ -1623,7 +1569,7 @@ namespace BinGames.PresentationLab
                     }
 
                     Renderer r = t.GetComponent<Renderer>();
-                    if (r != null && (lower.Contains("p_track_belt") || HasTrackScrollProp(r)))
+                    if (r != null && (lower.Contains("p_track_belt") || (!lower.Contains("shell") && HasTrackScrollProp(r))))
                     {
                         float tileLen = ResolveTrackTileLength(r);
                         belts.Add(new BeltPart { Renderer = r, TileLength = tileLen, Scroll = 0f });
@@ -1691,19 +1637,19 @@ namespace BinGames.PresentationLab
             switch (label)
             {
                 case "Wheeled":
-                    jounce = 0.10f; droop = 0.12f; bellyClearance = 0.10f;
+                    jounce = 0.18f; droop = 0.18f; bellyClearance = 0.14f;
                     break;
                 case "Colossus":
-                    jounce = 0.115f; droop = 0.090f; bellyClearance = 0.09f;
+                    jounce = 0.175f; droop = 0.150f; bellyClearance = 0.14f;
                     break;
                 case "Hover":
-                    jounce = 0.09f; droop = 0.08f; bellyClearance = 0.08f;
+                    jounce = 0.16f; droop = 0.12f; bellyClearance = 0.12f;
                     break;
                 case "Legged":
-                    jounce = 0.12f; droop = 0.12f; bellyClearance = 0.12f;
+                    jounce = 0.17f; droop = 0.17f; bellyClearance = 0.16f;
                     break;
                 default: // Tracked / Burrow
-                    jounce = 0.095f; droop = 0.075f; bellyClearance = 0.07f;
+                    jounce = 0.145f; droop = 0.130f; bellyClearance = 0.12f;
                     break;
             }
         }

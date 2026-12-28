@@ -479,9 +479,9 @@ namespace BinGames.Presentation
                 targetY = math.max(targetY, (hFL - jounce) - (-hw * targetSinR - hl * targetSinP));
                 targetY = math.max(targetY, (hFM - jounce) - (-hl * targetSinP));
                 targetY = math.max(targetY, (hFR - jounce) - (hw * targetSinR - hl * targetSinP));
-                targetY = math.max(targetY, (hML - midBudget) - (-hw * targetSinR));
+                targetY = math.max(targetY, (hML - jounce) - (-hw * targetSinR));
                 targetY = math.max(targetY, hC - midBudget);
-                targetY = math.max(targetY, (hMR - midBudget) - (hw * targetSinR));
+                targetY = math.max(targetY, (hMR - jounce) - (hw * targetSinR));
                 targetY = math.max(targetY, (hRL - jounce) - (-hw * targetSinR + hl * targetSinP));
                 targetY = math.max(targetY, (hRM - jounce) - (hl * targetSinP));
                 targetY = math.max(targetY, (hRR - jounce) - (hw * targetSinR + hl * targetSinP));
@@ -568,8 +568,8 @@ namespace BinGames.Presentation
                 reqMinY = math.max(reqMinY, (hFL - jounce) - offFL);
                 reqMinY = math.max(reqMinY, (hFM - jounce) - offFM);
                 reqMinY = math.max(reqMinY, (hFR - jounce) - offFR);
-                reqMinY = math.max(reqMinY, (hML - midBudget) - offML);
-                reqMinY = math.max(reqMinY, (hMR - midBudget) - offMR);
+                reqMinY = math.max(reqMinY, (hML - jounce) - offML);
+                reqMinY = math.max(reqMinY, (hMR - jounce) - offMR);
                 reqMinY = math.max(reqMinY, (hRL - jounce) - offRL);
                 reqMinY = math.max(reqMinY, (hRM - jounce) - offRM);
                 reqMinY = math.max(reqMinY, (hRR - jounce) - offRR);
@@ -608,8 +608,8 @@ namespace BinGames.Presentation
                 hullClr = math.min(hullClr, cFL + jounce);
                 hullClr = math.min(hullClr, cFM + jounce);
                 hullClr = math.min(hullClr, cFR + jounce);
-                hullClr = math.min(hullClr, cML + midBudget);
-                hullClr = math.min(hullClr, cMR + midBudget);
+                hullClr = math.min(hullClr, cML + jounce);
+                hullClr = math.min(hullClr, cMR + jounce);
                 hullClr = math.min(hullClr, cRL + jounce);
                 hullClr = math.min(hullClr, cRM + jounce);
                 hullClr = math.min(hullClr, cRR + jounce);

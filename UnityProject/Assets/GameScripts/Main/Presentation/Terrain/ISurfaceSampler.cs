@@ -142,8 +142,8 @@ namespace BinGames.Presentation
         public const float LabLaneOffset5 = 11.6f;
         /// <summary>测试区单块地形内的车道总数。</summary>
         public const int LabLaneCount = 6;
-        /// <summary>微观小石头/小沟相对车道中心线的左右轮迹偏置（米）。</summary>
-        public const float LabWheelTrackHalfOffset = 0.55f;
+        /// <summary>微观小石头/小沟相对车道中心线的左右轮迹偏置（米，对齐轮式/履带/掘进/巨像真实轮迹中心）。</summary>
+        public const float LabWheelTrackHalfOffset = 0.62f;
 
         /// <summary>按车道索引 [0, 5] 获取相对地形中心的 X 偏移（米）。</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -601,9 +601,9 @@ namespace BinGames.Presentation
                 math.sincos(lx * fx1, out float sx1, out float cx1);
                 math.sincos(lx * fx2, out float sx2, out float cx2);
 
-                float core = 0.75f + 0.48f * sz * cx1 + 0.26f * sx2;
-                float dCoreDx = -0.48f * sz * sx1 * fx1 + 0.26f * cx2 * fx2;
-                float dCoreDz = 0.48f * cz * fz * cx1;
+                float core = 0.80f + 0.52f * sz * cx1 + 0.27f * sx2;
+                float dCoreDx = -0.52f * sz * sx1 * fx1 + 0.27f * cx2 * fx2;
+                float dCoreDz = 0.52f * cz * fz * cx1;
 
                 float ez1 = SmoothStep01((xz.y - LabMogulEnvFadeStartZ) / LabMogulEnvFadeWidth, out float dEz1);
                 float ez2 = SmoothStep01((xz.y - LabMogulEnvFadeEndZ) / LabMogulEnvFadeWidth, out float dEz2);
@@ -654,10 +654,19 @@ namespace BinGames.Presentation
                     float laneX = centerX + GetLabLaneOffset(i);
                     float leftX = laneX - LabWheelTrackHalfOffset;
                     float rightX = laneX + LabWheelTrackHalfOffset;
-                    AccumulateBump(xz, leftX, 15.6f, 0.40f, 0.38f, 0.095f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, rightX, 17.2f, 0.42f, 0.40f, -0.095f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, rightX, 18.8f, 0.40f, 0.38f, 0.090f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, leftX, 19.8f, 0.42f, 0.40f, -0.085f, ref mh, ref mdhdx, ref mdhdz);
+                    // 第 1 组交叉轴炮弹坑（间隔 1.30m 匹配轮式轴距 1.32m）
+                    AccumulateBump(xz, rightX, 14.85f, 0.46f, 0.40f, 0.175f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, leftX, 14.85f, 0.46f, 0.40f, -0.165f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, rightX, 16.15f, 0.46f, 0.40f, -0.165f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, leftX, 16.15f, 0.46f, 0.40f, 0.175f, ref mh, ref mdhdx, ref mdhdz);
+                    // 第 2 组履带 S 形大波浪区（间隔 0.95m 落在履带 1.18m 接地底段两端）
+                    AccumulateBump(xz, rightX, 17.65f, 0.46f, 0.38f, -0.155f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, leftX, 17.65f, 0.46f, 0.38f, 0.165f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, rightX, 18.60f, 0.46f, 0.38f, 0.165f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, leftX, 18.60f, 0.46f, 0.38f, -0.155f, ref mh, ref mdhdx, ref mdhdz);
+                    // 第 3 组山顶后段交叉石沟
+                    AccumulateBump(xz, rightX, 19.75f, 0.46f, 0.38f, 0.165f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, leftX, 19.75f, 0.46f, 0.38f, -0.155f, ref mh, ref mdhdx, ref mdhdz);
                 }
                 return;
             }
@@ -675,12 +684,14 @@ namespace BinGames.Presentation
                     float s = (i & 1) == 0 ? 1f : -1f;
                     float sideA = laneX - s * LabWheelTrackHalfOffset;
                     float sideB = laneX + s * LabWheelTrackHalfOffset;
-                    AccumulateBump(xz, sideA, 13.0f, 0.40f, 0.38f, 0.085f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideB, 13.0f, 0.42f, 0.40f, -0.085f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideB, 18.5f, 0.40f, 0.38f, 0.085f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideA, 18.5f, 0.42f, 0.40f, -0.085f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideA, 24.0f, 0.40f, 0.38f, 0.085f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, sideB, 24.0f, 0.42f, 0.40f, -0.085f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideA, 13.0f, 0.46f, 0.40f, 0.165f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideB, 13.0f, 0.46f, 0.40f, -0.155f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideB, 17.8f, 0.46f, 0.40f, 0.165f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideA, 17.8f, 0.46f, 0.40f, -0.155f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideA, 19.1f, 0.46f, 0.40f, 0.165f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideB, 19.1f, 0.46f, 0.40f, -0.155f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideB, 24.0f, 0.46f, 0.40f, 0.165f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideA, 24.0f, 0.46f, 0.40f, -0.155f, ref mh, ref mdhdx, ref mdhdz);
                 }
                 return;
             }
@@ -696,8 +707,14 @@ namespace BinGames.Presentation
                 {
                     float laneX = centerX + GetLabLaneOffset(i);
                     float s = (i & 1) == 0 ? 1f : -1f;
-                    AccumulateBump(xz, laneX - s * LabWheelTrackHalfOffset, 11.5f, 0.40f, 0.38f, 0.080f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, laneX + s * LabWheelTrackHalfOffset, 22.5f, 0.42f, 0.40f, -0.080f, ref mh, ref mdhdx, ref mdhdz);
+                    float sideA = laneX - s * LabWheelTrackHalfOffset;
+                    float sideB = laneX + s * LabWheelTrackHalfOffset;
+                    AccumulateBump(xz, sideA, 11.5f, 0.46f, 0.40f, 0.155f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideB, 11.5f, 0.46f, 0.40f, -0.145f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideB, 17.5f, 0.46f, 0.40f, 0.155f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideA, 17.5f, 0.46f, 0.40f, -0.145f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideA, 22.5f, 0.46f, 0.40f, 0.155f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideB, 22.5f, 0.46f, 0.40f, -0.145f, ref mh, ref mdhdx, ref mdhdz);
                 }
                 return;
             }
@@ -713,8 +730,14 @@ namespace BinGames.Presentation
                 {
                     float laneX = centerX + GetLabLaneOffset(i);
                     float s = (i & 1) == 0 ? 1f : -1f;
-                    AccumulateBump(xz, laneX - s * LabWheelTrackHalfOffset, 11.5f, 0.40f, 0.38f, 0.080f, ref mh, ref mdhdx, ref mdhdz);
-                    AccumulateBump(xz, laneX + s * LabWheelTrackHalfOffset, 22.5f, 0.42f, 0.40f, -0.080f, ref mh, ref mdhdx, ref mdhdz);
+                    float sideA = laneX - s * LabWheelTrackHalfOffset;
+                    float sideB = laneX + s * LabWheelTrackHalfOffset;
+                    AccumulateBump(xz, sideA, 11.5f, 0.46f, 0.40f, 0.155f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideB, 11.5f, 0.46f, 0.40f, -0.145f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideB, 17.5f, 0.46f, 0.40f, 0.155f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideA, 17.5f, 0.46f, 0.40f, -0.145f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideA, 22.5f, 0.46f, 0.40f, 0.155f, ref mh, ref mdhdx, ref mdhdz);
+                    AccumulateBump(xz, sideB, 22.5f, 0.46f, 0.40f, -0.145f, ref mh, ref mdhdx, ref mdhdz);
                 }
                 return;
             }
@@ -745,9 +768,12 @@ namespace BinGames.Presentation
             float bz = 0.5f + 0.5f * czCos;
             float dbx = (-0.5f * math.PI * sx) / rx;
             float dbz = (-0.5f * math.PI * sz) / rz;
-            h += amp * bx * bz;
-            dhdx += amp * dbx * bz;
-            dhdz += amp * bx * dbz;
+            float b = bx * bz;
+            float shape = b * (2f - b);
+            float dShape = 2f * (1f - b);
+            h += amp * shape;
+            dhdx += amp * dShape * (dbx * bz);
+            dhdz += amp * dShape * (bx * dbz);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

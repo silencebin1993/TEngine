@@ -135,7 +135,7 @@ namespace GameLogic.View.Presentation.Vehicle
                 }
 
                 Renderer renderer = t.GetComponent<Renderer>();
-                bool isBelt = renderer != null && (lower.Contains("p_track_belt") || HasTrackScrollProperty(renderer));
+                bool isBelt = renderer != null && (lower.Contains("p_track_belt") || (!lower.Contains("shell") && HasTrackScrollProperty(renderer)));
                 if (isBelt)
                 {
                     _trackAssemblyCount++;

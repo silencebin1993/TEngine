@@ -1082,16 +1082,16 @@ namespace GameLogic.EditorTools
 
                     const int wKey = 7101;
                     VehicleGroundSystem.Register(wKey, null, 0.90f, 0.755f, VehicleArchetype.Wheel, wPivot, wRoot.transform);
-                    VehicleGroundSystem.SetChassisCompliance(wKey, 0.10f, 0.12f, 0.10f);
+                    VehicleGroundSystem.SetChassisCompliance(wKey, 0.18f, 0.18f, 0.14f);
                     var wRig = new ChassisDeformationRig();
                     disposables.Add(wRig);
                     wRig.Bind(wModel.transform, ChassisDeformKind.Wheeled, createWheeledAxleLinks: true, null, 0.90f, 0.755f);
 
-                    // 小石头 (+0.095m)
+                    // 大石头 (+0.175m)
                     MicroReliefSurfaceSampler stoneSampler = MicroReliefSurfaceSampler.CreateObstacleTest(
                         stonePos: flXZ,
-                        stoneRadii: new float2(0.40f, 0.38f),
-                        stoneHeight: 0.095f,
+                        stoneRadii: new float2(0.46f, 0.40f),
+                        stoneHeight: 0.175f,
                         ditchPos: new float2(99f, 99f),
                         ditchDepth: 0f);
                     groundMod.SetActiveSampler(stoneSampler);
@@ -1107,27 +1107,27 @@ namespace GameLogic.EditorTools
                     float fenderDeltaY = fenderFL != null ? fenderFL.localPosition.y - fenderFLRest.y : 0f;
                     float fenderWheelDiff = Mathf.Abs(fenderDeltaY - wheelDeltaY);
                     bool stoneOk = wheelFL != null && fenderFL != null
-                                   && wheelDeltaY >= 0.055f
-                                   && stoneTel.MaxAxleAngleDeg >= 4f
+                                   && wheelDeltaY >= 0.135f
+                                   && stoneTel.MaxAxleAngleDeg >= 18f
                                    && Mathf.Abs(stonePose.GroundY) < 0.035f
                                    && fenderWheelDiff < 1e-3f;
                     Expect(stoneOk,
-                        $"轮式单轮压小石头(+0.095m)解耦：轮压缩={wheelDeltaY:F4}m(≥0.055)、摆臂={stoneTel.MaxAxleAngleDeg:F2}°(≥4°)、车身抬升={stonePose.GroundY:F4}m(<0.035)、挡泥板-轮差={fenderWheelDiff:E2}m(<1e-3)");
+                        $"轮式单轮压大石头(+0.175m)解耦：轮压缩={wheelDeltaY:F4}m(≥0.135)、摆臂={stoneTel.MaxAxleAngleDeg:F2}°(≥18°)、车身抬升={stonePose.GroundY:F4}m(<0.035)、挡泥板-轮差={fenderWheelDiff:E2}m(<1e-3)");
 
-                    // 小沟 (-0.095m)
+                    // 深沟 (-0.165m)
                     wRig.Reset();
                     VehicleGroundSystem.Unregister(wKey);
                     wPivot.localPosition = Vector3.zero;
                     wPivot.localRotation = Quaternion.identity;
                     VehicleGroundSystem.Register(wKey, null, 0.90f, 0.755f, VehicleArchetype.Wheel, wPivot, wRoot.transform);
-                    VehicleGroundSystem.SetChassisCompliance(wKey, 0.10f, 0.12f, 0.10f);
+                    VehicleGroundSystem.SetChassisCompliance(wKey, 0.18f, 0.18f, 0.14f);
 
                     MicroReliefSurfaceSampler ditchSampler = MicroReliefSurfaceSampler.CreateObstacleTest(
                         stonePos: new float2(99f, 99f),
                         stoneHeight: 0f,
                         ditchPos: flXZ,
-                        ditchRadii: new float2(0.42f, 0.40f),
-                        ditchDepth: 0.095f);
+                        ditchRadii: new float2(0.46f, 0.40f),
+                        ditchDepth: 0.165f);
                     groundMod.SetActiveSampler(ditchSampler);
                     for (int f = 0; f < 45; f++)
                     {
@@ -1138,10 +1138,10 @@ namespace GameLogic.EditorTools
                     VehicleGroundSystem.TryGetGroundPose(wKey, out VehicleGroundPose ditchPose);
                     float ditchWheelDeltaY = wheelFL != null ? wheelFL.localPosition.y - wheelFLRest.y : 0f;
                     bool ditchOk = wheelFL != null
-                                   && -ditchWheelDeltaY >= 0.055f
+                                   && -ditchWheelDeltaY >= 0.120f
                                    && Mathf.Abs(ditchPose.GroundY) < 0.035f;
                     Expect(ditchOk,
-                        $"轮式单轮压小沟(-0.095m)解耦：轮下探={-ditchWheelDeltaY:F4}m(≥0.055)、车身下沉={ditchPose.GroundY:F4}m(|·|<0.035)");
+                        $"轮式单轮压深沟(-0.165m)解耦：轮下探={-ditchWheelDeltaY:F4}m(≥0.120)、车身下沉={ditchPose.GroundY:F4}m(|·|<0.035)");
 
                     wRig.Reset();
                     float rstWheelErr = wheelFL != null ? Vector3.Distance(wheelFL.localPosition, wheelFLRest) : 1f;
@@ -1152,9 +1152,9 @@ namespace GameLogic.EditorTools
                     VehicleGroundSystem.Unregister(wKey);
                 }
 
-                // 7b. 履带 (mch_player_tracked_base) 与巨像 (mch_player_colossus_base) 过小石头负重轮与带面形变 + 零克隆
-                CheckSingleTrackedDeform("Tracked", VehicleDynamicsLabRig.TrackedPrefabPath, 7102, 0.975f, 0.761f, 0.095f, 0.075f, 0.07f, forwardToPlusZ, groundMod, mpbCheck, cleanup, disposables, ref simT);
-                CheckSingleTrackedDeform("Colossus", VehicleDynamicsLabRig.ColossusPrefabPath, 7103, 1.398f, 1.095f, 0.115f, 0.090f, 0.09f, forwardToPlusZ, groundMod, mpbCheck, cleanup, disposables, ref simT);
+                // 7b. 履带 (mch_player_tracked_base) 与巨像 (mch_player_colossus_base) 过前石后沟 S 波浪形变 + 零克隆
+                CheckSingleTrackedDeform("Tracked", VehicleDynamicsLabRig.TrackedPrefabPath, 7102, 0.975f, 0.761f, 0.145f, 0.130f, 0.12f, forwardToPlusZ, groundMod, mpbCheck, cleanup, disposables, ref simT);
+                CheckSingleTrackedDeform("Colossus", VehicleDynamicsLabRig.ColossusPrefabPath, 7103, 1.398f, 1.095f, 0.175f, 0.150f, 0.14f, forwardToPlusZ, groundMod, mpbCheck, cleanup, disposables, ref simT);
 
                 // 7c. 悬浮围裙与六足 VAT 接地形变 + 零克隆
                 GameObject hoverPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(VehicleDynamicsLabRig.HoverPrefabPath);
@@ -1174,7 +1174,7 @@ namespace GameLogic.EditorTools
 
                     const int hKey = 7104;
                     VehicleGroundSystem.Register(hKey, null, 1.575f, 1.24f, VehicleArchetype.Hover, hPivot, hRoot.transform);
-                    VehicleGroundSystem.SetChassisCompliance(hKey, 0.09f, 0.08f, 0.08f);
+                    VehicleGroundSystem.SetChassisCompliance(hKey, 0.16f, 0.12f, 0.12f);
                     var hRig = new ChassisDeformationRig();
                     disposables.Add(hRig);
                     hRig.Bind(hModel.transform, ChassisDeformKind.Hover, createWheeledAxleLinks: false, null, 1.575f, 1.24f);
@@ -1230,7 +1230,7 @@ namespace GameLogic.EditorTools
 
                     const int lKey = 7105;
                     VehicleGroundSystem.Register(lKey, null, 1.395f, 1.64f, VehicleArchetype.Track, lPivot, lRoot.transform);
-                    VehicleGroundSystem.SetChassisCompliance(lKey, 0.12f, 0.12f, 0.12f);
+                    VehicleGroundSystem.SetChassisCompliance(lKey, 0.17f, 0.17f, 0.16f);
                     var lRig = new ChassisDeformationRig();
                     disposables.Add(lRig);
                     lRig.Bind(lGo.transform, ChassisDeformKind.LeggedVat, false, lMr, 1.395f, 1.64f);
@@ -1291,8 +1291,8 @@ namespace GameLogic.EditorTools
                         peakAxle = Mathf.Max(peakAxle, labRig.MaxDemoAxleAngleDeg);
                         peakBelt = Mathf.Max(peakBelt, labRig.MaxDemoTrackBeltDeform);
                     }
-                    Expect(peakWComp >= 0.04f && peakWExt >= 0.04f && peakAxle >= 4f && peakBelt >= 0.04f,
-                        $"大起伏实验室 180 帧形变覆盖：轮压缩={peakWComp:F3}m(≥0.04)、轮下探={peakWExt:F3}m(≥0.04)、摆臂={peakAxle:F2}°(≥4°)、履带形变={peakBelt:F3}m(≥0.04)");
+                    Expect(peakWComp >= 0.12f && peakWExt >= 0.11f && peakAxle >= 16f && peakBelt >= 0.11f,
+                        $"大起伏实验室 180 帧大形变覆盖：轮压缩={peakWComp:F3}m(≥0.12)、轮下探={peakWExt:F3}m(≥0.11)、摆臂={peakAxle:F2}°(≥16°)、履带形变={peakBelt:F3}m(≥0.11)");
                 }
                 finally
                 {
@@ -1370,10 +1370,13 @@ namespace GameLogic.EditorTools
             model.transform.localRotation = forwardToPlusZ;
             model.transform.localScale = Vector3.one;
 
-            // 找到左侧负重轮与左侧履带带面
-            Transform midWheel = null;
+            // 找到左侧负重轮、左侧履带带面与可选随动摇臂壳 p_track_shell_l，在前段轮放 +0.165m 大石、后段轮放 -0.155m 深沟构成 S 波浪组合障碍
+            Transform frontWheel = null;
+            Transform rearWheel = null;
             Renderer beltL = null;
             Material[] origMats = null;
+            Renderer shellL = null;
+            Material[] origShellMats = null;
             var leftWheels = new List<Transform>(8);
             var wheelRestYs = new List<float>(8);
             Transform[] all = model.GetComponentsInChildren<Transform>(true);
@@ -1392,27 +1395,41 @@ namespace GameLogic.EditorTools
                         Array.Copy(sm, origMats, sm.Length);
                     }
                 }
+                else if (lower.Contains("p_track_shell_l"))
+                {
+                    Renderer sr = t.GetComponent<Renderer>();
+                    if (sr != null && sr.sharedMaterial != null && sr.sharedMaterial.HasProperty(PresentationMaterials.TrackDeformOffsetPropId))
+                    {
+                        shellL = sr;
+                        Material[] sm = sr.sharedMaterials;
+                        origShellMats = new Material[sm.Length];
+                        Array.Copy(sm, origShellMats, sm.Length);
+                    }
+                }
                 else if (lower.StartsWith("p_wheel_", StringComparison.Ordinal) && lower.EndsWith("_l", StringComparison.Ordinal))
                 {
                     leftWheels.Add(t);
                     wheelRestYs.Add(t.localPosition.y);
                 }
             }
-            if (leftWheels.Count > 0)
+            if (leftWheels.Count >= 2)
             {
                 leftWheels.Sort((a, b) => a.position.z.CompareTo(b.position.z));
                 wheelRestYs.Clear();
                 for (int i = 0; i < leftWheels.Count; i++) wheelRestYs.Add(leftWheels[i].localPosition.y);
-                midWheel = leftWheels[leftWheels.Count / 2];
+                rearWheel = leftWheels[0];
+                frontWheel = leftWheels[leftWheels.Count - 1];
             }
 
-            float2 stonePos = midWheel != null ? new float2(midWheel.position.x, midWheel.position.z) : float2.zero;
+            float2 stonePos = frontWheel != null ? new float2(frontWheel.position.x, frontWheel.position.z) : float2.zero;
+            float2 ditchPos = rearWheel != null ? new float2(rearWheel.position.x, rearWheel.position.z) : new float2(0f, -1f);
             MicroReliefSurfaceSampler sampler = MicroReliefSurfaceSampler.CreateObstacleTest(
                 stonePos: stonePos,
-                stoneRadii: new float2(0.45f, 0.45f),
-                stoneHeight: 0.095f,
-                ditchPos: new float2(99f, 99f),
-                ditchDepth: 0f);
+                stoneRadii: new float2(0.46f, 0.40f),
+                stoneHeight: 0.165f,
+                ditchPos: ditchPos,
+                ditchRadii: new float2(0.46f, 0.40f),
+                ditchDepth: 0.155f);
             groundMod.SetActiveSampler(sampler);
 
             VehicleGroundSystem.Register(key, null, halfLength, halfWidth, VehicleArchetype.Track, pivot, root.transform);
@@ -1434,15 +1451,15 @@ namespace GameLogic.EditorTools
                 maxWheelDeltaY = Mathf.Max(maxWheelDeltaY, Mathf.Abs(leftWheels[i].localPosition.y - wheelRestYs[i]));
             }
 
-            float maxBeltOffset = 0f;
+            float maxUp = 0f;
+            float maxDown = 0f;
             bool zeroClone = beltL != null && origMats != null;
             if (beltL != null)
             {
                 beltL.GetPropertyBlock(mpbCheck);
                 Vector4 defOff = mpbCheck.GetVector(PresentationMaterials.TrackDeformOffsetPropId);
-                maxBeltOffset = Mathf.Max(
-                    Mathf.Max(Mathf.Abs(defOff.x), Mathf.Abs(defOff.y)),
-                    Mathf.Max(Mathf.Abs(defOff.z), Mathf.Abs(defOff.w)));
+                maxUp = Mathf.Max(0f, Mathf.Max(Mathf.Max(defOff.x, defOff.y), Mathf.Max(defOff.z, defOff.w)));
+                maxDown = Mathf.Max(0f, Mathf.Max(Mathf.Max(-defOff.x, -defOff.y), Mathf.Max(-defOff.z, -defOff.w)));
                 Material[] after = beltL.sharedMaterials;
                 if (after == null || after.Length != origMats.Length) zeroClone = false;
                 else
@@ -1454,6 +1471,21 @@ namespace GameLogic.EditorTools
                 }
             }
 
+            bool shellZeroClone = true;
+            if (shellL != null && origShellMats != null)
+            {
+                Material[] afterShell = shellL.sharedMaterials;
+                if (afterShell == null || afterShell.Length != origShellMats.Length) shellZeroClone = false;
+                else
+                {
+                    for (int m = 0; m < origShellMats.Length; m++)
+                    {
+                        if (!ReferenceEquals(afterShell[m], origShellMats[m]) || afterShell[m].name.Contains("(Instance)")) shellZeroClone = false;
+                    }
+                }
+            }
+
+            float waveSpan = maxUp + maxDown;
             rig.Reset();
             float resetBeltMag = 1f;
             if (beltL != null)
@@ -1461,9 +1493,17 @@ namespace GameLogic.EditorTools
                 beltL.GetPropertyBlock(mpbCheck);
                 resetBeltMag = mpbCheck.GetVector(PresentationMaterials.TrackDeformOffsetPropId).magnitude;
             }
-            bool ok = maxWheelDeltaY >= 0.045f && maxBeltOffset >= 0.045f && zeroClone && resetBeltMag < 1e-4f;
+            float resetShellMag = 0f;
+            if (shellL != null)
+            {
+                shellL.GetPropertyBlock(mpbCheck);
+                resetShellMag = mpbCheck.GetVector(PresentationMaterials.TrackDeformOffsetPropId).magnitude;
+            }
+            bool ok = maxWheelDeltaY >= 0.11f && maxUp >= 0.11f && maxDown >= 0.09f && waveSpan >= 0.20f
+                      && zeroClone && shellZeroClone && resetBeltMag < 1e-4f && resetShellMag < 1e-4f;
+            string shellMsg = shellL != null ? $"、shellZeroClone={shellZeroClone}、shellReset={resetShellMag:E2}" : string.Empty;
             Expect(ok,
-                $"履带 {label} 压小石头(+0.095m)形变：负重轮|ΔY|={maxWheelDeltaY:F4}m(≥0.045)、带面|_TrackDeformOffset|={maxBeltOffset:F4}m(≥0.045)、零克隆={zeroClone}、Reset={resetBeltMag:E2}");
+                $"履带 {label} 前石(+0.165m)+后沟(-0.155m)形变：负重轮|ΔY|={maxWheelDeltaY:F4}m(≥0.11)、maxUp={maxUp:F4}m(≥0.11)、maxDown={maxDown:F4}m(≥0.09)、总波浪落差={waveSpan:F4}m(≥0.20)、零克隆={zeroClone}、Reset={resetBeltMag:E2}{shellMsg}");
             VehicleGroundSystem.Unregister(key);
         }
 
@@ -1639,13 +1679,14 @@ namespace GameLogic.EditorTools
                     {
                         (LabCameraPreset.WheelDeformCloseUp, "deform_wheel_closeup.png", () =>
                         {
-                            // SteepSlope 左轮石头位于 z=15.6f；轮式轴距 1.32m，把 root 放 z=14.94f 使左前轮精确骑上山顶小石头
-                            rig.SnapDemoVehicleZ(0, 0, 14.94f, true);
+                            // SteepSlope 第 1 组交叉轴炮弹坑中心 z=15.50f（右前踩深沟 + 右后骑大石，对角平衡交叉轴）
+                            rig.SnapDemoVehicleZ(0, 0, 15.50f, true);
                         }),
                         (LabCameraPreset.TrackDeformCloseUp, "deform_track_closeup.png", () =>
                         {
-                            // SteepSlope 履带车 root 放 z=15.6f，让左侧中排负重轮精确压上山顶小石头 (+0.095m)
-                            rig.SnapDemoVehicleZ(0, 1, 15.6f, true);
+                            // SteepSlope 履带车 root 放 z=18.12f（右侧前段压大石 + 后段探深沟，S 形大波浪）；挪开相邻掘进车避免遮挡
+                            rig.SnapDemoVehicleZ(0, 1, 18.12f, true);
+                            rig.SnapDemoVehicleZ(0, 2, 26.0f, true);
                         }),
                         (LabCameraPreset.SlopeStepsCloseUp, "deform_slope_steps_closeup.png", () =>
                         {
@@ -1828,6 +1869,7 @@ namespace GameLogic.EditorTools
             Texture2D texA = null;
             Texture2D texB = null;
             Texture2D texSide = null;
+            Texture2D texSideB = null;
             Texture2D texCmp = null;
 
             try
@@ -1876,6 +1918,7 @@ namespace GameLogic.EditorTools
                 texA = new Texture2D(W, H, TextureFormat.RGB24, false);
                 texB = new Texture2D(W, H, TextureFormat.RGB24, false);
                 texSide = new Texture2D(W, H, TextureFormat.RGB24, false);
+                texSideB = new Texture2D(W, H, TextureFormat.RGB24, false);
                 texCmp = new Texture2D(W * 3, H, TextureFormat.RGB24, false);
                 cam.targetTexture = rt;
                 cam.aspect = (float)W / H;
@@ -1942,21 +1985,25 @@ namespace GameLogic.EditorTools
                         RenderCameraToTexture(cam, rt, texB);
                         File.WriteAllBytes(Path.Combine(outDir, $"gpu_{canonical}_t1.png"), texB.EncodeToPNG());
 
-                        // 低机位正侧近景（t=0 静止，方便核对摇臂/轮数/护板净空/3D 履带齿剪影）
-                        driver.Reset();
+                        // 低机位正侧近景：先在 t=0.5s 状态拍 texSideB，再 Reset 在同一机位拍 t=0 静止图 texSide（避免前铲遮挡短履带误判）
                         Vector3 sideFocus = new Vector3(b.center.x, b.min.y + b.size.y * 0.44f, b.center.z);
                         float sideDist = Mathf.Max(b.size.x * 1.12f, b.size.y * 2.0f) + b.extents.z;
                         cam.transform.position = sideFocus + new Vector3(0.06f * radius, 0.14f * radius, -sideDist);
                         cam.transform.LookAt(sideFocus, Vector3.up);
+                        RenderCameraToTexture(cam, rt, texSideB);
+
+                        driver.Reset();
                         RenderCameraToTexture(cam, rt, texSide);
                         File.WriteAllBytes(Path.Combine(outDir, $"gpu_{canonical}_side.png"), texSide.EncodeToPNG());
 
-                        // 统计粉红错误像素与 t0/t1 差分，并拼装 t0 | t1 | 4x Diff 图
+                        // 统计粉红错误像素与 t0/t1 差分（45° 与正侧近景取最大），并拼装 t0 | t1 | 4x Diff 图
                         Color32[] pxA = texA.GetPixels32();
                         Color32[] pxB = texB.GetPixels32();
                         Color32[] pxS = texSide.GetPixels32();
-                        int magenta = CountMagentaPixels(pxA) + CountMagentaPixels(pxB) + CountMagentaPixels(pxS);
+                        Color32[] pxSB = texSideB.GetPixels32();
+                        int magenta = CountMagentaPixels(pxA) + CountMagentaPixels(pxB) + CountMagentaPixels(pxS) + CountMagentaPixels(pxSB);
                         int diffOver15 = 0;
+                        int sideDiffOver15 = 0;
 
                         Color32[] cmpPx = new Color32[W * 3 * H];
                         for (int y = 0; y < H; y++)
@@ -1973,6 +2020,11 @@ namespace GameLogic.EditorTools
                                 int dMax = Mathf.Max(dr, Mathf.Max(dg, db));
                                 if (dMax > 15) diffOver15++;
 
+                                Color32 sA = pxS[rowSrc + x];
+                                Color32 sB = pxSB[rowSrc + x];
+                                int sMax = Mathf.Max(Mathf.Abs(sB.r - sA.r), Mathf.Max(Mathf.Abs(sB.g - sA.g), Mathf.Abs(sB.b - sA.b)));
+                                if (sMax > 15) sideDiffOver15++;
+
                                 byte hr = (byte)Mathf.Clamp(dMax * 4, 0, 255);
                                 byte hg = (byte)Mathf.Clamp(dMax * 2, 0, 255);
                                 byte hb = (byte)Mathf.Clamp(dMax / 2, 0, 255);
@@ -1987,8 +2039,10 @@ namespace GameLogic.EditorTools
                         texCmp.Apply();
                         File.WriteAllBytes(Path.Combine(outDir, $"gpu_{canonical}_compare.png"), texCmp.EncodeToPNG());
 
+                        float diffRatio45 = (float)diffOver15 / pxA.Length;
+                        float sideDiffRatio = (float)sideDiffOver15 / pxS.Length;
                         item.magentaPixels = magenta;
-                        item.diffRatioOver15 = (float)diffOver15 / pxA.Length;
+                        item.diffRatioOver15 = Mathf.Max(diffRatio45, sideDiffRatio);
                         item.passed = item.beltCount >= 2 && item.rollerCount >= 8 && item.magentaPixels == 0 && item.diffRatioOver15 > 0.001f;
                     }
                     catch (Exception ex)
@@ -2022,6 +2076,7 @@ namespace GameLogic.EditorTools
                 if (texA != null) Object.DestroyImmediate(texA);
                 if (texB != null) Object.DestroyImmediate(texB);
                 if (texSide != null) Object.DestroyImmediate(texSide);
+                if (texSideB != null) Object.DestroyImmediate(texSideB);
                 if (texCmp != null) Object.DestroyImmediate(texCmp);
                 if (groundMat != null) Object.DestroyImmediate(groundMat);
 
