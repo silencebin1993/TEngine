@@ -79,6 +79,7 @@ namespace GameLogic.EditorTools
             CheckFourLocomotionDriversAndVat();
             CheckPerfAndZeroAlloc120();
             CheckSimHashOnOff();
+            CheckBigReliefMultiChassisLab();
         }
 
         // ── 0. 登记一致性检查 ──
@@ -885,6 +886,136 @@ namespace GameLogic.EditorTools
             Expect(ok, "开关 sim 哈希一致（pl.vehground：VehicleGroundModule + LocomotionDriverModule）：" + detail);
         }
 
+        // ── 6. 大起伏四地形 × 6 种正式底盘（24 台）实景沙盒验证 ──
+
+        private static void CheckBigReliefMultiChassisLab()
+        {
+            GameObject host = new GameObject("VehicleDynamicsLabValidateHost");
+            VehicleDynamicsLabRig rig = host.AddComponent<VehicleDynamicsLabRig>();
+            try
+            {
+                rig.Build();
+                rig.Paused = false;
+                rig.SlowMotion = 1f;
+
+                IReadOnlyList<DemoChassisInfo> summary = rig.DemoChassisSummary;
+                bool[] seenTerrainChassis = new bool[VehicleDynamicsLabRig.LabTerrainCount * VehicleDynamicsLabRig.DemoChassisTypeCount];
+                int formalCount = 0;
+                int leggedCount = 0;
+                int leggedSharedCount = 0;
+                for (int i = 0; i < summary.Count; i++)
+                {
+                    DemoChassisInfo info = summary[i];
+                    if (info.UsingFormalAsset) formalCount++;
+                    if (info.TerrainIndex >= 0 && info.TerrainIndex < VehicleDynamicsLabRig.LabTerrainCount &&
+                        info.ChassisIndex >= 0 && info.ChassisIndex < VehicleDynamicsLabRig.DemoChassisTypeCount)
+                    {
+                        seenTerrainChassis[info.TerrainIndex * VehicleDynamicsLabRig.DemoChassisTypeCount + info.ChassisIndex] = true;
+                    }
+                    if (info.ChassisId == "mch_player_legged_base")
+                    {
+                        leggedCount++;
+                        if (info.UsingSharedVatMaterials) leggedSharedCount++;
+                    }
+                }
+
+                int distinctPairs = 0;
+                for (int i = 0; i < seenTerrainChassis.Length; i++)
+                {
+                    if (seenTerrainChassis[i]) distinctPairs++;
+                }
+
+                bool layoutOk = rig.TerrainCount == 4 &&
+                                rig.LaneDemoVehicleCount == 24 &&
+                                distinctPairs == 24 &&
+                                formalCount == 24 &&
+                                rig.LaneDemosUsingFormalAssets &&
+                                rig.VatUsingMergedAsset &&
+                                rig.VatAllInstancesShareMaterials &&
+                                leggedCount == 4 &&
+                                leggedSharedCount == 4;
+                Expect(layoutOk,
+                    $"大起伏实验室编制（4地形×6底盘=24台正式资产、VAT共享零克隆）：terrains={rig.TerrainCount}/4, vehicles={rig.LaneDemoVehicleCount}/24, distinctPairs={distinctPairs}/24, formal={formalCount}/24, laneFormal={rig.LaneDemosUsingFormalAssets}, vatMerged={rig.VatUsingMergedAsset}, vatShared={rig.VatAllInstancesShareMaterials}, leggedShared={leggedSharedCount}/{leggedCount}");
+
+                float minClearance = float.MaxValue;
+                float[] minY = { float.MaxValue, float.MaxValue, float.MaxValue, float.MaxValue };
+                float[] maxY = { float.MinValue, float.MinValue, float.MinValue, float.MinValue };
+                float[] maxAbsPitch = new float[4];
+                float[] maxAbsRoll = new float[4];
+
+                void SampleCurrentFrame()
+                {
+                    IReadOnlyList<DemoChassisInfo> cur = rig.DemoChassisSummary;
+                    for (int i = 0; i < cur.Count; i++)
+                    {
+                        DemoChassisInfo info = cur[i];
+                        int ti = info.TerrainIndex;
+                        if (ti < 0 || ti >= 4) continue;
+                        if (info.UnderbodyClearance < minClearance) minClearance = info.UnderbodyClearance;
+                        if (info.GroundY < minY[ti]) minY[ti] = info.GroundY;
+                        if (info.GroundY > maxY[ti]) maxY[ti] = info.GroundY;
+                        float ap = Mathf.Abs(info.GroundPitchDeg);
+                        float ar = Mathf.Abs(info.GroundRollDeg);
+                        if (ap > maxAbsPitch[ti]) maxAbsPitch[ti] = ap;
+                        if (ar > maxAbsRoll[ti]) maxAbsRoll[ti] = ar;
+                    }
+                }
+
+                SampleCurrentFrame();
+                for (int f = 0; f < 180; f++)
+                {
+                    rig.StepSimulation(FixedDt);
+                    SampleCurrentFrame();
+                }
+
+                float span0 = maxY[0] - minY[0];
+                float span1 = maxY[1] - minY[1];
+                float span2 = maxY[2] - minY[2];
+                float span3 = maxY[3] - minY[3];
+
+                Expect(minClearance >= -0.025f,
+                    $"大起伏实验室 180 帧最小车底净空：{minClearance:F4} m（≥ -0.025 m）");
+                Expect(maxAbsPitch[0] >= 15f && maxAbsPitch[2] >= 15f && maxAbsRoll[3] >= 12f,
+                    $"大起伏姿态响应峰值：陡坡|P|={maxAbsPitch[0]:F2}°（≥15°）、大波浪|P|={maxAbsPitch[2]:F2}°（≥15°）、交叉侧倾|R|={maxAbsRoll[3]:F2}°（≥12°）；阶梯|P|={maxAbsPitch[1]:F2}°、交叉|P|={maxAbsPitch[3]:F2}°");
+                Expect(span0 >= 2.8f && span1 >= 1.1f && span2 >= 1.1f && span3 >= 1.1f,
+                    $"4 块地形车辆高度极差：陡坡={span0:F3}m（≥2.8m）、大阶梯={span1:F3}m（≥1.1m）、大波浪={span2:F3}m（≥1.1m）、交叉侧倾={span3:F3}m（≥1.1m）");
+
+                // 核实 Stress120 压测区与 Vat100 展区采样高度全为 0（零串扰）
+                MicroReliefSurfaceSampler sampler = MicroReliefSurfaceSampler.CreateCompositeLab();
+                float maxStressAbsH = 0f;
+                float maxVatAbsH = 0f;
+                const int probeGrid = 20;
+                for (int ix = 0; ix <= probeGrid; ix++)
+                {
+                    float tx = (float)ix / probeGrid;
+                    float sx = Mathf.Lerp(VehicleDynamicsLabRig.StressPadCenterX - VehicleDynamicsLabRig.StressPadSizeX * 0.5f,
+                        VehicleDynamicsLabRig.StressPadCenterX + VehicleDynamicsLabRig.StressPadSizeX * 0.5f, tx);
+                    float vx = Mathf.Lerp(VehicleDynamicsLabRig.VatPadCenterX - VehicleDynamicsLabRig.VatPadSizeX * 0.5f,
+                        VehicleDynamicsLabRig.VatPadCenterX + VehicleDynamicsLabRig.VatPadSizeX * 0.5f, tx);
+                    for (int iz = 0; iz <= probeGrid; iz++)
+                    {
+                        float tz = (float)iz / probeGrid;
+                        float sz = Mathf.Lerp(VehicleDynamicsLabRig.StressPadCenterZ - VehicleDynamicsLabRig.StressPadSizeZ * 0.5f,
+                            VehicleDynamicsLabRig.StressPadCenterZ + VehicleDynamicsLabRig.StressPadSizeZ * 0.5f, tz);
+                        float vz = Mathf.Lerp(VehicleDynamicsLabRig.VatPadCenterZ - VehicleDynamicsLabRig.VatPadSizeZ * 0.5f,
+                            VehicleDynamicsLabRig.VatPadCenterZ + VehicleDynamicsLabRig.VatPadSizeZ * 0.5f, tz);
+
+                        sampler.SampleSurface(new float2(sx, sz), out float sh, out float3 sn);
+                        sampler.SampleSurface(new float2(vx, vz), out float vh, out float3 vn);
+                        maxStressAbsH = Mathf.Max(maxStressAbsH, Mathf.Abs(sh), Mathf.Abs(sn.x), Mathf.Abs(sn.z));
+                        maxVatAbsH = Mathf.Max(maxVatAbsH, Mathf.Abs(vh), Mathf.Abs(vn.x), Mathf.Abs(vn.z));
+                    }
+                }
+                Expect(maxStressAbsH <= 1e-6f && maxVatAbsH <= 1e-6f,
+                    $"Stress120 与 Vat100 展区零串扰：Stress max(|h|,|nx|,|nz|)={maxStressAbsH:E2}、VAT max(|h|,|nx|,|nz|)={maxVatAbsH:E2}（均 ≤ 1e-6）");
+            }
+            finally
+            {
+                rig.Clear();
+                if (host != null) Object.DestroyImmediate(host);
+            }
+        }
+
         // ── 构建独立场景 Assets/PresentationLab/Scenes/VehicleDynamicsLab.unity ──
 
         public static void BuildLabSceneFromCommandLine()
@@ -906,6 +1037,11 @@ namespace GameLogic.EditorTools
 
                 string yaml = File.ReadAllText(DynamicsLabScenePath);
                 bool clean = !yaml.Contains("Lane_Slope") &&
+                             !yaml.Contains("Terrain_SteepSlope") &&
+                             !yaml.Contains("Terrain_BigSteps") &&
+                             !yaml.Contains("Terrain_BigWave") &&
+                             !yaml.Contains("Terrain_CrossMogul") &&
+                             !yaml.Contains("[VehicleDynamicsLabContent]") &&
                              !yaml.Contains("Vat100Legion") &&
                              !yaml.Contains("Stress120Zone") &&
                              !yaml.Contains("LabCamera");
@@ -967,6 +1103,10 @@ namespace GameLogic.EditorTools
                     (LabCameraPreset.Overview, "track_overview.png"),
                     (LabCameraPreset.CompositeTrack, "track_composite.png"),
                     (LabCameraPreset.StepCloseUp, "track_step_closeup.png"),
+                    (LabCameraPreset.SteepSlopeView, "terrain_steep_slope.png"),
+                    (LabCameraPreset.BigStepsView, "terrain_big_steps.png"),
+                    (LabCameraPreset.BigWaveView, "terrain_big_wave.png"),
+                    (LabCameraPreset.CrossMogulView, "terrain_cross_mogul.png"),
                     (LabCameraPreset.VatLegion, "vat_100_legion.png"),
                     (LabCameraPreset.Stress120, "stress_120_zone.png"),
                     (LabCameraPreset.VatCloseUp, "vat_closeup_compare.png"),

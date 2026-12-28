@@ -319,6 +319,10 @@ namespace BinGames.Presentation
         [WriteOnly] public NativeArray<VehicleGroundPose> Poses;
         public MicroReliefSurfaceSampler Sampler;
         public float Dt;
+        /// <summary>俯仰限角覆盖值（度）；&lt;= 0 时回退 <see cref="MaxPitchDeg"/>。</summary>
+        public float MaxPitchDegOverride;
+        /// <summary>侧倾限角覆盖值（度）；&lt;= 0 时回退 <see cref="MaxRollDeg"/>。</summary>
+        public float MaxRollDegOverride;
         public byte SamplerIsFlat;
 
         public void Execute(int i)
@@ -374,19 +378,22 @@ namespace BinGames.Presentation
             float hRight = 0.5f * (hFR + hRR);
 
             // Unity 左手系约定（同 VehicleRigSystem）：Pitch > 0 车头下沉，Roll > 0 向左倾
-            float maxPitchRad = math.radians(MaxPitchDeg);
-            float maxRollRad = math.radians(MaxRollDeg);
+            float maxPitchDeg = MaxPitchDegOverride > 0f ? MaxPitchDegOverride : MaxPitchDeg;
+            float maxRollDeg = MaxRollDegOverride > 0f ? MaxRollDegOverride : MaxRollDeg;
+            float maxPitchRad = math.radians(maxPitchDeg);
+            float maxRollRad = math.radians(maxRollDeg);
             float targetPitch = math.clamp(math.atan((hRear - hFront) / (2f * hl)), -maxPitchRad, maxPitchRad);
             float targetRoll = math.clamp(math.atan((hRight - hLeft) / (2f * hw)), -maxRollRad, maxRollRad);
 
-            float tanP = math.tan(targetPitch);
-            float tanR = math.tan(targetRoll);
+            // 与刚体旋转 RotateX(Pitch)*RotateZ(Roll) 及下方托底保护统一使用 sin，避免大坡度下 tan-sin 造成虚高悬空
+            float targetSinP = math.sin(targetPitch);
+            float targetSinR = math.sin(targetRoll);
             float targetY = 0.25f * (hFL + hFR + hRL + hRR);
             targetY = math.max(targetY, hC);
-            targetY = math.max(targetY, hFL - (-hw * tanR - hl * tanP));
-            targetY = math.max(targetY, hFR - (hw * tanR - hl * tanP));
-            targetY = math.max(targetY, hRL - (-hw * tanR + hl * tanP));
-            targetY = math.max(targetY, hRR - (hw * tanR + hl * tanP));
+            targetY = math.max(targetY, hFL - (-hw * targetSinR - hl * targetSinP));
+            targetY = math.max(targetY, hFR - (hw * targetSinR - hl * targetSinP));
+            targetY = math.max(targetY, hRL - (-hw * targetSinR + hl * targetSinP));
+            targetY = math.max(targetY, hRR - (hw * targetSinR + hl * targetSinP));
 
             if (s.Init == 0)
             {
@@ -567,6 +574,8 @@ namespace BinGames.Presentation
     public sealed class VehicleGroundModule : IPresentationModule
     {
         private MicroReliefSurfaceSampler _sampler = MicroReliefSurfaceSampler.Flat;
+        private float _maxPitchDeg = VehicleGroundDynamicsJob.MaxPitchDeg;
+        private float _maxRollDeg = VehicleGroundDynamicsJob.MaxRollDeg;
         private TransformAccessArray _rootTransforms;
         private TransformAccessArray _writeTransforms;
         private NativeArray<GroundEntryInput> _inputs;
@@ -601,11 +610,31 @@ namespace BinGames.Presentation
         /// <summary>当前生效的地表采样器（默认为全 0 平地）。</summary>
         public MicroReliefSurfaceSampler ActiveSampler => _sampler;
 
+        /// <summary>当前生效的最大俯仰倾角限制（度）。</summary>
+        public float MaxPitchDegLimit => _maxPitchDeg;
+
+        /// <summary>当前生效的最大侧倾倾角限制（度）。</summary>
+        public float MaxRollDegLimit => _maxRollDeg;
+
         /// <summary>最近一帧 Burst 作业处理的车辆总数。</summary>
         public int LastJobCount { get; private set; }
 
         /// <summary>最近一帧衔接驱动的 <see cref="VehicleRigSystem"/> 车辆数。</summary>
         public int LastRigCount { get; private set; }
+
+        /// <summary>设置贴地悬挂最大俯仰/侧倾角限制（度，硬限 [1°, 45°]）。</summary>
+        public void SetTiltLimits(float maxPitchDeg, float maxRollDeg)
+        {
+            _maxPitchDeg = math.clamp(maxPitchDeg, 1f, 45f);
+            _maxRollDeg = math.clamp(maxRollDeg, 1f, 45f);
+        }
+
+        /// <summary>将贴地悬挂俯仰/侧倾限角恢复为默认值（12° / 8°）。</summary>
+        public void ResetTiltLimits()
+        {
+            _maxPitchDeg = VehicleGroundDynamicsJob.MaxPitchDeg;
+            _maxRollDeg = VehicleGroundDynamicsJob.MaxRollDeg;
+        }
 
         /// <summary>设置当前生效的微地形或跑道采样器。</summary>
         public void SetActiveSampler(MicroReliefSurfaceSampler sampler)
@@ -756,6 +785,8 @@ namespace BinGames.Presentation
                 Poses = _poses,
                 Sampler = _sampler,
                 Dt = math.max(0f, dt),
+                MaxPitchDegOverride = _maxPitchDeg,
+                MaxRollDegOverride = _maxRollDeg,
                 SamplerIsFlat = isFlat ? (byte)1 : (byte)0,
             }.Schedule(total, h);
             if (_writeCount > 0)

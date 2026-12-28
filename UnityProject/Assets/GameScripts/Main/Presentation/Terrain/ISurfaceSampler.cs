@@ -42,7 +42,7 @@ namespace BinGames.Presentation
         Wave = 3,
         /// <summary>纯表现微地形缓起伏（硬限只向下凹 [-0.12 m, 0 m]）。</summary>
         MicroRelief = 4,
-        /// <summary>独立跑道四车道组合：X &lt; -10 平地、[-10, 0) 斜坡、[0, 10) 0.15 m 台阶、&gt;= 10 波浪。</summary>
+        /// <summary>独立测试区四大起伏地形组合（块间留 2m 平地分隔带，Z ∈ [0, 36]，界外严格归零）。</summary>
         CompositeLab = 5,
     }
 
@@ -58,6 +58,78 @@ namespace BinGames.Presentation
 
         /// <summary>标准实验台阶高度（米）。</summary>
         public const float DefaultStepHeight = 0.15f;
+
+        // ── CompositeLab 四块大起伏地形统一布局常量（测试场景网格与采样器 100% 同源） ──
+        /// <summary>测试区 Z 轴下界（米，小于此值严格返回 0 防止串扰其他展区）。</summary>
+        public const float LabZMin = 0f;
+        /// <summary>测试区 Z 轴上界（米，大于此值严格返回 0 防止串扰其他展区）。</summary>
+        public const float LabZMax = 36f;
+
+        /// <summary>地形 0（陡坡山脊）X 轴下界（米）。</summary>
+        public const float LabSlopeXMin = -63f;
+        /// <summary>地形 0（陡坡山脊）X 轴上界（米）。</summary>
+        public const float LabSlopeXMax = -33f;
+        /// <summary>地形 0（陡坡山脊）平台高度（米）。</summary>
+        public const float LabSlopeHeight = 3.2f;
+        /// <summary>地形 0（陡坡山脊）爬升起点 Z（米）。</summary>
+        public const float LabSlopeRiseStartZ = 2f;
+        /// <summary>地形 0（陡坡山脊）爬升终点 Z（米）。</summary>
+        public const float LabSlopeRiseEndZ = 13f;
+        /// <summary>地形 0（陡坡山脊）下降起点 Z（米）。</summary>
+        public const float LabSlopeFallStartZ = 21f;
+        /// <summary>地形 0（陡坡山脊）下降终点 Z（米）。</summary>
+        public const float LabSlopeFallEndZ = 32f;
+
+        /// <summary>地形 1（多级大阶梯）X 轴下界（米）。</summary>
+        public const float LabStepsXMin = -31f;
+        /// <summary>地形 1（多级大阶梯）X 轴上界（米）。</summary>
+        public const float LabStepsXMax = -1f;
+        /// <summary>地形 1（多级大阶梯）单级落差（米，3 级总高 1.26m）。</summary>
+        public const float LabStepHeight = 0.42f;
+        /// <summary>地形 1（多级大阶梯）每级过渡斜缘宽度（米）。</summary>
+        public const float LabStepEdgeWidth = 1.6f;
+        /// <summary>地形 1（多级大阶梯）第 1 级上升沿 Z（米）。</summary>
+        public const float LabStepRiseZ1 = 5.5f;
+        /// <summary>地形 1（多级大阶梯）第 2 级上升沿 Z（米）。</summary>
+        public const float LabStepRiseZ2 = 10.5f;
+        /// <summary>地形 1（多级大阶梯）第 3 级上升沿 Z（米）。</summary>
+        public const float LabStepRiseZ3 = 15.5f;
+        /// <summary>地形 1（多级大阶梯）第 1 级下降沿 Z（米）。</summary>
+        public const float LabStepFallZ1 = 21.5f;
+        /// <summary>地形 1（多级大阶梯）第 2 级下降沿 Z（米）。</summary>
+        public const float LabStepFallZ2 = 26.5f;
+        /// <summary>地形 1（多级大阶梯）第 3 级下降沿 Z（米）。</summary>
+        public const float LabStepFallZ3 = 31.5f;
+
+        /// <summary>地形 2（大波浪丘陵）X 轴下界（米）。</summary>
+        public const float LabWaveXMin = 1f;
+        /// <summary>地形 2（大波浪丘陵）X 轴上界（米）。</summary>
+        public const float LabWaveXMax = 31f;
+        /// <summary>地形 2（大波浪丘陵）振幅（米，峰谷落差 1.30m）。</summary>
+        public const float LabWaveAmplitude = 0.65f;
+        /// <summary>地形 2（大波浪丘陵）波长（米）。</summary>
+        public const float LabWaveWavelength = 9.0f;
+        /// <summary>地形 2（大波浪丘陵）前端平滑窗起点 Z（米）。</summary>
+        public const float LabWaveEnvFadeStartZ = 1.5f;
+        /// <summary>地形 2（大波浪丘陵）后端平滑窗起点 Z（米）。</summary>
+        public const float LabWaveEnvFadeEndZ = 31.5f;
+        /// <summary>地形 2（大波浪丘陵）首尾平滑窗宽度（米）。</summary>
+        public const float LabWaveEnvFadeWidth = 3.0f;
+
+        /// <summary>地形 3（交叉侧倾丘陵）X 轴下界（米）。</summary>
+        public const float LabMogulXMin = 33f;
+        /// <summary>地形 3（交叉侧倾丘陵）X 轴上界（米）。</summary>
+        public const float LabMogulXMax = 63f;
+        /// <summary>地形 3（交叉侧倾丘陵）中心 X（米）。</summary>
+        public const float LabMogulXMid = 48f;
+        /// <summary>地形 3（交叉侧倾丘陵）左右边缘平滑归零宽度（米）。</summary>
+        public const float LabMogulEdgeFadeX = 1.2f;
+        /// <summary>地形 3（交叉侧倾丘陵）前端平滑窗起点 Z（米）。</summary>
+        public const float LabMogulEnvFadeStartZ = 1.5f;
+        /// <summary>地形 3（交叉侧倾丘陵）后端平滑窗起点 Z（米）。</summary>
+        public const float LabMogulEnvFadeEndZ = 31.5f;
+        /// <summary>地形 3（交叉侧倾丘陵）首尾平滑窗宽度（米）。</summary>
+        public const float LabMogulEnvFadeWidth = 3.0f;
 
         public SurfacePreset Preset;
         /// <summary>非 0 时对采样结果执行 [-0.12 m, 0 m] 向下凹硬限幅。</summary>
@@ -175,7 +247,7 @@ namespace BinGames.Presentation
             };
         }
 
-        /// <summary>创建四车道组合测试跑道采样器（供 VehicleDynamicsLab 使用）。</summary>
+        /// <summary>创建四块大起伏测试地形组合采样器（供 VehicleDynamicsLab 使用，边界与常量完全同源）。</summary>
         public static MicroReliefSurfaceSampler CreateCompositeLab()
         {
             return new MicroReliefSurfaceSampler
@@ -183,12 +255,12 @@ namespace BinGames.Presentation
                 Preset = SurfacePreset.CompositeLab,
                 ClampDownwardOnly = 0,
                 StepAxis = 0,
-                StepHeightMeters = DefaultStepHeight,
-                StepStartCoord = 4f,
-                StepEndCoord = 14f,
-                StepEdgeWidth = 0.04f,
-                WaveAmplitude = 0.06f,
-                WaveFrequency = (2f * math.PI) / 4f,
+                StepHeightMeters = LabStepHeight,
+                StepStartCoord = LabStepRiseZ1,
+                StepEndCoord = LabStepFallZ3,
+                StepEdgeWidth = LabStepEdgeWidth,
+                WaveAmplitude = LabWaveAmplitude,
+                WaveFrequency = (2f * math.PI) / LabWaveWavelength,
                 WaveDir = new float2(0f, 1f),
             };
         }
@@ -347,32 +419,87 @@ namespace BinGames.Presentation
             dhdx = 0f;
             dhdz = 0f;
 
-            if (xz.x < -10f)
+            // Z 边界硬裁剪：杜绝串扰下方压测区与 VAT 展区
+            if (xz.y < LabZMin || xz.y > LabZMax)
             {
-                // 车道 0：平地
-                return;
-            }
-            if (xz.x < 0f)
-            {
-                // 车道 1：平滑斜坡（0 -> 1.6 m，z in [0, 16]，峰值倾角约 8.5°）
-                float s = SmoothStep01(xz.y / 16f, out float ds);
-                h = 1.6f * s;
-                dhdz = 1.6f * ds / 16f;
-                return;
-            }
-            if (xz.x < 10f)
-            {
-                // 车道 2：0.15 m 台阶平台
-                float effH = math.abs(stepH) > 1e-6f ? stepH : DefaultStepHeight;
-                float effEnd = stepEnd > stepStart ? stepEnd : stepStart + 10f;
-                EvaluateStep(xz.y, effH, stepStart, effEnd, stepEdge, out h, out dhdz);
                 return;
             }
 
-            // 车道 3：连续波浪起伏
-            float effAmp = math.abs(waveAmp) > 1e-6f ? waveAmp : 0.06f;
-            float effFreq = math.abs(waveFreq) > 1e-6f ? waveFreq : (2f * math.PI) / 4f;
-            EvaluateWave(xz, new float2(0f, 1f), effAmp, effFreq, 0f, 0f, out h, out dhdx, out dhdz);
+            if (xz.x >= LabSlopeXMin && xz.x <= LabSlopeXMax)
+            {
+                // 地形 0：陡坡山脊（0 -> 3.2 m 平台 -> 0，峰值倾角约 23.6°）
+                float riseLen = LabSlopeRiseEndZ - LabSlopeRiseStartZ;
+                float fallLen = LabSlopeFallEndZ - LabSlopeFallStartZ;
+                float rise = SmoothStep01((xz.y - LabSlopeRiseStartZ) / riseLen, out float dRise);
+                float fall = SmoothStep01((xz.y - LabSlopeFallStartZ) / fallLen, out float dFall);
+                h = LabSlopeHeight * (rise - fall);
+                dhdz = LabSlopeHeight * (dRise / riseLen - dFall / fallLen);
+                return;
+            }
+
+            if (xz.x >= LabStepsXMin && xz.x <= LabStepsXMax)
+            {
+                // 地形 1：多级大阶梯（3 级上升 + 3 级下降，每级 0.42 m，总高 1.26 m）
+                EvaluateStep(xz.y, LabStepHeight, LabStepRiseZ1, LabStepFallZ1, LabStepEdgeWidth, out float h1, out float d1);
+                EvaluateStep(xz.y, LabStepHeight, LabStepRiseZ2, LabStepFallZ2, LabStepEdgeWidth, out float h2, out float d2);
+                EvaluateStep(xz.y, LabStepHeight, LabStepRiseZ3, LabStepFallZ3, LabStepEdgeWidth, out float h3, out float d3);
+                h = h1 + h2 + h3;
+                dhdz = d1 + d2 + d3;
+                return;
+            }
+
+            if (xz.x >= LabWaveXMin && xz.x <= LabWaveXMax)
+            {
+                // 地形 2：大波浪丘陵（振幅 0.65 m，波长 9.0 m，抬升基准使波谷贴近 0 m）
+                float e1 = SmoothStep01((xz.y - LabWaveEnvFadeStartZ) / LabWaveEnvFadeWidth, out float dE1);
+                float e2 = SmoothStep01((xz.y - LabWaveEnvFadeEndZ) / LabWaveEnvFadeWidth, out float dE2);
+                dE1 /= LabWaveEnvFadeWidth;
+                dE2 /= LabWaveEnvFadeWidth;
+                float env = e1 * (1f - e2);
+                float dEnv = dE1 * (1f - e2) - e1 * dE2;
+
+                float freq = (2f * math.PI) / LabWaveWavelength;
+                EvaluateWave(xz, new float2(0f, 1f), LabWaveAmplitude, freq, 0f, 0f, out float waveH, out _, out float waveDhdz);
+                float baseH = LabWaveAmplitude + waveH;
+                h = env * baseH;
+                dhdz = dEnv * baseH + env * waveDhdz;
+                return;
+            }
+
+            if (xz.x >= LabMogulXMin && xz.x <= LabMogulXMax)
+            {
+                // 地形 3：交叉侧倾丘陵（首尾与左右边缘平滑归零贴回 y=0，最小高度恒 >= 0）
+                float lx = xz.x - LabMogulXMid;
+                float fz = (2f * math.PI) / 9.0f;
+                float fx1 = (2f * math.PI) / 7.5f;
+                float fx2 = (2f * math.PI) / 8.5f;
+                math.sincos((xz.y - 2f) * fz, out float sz, out float cz);
+                math.sincos(lx * fx1, out float sx1, out float cx1);
+                math.sincos(lx * fx2, out float sx2, out float cx2);
+
+                float core = 0.75f + 0.48f * sz * cx1 + 0.26f * sx2;
+                float dCoreDx = -0.48f * sz * sx1 * fx1 + 0.26f * cx2 * fx2;
+                float dCoreDz = 0.48f * cz * fz * cx1;
+
+                float ez1 = SmoothStep01((xz.y - LabMogulEnvFadeStartZ) / LabMogulEnvFadeWidth, out float dEz1);
+                float ez2 = SmoothStep01((xz.y - LabMogulEnvFadeEndZ) / LabMogulEnvFadeWidth, out float dEz2);
+                dEz1 /= LabMogulEnvFadeWidth;
+                dEz2 /= LabMogulEnvFadeWidth;
+                float envZ = ez1 * (1f - ez2);
+                float dEnvZ = dEz1 * (1f - ez2) - ez1 * dEz2;
+
+                float ex1 = SmoothStep01((xz.x - LabMogulXMin) / LabMogulEdgeFadeX, out float dEx1);
+                float ex2 = SmoothStep01((xz.x - (LabMogulXMax - LabMogulEdgeFadeX)) / LabMogulEdgeFadeX, out float dEx2);
+                dEx1 /= LabMogulEdgeFadeX;
+                dEx2 /= LabMogulEdgeFadeX;
+                float envX = ex1 * (1f - ex2);
+                float dEnvX = dEx1 * (1f - ex2) - ex1 * dEx2;
+
+                h = envX * envZ * core;
+                dhdx = (dEnvX * core + envX * dCoreDx) * envZ;
+                dhdz = (dEnvZ * core + envZ * dCoreDz) * envX;
+                return;
+            }
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
