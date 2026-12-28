@@ -642,9 +642,14 @@ namespace GameLogic.View.Presentation.Vfx
 #if UNITY_EDITOR
                 if (!Application.isPlaying)
                 {
-                    // 编辑态同步加载（与离屏采图同一帧生效），仍通过资源表管理
-                    string path = $"Assets/GameRes/Raw/Effects/{prefabName}.prefab";
-                    prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                    // 编辑态同步加载（63 个正式 VFX 均位于 Raw/Effects/<prefabName>/<prefabName>.prefab 子目录，兼容平铺路径兜底）
+                    string nestedPath = $"Assets/GameRes/Raw/Effects/{prefabName}/{prefabName}.prefab";
+                    prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(nestedPath);
+                    if (prefab == null)
+                    {
+                        string flatPath = $"Assets/GameRes/Raw/Effects/{prefabName}.prefab";
+                        prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(flatPath);
+                    }
                     if (prefab != null)
                     {
                         LoadedPrefabsById[recipeId] = prefab;

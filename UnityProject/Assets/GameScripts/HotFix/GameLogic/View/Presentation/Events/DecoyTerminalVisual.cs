@@ -22,10 +22,10 @@ namespace GameLogic.View.Presentation.Events
         public const float AmbushShockwaveSeconds = 0.65f;
         public const float GroundY = 0.09f;
 
-        private static readonly Color GlintCoreColor = new Color(1.0f, 0.78f, 0.25f, 0.88f);
-        private static readonly Color GlintRingColor = new Color(0.98f, 0.62f, 0.16f, 0.55f);
-        private static readonly Color AmbushWarnColor = new Color(1.0f, 0.26f, 0.14f, 0.90f);
-        private static readonly Color AmbushShockColor = new Color(1.0f, 0.44f, 0.16f, 0.92f);
+        private static readonly Color GlintCoreColor = new Color(1.0f, 0.78f, 0.26f, 0.86f);
+        private static readonly Color GlintRingColor = new Color(1.0f, 0.66f, 0.20f, 0.76f);
+        private static readonly Color AmbushWarnColor = new Color(1.0f, 0.28f, 0.14f, 0.92f);
+        private static readonly Color AmbushShockColor = new Color(1.0f, 0.46f, 0.16f, 0.90f);
 
         private struct DecoyEntry
         {
@@ -100,21 +100,23 @@ namespace GameLogic.View.Presentation.Events
             float clampedHz = Mathf.Min(WorldEventVisualBase.ClampPulseHz(DecoyGlintPulseHz), MaxDecoyPulseHz);
             LastPulseHz = clampedHz;
 
+            // 使用 Additive 径向柔边星芒辉光位于终端顶部（y=1.64m，正式模型高 1.56m），彻底取代硬边缘实体球
             GameObject coreGo = WorldEventVisualBase.CreateVisualObject(
                 "DecoyFlawCore",
-                WorldEventVisualBase.GetSphereShellMesh(),
-                WorldEventVisualBase.SharedGlowMaterial,
+                WorldEventVisualBase.GetDiscMesh(),
+                WorldEventVisualBase.SharedRadialGlowMaterial,
                 GlintCoreColor);
-            coreGo.transform.position = ViewOrigin.ToView(pos + Vector3.up * 0.65f);
-            coreGo.transform.localScale = Vector3.one * 0.34f;
+            coreGo.transform.position = ViewOrigin.ToView(pos + Vector3.up * 1.64f);
+            coreGo.transform.rotation = Quaternion.Euler(-35f, 0f, 0f);
+            coreGo.transform.localScale = Vector3.one * 0.85f;
 
             GameObject ringGo = WorldEventVisualBase.CreateVisualObject(
                 "DecoyFlawRing",
-                WorldEventVisualBase.GetRingMesh(24, 0.72f, 1.0f),
-                WorldEventVisualBase.SharedTransparentMaterial,
+                WorldEventVisualBase.GetRingMesh(32, 0.54f, 1.0f),
+                WorldEventVisualBase.SharedRingMaterial,
                 GlintRingColor);
             ringGo.transform.position = ViewOrigin.ToView(pos + Vector3.up * GroundY);
-            ringGo.transform.localScale = new Vector3(1.1f, 1f, 1.1f);
+            ringGo.transform.localScale = new Vector3(1.65f, 1f, 1.65f);
 
             GameObject termGo = WorldEventVisualBase.TryInstantiateFormalPrefab(
                 WorldEventVisualBase.DecoyTerminalPrefabPath,
@@ -167,16 +169,17 @@ namespace GameLogic.View.Presentation.Events
 
             GameObject ringGo = WorldEventVisualBase.CreateVisualObject(
                 "DecoyAmbushRing",
-                WorldEventVisualBase.GetRingMesh(32, 0.76f, 1.0f),
-                WorldEventVisualBase.SharedTransparentMaterial,
+                WorldEventVisualBase.GetRingMesh(32, 0.54f, 1.0f),
+                WorldEventVisualBase.SharedRingMaterial,
                 AmbushWarnColor);
             ringGo.transform.position = ViewOrigin.ToView(pos + Vector3.up * GroundY);
             ringGo.transform.localScale = new Vector3(2.8f, 1f, 2.8f);
 
+            // 伏击冲击柱使用纵深渐隐柔光束材质，彻底杜绝硬边缘实心圆柱
             GameObject columnGo = WorldEventVisualBase.CreateVisualObject(
                 "DecoyAmbushColumn",
                 WorldEventVisualBase.GetCylinderMesh(),
-                WorldEventVisualBase.SharedGlowMaterial,
+                WorldEventVisualBase.SharedBeamMaterial,
                 AmbushShockColor);
             columnGo.transform.position = ViewOrigin.ToView(pos + Vector3.up * GroundY);
             columnGo.transform.localScale = new Vector3(0.8f, 0.1f, 0.8f);
@@ -220,7 +223,7 @@ namespace GameLogic.View.Presentation.Events
                 }
 
                 float pulse = WorldEventVisualBase.EvaluatePulse01(nowSeconds, hz, flashReduced);
-                float coreScale = 0.28f + 0.12f * pulse;
+                float coreScale = 0.72f + 0.34f * pulse;
                 if (entry.CoreGo != null)
                 {
                     entry.CoreGo.transform.localScale = Vector3.one * coreScale;
@@ -232,7 +235,7 @@ namespace GameLogic.View.Presentation.Events
                     WorldEventVisualBase.ApplyColor(entry.CoreRenderer, c, c * 1.4f);
                 }
 
-                float ringScale = 0.95f + 0.45f * pulse;
+                float ringScale = 1.48f + 0.42f * pulse;
                 if (entry.RingGo != null)
                 {
                     entry.RingGo.transform.localScale = new Vector3(ringScale, 1f, ringScale);
@@ -240,7 +243,7 @@ namespace GameLogic.View.Presentation.Events
                 if (entry.RingRenderer != null)
                 {
                     Color rc = GlintRingColor;
-                    rc.a = WorldEventVisualBase.ApplyFlashAlpha(0.28f + 0.32f * (1f - pulse), flashReduced);
+                    rc.a = WorldEventVisualBase.ApplyFlashAlpha(0.42f + 0.36f * (1f - pulse), flashReduced);
                     WorldEventVisualBase.ApplyColor(entry.RingRenderer, rc);
                 }
             }

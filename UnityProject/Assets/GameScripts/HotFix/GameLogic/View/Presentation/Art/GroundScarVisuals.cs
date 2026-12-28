@@ -20,6 +20,7 @@ namespace GameLogic.View.Presentation.Art
 
         private static readonly int BaseMapId = Shader.PropertyToID("_BaseMap");
         private static readonly int MainTexId = Shader.PropertyToID("_MainTex");
+        private static readonly int ScarSeedId = Shader.PropertyToID("_ScarSeed");
 
         private static GameObject _root;
         private static Material _sharedMaterial;
@@ -86,14 +87,17 @@ namespace GameLogic.View.Presentation.Art
 
                 Transform t = renderer.transform;
                 t.position = ViewOrigin.ToView(new Vector3(r.X, HeightY, r.Y));
-                t.rotation = Quaternion.Euler(90f, 0f, 0f);
-                float diameter = Mathf.Max(0.2f, r.Radius * 2f);
+                float deterministicYaw = Mathf.Repeat(Mathf.Abs(r.X * 37.13f + r.Y * 73.71f + r.Kind * 59.3f), 360f);
+                t.rotation = Quaternion.Euler(90f, deterministicYaw, 0f);
+                // 软羽化外沿从 0.46→0.92 淡出，适度放大绘制尺寸以保持核心可视直径与 r.Radius*2 一致
+                float diameter = Mathf.Max(0.2f, r.Radius * 2.45f);
                 t.localScale = new Vector3(diameter, diameter, 1f);
 
                 _mpb ??= new MaterialPropertyBlock();
                 _mpb.Clear();
                 _mpb.SetTexture(BaseMapId, tex);
                 _mpb.SetTexture(MainTexId, tex);
+                _mpb.SetFloat(ScarSeedId, r.Kind * 3.17f + r.X * 0.41f - r.Y * 0.29f);
                 renderer.SetPropertyBlock(_mpb);
 
                 if (!renderer.gameObject.activeSelf)
@@ -162,7 +166,7 @@ namespace GameLogic.View.Presentation.Art
 
             if (_sharedMaterial == null)
             {
-                Shader shader = PresentationMaterials.FindShader(PresentationMaterialUse.Lit);
+                Shader shader = PresentationMaterials.FindGroundScarShader();
                 _sharedMaterial = new Material(shader)
                 {
                     name = "PL_GroundScarShared",

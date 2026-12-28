@@ -17,12 +17,14 @@ namespace GameLogic.View.Presentation.Events
     {
         public const float DefaultPulseHz = 2.4f;
         public const float MaxGlitchOffset = 0.22f;
-        public const float ShellAlphaNormal = 0.48f;
-        public const float ShellAlphaReduced = 0.36f;
+        public const float ShellAlphaNormal = 0.85f;
+        public const float ShellAlphaReduced = 0.52f;
 
-        private static readonly Color GhostColor = new Color(0.56f, 0.34f, 0.96f, ShellAlphaNormal);
-        private static readonly Color GhostStaticColor = new Color(0.46f, 0.62f, 0.95f, ShellAlphaReduced);
-        private static readonly Vector3 DefaultShellScale = new Vector3(1.28f, 1.45f, 1.28f);
+        private static readonly Color GhostColor = new Color(0.76f, 0.40f, 1.0f, ShellAlphaNormal);
+        private static readonly Color GhostRingColor = new Color(0.80f, 0.44f, 1.0f, 0.92f);
+        private static readonly Color GhostStaticColor = new Color(0.48f, 0.72f, 1.0f, ShellAlphaReduced);
+        private static readonly Color GhostStaticRingColor = new Color(0.48f, 0.72f, 1.0f, 0.68f);
+        private static readonly Vector3 DefaultShellScale = new Vector3(1.42f, 2.05f, 1.42f);
 
         private struct Entry
         {
@@ -33,6 +35,10 @@ namespace GameLogic.View.Presentation.Events
             public double EndSeconds;
             public GameObject ShellGo;
             public Renderer ShellRenderer;
+            public GameObject GroundRingGo;
+            public Renderer GroundRingRenderer;
+            public GameObject UpperRingGo;
+            public Renderer UpperRingRenderer;
         }
 
         private readonly List<Entry> _entries = new List<Entry>(8);
@@ -96,14 +102,33 @@ namespace GameLogic.View.Presentation.Events
                 Mathf.Min(1.2f, safeDuration),
                 ProceduralVfxRecipe.SignalPulse);
 
+            // 使用上下透明消散的全息扫描力场幕（彻底取代硬边缘紫色立方体），保留 SignalGhostShell 根名与 MPB 契约
             GameObject shellGo = WorldEventVisualBase.CreateVisualObject(
                 "SignalGhostShell",
-                WorldEventVisualBase.GetBoxMesh(),
-                WorldEventVisualBase.SharedTransparentMaterial,
+                WorldEventVisualBase.GetHologramCylinderMesh(),
+                WorldEventVisualBase.SharedHologramShellMaterial,
                 GhostStaticColor);
-            shellGo.transform.position = ViewOrigin.ToView(worldPos) + Vector3.up * 0.72f;
+            shellGo.transform.position = ViewOrigin.ToView(worldPos) + Vector3.up * 0.08f;
             shellGo.transform.rotation = targetRoot != null ? targetRoot.rotation : Quaternion.identity;
             shellGo.transform.localScale = DefaultShellScale;
+
+            GameObject groundRingGo = WorldEventVisualBase.CreateVisualObject(
+                "SignalGhostGroundRing",
+                WorldEventVisualBase.GetRingMesh(32, 0.50f, 1.0f),
+                WorldEventVisualBase.SharedRingMaterial,
+                GhostStaticRingColor,
+                shellGo.transform);
+            groundRingGo.transform.localPosition = new Vector3(0f, 0.015f, 0f);
+            groundRingGo.transform.localScale = new Vector3(1.55f, 1f, 1.55f);
+
+            GameObject upperRingGo = WorldEventVisualBase.CreateVisualObject(
+                "SignalGhostUpperRing",
+                WorldEventVisualBase.GetRingMesh(28, 0.64f, 1.0f),
+                WorldEventVisualBase.SharedRingMaterial,
+                GhostStaticRingColor,
+                shellGo.transform);
+            upperRingGo.transform.localPosition = new Vector3(0f, 0.66f, 0f);
+            upperRingGo.transform.localScale = new Vector3(0.95f, 1f, 0.95f);
 
             _entries.Add(new Entry
             {
@@ -114,6 +139,10 @@ namespace GameLogic.View.Presentation.Events
                 EndSeconds = nowSeconds + safeDuration,
                 ShellGo = shellGo,
                 ShellRenderer = shellGo.GetComponent<Renderer>(),
+                GroundRingGo = groundRingGo,
+                GroundRingRenderer = groundRingGo.GetComponent<Renderer>(),
+                UpperRingGo = upperRingGo,
+                UpperRingRenderer = upperRingGo.GetComponent<Renderer>(),
             });
             ActiveObjectCount++;
             ActivePulseHz = WorldEventVisualBase.ClampPulseHz(DefaultPulseHz);
@@ -180,10 +209,21 @@ namespace GameLogic.View.Presentation.Events
                     if (flashReduced)
                     {
                         // Strict static indicator: zero flicker, zero jitter offset.
-                        e.ShellGo.transform.position = baseViewPos + Vector3.up * 0.72f;
+                        e.ShellGo.transform.position = baseViewPos + Vector3.up * 0.08f;
                         e.ShellGo.transform.rotation = rot;
                         e.ShellGo.transform.localScale = DefaultShellScale;
                         WorldEventVisualBase.ApplyColor(e.ShellRenderer, GhostStaticColor);
+                        if (e.GroundRingGo != null)
+                        {
+                            e.GroundRingGo.transform.localScale = new Vector3(1.55f, 1f, 1.55f);
+                            WorldEventVisualBase.ApplyColor(e.GroundRingRenderer, GhostStaticRingColor);
+                        }
+                        if (e.UpperRingGo != null)
+                        {
+                            e.UpperRingGo.transform.localPosition = new Vector3(0f, 0.66f, 0f);
+                            e.UpperRingGo.transform.localRotation = Quaternion.identity;
+                            WorldEventVisualBase.ApplyColor(e.UpperRingRenderer, GhostStaticRingColor);
+                        }
                     }
                     else
                     {
@@ -197,13 +237,28 @@ namespace GameLogic.View.Presentation.Events
                             maxAmp = amp;
                         }
 
-                        e.ShellGo.transform.position = baseViewPos + new Vector3(offsetX, 0.72f, offsetZ);
+                        e.ShellGo.transform.position = baseViewPos + new Vector3(offsetX, 0.08f, offsetZ);
                         e.ShellGo.transform.rotation = rot;
-                        float s = 1.0f + 0.06f * pulse01;
+                        float s = 1.0f + 0.05f * pulse01;
                         e.ShellGo.transform.localScale = DefaultShellScale * s;
 
-                        float alpha = Mathf.Lerp(0.24f, GhostColor.a, pulse01);
+                        float alpha = Mathf.Lerp(0.38f, GhostColor.a, pulse01);
                         WorldEventVisualBase.ApplyColor(e.ShellRenderer, new Color(GhostColor.r, GhostColor.g, GhostColor.b, alpha));
+
+                        if (e.GroundRingGo != null)
+                        {
+                            float rs = Mathf.Lerp(1.48f, 1.72f, pulse01);
+                            e.GroundRingGo.transform.localScale = new Vector3(rs, 1f, rs);
+                            WorldEventVisualBase.ApplyColor(e.GroundRingRenderer,
+                                new Color(GhostRingColor.r, GhostRingColor.g, GhostRingColor.b, Mathf.Lerp(0.48f, GhostRingColor.a, pulse01)));
+                        }
+                        if (e.UpperRingGo != null)
+                        {
+                            e.UpperRingGo.transform.localPosition = new Vector3(0f, Mathf.Lerp(0.54f, 0.78f, pulse01), 0f);
+                            e.UpperRingGo.transform.localRotation = Quaternion.Euler(0f, (float)(nowSeconds * 65.0), 0f);
+                            WorldEventVisualBase.ApplyColor(e.UpperRingRenderer,
+                                new Color(GhostRingColor.r, GhostRingColor.g, GhostRingColor.b, Mathf.Lerp(0.32f, 0.72f, 1f - pulse01)));
+                        }
                     }
                 }
 
@@ -240,6 +295,10 @@ namespace GameLogic.View.Presentation.Events
                 WorldEventVisualBase.DestroyObjectSafe(e.ShellGo);
                 e.ShellGo = null;
                 e.ShellRenderer = null;
+                e.GroundRingGo = null;
+                e.GroundRingRenderer = null;
+                e.UpperRingGo = null;
+                e.UpperRingRenderer = null;
                 ActiveObjectCount = Mathf.Max(0, ActiveObjectCount - 1);
             }
         }

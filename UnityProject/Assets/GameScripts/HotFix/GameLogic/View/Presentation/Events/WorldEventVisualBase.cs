@@ -180,14 +180,20 @@ namespace GameLogic.View.Presentation.Events
         private static Material _sharedGlowMaterial;
         private static Material _sharedBeamMaterial;
         private static Material _sharedRadialMaterial;
+        private static Material _sharedRadialGlowMaterial;
+        private static Material _sharedRingMaterial;
+        private static Material _sharedHologramShellMaterial;
         private static Material _sharedLitMaterial;
         private static Texture2D _softBeamTex;
         private static Texture2D _softRadialTex;
+        private static Texture2D _softRingTex;
+        private static Texture2D _softHologramTex;
         private static MaterialPropertyBlock _sharedMpb;
 
         private static Mesh _ringMesh;
         private static Mesh _discMesh;
         private static Mesh _cylinderMesh;
+        private static Mesh _hologramCylinderMesh;
         private static Mesh _boxMesh;
         private static Mesh _sphereShellMesh;
         private static readonly Dictionary<int, Mesh> CustomRingMeshes = new Dictionary<int, Mesh>(4);
@@ -482,7 +488,7 @@ namespace GameLogic.View.Presentation.Events
             }
         }
 
-        /// <summary>径向高斯柔边材质（用于旗舰地面投影与高空舰队柔和光点，杜绝硬边纯色圆盘/塑料球）。</summary>
+        /// <summary>径向高斯柔边材质（用于旗舰地面投影、商队羽化沙尘与高空舰队柔和光点，杜绝硬边纯色圆盘/塑料球）。</summary>
         public static Material SharedRadialMaterial
         {
             get
@@ -492,6 +498,45 @@ namespace GameLogic.View.Presentation.Events
                     _sharedRadialMaterial = CreateSoftTexturedMaterial("PL_WorldEvents_SoftRadial", EnsureSoftRadialTexture(), additive: false);
                 }
                 return _sharedRadialMaterial;
+            }
+        }
+
+        /// <summary>径向柔边发光材质（Additive 柔和星芒辉光，用于诱饵终端微闪信标核心，杜绝硬边实心球）。</summary>
+        public static Material SharedRadialGlowMaterial
+        {
+            get
+            {
+                if (_sharedRadialGlowMaterial == null)
+                {
+                    _sharedRadialGlowMaterial = CreateSoftTexturedMaterial("PL_WorldEvents_SoftRadialGlow", EnsureSoftRadialTexture(), additive: true);
+                }
+                return _sharedRadialGlowMaterial;
+            }
+        }
+
+        /// <summary>柔边战术预警环材质（外缘柔化亮圈 + 工业刻度 + 内侧向地面自然渐变消散，彻底取代死板平色实心塑料环）。</summary>
+        public static Material SharedRingMaterial
+        {
+            get
+            {
+                if (_sharedRingMaterial == null)
+                {
+                    _sharedRingMaterial = CreateSoftTexturedMaterial("PL_WorldEvents_SoftRing", EnsureSoftRingTexture(), additive: true);
+                }
+                return _sharedRingMaterial;
+            }
+        }
+
+        /// <summary>全息干扰力场幕材质（上下边界平滑透明消散 + 细密横向全息扫描线，专供信号幽灵附身态，杜绝硬边立方体）。</summary>
+        public static Material SharedHologramShellMaterial
+        {
+            get
+            {
+                if (_sharedHologramShellMaterial == null)
+                {
+                    _sharedHologramShellMaterial = CreateSoftTexturedMaterial("PL_WorldEvents_HologramShell", EnsureSoftHologramTexture(), additive: true);
+                }
+                return _sharedHologramShellMaterial;
             }
         }
 
@@ -643,6 +688,17 @@ namespace GameLogic.View.Presentation.Events
             return _cylinderMesh;
         }
 
+        /// <summary>Cached smooth vertical hologram shroud cylinder (height 1, base radius 1.0, top radius 0.86, 28 segments).</summary>
+        public static Mesh GetHologramCylinderMesh()
+        {
+            if (_hologramCylinderMesh == null)
+            {
+                _hologramCylinderMesh = BuildCylinderMesh(28, 1.0f, 0.86f);
+                _hologramCylinderMesh.name = "PL_EventHologramShell";
+            }
+            return _hologramCylinderMesh;
+        }
+
         /// <summary>Cached unit cube mesh centered at origin (side length = 1).</summary>
         public static Mesh GetBoxMesh()
         {
@@ -723,27 +779,39 @@ namespace GameLogic.View.Presentation.Events
             DestroyObjectSafe(_sharedGlowMaterial);
             DestroyObjectSafe(_sharedBeamMaterial);
             DestroyObjectSafe(_sharedRadialMaterial);
+            DestroyObjectSafe(_sharedRadialGlowMaterial);
+            DestroyObjectSafe(_sharedRingMaterial);
+            DestroyObjectSafe(_sharedHologramShellMaterial);
             DestroyObjectSafe(_sharedLitMaterial);
             DestroyObjectSafe(_softBeamTex);
             DestroyObjectSafe(_softRadialTex);
+            DestroyObjectSafe(_softRingTex);
+            DestroyObjectSafe(_softHologramTex);
             _sharedTransparentMaterial = null;
             _sharedUnlitMaterial = null;
             _sharedGlowMaterial = null;
             _sharedBeamMaterial = null;
             _sharedRadialMaterial = null;
+            _sharedRadialGlowMaterial = null;
+            _sharedRingMaterial = null;
+            _sharedHologramShellMaterial = null;
             _sharedLitMaterial = null;
             _softBeamTex = null;
             _softRadialTex = null;
+            _softRingTex = null;
+            _softHologramTex = null;
             _sharedMpb = null;
 
             DestroyObjectSafe(_ringMesh);
             DestroyObjectSafe(_discMesh);
             DestroyObjectSafe(_cylinderMesh);
+            DestroyObjectSafe(_hologramCylinderMesh);
             DestroyObjectSafe(_boxMesh);
             DestroyObjectSafe(_sphereShellMesh);
             _ringMesh = null;
             _discMesh = null;
             _cylinderMesh = null;
+            _hologramCylinderMesh = null;
             _boxMesh = null;
             _sphereShellMesh = null;
 
@@ -781,6 +849,13 @@ namespace GameLogic.View.Presentation.Events
             return mat;
         }
 
+        /// <summary>标准 HLSL 语义 smoothstep(edge0, edge1, x)：注意 Unity C# Mathf.SmoothStep 的前两参是输出值域，不是输入阈值。</summary>
+        private static float SmoothRange(float edge0, float edge1, float x)
+        {
+            float t = Mathf.Clamp01((x - edge0) / (edge1 - edge0));
+            return t * t * (3f - 2f * t);
+        }
+
         private static Texture2D EnsureSoftBeamTexture()
         {
             if (_softBeamTex != null)
@@ -801,9 +876,9 @@ namespace GameLogic.View.Presentation.Events
             for (int y = 0; y < h; y++)
             {
                 float v = y / (float)(h - 1);
-                // 底部 0..0.12 柔和渐入，中段通透，顶部 0.35..1.0 平滑消散至 0
-                float bottomFade = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(v / 0.12f));
-                float topFade = Mathf.Pow(1f - Mathf.SmoothStep(0.28f, 1f, v), 1.7f);
+                // 底部 0..0.12 柔和渐入，中段通透，顶部 0.28..1.0 平滑消散至 0
+                float bottomFade = SmoothRange(0f, 0.12f, v);
+                float topFade = Mathf.Pow(1f - SmoothRange(0.28f, 1.0f, v), 1.6f);
                 float vAlpha = bottomFade * topFade;
                 for (int x = 0; x < w; x++)
                 {
@@ -848,6 +923,93 @@ namespace GameLogic.View.Presentation.Events
             tex.SetPixels(px);
             tex.Apply(false, true);
             _softRadialTex = tex;
+            return tex;
+        }
+
+        private static Texture2D EnsureSoftRingTexture()
+        {
+            if (_softRingTex != null)
+            {
+                return _softRingTex;
+            }
+            const int w = 256;
+            const int h = 64;
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, false, true)
+            {
+                name = "PL_EventSoftRingTex",
+                wrapModeU = TextureWrapMode.Repeat,
+                wrapModeV = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear,
+                hideFlags = HideFlags.DontSave,
+            };
+            var px = new Color[w * h];
+            for (int y = 0; y < h; y++)
+            {
+                // v=0 为内环缘，v=1 为外环缘
+                float v = y / (float)(h - 1);
+                // 外缘抗锯齿柔光主环（峰值在 v=0.84，外侧 0.90..1.00 丝滑羽化归零，彻底杜绝生硬切割边）
+                float outerRim = Mathf.Exp(-Mathf.Pow((v - 0.84f) / 0.085f, 2f)) * (1f - SmoothRange(0.90f, 1.0f, v));
+                // 中段柔和渐变能量晕（向内平滑衰减，透出地面）
+                float bodyGrad = SmoothRange(0.06f, 0.80f, v) * (1f - SmoothRange(0.84f, 0.98f, v)) * 0.28f;
+                // 内缘细微次级引导圈
+                float innerAccent = Mathf.Exp(-Mathf.Pow((v - 0.16f) / 0.055f, 2f)) * SmoothRange(0.0f, 0.08f, v) * 0.24f;
+
+                for (int x = 0; x < w; x++)
+                {
+                    float u = x / (float)w;
+                    // 24 段工业战术刻度脉冲，主亮边连贯稳固，内晕显露科幻扫描层次
+                    float tickWave = 0.5f + 0.5f * Mathf.Sin(u * Mathf.PI * 48f);
+                    float tickMod = Mathf.Lerp(0.55f, 1.0f, SmoothRange(0.20f, 0.80f, tickWave));
+                    float alpha = Mathf.Clamp01(outerRim * 0.82f + bodyGrad * tickMod + innerAccent);
+                    px[y * w + x] = new Color(1f, 1f, 1f, alpha);
+                }
+            }
+            tex.SetPixels(px);
+            tex.Apply(false, true);
+            _softRingTex = tex;
+            return tex;
+        }
+
+        private static Texture2D EnsureSoftHologramTexture()
+        {
+            if (_softHologramTex != null)
+            {
+                return _softHologramTex;
+            }
+            const int w = 128;
+            const int h = 128;
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, false, true)
+            {
+                name = "PL_EventSoftHologramTex",
+                wrapModeU = TextureWrapMode.Repeat,
+                wrapModeV = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear,
+                hideFlags = HideFlags.DontSave,
+            };
+            var px = new Color[w * h];
+            for (int y = 0; y < h; y++)
+            {
+                float v = y / (float)(h - 1);
+                // 底部 0..0.14 柔和渐入，顶部 0.56..1.00 平滑透明消散，彻底无硬截断顶底边
+                float bottomFade = SmoothRange(0.0f, 0.14f, v);
+                float topFade = Mathf.Pow(1f - SmoothRange(0.56f, 1.0f, v), 1.55f);
+                float env = bottomFade * topFade;
+                // 细腻全息扫描线 + 底部强化光环
+                float scanline = 0.45f + 0.55f * Mathf.Pow(0.5f + 0.5f * Mathf.Sin(v * Mathf.PI * 28f), 2f);
+                float baseHalo = Mathf.Exp(-Mathf.Pow((v - 0.16f) / 0.08f, 2f)) * 0.45f;
+
+                for (int x = 0; x < w; x++)
+                {
+                    float u = x / (float)w;
+                    // 纵深干涉竖纹，形成科技感信号波动
+                    float interference = 0.72f + 0.28f * Mathf.Sin(u * Mathf.PI * 16f + v * 6.0f);
+                    float a = Mathf.Clamp01((env * scanline * 0.62f + baseHalo * bottomFade) * interference);
+                    px[y * w + x] = new Color(1f, 1f, 1f, a);
+                }
+            }
+            tex.SetPixels(px);
+            tex.Apply(false, true);
+            _softHologramTex = tex;
             return tex;
         }
 

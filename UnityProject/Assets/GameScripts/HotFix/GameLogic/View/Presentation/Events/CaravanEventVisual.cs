@@ -1,6 +1,8 @@
 // M5 / PL-EVT-01 Event 4: Wandering Caravan dust trail and soft cyan dock marker visual.
 using System.Collections.Generic;
+using BinGames.Presentation;
 using BinGames.Sim;
+using GameLogic.View.Presentation.Vfx;
 using UnityEngine;
 
 namespace GameLogic.View.Presentation.Events
@@ -18,8 +20,8 @@ namespace GameLogic.View.Presentation.Events
         public const float MaxDockPulseHz = 1.5f;
         public const float GroundY = 0.08f;
 
-        private static readonly Color DockCyanColor = new Color(0.26f, 0.88f, 0.94f, 0.65f);
-        private static readonly Color DustTrailColor = new Color(0.76f, 0.69f, 0.54f, 0.44f);
+        private static readonly Color DockCyanColor = new Color(0.32f, 0.90f, 0.96f, 0.80f);
+        private static readonly Color DustTrailColor = new Color(0.74f, 0.66f, 0.52f, 0.48f);
 
         private struct Entry
         {
@@ -123,20 +125,20 @@ namespace GameLogic.View.Presentation.Events
                 if (e.DockRingGo != null)
                 {
                     e.DockRingGo.transform.position = ViewOrigin.ToView(e.DockWorldPos + Vector3.up * GroundY);
-                    float radius = Mathf.Lerp(1.75f, 2.15f, pulse);
+                    float radius = Mathf.Lerp(2.35f, 2.75f, pulse);
                     e.DockRingGo.transform.localScale = new Vector3(radius, 1f, radius);
                     float baseAlpha = e.IsArrive
-                        ? Mathf.Lerp(0.35f, DockCyanColor.a, 0.35f + 0.65f * pulse)
+                        ? Mathf.Lerp(0.45f, DockCyanColor.a, 0.35f + 0.65f * pulse)
                         : DockCyanColor.a * (1f - travelT);
                     float alpha = WorldEventVisualBase.ApplyFlashAlpha(baseAlpha, flashReduced);
                     WorldEventVisualBase.ApplyColor(e.DockRingRenderer, new Color(DockCyanColor.r, DockCyanColor.g, DockCyanColor.b, alpha));
                 }
 
-                // Trailing dust discs behind moving caravan
+                // Trailing feathered dust clouds behind moving caravan
                 float dustFade = elapsed <= e.TravelSeconds ? 1f : Mathf.Clamp01(1f - (elapsed - e.TravelSeconds) / 0.65f);
-                UpdateDustDisc(e.Dust0Go, e.Dust0Renderer, in e, travelT, 0.00f, dustFade, flashReduced);
-                UpdateDustDisc(e.Dust1Go, e.Dust1Renderer, in e, travelT, 0.12f, dustFade * 0.80f, flashReduced);
-                UpdateDustDisc(e.Dust2Go, e.Dust2Renderer, in e, travelT, 0.24f, dustFade * 0.60f, flashReduced);
+                UpdateDustDisc(e.Dust0Go, e.Dust0Renderer, in e, travelT, 0.04f, -0.32f, dustFade, flashReduced);
+                UpdateDustDisc(e.Dust1Go, e.Dust1Renderer, in e, travelT, 0.14f, 0.35f, dustFade * 0.82f, flashReduced);
+                UpdateDustDisc(e.Dust2Go, e.Dust2Renderer, in e, travelT, 0.26f, -0.18f, dustFade * 0.62f, flashReduced);
                 if (e.CaravanModelGo != null)
                 {
                     Vector3 curPos = Vector3.Lerp(e.StartWorldPos, e.EndWorldPos, travelT);
@@ -171,20 +173,28 @@ namespace GameLogic.View.Presentation.Events
 
             GameObject ringGo = WorldEventVisualBase.CreateVisualObject(
                 "CaravanDockRing",
-                WorldEventVisualBase.GetRingMesh(32, 0.82f, 1.0f),
-                WorldEventVisualBase.SharedTransparentMaterial,
+                WorldEventVisualBase.GetRingMesh(32, 0.56f, 1.0f),
+                WorldEventVisualBase.SharedRingMaterial,
                 DockCyanColor);
             ringGo.transform.position = ViewOrigin.ToView(dockPos + Vector3.up * GroundY);
-            ringGo.transform.localScale = new Vector3(1.9f, 1f, 1.9f);
+            ringGo.transform.localScale = new Vector3(2.55f, 1f, 2.55f);
 
             Mesh discMesh = WorldEventVisualBase.GetDiscMesh();
-            GameObject d0 = WorldEventVisualBase.CreateVisualObject("CaravanDust_0", discMesh, WorldEventVisualBase.SharedTransparentMaterial, DustTrailColor);
-            GameObject d1 = WorldEventVisualBase.CreateVisualObject("CaravanDust_1", discMesh, WorldEventVisualBase.SharedTransparentMaterial, DustTrailColor);
-            GameObject d2 = WorldEventVisualBase.CreateVisualObject("CaravanDust_2", discMesh, WorldEventVisualBase.SharedTransparentMaterial, DustTrailColor);
+            GameObject d0 = WorldEventVisualBase.CreateVisualObject("CaravanDust_0", discMesh, WorldEventVisualBase.SharedRadialMaterial, DustTrailColor);
+            GameObject d1 = WorldEventVisualBase.CreateVisualObject("CaravanDust_1", discMesh, WorldEventVisualBase.SharedRadialMaterial, DustTrailColor);
+            GameObject d2 = WorldEventVisualBase.CreateVisualObject("CaravanDust_2", discMesh, WorldEventVisualBase.SharedRadialMaterial, DustTrailColor);
             Vector3 startView = ViewOrigin.ToView(startPos + Vector3.up * 0.05f);
             d0.transform.position = startView;
             d1.transform.position = startView;
             d2.transform.position = startView;
+
+            VfxCueBinding.SpawnByPrefab(
+                "vfx_reaction_silt",
+                VfxPriority.P3_Ambient,
+                Vector3.Lerp(startPos, endPos, 0.35f) + Vector3.up * 0.12f,
+                1.35f,
+                Mathf.Min(1.6f, travelSeconds),
+                ProceduralVfxRecipe.SteamPuff);
 
             GameObject caravanGo = WorldEventVisualBase.TryInstantiateFormalPrefab(
                 WorldEventVisualBase.CaravanPrefabPath,
@@ -192,6 +202,13 @@ namespace GameLogic.View.Presentation.Events
             if (caravanGo != null)
             {
                 caravanGo.transform.position = ViewOrigin.ToView(startPos);
+                Vector3 moveDir = endPos - startPos;
+                moveDir.y = 0f;
+                if (moveDir.sqrMagnitude > 1e-4f)
+                {
+                    // 正式商队资产原生朝向 +X，先绕 Y 转 -90° 对齐 +Z 后再对准行进方向
+                    caravanGo.transform.rotation = Quaternion.LookRotation(moveDir.normalized, Vector3.up) * Quaternion.Euler(0f, -90f, 0f);
+                }
                 ActiveObjectCount++;
             }
 
@@ -217,16 +234,21 @@ namespace GameLogic.View.Presentation.Events
             ActiveObjectCount += 4;
         }
 
-        private static void UpdateDustDisc(GameObject go, Renderer r, in Entry e, float travelT, float lag, float fade, bool flashReduced)
+        private static void UpdateDustDisc(GameObject go, Renderer r, in Entry e, float travelT, float lag, float lateralOffset, float fade, bool flashReduced)
         {
             if (go == null)
             {
                 return;
             }
             float t = Mathf.Clamp01(travelT - lag);
-            Vector3 worldPos = Vector3.Lerp(e.StartWorldPos, e.EndWorldPos, t);
-            go.transform.position = ViewOrigin.ToView(worldPos + Vector3.up * 0.05f);
-            float scale = Mathf.Lerp(0.85f, 1.85f, lag * 3.0f);
+            Vector3 dir = e.EndWorldPos - e.StartWorldPos;
+            dir.y = 0f;
+            Vector3 side = dir.sqrMagnitude > 1e-4f
+                ? Vector3.Cross(Vector3.up, dir.normalized)
+                : Vector3.right;
+            Vector3 worldPos = Vector3.Lerp(e.StartWorldPos, e.EndWorldPos, t) + side * lateralOffset;
+            go.transform.position = ViewOrigin.ToView(worldPos + Vector3.up * 0.055f);
+            float scale = Mathf.Lerp(1.35f, 2.75f, lag * 3.0f);
             go.transform.localScale = new Vector3(scale, 1f, scale);
             float alpha = WorldEventVisualBase.ApplyFlashAlpha(DustTrailColor.a * fade, flashReduced);
             WorldEventVisualBase.ApplyColor(r, new Color(DustTrailColor.r, DustTrailColor.g, DustTrailColor.b, alpha));

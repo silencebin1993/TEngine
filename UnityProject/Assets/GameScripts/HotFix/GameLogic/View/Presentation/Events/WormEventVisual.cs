@@ -92,8 +92,8 @@ namespace GameLogic.View.Presentation.Events
 
             GameObject ringGo = WorldEventVisualBase.CreateVisualObject(
                 "WormBreachRing",
-                WorldEventVisualBase.GetRingMesh(32, 0.72f, 1.0f),
-                WorldEventVisualBase.SharedTransparentMaterial,
+                WorldEventVisualBase.GetRingMesh(32, 0.54f, 1.0f),
+                WorldEventVisualBase.SharedRingMaterial,
                 CrackWarnColor);
             ringGo.transform.position = ViewOrigin.ToView(pos + Vector3.up * RingGroundY);
             ringGo.transform.localScale = new Vector3(1.8f, 1f, 1.8f);
@@ -157,8 +157,8 @@ namespace GameLogic.View.Presentation.Events
 
             GameObject ringGo = WorldEventVisualBase.CreateVisualObject(
                 "WormDiveRing",
-                WorldEventVisualBase.GetRingMesh(32, 0.68f, 1.0f),
-                WorldEventVisualBase.SharedTransparentMaterial,
+                WorldEventVisualBase.GetRingMesh(32, 0.52f, 1.0f),
+                WorldEventVisualBase.SharedRingMaterial,
                 CrackWarnColor);
             ringGo.transform.position = ViewOrigin.ToView(pos + Vector3.up * RingGroundY);
             ringGo.transform.localScale = new Vector3(2.8f, 1f, 2.8f);

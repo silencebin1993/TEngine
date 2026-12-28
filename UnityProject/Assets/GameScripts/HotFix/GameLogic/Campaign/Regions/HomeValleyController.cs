@@ -1840,6 +1840,7 @@ namespace GameLogic.Campaign.Regions
             _namedVisuals.Remove(childName);
             if (child != null)
             {
+                PresentationArt.Undress(child.gameObject);
                 GameLogic.View.UnityObjects.Release(child.gameObject);
             }
         }
@@ -1957,7 +1958,8 @@ namespace GameLogic.Campaign.Regions
             go.transform.localScale = new Vector3(2.5f, 0.5f, 2.5f);
             Renderer renderer = go.GetComponent<Renderer>();
             renderer.sharedMaterial = ViewMaterials.Standard(new Color(0.45f, 0.35f, 0.25f));
-            PresentationArt.DressProp(go, "wreckage_home", ArtAnchorLayout.PropCylinder);
+            // env_prop_wreck_vehicle_base 原始尺寸 1.60m × 0.62m，均匀放大至 ~3.28m × 1.27m 以匹配 2.5m 残骸占地与战车比例
+            PresentationArt.DressProp(go, "wreckage_home", ArtAnchorLayout.PropCylinder, 2.05f);
         }
 
         /// <summary>ER3-WRK-01 Build：尚未建成的建造位占位（半透明，与 <see cref="BuildBeaconSlotVisual"/>
@@ -1973,6 +1975,7 @@ namespace GameLogic.Campaign.Regions
             go.transform.localScale = new Vector3(size.x, 0.2f, size.y);
             Renderer renderer = go.GetComponent<Renderer>();
             renderer.sharedMaterial = ViewMaterials.Standard(new Color(0.3f, 0.6f, 0.9f, 0.4f));
+            PresentationArt.DressBuildSite(go, size.x, size.y);
         }
 
         /// <summary>ER3-WRK-01 Haul：地面待搬运物品的可视化，可点选发起
@@ -2044,6 +2047,8 @@ namespace GameLogic.Campaign.Regions
             GameLogic.View.UnityObjects.Release(go.GetComponent<Collider>());
             Renderer renderer = go.GetComponent<Renderer>();
             renderer.sharedMaterial = ViewMaterials.Standard(new Color(0.3f, 0.5f, 0.8f, 0.4f));
+            // 接入 art_content_map.json 已登记的正式重钢信标预留基座 env_beacon_pad（env_prop_slab_steel_base）
+            PresentationArt.DressProp(go, "env_beacon_pad", ArtAnchorLayout.PropCylinder, 2.25f);
         }
 
         /// <summary>一台家园机器进内核并建立逻辑句柄；被观察时同时建表现对象。</summary>

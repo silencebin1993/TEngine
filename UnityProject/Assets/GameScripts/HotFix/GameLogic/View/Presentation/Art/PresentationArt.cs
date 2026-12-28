@@ -91,7 +91,7 @@ namespace GameLogic.View.Presentation.Art
                 baseId).Forget();
         }
 
-        public static void DressProp(GameObject hitbox, string propContentId, ArtAnchorLayout layout = ArtAnchorLayout.BuildingCube)
+        public static void DressProp(GameObject hitbox, string propContentId, ArtAnchorLayout layout = ArtAnchorLayout.BuildingCube, float visualScale = 1f)
         {
             if (!IsEnabled) return;
             if (hitbox == null || string.IsNullOrEmpty(propContentId)) return;
@@ -100,7 +100,16 @@ namespace GameLogic.View.Presentation.Art
                 hitbox,
                 "env",
                 propContentId,
-                layout).Forget();
+                layout,
+                visualScale: visualScale).Forget();
+        }
+
+        public static void DressBuildSite(GameObject hitbox, float width, float depth)
+        {
+            if (!IsEnabled) return;
+            if (hitbox == null) return;
+
+            ArtViewFactory.DressBuildSiteVisual(hitbox, width, depth);
         }
 
         public static void DressItem(GameObject hitbox, string itemContentId)

@@ -184,8 +184,8 @@ namespace GameLogic.View.Presentation.Events
 
             GameObject ringGo = WorldEventVisualBase.CreateVisualObject(
                 "FlagshipBombWarnRing",
-                WorldEventVisualBase.GetRingMesh(32, 0.75f, 1.0f),
-                WorldEventVisualBase.SharedTransparentMaterial,
+                WorldEventVisualBase.GetRingMesh(32, 0.56f, 1.0f),
+                WorldEventVisualBase.SharedRingMaterial,
                 BombWarnColor);
             ringGo.transform.position = ViewOrigin.ToView(targetPos + Vector3.up * GroundShadowY);
             ringGo.transform.localScale = new Vector3(3.6f, 1f, 3.6f);
@@ -648,8 +648,8 @@ namespace GameLogic.View.Presentation.Events
         {
             GameObject ringGo = WorldEventVisualBase.CreateVisualObject(
                 "FlagshipShockwaveRing",
-                WorldEventVisualBase.GetRingMesh(32, 0.78f, 1.0f),
-                WorldEventVisualBase.SharedTransparentMaterial,
+                WorldEventVisualBase.GetRingMesh(32, 0.56f, 1.0f),
+                WorldEventVisualBase.SharedRingMaterial,
                 color);
             ringGo.transform.position = ViewOrigin.ToView(worldPos + Vector3.up * GroundShadowY);
             ringGo.transform.localScale = new Vector3(startRadius, 1f, startRadius);

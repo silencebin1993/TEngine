@@ -102,8 +102,8 @@ namespace GameLogic.View.Presentation.Events
 
             GameObject ringGo = WorldEventVisualBase.CreateVisualObject(
                 "OrbitalWarnRing",
-                WorldEventVisualBase.GetRingMesh(32, 0.78f, 1.0f),
-                WorldEventVisualBase.SharedTransparentMaterial,
+                WorldEventVisualBase.GetRingMesh(32, 0.56f, 1.0f),
+                WorldEventVisualBase.SharedRingMaterial,
                 WarnRingColor);
             ringGo.transform.position = ViewOrigin.ToView(impactPos + Vector3.up * RingGroundY);
             ringGo.transform.localScale = new Vector3(3.4f, 1f, 3.4f);

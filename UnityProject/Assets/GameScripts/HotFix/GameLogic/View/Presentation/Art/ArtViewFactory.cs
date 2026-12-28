@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using BinGames.Presentation;
 using Cysharp.Threading.Tasks;
 using GameLogic.Campaign;
 using GameLogic.Campaign.Blueprint;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace GameLogic.View.Presentation.Art
 {
@@ -67,6 +69,8 @@ namespace GameLogic.View.Presentation.Art
         private static bool _contentMapLoaded;
         private static int _worldGeneration = 1;
         private static int _nextToken = 1;
+        private static Material _buildSiteMaterial;
+        private static Texture2D _buildSiteTex;
 
         public static int WorldGeneration => _worldGeneration;
         public static ArtContentMap ContentMap => _contentMap;
@@ -318,6 +322,7 @@ namespace GameLogic.View.Presentation.Art
 
             ClearDiagnostics();
             EntityTokens.Clear();
+            ReleaseBuildSiteSharedResources();
         }
 
         public static void ResolveMachineLoadout(
@@ -422,7 +427,8 @@ namespace GameLogic.View.Presentation.Art
             string weaponContentId = null,
             string structureContentId = null,
             string utilityContentId = null,
-            string directBaseLocation = null)
+            string directBaseLocation = null,
+            float visualScale = 1f)
         {
             if (hitbox == null)
             {
@@ -430,7 +436,8 @@ namespace GameLogic.View.Presentation.Art
             }
 
             int targetId = hitbox.GetInstanceID();
-            string loadoutSig = $"{contentId}|{weaponContentId}|{structureContentId}|{utilityContentId}|{directBaseLocation}";
+            string scaleTag = Mathf.Abs(visualScale - 1f) > 1e-3f ? $"|s{visualScale:F2}" : string.Empty;
+            string loadoutSig = $"{contentId}|{weaponContentId}|{structureContentId}|{utilityContentId}|{directBaseLocation}{scaleTag}";
 
             // 若当前实体已完成相同装配，不重复重建。
             if (ActiveHandles.TryGetValue(targetId, out ArtInstanceHandle existingHandle)
@@ -531,11 +538,11 @@ namespace GameLogic.View.Presentation.Art
                 return null;
             }
 
-            // 建立 ArtAnchor（建筑反缩放 + 接地；单位/炮塔 1:1 接地）
+            // 建立 ArtAnchor（建筑反缩放 + 接地；单位/炮塔 1:1 接地；环境道具支持可选均匀视觉比例）
             var anchorGo = new GameObject(AnchorName);
             Transform anchor = anchorGo.transform;
             anchor.SetParent(hitbox.transform, false);
-            ApplyAnchorLayout(anchor, hitbox.transform, layout);
+            ApplyAnchorLayout(anchor, hitbox.transform, layout, visualScale);
 
             var handle = anchorGo.AddComponent<ArtInstanceHandle>();
             handle.Initialize(hitbox, token, generation, source, contentId, loadoutSig);
@@ -729,9 +736,195 @@ namespace GameLogic.View.Presentation.Art
             return !EntityTokens.TryGetValue(targetId, out int currentToken) || currentToken != token;
         }
 
-        private static void ApplyAnchorLayout(Transform anchor, Transform hitboxTransform, ArtAnchorLayout layout)
+        /// <summary>
+        /// 为推荐建造位（BuildSite_*）装配商业级贴地直角工业工程规划地标，隐藏原本的实心亮蓝占位方块，
+        /// 保留原 BoxCollider 供点击发起建造；开关关或 Undress 时原样恢复占位渲染器。
+        /// </summary>
+        public static ArtInstanceHandle DressBuildSiteVisual(GameObject hitbox, float width, float depth)
+        {
+            if (hitbox == null)
+            {
+                return null;
+            }
+
+            int targetId = hitbox.GetInstanceID();
+            float safeW = Mathf.Max(0.5f, width);
+            float safeD = Mathf.Max(0.5f, depth);
+            string loadoutSig = $"__build_site__|{safeW:F2}x{safeD:F2}";
+
+            if (ActiveHandles.TryGetValue(targetId, out ArtInstanceHandle existing)
+                && existing != null
+                && existing.HasActiveArt
+                && string.Equals(existing.LoadoutSignature, loadoutSig, StringComparison.Ordinal))
+            {
+                return existing;
+            }
+
+            Undress(hitbox);
+            int token = _nextToken++;
+            EntityTokens[targetId] = token;
+
+            var anchorGo = new GameObject(AnchorName);
+            if (!Application.isPlaying)
+            {
+                anchorGo.hideFlags = HideFlags.DontSave;
+            }
+            Transform anchor = anchorGo.transform;
+            anchor.SetParent(hitbox.transform, false);
+            ApplyAnchorLayout(anchor, hitbox.transform, ArtAnchorLayout.BuildingCube, 1f);
+
+            var handle = anchorGo.AddComponent<ArtInstanceHandle>();
+            handle.Initialize(hitbox, token, _worldGeneration, null, "env_build_site", loadoutSig);
+            ActiveHandles[targetId] = handle;
+
+            HidePlaceholders(hitbox, ArtAnchorLayout.BuildingCube, handle);
+
+            GameObject decal = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            decal.name = "BuildSiteGridDecal";
+            if (!Application.isPlaying)
+            {
+                decal.hideFlags = HideFlags.DontSave;
+            }
+            Collider col = decal.GetComponent<Collider>();
+            if (col != null)
+            {
+                DestroyObject(col);
+            }
+            decal.transform.SetParent(anchor, false);
+            decal.transform.localPosition = new Vector3(0f, 0.06f, 0f);
+            decal.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            decal.transform.localScale = new Vector3(safeW, safeD, 1f);
+
+            MeshRenderer mr = decal.GetComponent<MeshRenderer>();
+            mr.sharedMaterial = EnsureBuildSiteMaterial();
+            mr.shadowCastingMode = ShadowCastingMode.Off;
+            mr.receiveShadows = false;
+
+            handle.MarkActive("env_build_site_grid");
+            return handle;
+        }
+
+        private static Material EnsureBuildSiteMaterial()
+        {
+            if (_buildSiteMaterial != null)
+            {
+                return _buildSiteMaterial;
+            }
+            Shader shader = PresentationMaterials.FindSoftParticleShader();
+            _buildSiteMaterial = new Material(shader)
+            {
+                name = "PL_BuildSiteBlueprintGrid",
+                hideFlags = HideFlags.DontSave,
+                enableInstancing = true,
+                color = Color.white,
+                renderQueue = (int)RenderQueue.Transparent - 5,
+            };
+            Texture2D tex = EnsureBuildSiteTexture();
+            if (_buildSiteMaterial.HasProperty("_BaseMap"))
+            {
+                _buildSiteMaterial.SetTexture("_BaseMap", tex);
+            }
+            if (_buildSiteMaterial.HasProperty("_SrcBlend"))
+            {
+                _buildSiteMaterial.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            }
+            if (_buildSiteMaterial.HasProperty("_DstBlend"))
+            {
+                _buildSiteMaterial.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+            }
+            return _buildSiteMaterial;
+        }
+
+        private static Texture2D EnsureBuildSiteTexture()
+        {
+            if (_buildSiteTex != null)
+            {
+                return _buildSiteTex;
+            }
+            const int size = 256;
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false, false)
+            {
+                name = "PL_BuildSiteBlueprintTex",
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear,
+                hideFlags = HideFlags.DontSave,
+            };
+
+            var px = new Color[size * size];
+            Color accent = new Color(0.46f, 0.86f, 1.0f, 1f);
+            Color subtle = new Color(0.28f, 0.68f, 0.88f, 1f);
+            for (int y = 0; y < size; y++)
+            {
+                float v = (y + 0.5f) / size;
+                int dy = Mathf.Min(y, size - 1 - y);
+                for (int x = 0; x < size; x++)
+                {
+                    float u = (x + 0.5f) / size;
+                    int dx = Mathf.Min(x, size - 1 - x);
+                    int edge = Mathf.Min(dx, dy);
+
+                    // 1. 极通透微蓝工程底（不遮死地面纹理）
+                    float a = (edge >= 6) ? 0.08f : 0f;
+                    Color c = subtle;
+
+                    // 2. 45° 细斜纹工程规划网格
+                    if (edge >= 10 && ((x + y) % 24 < 2))
+                    {
+                        a = Mathf.Max(a, 0.22f);
+                    }
+
+                    // 3. 外沿细虚线框
+                    if (edge >= 5 && edge <= 8)
+                    {
+                        bool dash = (((dx <= 8 ? y : x) / 14) & 1) == 0;
+                        if (dash)
+                        {
+                            a = Mathf.Max(a, 0.58f);
+                            c = accent;
+                        }
+                    }
+
+                    // 4. 四角加粗直角 L 型工业校准角标
+                    const int cornerLen = 52;
+                    const int cornerThick = 11;
+                    bool inCornerL = (dx < cornerLen && dy < cornerThick) || (dy < cornerLen && dx < cornerThick);
+                    if (inCornerL && edge >= 2)
+                    {
+                        a = 0.90f;
+                        c = accent;
+                    }
+
+                    // 5. 中心精细施工对准十字准星
+                    float cx = Mathf.Abs(u - 0.5f);
+                    float cy = Mathf.Abs(v - 0.5f);
+                    bool inCross = (cx < 0.085f && cy < 0.008f) || (cy < 0.085f && cx < 0.008f);
+                    if (inCross && (cx > 0.018f || cy > 0.018f))
+                    {
+                        a = Mathf.Max(a, 0.72f);
+                        c = accent;
+                    }
+
+                    px[y * size + x] = new Color(c.r, c.g, c.b, a);
+                }
+            }
+            tex.SetPixels(px);
+            tex.Apply(false, true);
+            _buildSiteTex = tex;
+            return tex;
+        }
+
+        private static void ReleaseBuildSiteSharedResources()
+        {
+            DestroyObject(_buildSiteMaterial);
+            DestroyObject(_buildSiteTex);
+            _buildSiteMaterial = null;
+            _buildSiteTex = null;
+        }
+
+        private static void ApplyAnchorLayout(Transform anchor, Transform hitboxTransform, ArtAnchorLayout layout, float visualScale)
         {
             anchor.localRotation = Quaternion.identity;
+            float s = visualScale > 0.01f ? visualScale : 1f;
             switch (layout)
             {
                 case ArtAnchorLayout.BuildingCube:
@@ -742,27 +935,27 @@ namespace GameLogic.View.Presentation.Art
                     float iy = Mathf.Abs(ps.y) > 1e-5f ? 1f / ps.y : 1f;
                     float iz = Mathf.Abs(ps.z) > 1e-5f ? 1f / ps.z : 1f;
                     anchor.localPosition = new Vector3(0f, -0.5f, 0f);
-                    anchor.localScale = new Vector3(ix, iy, iz);
+                    anchor.localScale = new Vector3(ix * s, iy * s, iz * s);
                     break;
 
                 case ArtAnchorLayout.PropCylinder:
-                    // Unity Cylinder 原始高度为 2.0（[-1, +1]）：反缩放父节点并下移 -1.0 使正式模型精确接地 y=0、1:1 原比例。
+                    // Unity Cylinder 原始高度为 2.0（[-1, +1]）：反缩放父节点并下移 -1.0 使正式模型精确接地 y=0，按 visualScale 均匀缩放。
                     Vector3 cs = hitboxTransform.localScale;
                     float cix = Mathf.Abs(cs.x) > 1e-5f ? 1f / cs.x : 1f;
                     float ciy = Mathf.Abs(cs.y) > 1e-5f ? 1f / cs.y : 1f;
                     float ciz = Mathf.Abs(cs.z) > 1e-5f ? 1f / cs.z : 1f;
                     anchor.localPosition = new Vector3(0f, -1f, 0f);
-                    anchor.localScale = new Vector3(cix, ciy, ciz);
+                    anchor.localScale = new Vector3(cix * s, ciy * s, ciz * s);
                     break;
 
                 case ArtAnchorLayout.UnitCapsule:
                     anchor.localPosition = new Vector3(0f, -1f, 0f);
-                    anchor.localScale = Vector3.one;
+                    anchor.localScale = Vector3.one * s;
                     break;
 
                 default:
                     anchor.localPosition = Vector3.zero;
-                    anchor.localScale = Vector3.one;
+                    anchor.localScale = Vector3.one * s;
                     break;
             }
         }

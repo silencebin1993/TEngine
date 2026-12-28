@@ -159,11 +159,11 @@ namespace GameLogic.View.Presentation.Events
 
             GameObject ringGo = WorldEventVisualBase.CreateVisualObject(
                 "BossPhaseWarnRing",
-                WorldEventVisualBase.GetRingMesh(32, 0.86f, 1.0f),
-                WorldEventVisualBase.SharedTransparentMaterial,
+                WorldEventVisualBase.GetRingMesh(32, 0.62f, 1.0f),
+                WorldEventVisualBase.SharedRingMaterial,
                 factionColor);
             ringGo.transform.position = ViewOrigin.ToView(pos + Vector3.up * GroundY);
-            ringGo.transform.localScale = new Vector3(5.6f, 1f, 5.6f);
+            ringGo.transform.localScale = new Vector3(4.9f, 1f, 4.9f);
 
             var chunks = new DetachedChunk[DetachChunkCount];
             for (int i = 0; i < DetachChunkCount; i++)
@@ -268,7 +268,7 @@ namespace GameLogic.View.Presentation.Events
                 {
                     float pulse = WorldEventVisualBase.EvaluatePulse01(nowSeconds, bossHz, flashReduced);
                     float progress = Mathf.Clamp01((float)(elapsed / entry.TelegraphSeconds));
-                    float radius = Mathf.Lerp(5.4f, 6.6f, progress);
+                    float radius = Mathf.Lerp(4.8f, 5.8f, progress);
                     if (entry.RingGo != null)
                     {
                         entry.RingGo.transform.localScale = new Vector3(radius, 1f, radius);
@@ -307,7 +307,7 @@ namespace GameLogic.View.Presentation.Events
 
                     if (entry.RingGo != null)
                     {
-                        float shockRadius = Mathf.Lerp(5.6f, 9.6f, t);
+                        float shockRadius = Mathf.Lerp(5.0f, 7.6f, t);
                         entry.RingGo.transform.localScale = new Vector3(shockRadius, 1f, shockRadius);
                     }
                     if (entry.RingRenderer != null)

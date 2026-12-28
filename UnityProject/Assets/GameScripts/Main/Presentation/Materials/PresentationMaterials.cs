@@ -77,6 +77,20 @@ namespace BinGames.Presentation
             return FindShader(PresentationMaterialUse.Transparent);
         }
 
+        /// <summary>返回支持 URP 主光阴影接收与有机噪声径向软羽化边缘的地表战痕着色器（不改原战痕贴图，杜绝生硬方形切边）。</summary>
+        public static Shader FindGroundScarShader()
+        {
+            if (!IsBuiltIn)
+            {
+                Shader s = Shader.Find("BinGames/UrpGroundScarLit");
+                if (s != null)
+                {
+                    return s;
+                }
+            }
+            return FindSoftParticleShader();
+        }
+
         public static Material Get(PresentationMaterialUse use, Color color)
         {
             if (Cache.TryGetValue((use, color), out Material existing) && existing != null)

@@ -488,6 +488,7 @@ namespace GameLogic.EditorTools
                 VfxCueBinding.Bind();
                 report.shots.Add(CaptureCampaignHomeScarsShot("campaign_55_home_scars", "campaign_55_home_scars.png"));
                 report.shots.Add(CaptureWormOrbitalShot("event_worm_orbital", "event_worm_orbital.png"));
+                report.shots.Add(CaptureGhostCaravanDecoyShot("event_ghost_caravan_decoy", "event_ghost_caravan_decoy.png"));
                 report.shots.Add(CaptureWhiteTideFlagshipShot("event_whitetide_flagship", "event_whitetide_flagship.png"));
                 report.shots.Add(CaptureBossMegaShot("event_boss_mega", "event_boss_mega.png"));
 
@@ -597,6 +598,12 @@ namespace GameLogic.EditorTools
 
                 // 3 ground scar textures: glazed (2), frozen (3), meltpit (4)
                 int[] scarKinds = { 2, 3, 4 };
+                Vector2[] scarCenters =
+                {
+                    new Vector2(-6.0f, -2.2f),
+                    new Vector2(0.0f, -2.7f),
+                    new Vector2(6.0f, -2.2f),
+                };
                 var scars = new List<GroundMarkRecord>(3);
                 for (int i = 0; i < scarKinds.Length; i++)
                 {
@@ -607,9 +614,9 @@ namespace GameLogic.EditorTools
                         scars.Add(new GroundMarkRecord
                         {
                             Kind = scarKinds[i],
-                            X = (i - 1) * 5.6f,
-                            Y = -1.6f,
-                            Radius = 1.9f,
+                            X = scarCenters[i].x,
+                            Y = scarCenters[i].y,
+                            Radius = 2.0f,
                         });
                     }
                 }
@@ -656,6 +663,65 @@ namespace GameLogic.EditorTools
 
                 // Advance into worm erupt plume + orbital Stage 1 meteor & tail streak descent (y ~ 10.4m, fully framed)
                 t = AdvanceFrames(t, ref frame, 1.34f);
+                shot.eventObjectCount = WorldEventsPresentationModule.TotalActiveObjectCount;
+
+                RenderShotAndCheck(cam, Path.Combine(EvidenceDir, fileName), shot, requireActiveArt: false);
+            }
+            catch (Exception ex)
+            {
+                shot.passed = false;
+                shot.error = ex.ToString();
+            }
+            finally
+            {
+                PresentationHost.Unregister(mod);
+                mod.ClearAll();
+                BinGames.Presentation.VfxPool.Clear();
+                DestroyAll(created);
+            }
+            return shot;
+        }
+
+        private static ShotReport CaptureGhostCaravanDecoyShot(string name, string fileName)
+        {
+            var shot = new ShotReport { name = name, file = fileName, pitchDeg = CameraPitchDeg };
+            var created = new List<GameObject>();
+            var mod = new WorldEventsPresentationModule();
+            try
+            {
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                PresentationFeatureRegistry.Set(PresentationFeatureRegistry.HostId, true);
+                PresentationFeatureRegistry.Set(PresentationFeatureRegistry.EventsId, true);
+                PresentationHost.Reconcile();
+                PresentationHost.Register(mod);
+
+                SetupStageLightingAndGround(new Color(0.24f, 0.25f, 0.27f), 60f, created);
+                Camera cam = CreateCaptureCamera(new Color(0.08f, 0.10f, 0.14f), 9.6f, CameraPitchDeg, new Vector3(0f, 1.2f, 0f), created);
+
+                // 左侧：正式 3D 轮式机甲遭信号幽灵（Event 2）附身劫持
+                GameObject possessedUnit = WorldEventVisualBase.TryInstantiateFormalPrefab(
+                    "Assets/GameRes/Raw/Actor/Machine/mch_player_wheeled_base/mch_player_wheeled_base.prefab",
+                    "PossessedWheeledFormal");
+                if (possessedUnit != null)
+                {
+                    possessedUnit.transform.position = new Vector3(-8.2f, 0f, 0.4f);
+                    created.Add(possessedUnit);
+                }
+
+                double t = 25.0;
+                int frame = 1;
+                mod.Ghost.TriggerPossess(702, possessedUnit != null ? possessedUnit.transform : null, 4.0f, t);
+
+                // 中央：流浪商队（Event 4）沿沙尘尾迹驶向软边青色停靠信标环
+                mod.Caravan.TriggerArrive(new Vector3(-3.2f, 0f, -3.2f), new Vector3(1.2f, 0f, 1.4f), t, 1.6f, 4.0f);
+
+                // 右侧：诱饵终端（Event 5）潜伏异常柔光态 + 右前伏击预警爆发态
+                var decoy = mod.FindVisual<DecoyTerminalVisual>();
+                decoy.TriggerDecoy(new Vector3(7.4f, 0f, 2.2f), t, 5.0f);
+                decoy.TriggerAmbush(new Vector3(7.2f, 0f, -3.4f), t, 0.85f);
+
+                // 推进 0.98s：幽灵全息扫描力场与粒子稳定可见、商队行驶约 60% 留出清晰羽化沙尘尾迹、诱饵伏击刚冲出柔光能量束
+                t = AdvanceFrames(t, ref frame, 0.98f);
                 shot.eventObjectCount = WorldEventsPresentationModule.TotalActiveObjectCount;
 
                 RenderShotAndCheck(cam, Path.Combine(EvidenceDir, fileName), shot, requireActiveArt: false);
@@ -739,15 +805,16 @@ namespace GameLogic.EditorTools
                 PresentationHost.Reconcile();
                 PresentationHost.Register(mod);
 
-                SetupStageLightingAndGround(new Color(0.22f, 0.21f, 0.25f), 65f, created);
-                Camera cam = CreateCaptureCamera(new Color(0.07f, 0.08f, 0.13f), 13.8f, CameraPitchDeg, new Vector3(0f, 3.0f, 0f), created);
+                SetupStageLightingAndGround(new Color(0.22f, 0.21f, 0.25f), 75f, created);
+                Camera cam = CreateCaptureCamera(new Color(0.07f, 0.08f, 0.13f), 15.6f, CameraPitchDeg, new Vector3(-0.2f, 3.0f, 0.4f), created);
 
                 double t = 40.0;
                 int frame = 1;
                 var bossMega = mod.FindVisual<BossMegaEventVisual>();
-                bossMega.SetMegastructureStage(5, new Vector3(7.5f, 0f, 0.5f), t);
-                bossMega.TriggerBossPhaseShift("boss_foundry_cap", "foundry", new Vector3(-8.2f, 0f, -2.5f), 2, t, 0.9f);
-                bossMega.TriggerBossPhaseShift("boss_silent_cap", "silent", new Vector3(-2.5f, 0f, 4.8f), 3, t, 1.3f);
+                // 合理拉开两座 Boss 预警/冲击环与右侧 5 阶巨构间距（中心距 > 13.7m > 外半径之和 11.0m），杜绝预警环相交重叠
+                bossMega.SetMegastructureStage(5, new Vector3(10.2f, 0f, -0.5f), t);
+                bossMega.TriggerBossPhaseShift("boss_foundry_cap", "foundry", new Vector3(-11.2f, 0f, -4.2f), 2, t, 0.9f);
+                bossMega.TriggerBossPhaseShift("boss_silent_cap", "silent", new Vector3(-2.2f, 0f, 6.2f), 3, t, 1.3f);
 
                 // Advance so foundry boss shows expanding shockwave + flying armor chunks while silent boss shows telegraph ring
                 t = AdvanceFrames(t, ref frame, 1.05f);
