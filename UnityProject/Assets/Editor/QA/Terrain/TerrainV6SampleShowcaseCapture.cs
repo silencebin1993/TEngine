@@ -13,8 +13,9 @@ using UnityEngine.Rendering.Universal;
 namespace BinGames.Editor.QA.Terrain
 {
     /// <summary>
-    /// 新地形 4 视角 1080p 实机画质验收截图器（输出至 G:/AI-Work/Output/terrain-pcg-showcase/，绝不污染 C 盘与仓库）。
-    /// 涵盖：1. 自然原野与分层低断崖 + 基地自发光参照；2. 荒漠废墟城镇；3. 长满藤蔓苔藓植物的丛林废墟城镇；4. 深夜 00:30 自发光保留对比。
+    /// 新地形 11 视角 1080p 实机画质验收截图器（输出至 G:/AI-Work/Output/terrain-pcg-showcase/，绝不污染 C 盘与仓库）。
+    /// 涵盖 01~04 基础样板（原野/荒漠镇/丛林镇/深夜自发光）与 05~11 定点复拍
+    /// （弯路无锯齿 / (87,223)无紫条 / (51,71)生态矿脉石头融土 / 跨Chunk湖泊零接缝 / 16~26m高山大悬崖 / 广袤大草原 / 蔚蓝海湾沙滩）。
     /// </summary>
     public static class TerrainV6SampleShowcaseCapture
     {
@@ -23,7 +24,7 @@ namespace BinGames.Editor.QA.Terrain
         public const int Height = 1080;
         private const uint ShowcaseSeed = 20261228u;
 
-        [MenuItem("QA/Terrain/一键拍摄新地形 4 视角实机验收图", false, 313)]
+        [MenuItem("QA/Terrain/一键拍摄新地形 11 视角实机验收图", false, 313)]
         public static void CaptureFromMenu()
         {
             bool ok = CaptureAll(out string report);
@@ -44,9 +45,8 @@ namespace BinGames.Editor.QA.Terrain
             Directory.CreateDirectory(OutputDir);
 
             // 先创建隔离的临时场景拍摄，避免 NewScene(Single) 触发 UnloadUnusedAssets 销毁预先加载的 ScriptableObject
-            var prevScene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-            // 确保 Formal 总包存在并在新场景上下文中加载
             PlanetArtPack pack = AssetDatabase.LoadAssetAtPath<PlanetArtPack>(BinGames.Editor.TerrainVisual.TerrainEarthArtPackBuilder.ArtPackPath);
             if (pack == null)
             {
@@ -62,16 +62,17 @@ namespace BinGames.Editor.QA.Terrain
                 report = $"[Showcase] 加载 PlanetArtPack 仍为 null: {BinGames.Editor.TerrainVisual.TerrainEarthArtPackBuilder.ArtPackPath}";
                 return false;
             }
+
             var root = new GameObject("_ShowcaseRoot");
             PlanetRuntimeContext ctx = null;
             TerrainV6WorldPresenter presenter = null;
             var camGo = new GameObject("ShowcaseCam");
             var cam = camGo.AddComponent<Camera>();
             cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = new Color(0.55f, 0.50f, 0.43f, 1f);
-            cam.fieldOfView = 35f;
+            cam.backgroundColor = new Color(0.85f, 0.77f, 0.65f, 1f);
+            cam.fieldOfView = 38f;
             cam.nearClipPlane = 0.5f;
-            cam.farClipPlane = 600f;
+            cam.farClipPlane = 650f;
             var uacd = cam.GetUniversalAdditionalCameraData();
             uacd.renderPostProcessing = true;
             uacd.renderShadows = true;
@@ -80,11 +81,11 @@ namespace BinGames.Editor.QA.Terrain
             var sun = sunGo.AddComponent<Light>();
             sun.type = LightType.Directional;
             sun.shadows = LightShadows.Soft;
-            sun.shadowStrength = 0.78f;
+            sun.shadowStrength = 0.62f;
             sun.shadowBias = 0.03f;
             sun.shadowNormalBias = 0.35f;
-            sun.intensity = 1.48f;
-            sun.color = new Color(1.0f, 0.85f, 0.66f, 1f);
+            sun.intensity = 2.05f;
+            sun.color = new Color(1.0f, 0.90f, 0.74f, 1f);
             RenderSettings.sun = sun;
             RenderSettings.ambientMode = AmbientMode.Trilight;
             RenderSettings.fog = true;
@@ -102,9 +103,7 @@ namespace BinGames.Editor.QA.Terrain
             vol.isGlobal = true;
             vol.sharedProfile = volProfile;
 
-            // 摆放基地核心（青蓝 Emission）与两侧熔炼厂（暖橙 Emission）作为尺度与夜间自发光对比锚点
-            var emissiveRefs = CreateBaseEmissiveAnchors(root.transform, out Renderer coreGlowRend);
-
+            List<Material> emissiveRefs = null;
             var rt = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32) { antiAliasing = 1 };
             var readTex = new Texture2D(Width, Height, TextureFormat.RGBA32, false);
 
@@ -114,60 +113,110 @@ namespace BinGames.Editor.QA.Terrain
                 ctx = PlanetRuntimeRegistry.GetOrCreate("earth", ShowcaseSeed, 0, 0, true);
                 Debug.Log($"[ShowcaseDiag] pack={(pack != null)} | alb={(pack?.AlbedoHeightArray != null)}({pack?.AlbedoHeightArray?.graphicsFormat}) | nrm={(pack?.NormalSmoothAoArray != null)} | gm={(pack?.GroundMaterialTemplate != null)} | gmShader={(pack?.GroundMaterialTemplate?.shader != null ? pack.GroundMaterialTemplate.shader.name : "NULL")} | cliffMat={(pack?.CliffTrimMaterial != null)} | ruinMat={(pack?.RuinStampMaterial != null)} | propMat={(pack?.PropIndirectMaterial != null)} | decalMat={(pack?.DecalAtlasMaterial != null)}");
                 var resolver = new TerrainVisualThemeResolver("earth", pack, TerrainVisualMode.Formal);
-                Debug.Log($"[ShowcaseDiag] resolver.Mode={resolver.Mode} | groundSplatMat={(resolver.GroundSplat.GroundMaterial != null ? resolver.GroundSplat.GroundMaterial.name : "NULL")}");
                 ctx.BindVisualTheme(resolver);
                 presenter = new TerrainV6WorldPresenter(ctx, root.transform, 256);
 
-                // 找到两座样板城镇中心（TownId=0 荒漠废墟镇，TownId=1 丛林废墟镇）
+                // 按连续高度贴地摆放基地自发光锚点
+                emissiveRefs = CreateBaseEmissiveAnchors(root.transform, presenter);
+
+                TerrainV6MacroPlan plan = ctx.Source.Plan;
+
+                // 定位两座样板城镇
                 Vector3 town0Pos = new Vector3(68f, 0f, 12f);
                 Vector3 town1Pos = new Vector3(-24f, 0f, 76f);
-                var lms = ctx.Source.Plan.Landmarks;
+                var lms = plan.Landmarks;
                 if (lms.IsCreated)
                 {
                     for (int i = 0; i < lms.Length; i++)
                     {
                         if (lms[i].Category == LandmarkCategoryV6.RuinTownCenter)
                         {
-                            if (lms[i].ParentTownId == 0) town0Pos = new Vector3(lms[i].OriginX, 0f, lms[i].OriginY);
-                            else if (lms[i].ParentTownId == 1) town1Pos = new Vector3(lms[i].OriginX, 0f, lms[i].OriginY);
+                            float gy = SampleRenderGroundY(presenter, lms[i].OriginX, lms[i].OriginY);
+                            if (lms[i].ParentTownId == 0) town0Pos = new Vector3(lms[i].OriginX, gy, lms[i].OriginY);
+                            else if (lms[i].ParentTownId == 1) town1Pos = new Vector3(lms[i].OriginX, gy, lms[i].OriginY);
                         }
                     }
                 }
 
-                // 同步视窗覆盖核心 + 两座样板城镇
-                presenter.SyncWindow(Vector3.zero, 4, 0.72f, 0.016f, true, sun);
-                ApplyAtmosphere(presenter.Atmosphere, sun, true);
-                Shader.SetGlobalVector("_TerrainViewOriginOffset", Vector4.zero);
+                // 定位 05~11 专项定点机位
+                LocateCurvedRoadCloseUp(plan, presenter, out Vector3 roadLook, out Vector3 roadCamOffset);
+                Vector3 p87Look = new Vector3(87f, SampleRenderGroundY(presenter, 87f, 223f), 223f);
+                Vector3 p51Look = new Vector3(51f, SampleRenderGroundY(presenter, 51f, 71f), 71f);
+                LocateChunkSeamLake(plan, presenter, out Vector3 seamLakeLook, out Vector3 seamLakeCamOffset);
+                LocateMountainCliff(plan, presenter, out Vector3 cliffLook, out Vector3 cliffCamOffset);
+                LocateGrassland(plan, presenter, out Vector3 grassLook, out Vector3 grassCamOffset);
+                LocateOceanBay(plan, out Vector3 bayLook, out Vector3 bayCamOffset);
 
-                // 机位 1：自然原野 + 基地发光锚点 + 分层低断崖 + 暖金长阴影
-                int mag1 = CaptureView(cam, rt, readTex, new Vector3(0f, 0f, 0f), new Vector3(-34f, 28f, -38f),
+                int totalMagenta = 0;
+
+                // ── 01：自然原野 + 基地发光锚点 + 暖金长阴影 ──
+                Vector3 startLook = new Vector3(0f, SampleRenderGroundY(presenter, 0f, 0f), 0f);
+                SyncAndApplyDay(presenter, sun, cam, startLook, true);
+                totalMagenta += CaptureViewSafe(cam, rt, readTex, startLook, startLook + new Vector3(-34f, 28f, -38f),
                     Path.Combine(OutputDir, "01_natural_valley_cliff.png"), presenter, out float lumDay);
 
-                // 机位 2：干旱荒漠废墟城镇（TownId=0）
-                presenter.SyncWindow(town0Pos, 4, 0.72f, 0.016f, true, sun);
-                int mag2 = CaptureView(cam, rt, readTex, town0Pos, town0Pos + new Vector3(-28f, 26f, -30f),
+                // ── 02：干旱荒漠废墟城镇（TownId=0） ──
+                SyncAndApplyDay(presenter, sun, cam, town0Pos, true);
+                totalMagenta += CaptureViewSafe(cam, rt, readTex, town0Pos, town0Pos + new Vector3(-28f, 26f, -30f),
                     Path.Combine(OutputDir, "02_desert_ruin_town.png"), presenter, out _);
 
-                // 机位 3：长满藤蔓苔藓植物的丛林废墟城镇（TownId=1），略拉远展示丛林与荒漠过渡
-                presenter.SyncWindow(town1Pos, 4, 0.72f, 0.016f, true, sun);
-                int mag3 = CaptureView(cam, rt, readTex, town1Pos, town1Pos + new Vector3(-34f, 30f, -36f),
+                // ── 03：丛林废墟城镇（TownId=1） ──
+                SyncAndApplyDay(presenter, sun, cam, town1Pos, true);
+                totalMagenta += CaptureViewSafe(cam, rt, readTex, town1Pos, town1Pos + new Vector3(-34f, 30f, -36f),
                     Path.Combine(OutputDir, "03_jungle_overgrown_town.png"), presenter, out _);
 
-                // 机位 4：深夜 00:30 对比（验夜间 Emission >= 90% 保留，且前置 SSAO 不压暗发光）
-                presenter.SyncWindow(Vector3.zero, 4, 0.02f, 0.016f, true, sun);
-                ApplyAtmosphere(presenter.Atmosphere, sun, false);
-                int mag4 = CaptureView(cam, rt, readTex, new Vector3(0f, 0f, 0f), new Vector3(-34f, 28f, -38f),
-                    Path.Combine(OutputDir, "04_night_emission_check.png"), presenter, out float lumNight, out float nightEmissiveAvg, out float dayEmissiveDummy);
+                // ── 04：深夜 00:30 自发光保留对比（硬门禁 nightEmissiveRatio >= 0.90） ──
+                SyncAndApplyDay(presenter, sun, cam, startLook, false);
+                totalMagenta += CaptureViewSafe(cam, rt, readTex, startLook, startLook + new Vector3(-34f, 28f, -38f),
+                    Path.Combine(OutputDir, "04_night_emission_check.png"), presenter, out float lumNight, out float nightEmissiveAvg);
+
                 // 补采白天发光区亮度
-                presenter.SyncWindow(Vector3.zero, 4, 0.72f, 0.016f, true, sun);
-                ApplyAtmosphere(presenter.Atmosphere, sun, true);
-                RenderCameraToTex(cam, rt, readTex, new Vector3(0f, 0f, 0f), new Vector3(-34f, 28f, -38f), presenter);
+                SyncAndApplyDay(presenter, sun, cam, startLook, true);
+                RenderCameraToTex(cam, rt, readTex, startLook, ClampCameraPos(presenter, startLook + new Vector3(-34f, 28f, -38f)), presenter);
                 float dayEmissiveAvg = MeasureBrightBlueCenter(readTex);
                 float emissiveRatio = dayEmissiveAvg > 0.01f ? nightEmissiveAvg / dayEmissiveAvg : 1f;
 
-                int totalMagenta = mag1 + mag2 + mag3 + mag4;
+                // ── 05：弯路近景特写（验 0 处 1m 道路锯齿 + 浅灰公路暖沙半埋路肩） ──
+                SyncAndApplyDay(presenter, sun, cam, roadLook, true);
+                totalMagenta += CaptureViewSafe(cam, rt, readTex, roadLook, roadLook + roadCamOffset,
+                    Path.Combine(OutputDir, "05_verify_road_smooth.png"), presenter, out _);
+
+                // ── 06：精确 (87, 223) 复拍（验四条平行深紫条带彻底消失） ──
+                SyncAndApplyDay(presenter, sun, cam, p87Look, true);
+                totalMagenta += CaptureViewSafe(cam, rt, readTex, p87Look, p87Look + new Vector3(-24f, 25f, -26f),
+                    Path.Combine(OutputDir, "06_verify_87_223_no_stripes.png"), presenter, out _);
+
+                // ── 07：精确 (51, 71) 复拍（验矿脉柔化、生态平滑过渡、石头 1.15m 融土去黑边） ──
+                SyncAndApplyDay(presenter, sun, cam, p51Look, true);
+                totalMagenta += CaptureViewSafe(cam, rt, readTex, p51Look, p51Look + new Vector3(-20f, 18f, -22f),
+                    Path.Combine(OutputDir, "07_verify_biome_ore_rock_blend.png"), presenter, out _);
+
+                // ── 08：跨 32m Chunk 湖泊边界近景（验 0 竖线接缝 + 0 水面亮线错位） ──
+                SyncAndApplyDay(presenter, sun, cam, seamLakeLook, true);
+                totalMagenta += CaptureViewSafe(cam, rt, readTex, seamLakeLook, seamLakeLook + seamLakeCamOffset,
+                    Path.Combine(OutputDir, "08_verify_chunk_seam_lake.png"), presenter, out _);
+
+                // ── 09：16~26m 雄伟高山与层状大悬崖 ──
+                SyncAndApplyDay(presenter, sun, cam, cliffLook, true);
+                totalMagenta += CaptureViewSafe(cam, rt, readTex, cliffLook, cliffLook + cliffCamOffset,
+                    Path.Combine(OutputDir, "09_mountain_cliff.png"), presenter, out _);
+
+                // ── 10：近中景广袤温带大草原 ──
+                SyncAndApplyDay(presenter, sun, cam, grassLook, true);
+                totalMagenta += CaptureViewSafe(cam, rt, readTex, grassLook, grassLook + grassCamOffset,
+                    Path.Combine(OutputDir, "10_grassland.png"), presenter, out _);
+
+                // ── 11：蔚蓝海湾与金色沙滩 ──
+                SyncAndApplyDay(presenter, sun, cam, bayLook, true);
+                totalMagenta += CaptureViewSafe(cam, rt, readTex, bayLook, bayLook + bayCamOffset,
+                    Path.Combine(OutputDir, "11_ocean_bay.png"), presenter, out _);
+
+                // 切回原点汇总基准统计
+                SyncAndApplyDay(presenter, sun, cam, startLook, true);
+
                 string json = "{\n" +
                               $"  \"seed\": {ShowcaseSeed},\n" +
+                              $"  \"shots_count\": 11,\n" +
                               $"  \"active_chunks\": {presenter.ActiveChunkCount},\n" +
                               $"  \"active_buckets\": {presenter.Renderer.ActiveBucketCount},\n" +
                               $"  \"trim_instances\": {presenter.LastTrimInstanceCount},\n" +
@@ -176,6 +225,11 @@ namespace BinGames.Editor.QA.Terrain
                               $"  \"ruin_instances\": {presenter.LastRuinInstanceCount},\n" +
                               $"  \"town0_pos\": [{town0Pos.x:F1}, {town0Pos.z:F1}],\n" +
                               $"  \"town1_pos\": [{town1Pos.x:F1}, {town1Pos.z:F1}],\n" +
+                              $"  \"road_verify_pos\": [{roadLook.x:F1}, {roadLook.z:F1}],\n" +
+                              $"  \"seam_lake_pos\": [{seamLakeLook.x:F1}, {seamLakeLook.z:F1}],\n" +
+                              $"  \"mountain_cliff_pos\": [{cliffLook.x:F1}, {cliffLook.y:F1}, {cliffLook.z:F1}],\n" +
+                              $"  \"grassland_pos\": [{grassLook.x:F1}, {grassLook.z:F1}],\n" +
+                              $"  \"ocean_bay_pos\": [{bayLook.x:F1}, {bayLook.z:F1}],\n" +
                               $"  \"magenta_pixels\": {totalMagenta},\n" +
                               $"  \"day_avg_luma\": {lumDay:F4},\n" +
                               $"  \"night_avg_luma\": {lumNight:F4},\n" +
@@ -183,9 +237,9 @@ namespace BinGames.Editor.QA.Terrain
                               "}\n";
                 File.WriteAllText(Path.Combine(OutputDir, "showcase_metrics.json"), json);
 
-                report = $"[Showcase] 完成 4 视角 1080p 截图至 {OutputDir} | chunks={presenter.ActiveChunkCount} | buckets={presenter.Renderer.ActiveBucketCount} | " +
+                report = $"[Showcase] 完成 11 视角 1080p 截图至 {OutputDir} | chunks={presenter.ActiveChunkCount} | buckets={presenter.Renderer.ActiveBucketCount} | " +
                          $"trims={presenter.LastTrimInstanceCount}, decals={presenter.LastDecalInstanceCount}, scatter={presenter.LastScatterInstanceCount}, ruins={presenter.LastRuinInstanceCount} | " +
-                         $"magenta={totalMagenta} | nightEmissiveRatio={emissiveRatio:F3}";
+                         $"magenta={totalMagenta} | dayLuma={lumDay:F3} | nightLuma={lumNight:F3} | nightEmissiveRatio={emissiveRatio:F3}";
                 return totalMagenta == 0;
             }
             finally
@@ -200,32 +254,288 @@ namespace BinGames.Editor.QA.Terrain
             }
         }
 
-        private static void ApplyAtmosphere(TerrainV6AtmosphereDriver atm, Light sun, bool isDay)
+        private static void SyncAndApplyDay(TerrainV6WorldPresenter presenter, Light sun, Camera cam, Vector3 focus, bool isDay)
         {
-            var snap = atm.CurrentSnapshot;
+            presenter.SyncWindow(focus, 4, isDay ? 0.72f : 0.02f, 0.016f, true, sun);
+            ApplyAtmosphere(sun, cam, isDay);
+            Shader.SetGlobalVector("_TerrainViewOriginOffset", Vector4.zero);
+        }
+
+        private static void ApplyAtmosphere(Light sun, Camera cam, bool isDay)
+        {
             sun.transform.rotation = isDay ? Quaternion.Euler(31f, 136f, 0f) : Quaternion.Euler(28f, 136f, 0f);
-            sun.color = isDay ? new Color(1.0f, 0.85f, 0.65f, 1f) : new Color(0.55f, 0.65f, 0.92f, 1f);
-            sun.intensity = isDay ? 1.56f : 0.42f;
-            RenderSettings.ambientSkyColor = isDay ? new Color(0.45f, 0.51f, 0.56f) : new Color(0.16f, 0.21f, 0.30f);
-            RenderSettings.ambientEquatorColor = isDay ? new Color(0.50f, 0.44f, 0.36f) : new Color(0.12f, 0.16f, 0.24f);
-            RenderSettings.ambientGroundColor = isDay ? new Color(0.24f, 0.20f, 0.16f) : new Color(0.08f, 0.10f, 0.15f);
-            RenderSettings.fogColor = isDay ? new Color(0.78f, 0.70f, 0.59f, 1f) : new Color(0.10f, 0.14f, 0.22f, 1f);
-            RenderSettings.fogStartDistance = 120f;
-            RenderSettings.fogEndDistance = 290f;
+            sun.color = isDay ? new Color(1.0f, 0.90f, 0.74f, 1f) : new Color(0.55f, 0.65f, 0.92f, 1f);
+            sun.intensity = isDay ? 2.05f : 0.42f;
+            sun.shadowStrength = isDay ? 0.62f : 0.72f;
+
+            RenderSettings.ambientSkyColor = isDay ? new Color(0.58f, 0.64f, 0.70f) : new Color(0.16f, 0.21f, 0.30f);
+            RenderSettings.ambientEquatorColor = isDay ? new Color(0.64f, 0.56f, 0.46f) : new Color(0.12f, 0.16f, 0.24f);
+            RenderSettings.ambientGroundColor = isDay ? new Color(0.36f, 0.30f, 0.24f) : new Color(0.08f, 0.10f, 0.15f);
+            RenderSettings.fogColor = isDay ? new Color(0.85f, 0.77f, 0.65f, 1f) : new Color(0.10f, 0.14f, 0.22f, 1f);
+            RenderSettings.fogStartDistance = 145f;
+            RenderSettings.fogEndDistance = 335f;
+
+            if (cam != null) cam.backgroundColor = RenderSettings.fogColor;
             Shader.SetGlobalFloat("_GlobalWetness", 0f);
             Shader.SetGlobalFloat("_GlobalSilenceDesaturation", 0f);
         }
 
-        private static int CaptureView(Camera cam, RenderTexture rt, Texture2D tex, Vector3 lookAt, Vector3 camPos, string pngPath,
-            TerrainV6WorldPresenter presenter, out float avgLuma)
+        private static float SampleRenderGroundY(TerrainV6WorldPresenter presenter, float wx, float wz)
         {
-            return CaptureView(cam, rt, tex, lookAt, camPos, pngPath, presenter, out avgLuma, out _, out _);
+            return presenter.SampleContinuousHeight(wx, wz) + presenter.Renderer.OriginOffset.y;
         }
 
-        private static int CaptureView(Camera cam, RenderTexture rt, Texture2D tex, Vector3 lookAt, Vector3 camPos, string pngPath,
-            TerrainV6WorldPresenter presenter, out float avgLuma, out float blueEmissive, out float dummy)
+        private static Vector3 ClampCameraPos(TerrainV6WorldPresenter presenter, Vector3 camPos)
         {
-            RenderCameraToTex(cam, rt, tex, lookAt, camPos, presenter);
+            float groundH = SampleRenderGroundY(presenter, camPos.x, camPos.z);
+            camPos.y = Mathf.Max(camPos.y, Mathf.Max(groundH, TerrainV6Const.DefaultWaterLevelY) + 7.5f);
+            return camPos;
+        }
+
+        private static void LocateCurvedRoadCloseUp(TerrainV6MacroPlan plan, TerrainV6WorldPresenter presenter, out Vector3 lookAt, out Vector3 camOffset)
+        {
+            float bestScore = -1e6f;
+            float rx = 28f, rz = 12f;
+            for (int z = -96; z <= 96; z += 4)
+            {
+                for (int x = -96; x <= 96; x += 4)
+                {
+                    float dist = Mathf.Sqrt(x * x + z * z);
+                    if (dist < 18f || dist > 96f) continue;
+                    ContinuousTerrainSample s = TerrainV6ContinuousField.Sample(plan, x, z);
+                    if (s.RoadMask < 0.72f || s.WaterDepth > 0f) continue;
+                    // 优先挑选斜向 35°~55° 弯道段（最考验 1m 锯齿消除效果）
+                    float diagFactor = Mathf.Min(Mathf.Abs(s.RoadTangent.x), Mathf.Abs(s.RoadTangent.y));
+                    float score = diagFactor * 20f + s.RoadMask * 4f - Mathf.Abs(dist - 42f) * 0.08f;
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        rx = x;
+                        rz = z;
+                    }
+                }
+            }
+            lookAt = new Vector3(rx, SampleRenderGroundY(presenter, rx, rz), rz);
+            camOffset = new Vector3(-14f, 13.5f, -15f);
+        }
+
+        private static void LocateChunkSeamLake(TerrainV6MacroPlan plan, TerrainV6WorldPresenter presenter, out Vector3 lookAt, out Vector3 camOffset)
+        {
+            float bestScore = -1e6f;
+            Vector3 bestPt = new Vector3(0f, TerrainV6Const.DefaultWaterLevelY, 16f);
+            Vector3 bestOffset = new Vector3(-18f, 16f, -18f);
+
+            if (plan.Zones.IsCreated)
+            {
+                for (int i = 0; i < plan.Zones.Length; i++)
+                {
+                    MacroZoneV6 z = plan.Zones[i];
+                    if (z.Kind != MacroZoneKind.LakeBasin && z.Kind != MacroZoneKind.RiverChannel) continue;
+                    int minCx = TerrainV6Math.FloorDiv(z.MinX, 32);
+                    int maxCx = TerrainV6Math.FloorDiv(z.MaxX, 32);
+                    int minCy = TerrainV6Math.FloorDiv(z.MinY, 32);
+                    int maxCy = TerrainV6Math.FloorDiv(z.MaxY, 32);
+
+                    // 沿穿过湖面的 32m 竖直边界 x = cx * 32 采样
+                    for (int cx = minCx + 1; cx <= maxCx; cx++)
+                    {
+                        float seamX = cx * 32f;
+                        for (float sz = z.MinY; sz <= z.MaxY; sz += 4f)
+                        {
+                            ContinuousTerrainSample s = TerrainV6ContinuousField.Sample(plan, seamX, sz);
+                            if (s.WaterDepth < 0.08f) continue;
+                            ContinuousTerrainSample shore = TerrainV6ContinuousField.Sample(plan, seamX, sz + 7f);
+                            float hasShoreBonus = shore.WaterDepth <= 0f ? 6.0f : 0f;
+                            float dist = Mathf.Sqrt(seamX * seamX + sz * sz);
+                            float score = 10f + hasShoreBonus + Mathf.Clamp01(s.WaterDepth) * 4f - dist * 0.015f;
+                            if (score > bestScore)
+                            {
+                                bestScore = score;
+                                bestPt = new Vector3(seamX, TerrainV6Const.DefaultWaterLevelY, sz);
+                                bestOffset = new Vector3(-16f, 16f, -20f);
+                            }
+                        }
+                    }
+
+                    // 沿穿过湖面的 32m 水平边界 z = cy * 32 采样
+                    for (int cy = minCy + 1; cy <= maxCy; cy++)
+                    {
+                        float seamZ = cy * 32f;
+                        for (float sx = z.MinX; sx <= z.MaxX; sx += 4f)
+                        {
+                            ContinuousTerrainSample s = TerrainV6ContinuousField.Sample(plan, sx, seamZ);
+                            if (s.WaterDepth < 0.08f) continue;
+                            ContinuousTerrainSample shore = TerrainV6ContinuousField.Sample(plan, sx + 7f, seamZ);
+                            float hasShoreBonus = shore.WaterDepth <= 0f ? 6.0f : 0f;
+                            float dist = Mathf.Sqrt(sx * sx + seamZ * seamZ);
+                            float score = 10f + hasShoreBonus + Mathf.Clamp01(s.WaterDepth) * 4f - dist * 0.015f;
+                            if (score > bestScore)
+                            {
+                                bestScore = score;
+                                bestPt = new Vector3(sx, TerrainV6Const.DefaultWaterLevelY, seamZ);
+                                bestOffset = new Vector3(-20f, 16f, -16f);
+                            }
+                        }
+                    }
+                }
+            }
+
+            lookAt = bestPt;
+            camOffset = bestOffset;
+        }
+
+        private static void LocateMountainCliff(TerrainV6MacroPlan plan, TerrainV6WorldPresenter presenter, out Vector3 lookAt, out Vector3 camOffset)
+        {
+            Vector3 sunToLight = -(Quaternion.Euler(31f, 136f, 0f) * Vector3.forward);
+            Vector2 sunXZ = new Vector2(sunToLight.x, sunToLight.z).normalized;
+
+            float bestPeakScore = -1e6f;
+            float peakX = 135f, peakZ = -95f, peakH = 12f;
+
+            for (int gz = -264; gz <= 264; gz += 12)
+            {
+                for (int gx = -264; gx <= 264; gx += 12)
+                {
+                    float dist = Mathf.Sqrt(gx * gx + gz * gz);
+                    if (dist < 78f || dist > 280f) continue;
+                    ContinuousTerrainSample s = TerrainV6ContinuousField.Sample(plan, gx, gz);
+                    if (s.IsOcean != 0 || s.Height < 9.0f) continue;
+
+                    float score = s.Height * 1.65f + Mathf.Min(s.SlopeGrade, 1.5f) * 5.0f - dist * 0.012f;
+                    if (score > bestPeakScore)
+                    {
+                        bestPeakScore = score;
+                        peakX = gx;
+                        peakZ = gz;
+                        peakH = s.Height;
+                    }
+                }
+            }
+
+            float bestCliffScore = -1e6f;
+            Vector3 bestCliffPt = new Vector3(peakX, peakH * 0.65f, peakZ);
+            Vector2 bestOutDir = new Vector2(-0.72f, -0.69f);
+
+            for (int rStep = 1; rStep <= 3; rStep++)
+            {
+                float rad = rStep * 8f;
+                for (int k = 0; k < 12; k++)
+                {
+                    float ang = k * (Mathf.PI * 2f / 12f);
+                    float cx = peakX + Mathf.Cos(ang) * rad;
+                    float cz = peakZ + Mathf.Sin(ang) * rad;
+                    ContinuousTerrainSample s = TerrainV6ContinuousField.Sample(plan, cx, cz);
+                    if (s.IsOcean != 0 || s.SlopeGrade < 0.30f) continue;
+
+                    Vector2 nXZ = new Vector2(s.Normal.x, s.Normal.z);
+                    if (nXZ.sqrMagnitude < 1e-4f) nXZ = new Vector2(Mathf.Cos(ang), Mathf.Sin(ang));
+                    nXZ.Normalize();
+
+                    float sunLit = Vector2.Dot(nXZ, sunXZ);
+                    float cScore = s.Height * 0.75f + Mathf.Min(s.SlopeGrade, 1.6f) * 14.0f + sunLit * 6.5f;
+                    if (cScore > bestCliffScore)
+                    {
+                        bestCliffScore = cScore;
+                        bestCliffPt = new Vector3(cx, Mathf.Lerp(s.Height, peakH, 0.35f), cz);
+                        bestOutDir = nXZ;
+                    }
+                }
+            }
+
+            lookAt = new Vector3(bestCliffPt.x, Mathf.Max(bestCliffPt.y, SampleRenderGroundY(presenter, bestCliffPt.x, bestCliffPt.z)), bestCliffPt.z);
+            float camRise = Mathf.Clamp(peakH - lookAt.y + 15f, 13f, 24f);
+            camOffset = new Vector3(bestOutDir.x * 44f, camRise, bestOutDir.y * 44f);
+        }
+
+        private static void LocateGrassland(TerrainV6MacroPlan plan, TerrainV6WorldPresenter presenter, out Vector3 lookAt, out Vector3 camOffset)
+        {
+            camOffset = new Vector3(-36f, 24f, -38f);
+            float bestScore = -1e6f;
+            float gx = -130f, gz = -95f;
+            if (plan.Zones.IsCreated)
+            {
+                for (int i = 0; i < plan.Zones.Length; i++)
+                {
+                    MacroZoneV6 z = plan.Zones[i];
+                    if (z.Kind != MacroZoneKind.NaturalBiomePatch || z.BiomeId != BiomeIdV6.TemperateValley) continue;
+                    float dist = Mathf.Sqrt((float)z.Ax * z.Ax + (float)z.Ay * z.Ay);
+                    float score = (z.Radius >= 65 ? 120f : 0f) + z.Radius * 1.2f - Mathf.Abs(dist - 155f) * 0.35f;
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        gx = z.Ax;
+                        gz = z.Ay;
+                    }
+                }
+            }
+            lookAt = new Vector3(gx, SampleRenderGroundY(presenter, gx, gz), gz);
+        }
+
+        private static void LocateOceanBay(TerrainV6MacroPlan plan, out Vector3 lookAt, out Vector3 camOffset)
+        {
+            float oceanMidDeg = 42f;
+            float coastDist = 210f;
+            if (plan.Zones.IsCreated)
+            {
+                for (int i = 0; i < plan.Zones.Length; i++)
+                {
+                    MacroZoneV6 z = plan.Zones[i];
+                    if (z.Kind == MacroZoneKind.OceanSector)
+                    {
+                        oceanMidDeg = (int)z.SubSeed;
+                        coastDist = Mathf.Max(130f, z.Radius);
+                        break;
+                    }
+                }
+            }
+
+            float bestScore = -1e6f;
+            Vector2 bestShore = new Vector2(Mathf.Cos(oceanMidDeg * Mathf.Deg2Rad), Mathf.Sin(oceanMidDeg * Mathf.Deg2Rad)) * coastDist;
+            Vector2 bestOutDir = bestShore.normalized;
+
+            float[] degOffsets = { 0f, -10f, 10f, -20f, 20f };
+            for (int a = 0; a < degOffsets.Length; a++)
+            {
+                float rad = (oceanMidDeg + degOffsets[a]) * Mathf.Deg2Rad;
+                Vector2 dir = new Vector2(Mathf.Cos(rad), Mathf.Sin(rad));
+                float prevH = 10f;
+                for (float r = Mathf.Max(90f, coastDist - 75f); r <= coastDist + 95f; r += 4f)
+                {
+                    Vector2 p = dir * r;
+                    ContinuousTerrainSample s = TerrainV6ContinuousField.Sample(plan, p.x, p.y);
+                    if (prevH > TerrainV6Const.DefaultWaterLevelY && s.Height <= TerrainV6Const.DefaultWaterLevelY)
+                    {
+                        ContinuousTerrainSample dryS = TerrainV6ContinuousField.Sample(plan, p.x - dir.x * 10f, p.y - dir.y * 10f);
+                        float score = 15f - dryS.SlopeGrade * 18f - Mathf.Abs(degOffsets[a]) * 0.15f;
+                        if (score > bestScore)
+                        {
+                            bestScore = score;
+                            bestShore = p + dir * 6f;
+                            bestOutDir = dir;
+                        }
+                        break;
+                    }
+                    prevH = s.Height;
+                }
+            }
+
+            Vector2 sideDir = new Vector2(-bestOutDir.y, bestOutDir.x);
+            lookAt = new Vector3(bestShore.x, TerrainV6Const.DefaultWaterLevelY, bestShore.y);
+            Vector2 camXZ = -bestOutDir * 32f + sideDir * 24f;
+            camOffset = new Vector3(camXZ.x, 22f, camXZ.y);
+        }
+
+        private static int CaptureViewSafe(Camera cam, RenderTexture rt, Texture2D tex, Vector3 lookAt, Vector3 camPos, string pngPath,
+            TerrainV6WorldPresenter presenter, out float avgLuma)
+        {
+            return CaptureViewSafe(cam, rt, tex, lookAt, camPos, pngPath, presenter, out avgLuma, out _);
+        }
+
+        private static int CaptureViewSafe(Camera cam, RenderTexture rt, Texture2D tex, Vector3 lookAt, Vector3 camPos, string pngPath,
+            TerrainV6WorldPresenter presenter, out float avgLuma, out float blueEmissive)
+        {
+            Vector3 safeCamPos = ClampCameraPos(presenter, camPos);
+            RenderCameraToTex(cam, rt, tex, lookAt, safeCamPos, presenter);
             File.WriteAllBytes(pngPath, tex.EncodeToPNG());
             Color32[] px = tex.GetPixels32();
             int magenta = 0;
@@ -238,7 +548,6 @@ namespace BinGames.Editor.QA.Terrain
             }
             avgLuma = (float)(lumaSum / px.Length);
             blueEmissive = MeasureBrightBlueCenter(tex);
-            dummy = 0f;
             return magenta;
         }
 
@@ -291,7 +600,7 @@ namespace BinGames.Editor.QA.Terrain
             return maxL;
         }
 
-        private static List<Material> CreateBaseEmissiveAnchors(Transform parent, out Renderer coreGlowRend)
+        private static List<Material> CreateBaseEmissiveAnchors(Transform parent, TerrainV6WorldPresenter presenter)
         {
             var mats = new List<Material>();
             Shader lit = Shader.Find("Universal Render Pipeline/Lit");
@@ -309,31 +618,33 @@ namespace BinGames.Editor.QA.Terrain
             orangeEm.SetColor("_EmissionColor", new Color(2.2f, 0.85f, 0.18f, 1f));
             mats.Add(orangeEm);
 
+            float g0 = SampleRenderGroundY(presenter, 0f, 0f);
+            float gSmelter = SampleRenderGroundY(presenter, -7.5f, 2.0f);
+
             var core = GameObject.CreatePrimitive(PrimitiveType.Cube);
             core.transform.SetParent(parent, false);
-            core.transform.position = new Vector3(0f, 2.6f, 0f);
+            core.transform.position = new Vector3(0f, g0 + 2.6f, 0f);
             core.transform.localScale = new Vector3(3.8f, 5.2f, 3.8f);
             core.GetComponent<Renderer>().sharedMaterial = hullMat;
             UnityEngine.Object.DestroyImmediate(core.GetComponent<Collider>());
 
             var coreGlow = GameObject.CreatePrimitive(PrimitiveType.Cube);
             coreGlow.transform.SetParent(parent, false);
-            coreGlow.transform.position = new Vector3(0f, 4.1f, 0f);
+            coreGlow.transform.position = new Vector3(0f, g0 + 4.1f, 0f);
             coreGlow.transform.localScale = new Vector3(4.0f, 1.2f, 1.4f);
-            coreGlowRend = coreGlow.GetComponent<Renderer>();
-            coreGlowRend.sharedMaterial = blueEm;
+            coreGlow.GetComponent<Renderer>().sharedMaterial = blueEm;
             UnityEngine.Object.DestroyImmediate(coreGlow.GetComponent<Collider>());
 
             var smelter = GameObject.CreatePrimitive(PrimitiveType.Cube);
             smelter.transform.SetParent(parent, false);
-            smelter.transform.position = new Vector3(-7.5f, 1.5f, 2.0f);
+            smelter.transform.position = new Vector3(-7.5f, gSmelter + 1.5f, 2.0f);
             smelter.transform.localScale = new Vector3(4.2f, 3.0f, 3.4f);
             smelter.GetComponent<Renderer>().sharedMaterial = hullMat;
             UnityEngine.Object.DestroyImmediate(smelter.GetComponent<Collider>());
 
             var furnace = GameObject.CreatePrimitive(PrimitiveType.Cube);
             furnace.transform.SetParent(parent, false);
-            furnace.transform.position = new Vector3(-7.5f, 0.8f, 0.25f);
+            furnace.transform.position = new Vector3(-7.5f, gSmelter + 0.8f, 0.25f);
             furnace.transform.localScale = new Vector3(2.4f, 1.0f, 0.35f);
             furnace.GetComponent<Renderer>().sharedMaterial = orangeEm;
             UnityEngine.Object.DestroyImmediate(furnace.GetComponent<Collider>());

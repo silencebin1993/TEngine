@@ -10,8 +10,9 @@ namespace GameLogic.Terrain
 {
     /// <summary>
     /// 地球新地形自由飞图验收场漫游组件（仅挂载于 TerrainLab.unity 开发验收场景）。
-    /// 支持无战争迷雾自由飞行、切换种子、一键瞬移原野/废墟镇/自然湖泊与弯道、切换昼夜时刻、
-    /// 对比正式高清贴图与白盒、以及开关低空风沙和贴合连续起伏地表的起点基地发光参照建筑。
+    /// 支持无战争迷雾自由飞行、切换种子、一键瞬移 7 大地貌机位（原野 / 荒漠废墟镇 / 丛林废墟镇 /
+    /// 自然湖泊与弯道 / 高山与大悬崖 / 广袤大草原 / 蔚蓝海湾与沙滩）、切换昼夜时刻、对比正式高清贴图与白盒、
+    /// 以及开关低空风沙和贴合连续起伏地表的起点基地发光参照建筑。
     /// </summary>
     public sealed class TerrainV6LabViewer : MonoBehaviour
     {
@@ -50,7 +51,7 @@ namespace GameLogic.Terrain
 
         private int _seed;
         private string _seedInput = "";
-        private float _timeOfDay01 = 0.72f; // 默认暖金黄昏长投影
+        private float _timeOfDay01 = 0.72f; // 默认明快暖金黄昏长投影
         private bool _useFormalArt = true;
         private bool _showDust = true;
         private bool _showBaseAnchors = true;
@@ -61,6 +62,12 @@ namespace GameLogic.Terrain
         private Vector3 _town1Pos = new Vector3(-24f, 0f, 76f);
         private Vector3 _lakeCurvePos = new Vector3(0f, 0f, 18f);
         private Vector3 _lakeCurveCamOffset = new Vector3(-26f, 22f, -24f);
+        private Vector3 _mountainCliffPos = new Vector3(135f, 12f, -95f);
+        private Vector3 _mountainCliffCamOffset = new Vector3(-36f, 18f, -34f);
+        private Vector3 _grasslandPos = new Vector3(-130f, 1f, -95f);
+        private Vector3 _grasslandCamOffset = new Vector3(-36f, 24f, -38f);
+        private Vector3 _oceanBayPos = new Vector3(190f, -0.45f, 140f);
+        private Vector3 _oceanBayCamOffset = new Vector3(-30f, 22f, -26f);
         private Vector3 _currentFocusPos = Vector3.zero;
 
         private float _yaw;
@@ -85,6 +92,12 @@ namespace GameLogic.Terrain
         public Vector3 Town0Pos => _town0Pos;
         public Vector3 Town1Pos => _town1Pos;
         public Vector3 LakeCurvePos => _lakeCurvePos;
+        public Vector3 MountainCliffPos => _mountainCliffPos;
+        public Vector3 MountainCliffCamOffset => _mountainCliffCamOffset;
+        public Vector3 GrasslandPos => _grasslandPos;
+        public Vector3 GrasslandCamOffset => _grasslandCamOffset;
+        public Vector3 OceanBayPos => _oceanBayPos;
+        public Vector3 OceanBayCamOffset => _oceanBayCamOffset;
 
         private void Start()
         {
@@ -120,34 +133,56 @@ namespace GameLogic.Terrain
             _presenter?.Renderer.SubmitAllIndirectBuckets(targetCamera);
         }
 
-        /// <summary>切换镜头预设：0=开局原野，1=荒漠废墟镇，2=丛林废墟镇，3=自然湖泊与弯道。</summary>
+        /// <summary>
+        /// 切换 7 大镜头预设：
+        /// 0=开局原野，1=荒漠废墟镇，2=丛林废墟镇，3=自然湖泊与弯道，
+        /// 4=高山与大悬崖，5=广袤大草原，6=蔚蓝海湾与沙滩。
+        /// </summary>
         public void FocusPreset(int presetIndex)
         {
             Vector3 lookAt;
             Vector3 camOffset;
-            if (presetIndex == 1)
+            bool preserveLookAtY = false;
+
+            switch (presetIndex)
             {
-                lookAt = _town0Pos;
-                camOffset = new Vector3(-28f, 26f, -30f);
-            }
-            else if (presetIndex == 2)
-            {
-                lookAt = _town1Pos;
-                camOffset = new Vector3(-34f, 30f, -36f);
-            }
-            else if (presetIndex == 3)
-            {
-                lookAt = _lakeCurvePos;
-                camOffset = _lakeCurveCamOffset;
-            }
-            else
-            {
-                float h0 = SampleGroundHeight(0f, 0f);
-                lookAt = new Vector3(0f, h0, 0f);
-                camOffset = new Vector3(-34f, 28f, -38f);
+                case 1:
+                    lookAt = _town0Pos;
+                    camOffset = new Vector3(-28f, 26f, -30f);
+                    break;
+                case 2:
+                    lookAt = _town1Pos;
+                    camOffset = new Vector3(-34f, 30f, -36f);
+                    break;
+                case 3:
+                    lookAt = _lakeCurvePos;
+                    camOffset = _lakeCurveCamOffset;
+                    break;
+                case 4:
+                    lookAt = _mountainCliffPos;
+                    camOffset = _mountainCliffCamOffset;
+                    preserveLookAtY = true;
+                    break;
+                case 5:
+                    lookAt = _grasslandPos;
+                    camOffset = _grasslandCamOffset;
+                    break;
+                case 6:
+                    lookAt = _oceanBayPos;
+                    camOffset = _oceanBayCamOffset;
+                    break;
+                default:
+                    float h0 = SampleGroundHeight(0f, 0f);
+                    lookAt = new Vector3(0f, h0, 0f);
+                    camOffset = new Vector3(-34f, 28f, -38f);
+                    break;
             }
 
-            lookAt.y = Mathf.Max(SampleGroundHeight(lookAt.x, lookAt.z), TerrainV6Const.DefaultWaterLevelY);
+            float groundAtLook = SampleGroundHeight(lookAt.x, lookAt.z);
+            lookAt.y = preserveLookAtY
+                ? Mathf.Max(lookAt.y, groundAtLook)
+                : Mathf.Max(groundAtLook, TerrainV6Const.DefaultWaterLevelY);
+
             Vector3 camPos = lookAt + camOffset;
             float camGround = SampleGroundHeight(camPos.x, camPos.z);
             camPos.y = Mathf.Max(camPos.y, Mathf.Max(camGround, TerrainV6Const.DefaultWaterLevelY) + 8f);
@@ -203,7 +238,7 @@ namespace GameLogic.Terrain
             if (SunLight != null)
             {
                 SunLight.shadows = LightShadows.Soft;
-                SunLight.shadowStrength = 0.78f;
+                SunLight.shadowStrength = 0.62f;
                 SunLight.shadowBias = 0.03f;
                 SunLight.shadowNormalBias = 0.35f;
                 RenderSettings.sun = SunLight;
@@ -313,9 +348,17 @@ namespace GameLogic.Terrain
             _town1Pos = new Vector3(-24f, 0f, 76f);
             _lakeCurvePos = new Vector3(-0.5f, 0f, 16.5f);
             _lakeCurveCamOffset = new Vector3(-26f, 22f, -24f);
-            if (_context?.Source == null) return;
+            _mountainCliffPos = new Vector3(135f, 12f, -95f);
+            _mountainCliffCamOffset = new Vector3(-36f, 18f, -34f);
+            _grasslandPos = new Vector3(-130f, 1f, -95f);
+            _grasslandCamOffset = new Vector3(-36f, 24f, -38f);
+            _oceanBayPos = new Vector3(190f, TerrainV6Const.DefaultWaterLevelY, 140f);
+            _oceanBayCamOffset = new Vector3(-30f, 22f, -26f);
 
+            if (_context?.Source == null) return;
             TerrainV6MacroPlan plan = _context.Source.Plan;
+
+            // 1~2. 两座废墟城镇
             var lms = plan.Landmarks;
             if (lms.IsCreated)
             {
@@ -330,9 +373,9 @@ namespace GameLogic.Terrain
                 }
             }
 
-            // 定位最佳“自然湖泊与弯道”观景点：在近中景水体区优先挑靠路弯且水面开阔的湖岸
-            float bestScore = -1f;
-            Vector3 bestPt = new Vector3(-0.5f, SampleGroundHeight(-0.5f, 16.5f), 16.5f);
+            // 3. 自然湖泊与弯道
+            float bestLakeScore = -1f;
+            Vector3 bestLakePt = new Vector3(-0.5f, SampleGroundHeight(-0.5f, 16.5f), 16.5f);
             if (plan.Zones.IsCreated)
             {
                 for (int i = 0; i < plan.Zones.Length; i++)
@@ -347,7 +390,6 @@ namespace GameLogic.Terrain
                     ContinuousTerrainSample s = TerrainV6ContinuousField.Sample(plan, cx, cz);
                     if (s.WaterDepth < 0.15f) continue;
 
-                    // 向外沿湖岸找邻近弯道的视角锚点
                     float score = (z.Kind == MacroZoneKind.LakeBasin ? 3.0f : 2.0f) + Mathf.Clamp01(s.WaterDepth) * 2.0f - dist * 0.012f;
                     for (int k = 0; k < 8; k++)
                     {
@@ -364,14 +406,190 @@ namespace GameLogic.Terrain
                         }
                     }
 
-                    if (score > bestScore)
+                    if (score > bestLakeScore)
                     {
-                        bestScore = score;
-                        bestPt = new Vector3(cx, Mathf.Max(SampleGroundHeight(cx, cz), TerrainV6Const.DefaultWaterLevelY), cz);
+                        bestLakeScore = score;
+                        bestLakePt = new Vector3(cx, Mathf.Max(SampleGroundHeight(cx, cz), TerrainV6Const.DefaultWaterLevelY), cz);
                     }
                 }
             }
-            _lakeCurvePos = bestPt;
+            _lakeCurvePos = bestLakePt;
+
+            // 4. 高山与大悬崖（检索 distCore >= 78m 的 16~26m 最高峰 + 迎阳陡峭岩壁机位）
+            LocateMountainCliff(plan, out _mountainCliffPos, out _mountainCliffCamOffset);
+
+            // 5. 广袤大草原（优先锁定近中景 90~220m 内的 TemperateValley 宽阔草甸斑块）
+            LocateGrassland(plan, out _grasslandPos, out _grasslandCamOffset);
+
+            // 6. 蔚蓝海湾与沙滩（沿 OceanSector 方位自动贴海陆交界金沙滩）
+            LocateOceanBay(plan, out _oceanBayPos, out _oceanBayCamOffset);
+        }
+
+        private void LocateMountainCliff(TerrainV6MacroPlan plan, out Vector3 lookAt, out Vector3 camOffset)
+        {
+            Vector3 sunToLight = -(Quaternion.Euler(31f, 136f, 0f) * Vector3.forward);
+            Vector2 sunXZ = new Vector2(sunToLight.x, sunToLight.z).normalized;
+
+            float bestPeakScore = -1e6f;
+            float peakX = 135f, peakZ = -95f, peakH = 12f;
+
+            for (int gz = -264; gz <= 264; gz += 12)
+            {
+                for (int gx = -264; gx <= 264; gx += 12)
+                {
+                    float dist = Mathf.Sqrt(gx * gx + gz * gz);
+                    if (dist < 78f || dist > 280f) continue;
+                    ContinuousTerrainSample s = TerrainV6ContinuousField.Sample(plan, gx, gz);
+                    if (s.IsOcean != 0 || s.Height < 9.0f) continue;
+
+                    float score = s.Height * 1.65f + Mathf.Min(s.SlopeGrade, 1.5f) * 5.0f - dist * 0.012f;
+                    if (score > bestPeakScore)
+                    {
+                        bestPeakScore = score;
+                        peakX = gx;
+                        peakZ = gz;
+                        peakH = s.Height;
+                    }
+                }
+            }
+
+            // 绕主峰检索最陡峭且受暖金斜射光照亮的岩壁侧面，放置迎面俯仰观景机位
+            float bestCliffScore = -1e6f;
+            Vector3 bestCliffPt = new Vector3(peakX, peakH * 0.65f, peakZ);
+            Vector2 bestOutDir = new Vector2(-0.72f, -0.69f);
+
+            for (int rStep = 1; rStep <= 3; rStep++)
+            {
+                float rad = rStep * 8f;
+                for (int k = 0; k < 12; k++)
+                {
+                    float ang = k * (Mathf.PI * 2f / 12f);
+                    float cx = peakX + Mathf.Cos(ang) * rad;
+                    float cz = peakZ + Mathf.Sin(ang) * rad;
+                    ContinuousTerrainSample s = TerrainV6ContinuousField.Sample(plan, cx, cz);
+                    if (s.IsOcean != 0 || s.SlopeGrade < 0.30f) continue;
+
+                    Vector2 nXZ = new Vector2(s.Normal.x, s.Normal.z);
+                    if (nXZ.sqrMagnitude < 1e-4f) nXZ = new Vector2(Mathf.Cos(ang), Mathf.Sin(ang));
+                    nXZ.Normalize();
+
+                    float sunLit = Vector2.Dot(nXZ, sunXZ);
+                    float cScore = s.Height * 0.75f + Mathf.Min(s.SlopeGrade, 1.6f) * 14.0f + sunLit * 6.5f;
+                    if (cScore > bestCliffScore)
+                    {
+                        bestCliffScore = cScore;
+                        bestCliffPt = new Vector3(cx, Mathf.Lerp(s.Height, peakH, 0.35f), cz);
+                        bestOutDir = nXZ;
+                    }
+                }
+            }
+
+            lookAt = new Vector3(bestCliffPt.x, Mathf.Max(bestCliffPt.y, SampleGroundHeight(bestCliffPt.x, bestCliffPt.z)), bestCliffPt.z);
+            float camRise = Mathf.Clamp(peakH - lookAt.y + 15f, 13f, 24f);
+            camOffset = new Vector3(bestOutDir.x * 44f, camRise, bestOutDir.y * 44f);
+        }
+
+        private void LocateGrassland(TerrainV6MacroPlan plan, out Vector3 lookAt, out Vector3 camOffset)
+        {
+            camOffset = new Vector3(-36f, 24f, -38f);
+            float bestScore = -1e6f;
+            float gx = -130f, gz = -95f;
+            bool found = false;
+
+            if (plan.Zones.IsCreated)
+            {
+                for (int i = 0; i < plan.Zones.Length; i++)
+                {
+                    MacroZoneV6 z = plan.Zones[i];
+                    if (z.Kind != MacroZoneKind.NaturalBiomePatch || z.BiomeId != BiomeIdV6.TemperateValley) continue;
+                    float dist = Mathf.Sqrt((float)z.Ax * z.Ax + (float)z.Ay * z.Ay);
+                    float score = (z.Radius >= 65 ? 120f : 0f) + z.Radius * 1.2f - Mathf.Abs(dist - 155f) * 0.35f;
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        gx = z.Ax;
+                        gz = z.Ay;
+                        found = true;
+                    }
+                }
+            }
+
+            if (!found)
+            {
+                for (int z = -220; z <= 220; z += 16)
+                {
+                    for (int x = -220; x <= 220; x += 16)
+                    {
+                        ContinuousTerrainSample s = TerrainV6ContinuousField.Sample(plan, x, z);
+                        if (s.DominantBiome != BiomeIdV6.TemperateValley || s.WaterDepth > 0f || s.IsOcean != 0) continue;
+                        float dist = Mathf.Sqrt(x * x + z * z);
+                        float score = 20f - s.SlopeGrade * 12f - Mathf.Abs(dist - 140f) * 0.08f;
+                        if (score > bestScore)
+                        {
+                            bestScore = score;
+                            gx = x;
+                            gz = z;
+                            found = true;
+                        }
+                    }
+                }
+            }
+
+            lookAt = new Vector3(gx, SampleGroundHeight(gx, gz), gz);
+        }
+
+        private void LocateOceanBay(TerrainV6MacroPlan plan, out Vector3 lookAt, out Vector3 camOffset)
+        {
+            float oceanMidDeg = 42f;
+            float coastDist = 210f;
+            if (plan.Zones.IsCreated)
+            {
+                for (int i = 0; i < plan.Zones.Length; i++)
+                {
+                    MacroZoneV6 z = plan.Zones[i];
+                    if (z.Kind == MacroZoneKind.OceanSector)
+                    {
+                        oceanMidDeg = (int)z.SubSeed;
+                        coastDist = Mathf.Max(130f, z.Radius);
+                        break;
+                    }
+                }
+            }
+
+            float bestScore = -1e6f;
+            Vector2 bestShore = new Vector2(Mathf.Cos(oceanMidDeg * Mathf.Deg2Rad), Mathf.Sin(oceanMidDeg * Mathf.Deg2Rad)) * coastDist;
+            Vector2 bestOutDir = bestShore.normalized;
+
+            float[] degOffsets = { 0f, -10f, 10f, -20f, 20f };
+            for (int a = 0; a < degOffsets.Length; a++)
+            {
+                float rad = (oceanMidDeg + degOffsets[a]) * Mathf.Deg2Rad;
+                Vector2 dir = new Vector2(Mathf.Cos(rad), Mathf.Sin(rad));
+                float prevH = 10f;
+                for (float r = Mathf.Max(90f, coastDist - 75f); r <= coastDist + 95f; r += 4f)
+                {
+                    Vector2 p = dir * r;
+                    ContinuousTerrainSample s = TerrainV6ContinuousField.Sample(plan, p.x, p.y);
+                    if (prevH > TerrainV6Const.DefaultWaterLevelY && s.Height <= TerrainV6Const.DefaultWaterLevelY)
+                    {
+                        ContinuousTerrainSample dryS = TerrainV6ContinuousField.Sample(plan, p.x - dir.x * 10f, p.y - dir.y * 10f);
+                        float score = 15f - dryS.SlopeGrade * 18f - Mathf.Abs(degOffsets[a]) * 0.15f;
+                        if (score > bestScore)
+                        {
+                            bestScore = score;
+                            bestShore = p + dir * 6f;
+                            bestOutDir = dir;
+                        }
+                        break;
+                    }
+                    prevH = s.Height;
+                }
+            }
+
+            Vector2 sideDir = new Vector2(-bestOutDir.y, bestOutDir.x);
+            lookAt = new Vector3(bestShore.x, TerrainV6Const.DefaultWaterLevelY, bestShore.y);
+            Vector2 camXZ = -bestOutDir * 32f + sideDir * 24f;
+            camOffset = new Vector3(camXZ.x, 22f, camXZ.y);
         }
 
         private void AlignBaseAnchorsToGround()
@@ -397,6 +615,9 @@ namespace GameLogic.Terrain
             if (Input.GetKeyDown(KeyCode.Alpha2)) FocusPreset(1);
             if (Input.GetKeyDown(KeyCode.Alpha3)) FocusPreset(2);
             if (Input.GetKeyDown(KeyCode.Alpha4)) FocusPreset(3);
+            if (Input.GetKeyDown(KeyCode.Alpha5)) FocusPreset(4);
+            if (Input.GetKeyDown(KeyCode.Alpha6)) FocusPreset(5);
+            if (Input.GetKeyDown(KeyCode.Alpha7)) FocusPreset(6);
 
             if (Input.GetMouseButton(1))
             {
@@ -429,7 +650,6 @@ namespace GameLogic.Terrain
             bool radiusChanged = ViewRadiusChunks != _lastViewRadius;
             if (radiusChanged) _lastViewRadius = ViewRadiusChunks;
 
-            // Play 模式下 SyncWindow 内部已统一提交间接绘制桶，不要再挂 beginCameraRendering 重复提交
             _presenter.SyncWindow(_currentFocusPos, ViewRadiusChunks, _timeOfDay01, dt, buildAllImmediate: radiusChanged, SunLight);
             ApplyAtmosphereToScene();
             _ambientDust?.Follow(_currentFocusPos, GetDayFactor());
@@ -445,38 +665,39 @@ namespace GameLogic.Terrain
         {
             float t = Mathf.Repeat(_timeOfDay01, 1f);
             float dayFactor = GetDayFactor();
-            float noonBlend = Mathf.Clamp01((dayFactor - 0.85f) / 0.15f);
-            float twilightBand = Mathf.Clamp01(1f - Mathf.Abs(dayFactor - 0.77f) * 2.5f);
+            // brightDay 在默认黄昏 0.72f (dayFactor=0.77) 达到 1.0，而在深夜 0.02f (dayFactor=0.06) 保持 0.0
+            float brightDay = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.08f, 0.68f, dayFactor));
+            float noonBlend = Mathf.Clamp01((dayFactor - 0.88f) / 0.12f);
 
-            // 太阳角度：夜晚保持冷月斜光，黄昏保持低仰角暖金长投影，正午适度抬高
-            float elev = Mathf.Lerp(28f, Mathf.Lerp(31f, 52f, noonBlend), dayFactor);
+            float elev = Mathf.Lerp(28f, Mathf.Lerp(31f, 50f, noonBlend), brightDay);
             float azim = Mathf.Lerp(136f, 146f, t);
 
             Color nightSun = new Color(0.55f, 0.65f, 0.92f, 1f);
-            Color duskSun = new Color(1.0f, 0.85f, 0.65f, 1f);
-            Color noonSun = new Color(1.0f, 0.95f, 0.87f, 1f);
-            Color daySun = Color.Lerp(noonSun, duskSun, Mathf.Max(twilightBand, 0.25f * (1f - noonBlend)));
-            Color finalSun = Color.Lerp(nightSun, daySun, Mathf.SmoothStep(0f, 1f, dayFactor));
-            float finalIntensity = Mathf.Lerp(0.42f, Mathf.Lerp(1.56f, 1.62f, noonBlend), dayFactor);
+            Color warmGoldSun = new Color(1.0f, 0.90f, 0.74f, 1f);
+            Color noonSun = new Color(1.0f, 0.95f, 0.86f, 1f);
+            Color daySun = Color.Lerp(warmGoldSun, noonSun, noonBlend * 0.65f);
+            Color finalSun = Color.Lerp(nightSun, daySun, brightDay);
+            float finalIntensity = Mathf.Lerp(0.42f, Mathf.Lerp(2.05f, 2.12f, noonBlend), brightDay);
 
             if (SunLight != null)
             {
                 SunLight.transform.rotation = Quaternion.Euler(elev, azim, 0f);
                 SunLight.color = finalSun;
                 SunLight.intensity = finalIntensity;
+                SunLight.shadowStrength = Mathf.Lerp(0.72f, 0.62f, brightDay);
             }
 
-            Color ambSky = Color.Lerp(new Color(0.16f, 0.21f, 0.30f), new Color(0.45f, 0.51f, 0.56f), dayFactor);
-            Color ambEq = Color.Lerp(new Color(0.12f, 0.16f, 0.24f), new Color(0.50f, 0.44f, 0.36f), dayFactor);
-            Color ambGnd = Color.Lerp(new Color(0.08f, 0.10f, 0.15f), new Color(0.24f, 0.20f, 0.16f), dayFactor);
-            Color fogCol = Color.Lerp(new Color(0.10f, 0.14f, 0.22f, 1f), new Color(0.78f, 0.70f, 0.59f, 1f), dayFactor);
+            Color ambSky = Color.Lerp(new Color(0.16f, 0.21f, 0.30f), new Color(0.58f, 0.64f, 0.70f), brightDay);
+            Color ambEq = Color.Lerp(new Color(0.12f, 0.16f, 0.24f), new Color(0.64f, 0.56f, 0.46f), brightDay);
+            Color ambGnd = Color.Lerp(new Color(0.08f, 0.10f, 0.15f), new Color(0.36f, 0.30f, 0.24f), brightDay);
+            Color fogCol = Color.Lerp(new Color(0.10f, 0.14f, 0.22f, 1f), new Color(0.85f, 0.77f, 0.65f, 1f), brightDay);
 
             if (_presenter != null)
             {
                 var snap = _presenter.Atmosphere.CurrentSnapshot;
-                if (snap.FogColor.a > 0.001f && dayFactor > 0.15f)
+                if (snap.FogColor.a > 0.001f && brightDay > 0.25f)
                 {
-                    fogCol = Color.Lerp(fogCol, snap.FogColor, 0.35f);
+                    fogCol = Color.Lerp(fogCol, snap.FogColor, 0.22f);
                 }
             }
 
@@ -487,8 +708,8 @@ namespace GameLogic.Terrain
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Linear;
             RenderSettings.fogColor = fogCol;
-            RenderSettings.fogStartDistance = 135f;
-            RenderSettings.fogEndDistance = 320f;
+            RenderSettings.fogStartDistance = 145f;
+            RenderSettings.fogEndDistance = 335f;
 
             if (_cam != null)
             {
@@ -508,7 +729,6 @@ namespace GameLogic.Terrain
             return TerrainV6ContinuousField.SampleHeight(_context.Source.Plan, wx, wz) + offsetY;
         }
 
-        /// <summary>沿相机视线迭代求交连续起伏地形高度，确保在山丘/谷地漫游时焦点始终准确。</summary>
         private Vector3 ComputeCameraGroundFocus()
         {
             Vector3 origin = transform.position;
@@ -636,14 +856,14 @@ namespace GameLogic.Terrain
             if (!_showUi || !_initialized || _presenter == null) return;
             EnsureGuiStyles();
 
-            GUILayout.BeginArea(new Rect(18, 18, 392, 512), _panelStyle);
+            GUILayout.BeginArea(new Rect(18, 18, 404, 576), _panelStyle);
             GUILayout.Label("地球新地形 · 自由飞图验收场", _titleStyle);
-            GUILayout.Label("WASD 移动 · 右键转动视角 · 滚轮推拉 · Q/E 升降\nShift 加速 · 1~4 快速切机位 · 空格回起点 · Tab 隐藏面板", _labelStyle);
+            GUILayout.Label("WASD 移动 · 右键转动视角 · 滚轮推拉 · Q/E 升降\nShift 加速 · 1~7 快速切机位 · 空格回起点 · Tab 隐藏面板", _labelStyle);
             GUILayout.Space(6);
 
             GUILayout.BeginHorizontal();
             GUILayout.Label("种子", _labelStyle, GUILayout.Width(36));
-            _seedInput = GUILayout.TextField(_seedInput, GUILayout.Width(138));
+            _seedInput = GUILayout.TextField(_seedInput, GUILayout.Width(144));
             if (GUILayout.Button("生成", _buttonStyle, GUILayout.Width(76)) && int.TryParse(_seedInput, out int parsed))
             {
                 RebuildWorld(parsed, resetCamera: false);
@@ -655,7 +875,7 @@ namespace GameLogic.Terrain
             GUILayout.EndHorizontal();
 
             GUILayout.Space(4);
-            GUILayout.Label("一键飞到重点区域：", _labelStyle);
+            GUILayout.Label("一键飞到 7 大地貌区域：", _labelStyle);
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("1 开局原野", _buttonStyle)) FocusPreset(0);
             if (GUILayout.Button("2 荒漠废墟镇", _buttonStyle)) FocusPreset(1);
@@ -664,12 +884,17 @@ namespace GameLogic.Terrain
             if (GUILayout.Button("3 丛林废墟镇", _buttonStyle)) FocusPreset(2);
             if (GUILayout.Button("4 自然湖泊与弯道", _buttonStyle)) FocusPreset(3);
             GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("5 高山与大悬崖", _buttonStyle)) FocusPreset(4);
+            if (GUILayout.Button("6 广袤大草原", _buttonStyle)) FocusPreset(5);
+            GUILayout.EndHorizontal();
+            if (GUILayout.Button("7 蔚蓝海湾与沙滩", _buttonStyle)) FocusPreset(6);
 
             GUILayout.Space(4);
             int totalMinutes = Mathf.RoundToInt(Mathf.Repeat(_timeOfDay01, 1f) * 1440f) % 1440;
             GUILayout.Label($"当前时刻：{totalMinutes / 60:00}:{totalMinutes % 60:00}", _labelStyle);
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("暖金黄昏", _buttonStyle)) { _timeOfDay01 = 0.72f; ApplyAtmosphereToScene(); }
+            if (GUILayout.Button("明快暖金", _buttonStyle)) { _timeOfDay01 = 0.72f; ApplyAtmosphereToScene(); }
             if (GUILayout.Button("晴朗正午", _buttonStyle)) { _timeOfDay01 = 0.50f; ApplyAtmosphereToScene(); }
             if (GUILayout.Button("冷蓝深夜", _buttonStyle)) { _timeOfDay01 = 0.02f; ApplyAtmosphereToScene(); }
             GUILayout.EndHorizontal();
@@ -715,7 +940,7 @@ namespace GameLogic.Terrain
             float slopeDeg = Mathf.Atan(cs.SlopeGrade) * Mathf.Rad2Deg;
             string extraTag = cs.WaterDepth > 0.05f
                 ? $"水深 {cs.WaterDepth:F2}m"
-                : (cs.RoadMask > 0.35f ? "弯曲土路" : "自然地表");
+                : (cs.RoadMask > 0.35f ? "弯曲公路" : "自然地表");
             float fps = 1f / Mathf.Max(0.001f, _smoothedFrame);
             GUILayout.Label($"当前生态：{BiomeDisplayName(cs.DominantBiome)} | 坐标 ({fx:F0}, {fz:F0}) | {fps:F0} 帧/秒", _labelStyle);
             GUILayout.Label($"连续海拔：{cs.Height:F2}m · 坡度 {slopeDeg:F1}° · {extraTag}", _labelStyle);
@@ -742,7 +967,7 @@ namespace GameLogic.Terrain
                 case BiomeIdV6.WastelandFringe: return "荒原外缘带";
                 case BiomeIdV6.OceanShelf: return "海岸与外海";
                 case BiomeIdV6.OvergrownJungle: return "蔓生废土丛林";
-                case BiomeIdV6.TemperateValley: return "温带草甸河谷";
+                case BiomeIdV6.TemperateValley: return "温带大草原";
                 default: return "未知野地";
             }
         }

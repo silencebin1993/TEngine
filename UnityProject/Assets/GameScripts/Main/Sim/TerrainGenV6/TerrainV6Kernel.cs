@@ -21,6 +21,7 @@ namespace BinGames.Sim.TerrainGenV6
             public NativeArray<byte> Hazard;
             public NativeArray<ChunkSemanticCell> Semantic;
             public NativeArray<Color32> Control34;
+            public NativeArray<Color32> Blend34;
         }
 
         private readonly SlotBuffer[] _slots;
@@ -38,6 +39,7 @@ namespace BinGames.Sim.TerrainGenV6
                     Hazard = new NativeArray<byte>(TerrainV6Const.ChunkCells, Allocator.Persistent),
                     Semantic = new NativeArray<ChunkSemanticCell>(TerrainV6Const.ChunkCells, Allocator.Persistent),
                     Control34 = new NativeArray<Color32>(TerrainV6Const.ControlCells, Allocator.Persistent),
+                    Blend34 = new NativeArray<Color32>(TerrainV6Const.ControlCells, Allocator.Persistent),
                 };
             }
         }
@@ -77,6 +79,17 @@ namespace BinGames.Sim.TerrainGenV6
             ChunkSemanticCell[] dstSemantic,
             Color32[] dstControl34)
         {
+            CompleteSlot(slotIndex, dstTerrain, dstHazard, dstSemantic, dstControl34, null);
+        }
+
+        public void CompleteSlot(
+            int slotIndex,
+            byte[] dstTerrain,
+            byte[] dstHazard,
+            ChunkSemanticCell[] dstSemantic,
+            Color32[] dstControl34,
+            Color32[] dstBlend34)
+        {
             if (slotIndex < 0 || slotIndex >= _slots.Length || !_slots[slotIndex].InUse) return;
             _slots[slotIndex].Handle.Complete();
 
@@ -84,11 +97,12 @@ namespace BinGames.Sim.TerrainGenV6
             if (dstHazard != null) _slots[slotIndex].Hazard.CopyTo(dstHazard);
             if (dstSemantic != null) _slots[slotIndex].Semantic.CopyTo(dstSemantic);
             if (dstControl34 != null) _slots[slotIndex].Control34.CopyTo(dstControl34);
+            if (dstBlend34 != null) _slots[slotIndex].Blend34.CopyTo(dstBlend34);
 
             _slots[slotIndex].InUse = false;
         }
 
-        /// <summary>同步生成单个 Chunk（与异步工作线程结果逐字节一致）。</summary>
+        /// <summary>同步生成单个 Chunk（兼容旧 7 参签名，与异步工作线程结果逐字节一致）。</summary>
         public void GenerateChunkImmediate(
             TerrainV6MacroPlan plan,
             int cx,
@@ -97,6 +111,20 @@ namespace BinGames.Sim.TerrainGenV6
             byte[] dstHazard,
             ChunkSemanticCell[] dstSemantic,
             Color32[] dstControl34)
+        {
+            GenerateChunkImmediate(plan, cx, cy, dstTerrain, dstHazard, dstSemantic, dstControl34, null);
+        }
+
+        /// <summary>同步生成单个 Chunk 并输出 34x34 双线性连续权重图 dstBlend34。</summary>
+        public void GenerateChunkImmediate(
+            TerrainV6MacroPlan plan,
+            int cx,
+            int cy,
+            byte[] dstTerrain,
+            byte[] dstHazard,
+            ChunkSemanticCell[] dstSemantic,
+            Color32[] dstControl34,
+            Color32[] dstBlend34)
         {
             if (_disposed || plan == null || !plan.IsCreated) return;
             int slot = 0;
@@ -112,6 +140,7 @@ namespace BinGames.Sim.TerrainGenV6
             if (dstHazard != null) _slots[slot].Hazard.CopyTo(dstHazard);
             if (dstSemantic != null) _slots[slot].Semantic.CopyTo(dstSemantic);
             if (dstControl34 != null) _slots[slot].Control34.CopyTo(dstControl34);
+            if (dstBlend34 != null) _slots[slot].Blend34.CopyTo(dstBlend34);
         }
 
         private void BuildJob(TerrainV6MacroPlan plan, int cx, int cy, int slotIndex, out JobGenerateChunkV6 job)
@@ -145,6 +174,7 @@ namespace BinGames.Sim.TerrainGenV6
                 OutHazard = _slots[slotIndex].Hazard,
                 OutSemantic = _slots[slotIndex].Semantic,
                 OutControlPixels34 = _slots[slotIndex].Control34,
+                OutBlendPixels34 = _slots[slotIndex].Blend34,
             };
         }
 
@@ -163,6 +193,7 @@ namespace BinGames.Sim.TerrainGenV6
                 if (_slots[i].Hazard.IsCreated) _slots[i].Hazard.Dispose();
                 if (_slots[i].Semantic.IsCreated) _slots[i].Semantic.Dispose();
                 if (_slots[i].Control34.IsCreated) _slots[i].Control34.Dispose();
+                if (_slots[i].Blend34.IsCreated) _slots[i].Blend34.Dispose();
             }
         }
     }

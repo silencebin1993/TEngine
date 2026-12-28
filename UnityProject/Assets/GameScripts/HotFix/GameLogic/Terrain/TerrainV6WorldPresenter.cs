@@ -13,8 +13,8 @@ namespace GameLogic.Terrain
 {
     /// <summary>
     /// GenV6 热更表现调度器：
-    /// - 按镜头位置驱动 3 级 Chunk LOD（0..2=LOD0, 3..5=LOD1, >=6=LOD2）；
-    /// - 按每帧集成预算分帧构建网格与 34x34 控制图并上传；
+    /// - 按镜头位置驱动 3 级 Chunk LOD（0..3=LOD0 7x7近中景防跨块水下LOD错位, 4..5=LOD1, >=6=LOD2）；
+    /// - 按每帧集成预算分帧构建网格、34x34 控制图与 34x34 硬件 Bilinear 连续权重图并上传；
     /// - 同步 6 时刻太阳角与跨生态 2s 平滑氛围过渡；
     /// - 支持正式战役的实时逻辑区块（地形改造/污染/探索迷雾/建筑占位）零 GC 融合同步。
     /// </summary>
@@ -85,6 +85,7 @@ namespace GameLogic.Terrain
         private readonly byte[] _mergedTerrain36 = new byte[TerrainV6Const.MeshHaloCells];
         private readonly ChunkSemanticCell[] _mergedSemantic36 = new ChunkSemanticCell[TerrainV6Const.MeshHaloCells];
         private readonly Color32[] _mergedControl34 = new Color32[TerrainV6Const.ControlCells];
+        private readonly Color32[] _mergedBlend34 = new Color32[TerrainV6Const.ControlCells];
         private readonly List<Matrix4x4> _primaryRocksScratch = new List<Matrix4x4>(32);
         private readonly List<Matrix4x4> _variantRocksScratch = new List<Matrix4x4>(32);
         private float _rockPrimaryBaseScale = 0.7f;
@@ -205,7 +206,7 @@ namespace GameLogic.Terrain
                     int dx = cx - focusCx;
                     int dy = cy - focusCy;
                     int cheb = Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dy));
-                    byte targetLod = cheb <= 2 ? (byte)TerrainV6LodLevel.Lod0_Full32
+                    byte targetLod = cheb <= 3 ? (byte)TerrainV6LodLevel.Lod0_Full32
                         : (cheb <= 5 ? (byte)TerrainV6LodLevel.Lod1_Half16 : (byte)TerrainV6LodLevel.Lod2_Coarse8);
 
                     long key = TerrainV6Math.PackChunkKey(cx, cy);
@@ -225,7 +226,7 @@ namespace GameLogic.Terrain
                 long key = TerrainV6Math.PackChunkKey(cc.X, cc.Y);
                 TerrainV6GridSource.ChunkData chunkData = _context.Source.GetOrGenerateChunk(cc.X, cc.Y);
 
-                var slot = _renderer.AcquireOrUpdateSlot(key, cc.X, cc.Y, cc.Lod, chunkData.ControlPixels34, out Mesh gMesh, out Mesh wMesh);
+                var slot = _renderer.AcquireOrUpdateSlot(key, cc.X, cc.Y, cc.Lod, chunkData.ControlPixels34, chunkData.BlendPixels34, out Mesh gMesh, out Mesh wMesh);
                 FillHalo36And34(cc.X, cc.Y, chunkData.Terrain, chunkData.Semantic, null);
                 TerrainV6MeshBuilder.BuildChunkTerrainMeshContinuous(_context.Source.Plan, cc.X, cc.Y, _mergedTerrain36, _mergedSemantic36, (TerrainV6LodLevel)cc.Lod, gMesh, controlSlice: slot.ControlSlice, planetId: _context.PlanetId);
                 bool hasWater = TerrainV6MeshBuilder.BuildChunkWaterMesh(_mergedTerrain34, (TerrainV6LodLevel)cc.Lod, wMesh);
@@ -370,7 +371,7 @@ namespace GameLogic.Terrain
                     int dx = cx - focusCx;
                     int dy = cy - focusCy;
                     int cheb = Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dy));
-                    byte targetLod = cheb <= 2 ? (byte)TerrainV6LodLevel.Lod0_Full32
+                    byte targetLod = cheb <= 3 ? (byte)TerrainV6LodLevel.Lod0_Full32
                         : (cheb <= 5 ? (byte)TerrainV6LodLevel.Lod1_Half16 : (byte)TerrainV6LodLevel.Lod2_Coarse8);
 
                     HomeGridMap.Chunk logicChunk = map.TryGetLoaded(cx, cy);
@@ -407,7 +408,7 @@ namespace GameLogic.Terrain
                 MergeCampaignChunkData(baseData, logicChunk, map, cc.X, cc.Y, pollutionView);
                 FillHalo36And34(cc.X, cc.Y, _mergedTerrain, _mergedSemantic, map);
 
-                var slot = _renderer.AcquireOrUpdateSlot(key, cc.X, cc.Y, cc.Lod, _mergedControl34, out Mesh gMesh, out Mesh wMesh);
+                var slot = _renderer.AcquireOrUpdateSlot(key, cc.X, cc.Y, cc.Lod, _mergedControl34, _mergedBlend34, out Mesh gMesh, out Mesh wMesh);
                 TerrainV6MeshBuilder.BuildChunkTerrainMeshContinuous(_context.Source.Plan, cc.X, cc.Y, _mergedTerrain36, _mergedSemantic36, (TerrainV6LodLevel)cc.Lod, gMesh, controlSlice: slot.ControlSlice, planetId: _context.PlanetId);
                 bool hasWater = TerrainV6MeshBuilder.BuildChunkWaterMesh(_mergedTerrain34, (TerrainV6LodLevel)cc.Lod, wMesh);
                 _renderer.SetSlotWaterVisible(slot, hasWater);
@@ -577,6 +578,7 @@ namespace GameLogic.Terrain
             const int CS = TerrainV6Const.ChunkSize;
             Array.Copy(baseData.Semantic, _mergedSemantic, TerrainV6Const.ChunkCells);
             Array.Copy(baseData.ControlPixels34, _mergedControl34, TerrainV6Const.ControlCells);
+            Array.Copy(baseData.BlendPixels34, _mergedBlend34, TerrainV6Const.ControlCells);
 
             if (logicChunk == null)
             {
@@ -637,6 +639,22 @@ namespace GameLogic.Terrain
                     byte gByte = (byte)((sem.BiomeId & 15) | edgeHi);
                     byte bByte = (byte)((haz & 3) | ((purified2 & 3) << 2) | ((tactical4 & 15) << 4));
                     _mergedControl34[ctrlIdx] = new Color32(rByte, gByte, bByte, fogByte);
+
+                    byte baseCode = baseData.Terrain[idx];
+                    if (realCode != baseCode)
+                    {
+                        Color32 bPx = _mergedBlend34[ctrlIdx];
+                        if (realCode == TerrainCodeV6.Road) bPx.r = 255;
+                        else if (baseCode == TerrainCodeV6.Road) bPx.r = 0;
+
+                        bool realSoft = realCode == TerrainCodeV6.Oil || realCode == TerrainCodeV6.OreMetal ||
+                                        realCode == TerrainCodeV6.OreRare || realCode == TerrainCodeV6.Ruin;
+                        bool baseSoft = baseCode == TerrainCodeV6.Oil || baseCode == TerrainCodeV6.OreMetal ||
+                                        baseCode == TerrainCodeV6.OreRare || baseCode == TerrainCodeV6.Ruin;
+                        if (realSoft && !baseSoft) bPx.a = 230;
+                        else if (!realSoft && baseSoft) bPx.a = 0;
+                        _mergedBlend34[ctrlIdx] = bPx;
+                    }
                 }
             }
 

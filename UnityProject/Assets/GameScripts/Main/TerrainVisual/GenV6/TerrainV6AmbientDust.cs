@@ -33,7 +33,7 @@ namespace BinGames.TerrainVisual.GenV6
             main.startLifetime = new ParticleSystem.MinMaxCurve(4.5f, 7.5f);
             main.startSpeed = new ParticleSystem.MinMaxCurve(0.25f, 0.7f);
             main.startSize = new ParticleSystem.MinMaxCurve(1.4f, 3.6f);
-            main.startColor = new Color(0.90f, 0.78f, 0.61f, 0.14f); // 低饱和暖金半透 #E6C79C
+            main.startColor = new Color(0.95f, 0.86f, 0.72f, 0.13f); // 明快低饱和暖金半透沙尘
             main.gravityModifier = 0f;
 
             var emission = _ps.emission;
@@ -57,8 +57,8 @@ namespace BinGames.TerrainVisual.GenV6
             col.enabled = true;
             var grad = new Gradient();
             grad.SetKeys(
-                new[] { new GradientColorKey(new Color(0.90f, 0.78f, 0.61f), 0f), new GradientColorKey(new Color(0.90f, 0.78f, 0.61f), 1f) },
-                new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(0.16f, 0.25f), new GradientAlphaKey(0.14f, 0.75f), new GradientAlphaKey(0f, 1f) });
+                new[] { new GradientColorKey(new Color(0.95f, 0.86f, 0.72f), 0f), new GradientColorKey(new Color(0.95f, 0.86f, 0.72f), 1f) },
+                new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(0.14f, 0.25f), new GradientAlphaKey(0.12f, 0.75f), new GradientAlphaKey(0f, 1f) });
             col.color = grad;
 
             var psr = _go.GetComponent<ParticleSystemRenderer>();
@@ -75,8 +75,8 @@ namespace BinGames.TerrainVisual.GenV6
                     name = "TerrainV6_AmbientDustMat",
                     enableInstancing = false,
                 };
-                if (_mat.HasProperty("_BaseColor")) _mat.SetColor("_BaseColor", new Color(0.90f, 0.78f, 0.61f, 0.20f));
-                if (_mat.HasProperty("_Color")) _mat.SetColor("_Color", new Color(0.90f, 0.78f, 0.61f, 0.20f));
+                if (_mat.HasProperty("_BaseColor")) _mat.SetColor("_BaseColor", new Color(0.95f, 0.86f, 0.72f, 0.18f));
+                if (_mat.HasProperty("_Color")) _mat.SetColor("_Color", new Color(0.95f, 0.86f, 0.72f, 0.18f));
                 if (_mat.HasProperty("_Surface")) _mat.SetFloat("_Surface", 1f); // Transparent
                 if (_mat.HasProperty("_ZWrite")) _mat.SetFloat("_ZWrite", 0f);
                 if (_mat.HasProperty("_SrcBlend")) _mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
@@ -90,9 +90,9 @@ namespace BinGames.TerrainVisual.GenV6
         {
             if (_disposed || _go == null) return;
             _go.transform.position = new Vector3(focusWorldPos.x, focusWorldPos.y, focusWorldPos.z);
-            float alpha = Mathf.Lerp(0.05f, 0.16f, Mathf.Clamp01(daylight01));
+            float alpha = Mathf.Lerp(0.04f, 0.14f, Mathf.Clamp01(daylight01));
             var main = _ps.main;
-            main.startColor = new Color(0.90f, 0.78f, 0.61f, alpha);
+            main.startColor = new Color(0.95f, 0.86f, 0.72f, alpha);
         }
 
         public void SetVisible(bool visible)

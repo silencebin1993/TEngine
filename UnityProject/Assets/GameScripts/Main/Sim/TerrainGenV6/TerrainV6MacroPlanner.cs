@@ -340,10 +340,10 @@ namespace BinGames.Sim.TerrainGenV6
                         Ay = factions[i].Cy,
                         Radius = factions[i].Radius,
                         OuterRadius = totalRad,
-                        MinX = factions[i].Cx - totalRad - 48,
-                        MinY = factions[i].Cy - totalRad - 48,
-                        MaxX = factions[i].Cx + totalRad + 48,
-                        MaxY = factions[i].Cy + totalRad + 48,
+                        MinX = factions[i].Cx - totalRad - 64,
+                        MinY = factions[i].Cy - totalRad - 64,
+                        MaxX = factions[i].Cx + totalRad + 64,
+                        MaxY = factions[i].Cy + totalRad + 64,
                         SubSeed = factions[i].Seed,
                     });
                 }
@@ -358,14 +358,14 @@ namespace BinGames.Sim.TerrainGenV6
                     Ay = factions[i].Cy,
                     Radius = factions[i].Radius,
                     OuterRadius = totalRad,
-                    MinX = factions[i].Cx - totalRad - 48,
-                    MinY = factions[i].Cy - totalRad - 48,
-                    MaxX = factions[i].Cx + totalRad + 48,
-                    MaxY = factions[i].Cy + totalRad + 48,
+                    MinX = factions[i].Cx - totalRad - 64,
+                    MinY = factions[i].Cy - totalRad - 64,
+                    MaxX = factions[i].Cx + totalRad + 64,
+                    MaxY = factions[i].Cy + totalRad + 64,
                     SubSeed = factions[i].Seed,
                 });
 
-                // 沉淀湖（BiomeId == 3）加不规则湖盆与低污染堤道（AABB 预留域翘曲 36m 边距）
+                // 沉淀湖（BiomeId == 3）加不规则湖盆与低污染堤道（AABB 预留 OuterRadius + 64m 防域翘曲跨桶漏收）
                 if (hasOcean && factions[i].BiomeId == 3)
                 {
                     AddZone(ref zoneList, new MacroZoneV6
@@ -378,10 +378,10 @@ namespace BinGames.Sim.TerrainGenV6
                         Ay = factions[i].Cy,
                         Radius = 90,
                         OuterRadius = 140,
-                        MinX = factions[i].Cx - 178,
-                        MinY = factions[i].Cy - 178,
-                        MaxX = factions[i].Cx + 178,
-                        MaxY = factions[i].Cy + 178,
+                        MinX = factions[i].Cx - 204,
+                        MinY = factions[i].Cy - 204,
+                        MaxX = factions[i].Cx + 204,
+                        MaxY = factions[i].Cy + 204,
                         SubSeed = factions[i].Seed ^ 0x4C414B45u,
                     });
                 }
@@ -429,18 +429,44 @@ namespace BinGames.Sim.TerrainGenV6
                     Ax = wtX,
                     Ay = wtY,
                     Radius = 220,
-                    MinX = wtX - 240,
-                    MinY = wtY - 240,
-                    MaxX = wtX + 240,
-                    MaxY = wtY + 240,
+                    MinX = wtX - 284,
+                    MinY = wtY - 284,
+                    MaxX = wtX + 284,
+                    MaxY = wtY + 284,
                     SubSeed = s2 ^ 0x57545253u,
                 });
             }
 
-            // M2.5: 地球原始自然生态斑块（外围丛林 BiomeId=8 + 温带草甸河谷 BiomeId=9，严禁产出 BiomeId=5）
+            // M2.5: 地球原始自然生态斑块（近中景温带大草原 90~220m + 外围大型丛林/温带草原带，严禁产出 BiomeId=5，AABB 扩足 OuterRadius+64m）
             if (hasOcean)
             {
                 uint s25 = TerrainV6Math.DeriveStageSeed(planetSeed, 25u, planet.GenVersion);
+
+                // 确保近中景（90~220m）存在一片广袤开阔的温带大草原（半径 72~92m，避开外海扇区与荒漠/丛林双样板镇主方位）
+                uint gh = TerrainV6Math.Hash(s25, 99u, 1u, 0x47524153u);
+                int grassDeg = (oceanMidDeg + 176 + TerrainV6Math.RangeInt(gh, -18, 19) + 360) % 360;
+                int grassDist = TerrainV6Math.RangeInt(gh >> 8, 128, 182);
+                int grassRad = TerrainV6Math.RangeInt(gh >> 16, 72, 93);
+                int grassOuter = grassRad + 24;
+                TerrainV6Math.SinCosDegQ16(grassDeg, out int gSin, out int gCos);
+                int grassX = planet.CoreX + (int)(((long)gCos * grassDist) >> 16);
+                int grassY = planet.CoreY + (int)(((long)gSin * grassDist) >> 16);
+                AddZone(ref zoneList, new MacroZoneV6
+                {
+                    Kind = MacroZoneKind.NaturalBiomePatch,
+                    BiomeId = BiomeIdV6.TemperateValley,
+                    Priority = 25,
+                    Ax = grassX,
+                    Ay = grassY,
+                    Radius = grassRad,
+                    OuterRadius = grassOuter,
+                    MinX = grassX - grassOuter - 64,
+                    MinY = grassY - grassOuter - 64,
+                    MaxX = grassX + grassOuter + 64,
+                    MaxY = grassY + grassOuter + 64,
+                    SubSeed = gh,
+                });
+
                 int outerPatchCount = 6; // 3 片大型丛林带 + 3 片温带草甸河谷带
                 for (int pi = 0; pi < outerPatchCount; pi++)
                 {
@@ -451,6 +477,7 @@ namespace BinGames.Sim.TerrainGenV6
                         int deg = (availStart + (pi * availSpan) / outerPatchCount + TerrainV6Math.RangeInt(ph, 8, math.max(9, availSpan / outerPatchCount - 8))) % 360;
                         int dist = TerrainV6Math.RangeInt(ph >> 10, 260, 1320);
                         int rad = TerrainV6Math.RangeInt(ph >> 18, 120, 200);
+                        int outerR = rad + 28;
                         TerrainV6Math.SinCosDegQ16(deg, out int pSin, out int pCos);
                         int px = planet.CoreX + (int)(((long)pCos * dist) >> 16);
                         int py = planet.CoreY + (int)(((long)pSin * dist) >> 16);
@@ -473,11 +500,11 @@ namespace BinGames.Sim.TerrainGenV6
                             Ax = px,
                             Ay = py,
                             Radius = rad,
-                            OuterRadius = rad + 28,
-                            MinX = px - rad - 36,
-                            MinY = py - rad - 36,
-                            MaxX = px + rad + 36,
-                            MaxY = py + rad + 36,
+                            OuterRadius = outerR,
+                            MinX = px - outerR - 64,
+                            MinY = py - outerR - 64,
+                            MaxX = px + outerR + 64,
+                            MaxY = py + outerR + 64,
                             SubSeed = ph,
                         });
                         break;
@@ -524,20 +551,22 @@ namespace BinGames.Sim.TerrainGenV6
                 AddRiverSegment(ref zoneList, nearStartX, nearStartY, nearBendX, nearBendY, 4, s2 ^ 0x52495634u);
                 AddRiverSegment(ref zoneList, nearBendX, nearBendY, dockX, dockY, 5, s2 ^ 0x52495635u);
 
-                // 近景河谷温带草甸斑块（沿近景河弯自然展开，不覆写起始区）
+                // 近景河谷温带草甸斑块（沿近景河弯自然展开，AABB 扩足 OuterRadius+64m）
+                int nearGrassX = (nearBendX + dockX) / 2;
+                int nearGrassY = (nearBendY + dockY) / 2;
                 AddZone(ref zoneList, new MacroZoneV6
                 {
                     Kind = MacroZoneKind.NaturalBiomePatch,
                     BiomeId = BiomeIdV6.TemperateValley,
                     Priority = 24,
-                    Ax = (nearBendX + dockX) / 2,
-                    Ay = (nearBendY + dockY) / 2,
+                    Ax = nearGrassX,
+                    Ay = nearGrassY,
                     Radius = 48,
                     OuterRadius = 60,
-                    MinX = (nearBendX + dockX) / 2 - 84,
-                    MinY = (nearBendY + dockY) / 2 - 84,
-                    MaxX = (nearBendX + dockX) / 2 + 84,
-                    MaxY = (nearBendY + dockY) / 2 + 84,
+                    MinX = nearGrassX - 124,
+                    MinY = nearGrassY - 124,
+                    MaxX = nearGrassX + 124,
+                    MaxY = nearGrassY + 124,
                     SubSeed = s2 ^ 0x544D5056u,
                 });
 
@@ -591,10 +620,10 @@ namespace BinGames.Sim.TerrainGenV6
                     Ay = factions[i].Cy,
                     Radius = 18,
                     OuterRadius = 24,
-                    MinX = factions[i].Cx - 34,
-                    MinY = factions[i].Cy - 34,
-                    MaxX = factions[i].Cx + 34,
-                    MaxY = factions[i].Cy + 34,
+                    MinX = factions[i].Cx - 56,
+                    MinY = factions[i].Cy - 56,
+                    MaxX = factions[i].Cx + 56,
+                    MaxY = factions[i].Cy + 56,
                     SubSeed = factions[i].Seed ^ 0x41524E41u,
                     TargetHeight = arenaH,
                 });
@@ -691,10 +720,10 @@ namespace BinGames.Sim.TerrainGenV6
                         Bx = slot.OriginX,
                         By = slot.OriginY,
                         Radius = 4, // 8 格宽确定性直连通道
-                        MinX = math.min(planet.CoreX, slot.OriginX) - 14,
-                        MinY = math.min(planet.CoreY, slot.OriginY) - 14,
-                        MaxX = math.max(planet.CoreX, slot.OriginX) + 14,
-                        MaxY = math.max(planet.CoreY, slot.OriginY) + 14,
+                        MinX = math.min(planet.CoreX, slot.OriginX) - 22,
+                        MinY = math.min(planet.CoreY, slot.OriginY) - 22,
+                        MaxX = math.max(planet.CoreX, slot.OriginX) + 22,
+                        MaxY = math.max(planet.CoreY, slot.OriginY) + 22,
                         SubSeed = slot.SeedHash,
                     });
                 }
@@ -980,7 +1009,7 @@ namespace BinGames.Sim.TerrainGenV6
                 if (!ok) continue;
                 towns[placedCount++] = cand;
 
-                // 为近景双样板镇配套发射自然生态斑块（让核心 50~110m 一侧自然为丛林带、另一侧保持干旱红土荒漠）
+                // 为近景双样板镇配套发射自然生态斑块（AABB 扩足 OuterRadius+64m 防域翘曲跨桶漏收）
                 if (hasOcean && cand.TownId == 0)
                 {
                     AddZone(ref zoneList, new MacroZoneV6
@@ -992,10 +1021,10 @@ namespace BinGames.Sim.TerrainGenV6
                         Ay = cand.Cy,
                         Radius = 46,
                         OuterRadius = 56,
-                        MinX = cand.Cx - 84,
-                        MinY = cand.Cy - 84,
-                        MaxX = cand.Cx + 84,
-                        MaxY = cand.Cy + 84,
+                        MinX = cand.Cx - 120,
+                        MinY = cand.Cy - 120,
+                        MaxX = cand.Cx + 120,
+                        MaxY = cand.Cy + 120,
                         SubSeed = cand.Seed ^ 0x44535254u,
                     });
                 }
@@ -1010,10 +1039,10 @@ namespace BinGames.Sim.TerrainGenV6
                         Ay = cand.Cy,
                         Radius = 50,
                         OuterRadius = 62,
-                        MinX = cand.Cx - 88,
-                        MinY = cand.Cy - 88,
-                        MaxX = cand.Cx + 88,
-                        MaxY = cand.Cy + 88,
+                        MinX = cand.Cx - 126,
+                        MinY = cand.Cy - 126,
+                        MaxX = cand.Cx + 126,
+                        MaxY = cand.Cy + 126,
                         SubSeed = cand.Seed ^ 0x4A4E474Cu,
                     });
                 }
@@ -1315,7 +1344,7 @@ namespace BinGames.Sim.TerrainGenV6
 
         private static void AddSegZone(ref NativeList<MacroZoneV6> list, MacroZoneKind kind, int ax, int ay, int bx, int by, int halfWidth, uint seed)
         {
-            int pad = halfWidth + (kind == MacroZoneKind.RiverChannel ? 12 : 10);
+            int pad = halfWidth + (kind == MacroZoneKind.RiverChannel ? 24 : 18);
             list.Add(new MacroZoneV6
             {
                 Kind = kind,

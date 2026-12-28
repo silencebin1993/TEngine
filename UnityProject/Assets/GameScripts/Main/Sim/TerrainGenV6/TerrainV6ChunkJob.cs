@@ -7,9 +7,9 @@ using UnityEngine;
 namespace BinGames.Sim.TerrainGenV6
 {
     /// <summary>
-    /// GenV6 单次 Burst Job：在 36x36 Halo (Allocator.Temp) 内基于 TerrainV6ContinuousField（FastNoiseLite + 解析水力侵蚀）
-    /// 生成连续自然起伏地形对应的逻辑地形码、危害、4B 语义与 34x34 RGBA8 控制图；
-    /// 与区块访问顺序严格无关（FGR-GEN-002），0 托管 GC，全量守住 I-01~I-10 与五级起始保障。
+    /// GenV6 单次 Burst Job：在内部 42x42 扩展 Halo (Allocator.Temp) 内基于 TerrainV6ContinuousField（FastNoiseLite + 解析水力侵蚀）
+    /// 生成连续自然起伏地形对应的 32x32 逻辑地形码/危害/4B 语义、34x34 RGBA8 点采样控制图与 34x34 RGBA8 双线性连续权重图；
+    /// 彻底消灭 32m Chunk / 128m 空间桶 1px Halo 接缝误差与等高线矿脉斑马条带，与区块访问顺序严格无关（FGR-GEN-002）。
     /// </summary>
     [BurstCompile(CompileSynchronously = true)]
     public struct JobGenerateChunkV6 : IJob
@@ -31,19 +31,26 @@ namespace BinGames.Sim.TerrainGenV6
         [WriteOnly] public NativeArray<byte> OutHazard;
         [WriteOnly] public NativeArray<ChunkSemanticCell> OutSemantic;
         [WriteOnly] public NativeArray<Color32> OutControlPixels34; // 34x34 RGBA8 (FilterMode.Point)
+        [WriteOnly] public NativeArray<Color32> OutBlendPixels34;   // 34x34 RGBA8 (FilterMode.Bilinear): r=roadMask, g=jungleW, b=meadowW, a=featureSoft
 
         public void Execute()
         {
-            const int W = TerrainV6Const.WorkSize; // 36
-            const int N = TerrainV6Const.WorkCells; // 1296
-            const int Halo = TerrainV6Const.Halo; // 2
+            // 内部扩展 5 格 Halo (42x42)，保证经 S2 斜率 + U1 去噪 + U2 岸线 + EdgeMask4 四步后，
+            // 输出的 34x34 ControlPixels34 与 BlendPixels34 1px 邻边在任意相邻区块间 100% 逐字节一致！
             const int CS = TerrainV6Const.ChunkSize; // 32
+            const int IntHalo = 5;
+            const int W = CS + IntHalo * 2;          // 42
+            const int N = W * W;                     // 1764
             const float waterY = TerrainV6Const.DefaultWaterLevelY; // -0.45f
 
             var heights = new NativeArray<float>(N, Allocator.Temp);
             var roadMasks = new NativeArray<float>(N, Allocator.Temp);
             var erosions = new NativeArray<float>(N, Allocator.Temp);
             var flatPads = new NativeArray<float>(N, Allocator.Temp);
+            var jungleWs = new NativeArray<float>(N, Allocator.Temp);
+            var meadowWs = new NativeArray<float>(N, Allocator.Temp);
+            var featureSofts = new NativeArray<float>(N, Allocator.Temp);
+
             var code = new NativeArray<byte>(N, Allocator.Temp);
             var hazard = new NativeArray<byte>(N, Allocator.Temp);
             var biome = new NativeArray<byte>(N, Allocator.Temp);
@@ -53,12 +60,12 @@ namespace BinGames.Sim.TerrainGenV6
             var prot = new NativeArray<byte>(N, Allocator.Temp); // bit0=Start, bit1=Road, bit2=Anchor/Arena/Pad, bit3=Water
             var tempCode = new NativeArray<byte>(N, Allocator.Temp);
 
-            int minWx = ChunkX * CS - Halo;
-            int minWy = ChunkY * CS - Halo;
+            int minWx = ChunkX * CS - IntHalo;
+            int minWy = ChunkY * CS - IntHalo;
             int maxWx = minWx + W - 1;
             int maxWy = minWy + W - 1;
 
-            // 收集并排序命中本 36x36 Halo 的全部 CSR 空间桶 Zone（跨区块逐比特一致）
+            // 收集并排序命中本 42x42 工作区的全部 CSR 空间桶 Zone（跨区块逐比特一致）
             var localZones = new NativeList<int>(32, Allocator.Temp);
             TerrainV6ContinuousField.CollectRegionZonesSorted(
                 in Zones, in BucketRanges, in BucketZoneIndices,
@@ -83,8 +90,11 @@ namespace BinGames.Sim.TerrainGenV6
 
             uint stageSeedMeso = TerrainV6Math.DeriveStageSeed(PlanetSeed, (uint)GenPassOp.BiomeGrammar, Planet.GenVersion);
             uint stageSeedRes = TerrainV6Math.DeriveStageSeed(PlanetSeed, (uint)GenPassOp.ResourceCluster, Planet.GenVersion);
+            int seedMetal = unchecked((int)(stageSeedRes ^ 0x4D45544Cu));
+            int seedRare = unchecked((int)(stageSeedRes ^ 0x52415245u));
+            int seedOil = unchecked((int)(stageSeedRes ^ 0x4F494C53u));
+            int seedRuin = unchecked((int)(stageSeedRes ^ 0x5255494Eu));
 
-            // O(1) Biome 规则查找表（供生态可熔废墟比例与微语法读取）
             var biomeLut = new NativeArray<BiomeRuleBlittable>(TerrainV6Const.MaxBiomesPerPlanet, Allocator.Temp);
             BiomeRuleBlittable defaultRule = Biomes.Length > 0 ? Biomes[0] : new BiomeRuleBlittable
             {
@@ -100,7 +110,7 @@ namespace BinGames.Sim.TerrainGenV6
 
             NativeArray<int> sortedArr = localZones.AsArray();
 
-            // ── Pass S1: 批量求值唯一真源连续高度场（每格仅求值 1 次，0.3ms 级 Burst） ──
+            // ── Pass S1: 批量求值唯一真源连续高度场与连续生态权重 ──
             for (int ly = 0; ly < W; ly++)
             {
                 float wz = (minWy + ly) + 0.5f;
@@ -126,6 +136,9 @@ namespace BinGames.Sim.TerrainGenV6
                         out float padMask,
                         out byte bId,
                         out byte haz,
+                        out _,
+                        out float jW,
+                        out float mW,
                         out _);
 
                     heights[idx] = h;
@@ -134,21 +147,26 @@ namespace BinGames.Sim.TerrainGenV6
                     flatPads[idx] = padMask;
                     biome[idx] = bId;
                     hazard[idx] = haz;
+                    jungleWs[idx] = jW;
+                    meadowWs[idx] = mW;
                 }
             }
 
-            // ── Pass S2: 基于连续高度与真实斜率推导逻辑码 TerrainCodeV6、城镇语法与起始五级保障 ──
-            for (int ly = 0; ly < W; ly++)
+            // ── Pass S2: 基于连续高度与真实斜率推导逻辑码 TerrainCodeV6、有机矿斑 featureSoft 与五级起始保障 ──
+            // 最外 1 环仅作 heights 中心差分边界，不入 U1/U2 判定
+            for (int ly = 1; ly < W - 1; ly++)
             {
                 int wy = minWy + ly;
+                float wzF = wy + 0.5f;
                 int row = ly * W;
-                int rowD = math.max(0, ly - 1) * W;
-                int rowU = math.min(W - 1, ly + 1) * W;
-                float spanZ = (ly == 0 || ly == W - 1) ? 1.0f : 2.0f;
+                int rowD = (ly - 1) * W;
+                int rowU = (ly + 1) * W;
+                const float spanZ = 2.0f;
 
-                for (int lx = 0; lx < W; lx++)
+                for (int lx = 1; lx < W - 1; lx++)
                 {
                     int wx = minWx + lx;
+                    float wxF = wx + 0.5f;
                     int idx = row + lx;
                     float h = heights[idx];
                     float rMask = roadMasks[idx];
@@ -156,11 +174,11 @@ namespace BinGames.Sim.TerrainGenV6
                     byte cellBiome = biome[idx];
                     byte cellHazard = hazard[idx];
 
-                    float hL = heights[row + math.max(0, lx - 1)];
-                    float hR = heights[row + math.min(W - 1, lx + 1)];
+                    float hL = heights[row + (lx - 1)];
+                    float hR = heights[row + (lx + 1)];
                     float hD = heights[rowD + lx];
                     float hU = heights[rowU + lx];
-                    float spanX = (lx == 0 || lx == W - 1) ? 1.0f : 2.0f;
+                    const float spanX = 2.0f;
                     float dhdx = (hR - hL) / spanX;
                     float dhdz = (hU - hD) / spanZ;
                     float slopeGrade = math.sqrt(dhdx * dhdx + dhdz * dhdz);
@@ -174,8 +192,9 @@ namespace BinGames.Sim.TerrainGenV6
                     byte cRelief = EncodeHeightLow5(h);
                     byte cFlags = TacticalFlagBits.None;
                     byte pMask = 0;
+                    float featSoft = 0f;
 
-                    // 1. 弯曲主干道 / 城镇街网（最高通行优先级，遇河自动浅滩化为干爽 Road）
+                    // 1. 弯曲主干道 / 城镇街网（逻辑 Road 仍严格 rMask >= 0.48f）
                     if (rMask >= 0.48f)
                     {
                         cCode = TerrainCodeV6.Road;
@@ -183,7 +202,7 @@ namespace BinGames.Sim.TerrainGenV6
                         cFlags |= TacticalFlagBits.MainCorridor | TacticalFlagBits.NoPropScatter;
                         pMask |= 2;
                     }
-                    // 2. 连续水域与自然缓坡岸带（WaterLevelY = -0.45f，杜绝锯齿碎水与淹没车轮）
+                    // 2. 连续水域与自然缓坡岸带（WaterLevelY = -0.45f）
                     else if (h <= waterY - 0.85f)
                     {
                         cCode = TerrainCodeV6.DeepWater;
@@ -198,11 +217,10 @@ namespace BinGames.Sim.TerrainGenV6
                     }
                     else if (h <= waterY + 0.36f)
                     {
-                        // 邻水 3~8m 缓坡滩涂标为 Coast(12)（可建船坞、陆/两栖/船全通，且让非岸 Buildable 稳高于水面 +0.36m）
                         cCode = TerrainCodeV6.Coast;
                         cTier = TerrainV6Height.TierBase0;
                     }
-                    // 3. 自然侵蚀山丘与陡崖（按连续坡度与海拔平滑区分，无 90° 硬方块与山顶不可达孤岛）
+                    // 3. 自然侵蚀中丘陵与 16~26m 雄伟高山悬崖
                     else if (padMask < 0.35f)
                     {
                         if (slopeGrade >= 0.66f || (h >= 5.6f && slopeGrade >= 0.32f) || h >= 7.0f)
@@ -235,8 +253,8 @@ namespace BinGames.Sim.TerrainGenV6
                         }
                     }
 
-                    // 5. 生态中观微语法与资源成簇（仅在缓坡可建区 slopeGrade < 0.25f 出现）
-                    if (cCode == TerrainCodeV6.Buildable && pMask == 0 && padMask < 0.35f && slopeGrade < 0.25f)
+                    // 5. 生态中观微语法 + 3 个独立域翘曲 OpenSimplex2S 有机矿斑场（彻底消灭平行紫条与阴阳脸）
+                    if (cCode == TerrainCodeV6.Buildable && pMask == 0 && padMask < 0.35f && slopeGrade < 0.26f)
                     {
                         BiomeRuleBlittable rule = biomeLut[cellBiome & 0x0F];
                         if (cellBiome == BiomeIdV6.ShatteredCity)
@@ -246,31 +264,55 @@ namespace BinGames.Sim.TerrainGenV6
                             if (gx >= 6 && gx <= 13 && gy >= 6 && gy <= 13)
                             {
                                 uint bh = TerrainV6Math.Hash((uint)(wx >> 4), (uint)(wy >> 4), 1u, stageSeedMeso);
-                                if ((bh & 3u) == 0u) cCode = TerrainCodeV6.Ruin;
+                                if ((bh & 3u) == 0u) { cCode = TerrainCodeV6.Ruin; featSoft = 0.85f; }
                                 else if ((gx == 6 || gy == 6) && (bh & 7u) == 1u && (gx % 3 == 0 || gy % 3 == 0)) cCode = TerrainCodeV6.CoverWall;
                             }
                         }
-                        else if (cellBiome == BiomeIdV6.HeatDeathDatacity)
-                        {
-                            int lane = math.abs((wx + wy) % 18);
-                            if (lane == 9 && (TerrainV6Math.Hash((uint)wx, (uint)wy, 0u, stageSeedMeso) & 3u) == 0u)
-                            {
-                                cCode = TerrainCodeV6.Ruin;
-                            }
-                        }
 
-                        if (cCode == TerrainCodeV6.Buildable && distCore > 18)
+                        if (cCode == TerrainCodeV6.Buildable && distCore > 28 &&
+                            lx >= IntHalo - 2 && lx <= IntHalo + CS + 1 &&
+                            ly >= IntHalo - 2 && ly <= IntHalo + CS + 1)
                         {
-                            int resNoise = TerrainV6Math.ValueNoiseQ16(wx * 2600, wy * 2600, stageSeedRes);
-                            if (resNoise > 55000)
+                            // 单次共享域翘曲坐标，分别偏移采样 3 个完全独立种子（金属/稀土/原油互不粘连，零斑马条带）
+                            float2 wRes = TerrainV6FastNoise.DomainWarp2D(seedMetal, wxF, wzF, 1.0f / 29.0f, 5.4f, 1);
+
+                            float vM = TerrainV6FastNoise.OpenSimplex2S(seedMetal + 17, wRes.x * (1.0f / 18.5f), wRes.y * (1.0f / 18.5f));
+                            float sM = TerrainV6FastNoise.Smoothstep(0.50f, 0.78f, vM);
+
+                            float vR = TerrainV6FastNoise.OpenSimplex2S(seedRare + 31, (wRes.x + 137.3f) * (1.0f / 20.0f), (wRes.y - 89.7f) * (1.0f / 20.0f));
+                            float sR = TerrainV6FastNoise.Smoothstep(0.54f, 0.82f, vR);
+
+                            float vO = TerrainV6FastNoise.OpenSimplex2S(seedOil + 53, (wRes.x - 211.9f) * (1.0f / 19.5f), (wRes.y + 173.1f) * (1.0f / 19.5f));
+                            float sO = TerrainV6FastNoise.Smoothstep(0.55f, 0.82f, vO);
+
+                            if (vM > 0.65f)
                             {
-                                int resSelect = TerrainV6Math.ValueNoiseQ16((wx + 313) * 1400, (wy - 197) * 1400, stageSeedRes ^ 0x99887766u);
-                                int mod = (resSelect >> 12) & 3;
-                                cCode = mod == 0 ? TerrainCodeV6.OreMetal : (mod == 1 ? TerrainCodeV6.OreRare : (mod == 2 ? TerrainCodeV6.Oil : TerrainCodeV6.Ruin));
+                                cCode = TerrainCodeV6.OreMetal;
+                                featSoft = math.max(featSoft, sM);
                             }
-                            else if (rule.RuinMeltablePermille > 120 && resNoise > 50500)
+                            else if (vR > 0.69f && vM < 0.48f)
                             {
-                                cCode = TerrainCodeV6.Ruin;
+                                cCode = TerrainCodeV6.OreRare;
+                                featSoft = math.max(featSoft, sR);
+                            }
+                            else if (vO > 0.70f && vM < 0.48f && vR < 0.52f)
+                            {
+                                cCode = TerrainCodeV6.Oil;
+                                featSoft = math.max(featSoft, sO);
+                            }
+                            else
+                            {
+                                // 矿斑边缘 2.5~3.5m 渐隐柔化权重
+                                featSoft = math.max(featSoft, math.max(sM, math.max(sR, sO)) * 0.45f);
+                                if (rule.RuinMeltablePermille > 120)
+                                {
+                                    float vU = TerrainV6FastNoise.OpenSimplex2S(seedRuin, wxF * (1.0f / 22.0f), wzF * (1.0f / 22.0f));
+                                    if (vU > 0.68f)
+                                    {
+                                        cCode = TerrainCodeV6.Ruin;
+                                        featSoft = math.max(featSoft, TerrainV6FastNoise.Smoothstep(0.52f, 0.80f, vU));
+                                    }
+                                }
                             }
                         }
                     }
@@ -286,7 +328,6 @@ namespace BinGames.Sim.TerrainGenV6
 
                         if (dSq <= tz.Radius * tz.Radius)
                         {
-                            // 清除城镇内残留阻挡崖体，确保巷道与广场 100% 畅通
                             if (cCode == TerrainCodeV6.Cliff || cCode == TerrainCodeV6.LowCliff)
                             {
                                 cCode = TerrainCodeV6.Buildable;
@@ -298,8 +339,8 @@ namespace BinGames.Sim.TerrainGenV6
                                 int plazaR = math.max(5, tz.By & 0xFF);
                                 int pOffX = ((tz.By >> 16) & 0x3F) - 16;
                                 int pOffY = ((tz.By >> 22) & 0x3F) - 16;
-                                float pdx = (wx + 0.5f) - (tz.Ax + pOffX);
-                                float pdy = (wy + 0.5f) - (tz.Ay + pOffY);
+                                float pdx = wxF - (tz.Ax + pOffX);
+                                float pdy = wzF - (tz.Ay + pOffY);
                                 float pDist = math.length(new float2(pdx, pdy));
                                 float pAng = math.atan2(pdy, pdx);
                                 float pPhase = (tz.SubSeed & 0xFFu) * 0.02454f;
@@ -311,7 +352,6 @@ namespace BinGames.Sim.TerrainGenV6
                                     cFlags |= TacticalFlagBits.ArenaFloor | TacticalFlagBits.NoPropScatter;
                                     pMask |= 4;
 
-                                    // 在不规则广场外缘零星布置 3 组可破坏半高掩体（绝不挡道且簇间净距 >= 4m）
                                     if (plazaR >= 7 && rMask < 0.05f && pDist >= irregPlazaR - 2.3f && pDist <= irregPlazaR - 1.1f)
                                     {
                                         float normAng = (pAng + 3.14159265f) * (3.0f / 6.2831853f);
@@ -323,29 +363,37 @@ namespace BinGames.Sim.TerrainGenV6
                                         }
                                     }
                                 }
-                                else if (pDist <= irregPlazaR + 5.0f && (TerrainV6Math.Hash((uint)wx, (uint)wy, tz.SubSeed, 0x525542u) & 3u) == 0u)
+                                else if (pDist <= irregPlazaR + 5.0f)
                                 {
-                                    cCode = TerrainCodeV6.Ruin;
+                                    float vDebris = TerrainV6FastNoise.OpenSimplex2S(unchecked((int)tz.SubSeed) ^ 0x525542, wxF * 0.18f, wzF * 0.18f);
+                                    if (vDebris > 0.42f)
+                                    {
+                                        cCode = TerrainCodeV6.Ruin;
+                                        featSoft = math.max(featSoft, TerrainV6FastNoise.Smoothstep(0.20f, 0.65f, vDebris));
+                                    }
                                 }
                             }
                         }
                     }
 
-                    // 7. 废墟建筑圆形压平底座 LandmarkPad -> Ruin(5) + LandmarkFootprint | NoPropScatter
+                    // 7. 废墟建筑圆形压平底座 LandmarkPad -> Ruin(5) + 外缘 2.8m 平滑柔化 featureSoft
                     for (int k = 0; k < padZones.Length; k++)
                     {
                         MacroZoneV6 pz = Zones[padZones[k]];
                         if ((pMask & 2) != 0) break;
-                        float pdx = (wx + 0.5f) - pz.Ax;
-                        float pdy = (wy + 0.5f) - pz.Ay;
+                        float d = math.length(new float2(wxF - pz.Ax, wzF - pz.Ay));
                         float r = pz.Radius;
-                        if (pdx * pdx + pdy * pdy <= r * r)
+                        if (d <= r + 3.2f)
                         {
-                            cCode = TerrainCodeV6.Ruin;
-                            cTier = TerrainV6Height.TierBase0;
-                            cFlags |= TacticalFlagBits.LandmarkFootprint | TacticalFlagBits.NoPropScatter;
-                            pMask |= 4;
-                            break;
+                            float pSoft = 1.0f - TerrainV6FastNoise.Smoothstep(math.max(1.0f, r - 0.8f), r + 2.8f, d);
+                            featSoft = math.max(featSoft, pSoft);
+                            if (d <= r)
+                            {
+                                cCode = TerrainCodeV6.Ruin;
+                                cTier = TerrainV6Height.TierBase0;
+                                cFlags |= TacticalFlagBits.LandmarkFootprint | TacticalFlagBits.NoPropScatter;
+                                pMask |= 4;
+                            }
                         }
                     }
 
@@ -376,6 +424,7 @@ namespace BinGames.Sim.TerrainGenV6
                                     else if (adx == 7 && ady == 7)
                                     {
                                         cCode = TerrainCodeV6.Ruin;
+                                        featSoft = math.max(featSoft, 0.85f);
                                     }
                                 }
                             }
@@ -383,7 +432,7 @@ namespace BinGames.Sim.TerrainGenV6
                         }
                     }
 
-                    // 9. 最高优先级执行五级起始保障（I-03: R12 洁净 / R24 金属+废墟+自然绿洲池 / R64 稀土 / R128 油井）
+                    // 9. 最高优先级执行五级起始保障（I-03: R12 洁净 / R24 金属+废墟+自然绿洲池 / R64 稀土 / R128 油井）并附柔化边缘
                     if (Planet.StartGuaranteeEnabled != 0)
                     {
                         if (distCore <= 28)
@@ -398,15 +447,22 @@ namespace BinGames.Sim.TerrainGenV6
                             }
                             else
                             {
+                                float dM = math.length(new float2(wxF - (Planet.CoreX + 16.0f), wzF - (Planet.CoreY - 0.0f)));
+                                float dU = math.length(new float2(wxF - (Planet.CoreX - 16.0f), wzF - (Planet.CoreY + 0.5f)));
+                                if (dM < 4.5f) featSoft = math.max(featSoft, 1.0f - TerrainV6FastNoise.Smoothstep(1.6f, 4.2f, dM));
+                                if (dU < 5.0f) featSoft = math.max(featSoft, 1.0f - TerrainV6FastNoise.Smoothstep(2.0f, 4.8f, dU));
+
                                 if (wx >= Planet.CoreX + 14 && wx <= Planet.CoreX + 17 && wy >= Planet.CoreY - 2 && wy <= Planet.CoreY + 1)
                                 {
                                     cCode = TerrainCodeV6.OreMetal;
                                     cTier = TerrainV6Height.TierBase0;
+                                    featSoft = math.max(featSoft, 0.85f);
                                 }
                                 else if (wx >= Planet.CoreX - 18 && wx <= Planet.CoreX - 14 && wy >= Planet.CoreY - 2 && wy <= Planet.CoreY + 2)
                                 {
                                     cCode = TerrainCodeV6.Ruin;
                                     cTier = TerrainV6Height.TierBase0;
+                                    featSoft = math.max(featSoft, 0.85f);
                                 }
                                 else if (wx >= Planet.CoreX - 2 && wx <= Planet.CoreX + 1 && wy >= Planet.CoreY + 15 && wy <= Planet.CoreY + 18)
                                 {
@@ -422,25 +478,29 @@ namespace BinGames.Sim.TerrainGenV6
                         }
                         else if (distCore <= 64)
                         {
+                            float dR = math.length(new float2(wxF - (Planet.CoreX + 38.0f), wzF - (Planet.CoreY + 38.0f)));
+                            if (dR < 4.5f) featSoft = math.max(featSoft, 1.0f - TerrainV6FastNoise.Smoothstep(1.6f, 4.2f, dR));
                             if (wx >= Planet.CoreX + 36 && wx <= Planet.CoreX + 39 && wy >= Planet.CoreY + 36 && wy <= Planet.CoreY + 39)
                             {
                                 cCode = TerrainCodeV6.OreRare;
                                 cTier = TerrainV6Height.TierBase0;
+                                featSoft = math.max(featSoft, 0.85f);
                             }
                         }
                         else if (distCore <= 128)
                         {
+                            float dO = math.length(new float2(wxF - (Planet.CoreX - 86.0f), wzF - (Planet.CoreY - 10.0f)));
+                            if (dO < 4.5f) featSoft = math.max(featSoft, 1.0f - TerrainV6FastNoise.Smoothstep(1.6f, 4.2f, dO));
                             if (wx >= Planet.CoreX - 88 && wx <= Planet.CoreX - 84 && wy >= Planet.CoreY - 12 && wy <= Planet.CoreY - 9)
                             {
                                 cCode = TerrainCodeV6.Oil;
                                 cTier = TerrainV6Height.TierBase0;
+                                featSoft = math.max(featSoft, 0.85f);
                             }
                         }
                     }
 
                     if (cellHazard > 0) cFlags |= TacticalFlagBits.HazardZone;
-
-                    // 山脚滑坡碎石过渡带标记 CoverEdge（供 Shader 与散点自然衔接）
                     if (cCode == TerrainCodeV6.Buildable && slopeGrade >= 0.22f && slopeGrade < 0.44f)
                     {
                         cFlags |= TacticalFlagBits.CoverEdge;
@@ -453,14 +513,15 @@ namespace BinGames.Sim.TerrainGenV6
                     relief[idx] = cRelief;
                     flags[idx] = cFlags;
                     prot[idx] = pMask;
+                    featureSofts[idx] = math.saturate(featSoft);
                     tempCode[idx] = cCode;
                 }
             }
 
-            // ── Pass U1: 3x3 确定性形态学去噪与卡车窄缝清理（守 I-08，消除 1~2 格孤立碎崖/碎水/夹缝）──
-            for (int y = 1; y < W - 1; y++)
+            // ── Pass U1: 纯局部对称 3x3 确定性形态学去噪与卡车窄缝清理（2..W-3，零跨块不对称副作用）──
+            for (int y = 2; y < W - 2; y++)
             {
-                for (int x = 1; x < W - 1; x++)
+                for (int x = 2; x < W - 2; x++)
                 {
                     int idx = y * W + x;
                     if ((prot[idx] & 7) != 0) continue;
@@ -489,29 +550,25 @@ namespace BinGames.Sim.TerrainGenV6
                         code[idx] = TerrainCodeV6.Coast;
                         tier[idx] = TerrainV6Height.TierBase0;
                     }
-                    else if (c == TerrainCodeV6.Buildable)
+                    else if (IsSolid(c))
                     {
-                        bool hPinch = IsSolid(tempCode[y * W + (x - 1)]) && IsSolid(tempCode[y * W + (x + 1)]);
-                        bool vPinch = IsSolid(tempCode[(y - 1) * W + x]) && IsSolid(tempCode[(y + 1) * W + x]);
-                        if (hPinch)
+                        // 纯对称读本地判定：若右侧 (x+1) 为水平 1 格窄缝或上方 (y+1) 为竖向 1 格窄缝，则清本壁格（不写邻格，跨块严格对称）
+                        bool clearForHPinch = tempCode[y * W + (x + 1)] == TerrainCodeV6.Buildable && IsSolid(tempCode[y * W + (x + 2)]);
+                        bool clearForVPinch = tempCode[(y + 1) * W + x] == TerrainCodeV6.Buildable && IsSolid(tempCode[(y + 2) * W + x]);
+                        if (clearForHPinch || clearForVPinch)
                         {
-                            code[y * W + (x - 1)] = TerrainCodeV6.Buildable;
-                            tier[y * W + (x - 1)] = TerrainV6Height.TierBase0;
-                        }
-                        if (vPinch)
-                        {
-                            code[(y - 1) * W + x] = TerrainCodeV6.Buildable;
-                            tier[(y - 1) * W + x] = TerrainV6Height.TierBase0;
+                            code[idx] = TerrainCodeV6.Buildable;
+                            tier[idx] = TerrainV6Height.TierBase0;
                         }
                     }
                 }
             }
 
-            // ── Pass U2: 确保所有紧邻水面的非保护可走格标为 Coast(12)，及紧邻崖体平地置 CoverEdge ──
+            // ── Pass U2: 纯局部对称岸线标 Coast(12) 与崖脚 CoverEdge（3..W-4）──
             for (int i = 0; i < N; i++) tempCode[i] = code[i];
-            for (int y = 1; y < W - 1; y++)
+            for (int y = 3; y < W - 3; y++)
             {
-                for (int x = 1; x < W - 1; x++)
+                for (int x = 3; x < W - 3; x++)
                 {
                     int idx = y * W + x;
                     byte c = tempCode[idx];
@@ -541,13 +598,13 @@ namespace BinGames.Sim.TerrainGenV6
                 }
             }
 
-            // ── 输出 32x32 逻辑与 4B 语义层 ──
+            // ── 输出 32x32 逻辑与 4B 语义层（中心 [IntHalo .. IntHalo+31] = [5..36]）──
             for (int ly = 0; ly < CS; ly++)
             {
-                int wy = ly + Halo;
+                int wy = ly + IntHalo;
                 for (int lx = 0; lx < CS; lx++)
                 {
-                    int wx = lx + Halo;
+                    int wx = lx + IntHalo;
                     int wIdx = wy * W + wx;
                     int outIdx = ly * CS + lx;
 
@@ -568,14 +625,14 @@ namespace BinGames.Sim.TerrainGenV6
                 }
             }
 
-            // ── 输出 34x34 RGBA8 控制图（含 1px 邻边防采样接缝，强制 Point 采样位布局）──
+            // ── 输出 34x34 RGBA8 点采样控制图 + 34x34 RGBA8 双线性连续权重图（[IntHalo-1 .. IntHalo+32] = [4..37]）──
             const int Ctrl = TerrainV6Const.ControlSize; // 34
             for (int cy = 0; cy < Ctrl; cy++)
             {
-                int wy = cy + (Halo - 1); // [1..34]
+                int wy = cy + (IntHalo - 1); // [4..37]
                 for (int cx = 0; cx < Ctrl; cx++)
                 {
-                    int wx = cx + (Halo - 1);
+                    int wx = cx + (IntHalo - 1); // [4..37]
                     int wIdx = wy * W + wx;
                     int cIdx = cy * Ctrl + cx;
 
@@ -596,6 +653,12 @@ namespace BinGames.Sim.TerrainGenV6
                         (byte)(bId | (blend4 << 4)),
                         (byte)(haz2 | (tac4 << 4)),
                         255);
+
+                    OutBlendPixels34[cIdx] = new Color32(
+                        (byte)math.clamp((int)math.round(roadMasks[wIdx] * 255.0f), 0, 255),
+                        (byte)math.clamp((int)math.round(jungleWs[wIdx] * 255.0f), 0, 255),
+                        (byte)math.clamp((int)math.round(meadowWs[wIdx] * 255.0f), 0, 255),
+                        (byte)math.clamp((int)math.round(featureSofts[wIdx] * 255.0f), 0, 255));
                 }
             }
 
@@ -603,6 +666,9 @@ namespace BinGames.Sim.TerrainGenV6
             roadMasks.Dispose();
             erosions.Dispose();
             flatPads.Dispose();
+            jungleWs.Dispose();
+            meadowWs.Dispose();
+            featureSofts.Dispose();
             code.Dispose();
             hazard.Dispose();
             biome.Dispose();
@@ -621,8 +687,7 @@ namespace BinGames.Sim.TerrainGenV6
 
         private static byte EncodeHeightLow5(float hMeters)
         {
-            // 将连续高度量化到 0..31 存入低 5 位作为辅助微起伏语义
-            float norm = math.saturate((hMeters + 1.0f) / 14.0f);
+            float norm = math.saturate((hMeters + 1.0f) / 26.0f);
             return (byte)math.clamp((int)math.round(norm * 31.0f), 0, 31);
         }
 

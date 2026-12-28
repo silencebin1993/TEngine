@@ -724,7 +724,7 @@ namespace BinGames.Sim.TerrainGenV6
             int baseGx = vx * step;
             int baseGy = vy * step;
             int liquidNeighbors = 0;
-            byte maxDepth = 0;
+            int depthSum = 0;
             byte modeB = 0;
 
             for (int dy = -1; dy <= 0; dy++)
@@ -737,15 +737,20 @@ namespace BinGames.Sim.TerrainGenV6
                     if (IsLiquidCell(code))
                     {
                         liquidNeighbors++;
-                        byte d = code == TerrainCodeV6.DeepWater ? (byte)245 : (code == TerrainCodeV6.Water ? (byte)170 : (byte)110);
-                        if (d > maxDepth) maxDepth = d;
+                        int d = code == TerrainCodeV6.DeepWater ? 245 : (code == TerrainCodeV6.Water ? 170 : 110);
+                        depthSum += d;
                         if (code == TerrainCodeV6.AcidMarsh && modeB == 0) modeB = 2;
+                    }
+                    else if (code == TerrainCodeV6.Coast)
+                    {
+                        depthSum += 64;
                     }
                 }
             }
 
-            byte shoreR = liquidNeighbors == 4 ? (byte)255 : (liquidNeighbors == 3 ? (byte)155 : (byte)75);
-            byte depthB = liquidNeighbors > 0 ? maxDepth : (byte)75;
+            // 线性柔和过渡顶点岸线权重（0/64/128/192/255）与均值水深，消灭跨 Chunk 水面亮线突跳
+            byte shoreR = liquidNeighbors == 4 ? (byte)255 : (byte)(liquidNeighbors * 64);
+            byte depthB = (byte)math.clamp(depthSum / 4, 48, 245);
             var vCol = new Color32(shoreR, depthB, modeB, 255);
 
             float px = vx * span;
@@ -975,30 +980,38 @@ namespace BinGames.Sim.TerrainGenV6
 
                     if (isSteep)
                     {
-                        if (roll > (Lod == TerrainV6LodLevel.Lod0_Full32 ? 205u : 115u)) continue;
-                        // 陡坡：高处偏向高岩柱(1)与宽大层理岩脊(0)，中腰偏向楔岩(2)、斜碎岩(4)、乱石簇(5)
+                        bool verySteepCliff = slopeGrade > 0.85f;
+                        uint maxRoll = Lod == TerrainV6LodLevel.Lod0_Full32
+                            ? (verySteepCliff ? 105u : 175u)
+                            : (verySteepCliff ? 60u : 105u);
+                        if (roll > maxRoll) continue;
+                        // 陡坡：高处偏向宽大层理岩脊(0)、低矮岩板(3)、三联乱石簇(5)与少量稳重岩柱(1)，让天然层状大悬崖干净雄伟
                         uint pick = (h >> 8) % 10u;
-                        if (groundH > 4.2f)
+                        if (verySteepCliff)
                         {
-                            arch = pick < 3 ? (ushort)1 : (pick < 6 ? (ushort)0 : (pick < 8 ? (ushort)2 : (ushort)5));
+                            arch = pick < 4 ? (ushort)0 : (pick < 7 ? (ushort)5 : (pick < 9 ? (ushort)2 : (ushort)3));
+                        }
+                        else if (groundH > 4.2f)
+                        {
+                            arch = pick < 4 ? (ushort)0 : (pick < 6 ? (ushort)2 : (pick < 8 ? (ushort)5 : (ushort)1));
                         }
                         else
                         {
                             arch = pick < 3 ? (ushort)0 : (pick < 5 ? (ushort)2 : (pick < 8 ? (ushort)4 : (ushort)5));
                         }
-                        baseScale = 0.78f + ((h >> 24) & 0x3Fu) * (0.87f / 63.0f); // [0.78 .. 1.65]
-                        sinkFactor = 0.34f;
-                        tiltAmount = 0.32f;
+                        baseScale = 0.76f + ((h >> 24) & 0x3Fu) * (0.72f / 63.0f); // [0.76 .. 1.48]
+                        sinkFactor = 0.62f;
+                        tiltAmount = 0.08f;
                     }
                     else if (isTalus)
                     {
-                        if (roll > 68u) continue;
+                        if (roll > 64u) continue;
                         // 崖脚与滑坡裙边：低平岩板(3)、三联乱石簇(5)、圆润风化巨石(6)
                         uint pick = (h >> 8) % 3u;
                         arch = pick == 0 ? (ushort)3 : (pick == 1 ? (ushort)5 : (ushort)6);
-                        baseScale = 0.65f + ((h >> 24) & 0x3Fu) * (0.62f / 63.0f); // [0.65 .. 1.27]
-                        sinkFactor = 0.24f;
-                        tiltAmount = 0.22f;
+                        baseScale = 0.65f + ((h >> 24) & 0x3Fu) * (0.58f / 63.0f); // [0.65 .. 1.23]
+                        sinkFactor = 0.34f;
+                        tiltAmount = 0.12f;
                     }
                     else
                     {
@@ -1006,8 +1019,8 @@ namespace BinGames.Sim.TerrainGenV6
                         if (roll > 7u) continue;
                         arch = ((h >> 8) & 1u) == 0u ? (ushort)6 : (ushort)3;
                         baseScale = 0.65f + ((h >> 24) & 0x3Fu) * (0.42f / 63.0f); // [0.65 .. 1.07]
-                        sinkFactor = 0.22f;
-                        tiltAmount = 0.14f;
+                        sinkFactor = 0.28f;
+                        tiltAmount = 0.08f;
                     }
 
                     // 非均匀自然缩放（严格约束在 [0.65, 1.65] 区间，绝无千篇一律复制感）
@@ -1028,15 +1041,15 @@ namespace BinGames.Sim.TerrainGenV6
                         yawRad = ((h >> 4) & 0x3FFu) * (6.2831853f / 1024.0f);
                     }
 
-                    // 微倾角：融合部分坡面法线 + 随机 ±8° 俯仰/翻滚
+                    // 微倾角：稳重竖立、轻度贴合坡面（防陡坡岩柱歪斜外突浮空）
                     float3 blendedUp = math.normalizesafe(math.lerp(new float3(0f, 1f, 0f), normalWS, tiltAmount), new float3(0f, 1f, 0f));
                     quaternion qTilt = FromToUp(blendedUp);
-                    float pitch = ((((h >> 10) & 0x3Fu) * (1.0f / 63.0f)) - 0.5f) * 0.24f;
-                    float rollAng = ((((h >> 18) & 0x3Fu) * (1.0f / 63.0f)) - 0.5f) * 0.24f;
+                    float pitch = ((((h >> 10) & 0x3Fu) * (1.0f / 63.0f)) - 0.5f) * 0.12f;
+                    float rollAng = ((((h >> 18) & 0x3Fu) * (1.0f / 63.0f)) - 0.5f) * 0.12f;
                     quaternion qFinal = math.mul(qTilt, math.mul(quaternion.RotateY(yawRad), quaternion.EulerXYZ(pitch, 0f, rollAng)));
 
-                    // 半埋入地（随坡度加深埋入深度，保证陡坡底边严丝合缝零悬空）
-                    float embedY = OriginOffset.y + groundH - sinkFactor * sy - 0.16f * math.min(slopeGrade, 1.4f);
+                    // 深埋入坡（随坡度加深埋入深度，保证 50°~64° 陡坡底边稳稳扎进山体零悬空）
+                    float embedY = OriginOffset.y + groundH - sinkFactor * sy - 0.48f * math.min(slopeGrade, 1.5f);
                     float3 posWS = new float3(OriginOffset.x + pt.x, embedY, OriginOffset.z + pt.y);
                     byte wear = (byte)math.clamp((int)math.round((erosion * 0.6f + ((h >> 20) & 0x3Fu) * (0.4f / 63.0f)) * 255f), 0, 255);
 
@@ -1284,22 +1297,20 @@ namespace BinGames.Sim.TerrainGenV6
                 return;
             }
 
-            // (e) 山脚滑坡/冲沟积沙裙（3）或丛林青苔湿泥（6）
-            if (((flags & TacticalFlagBits.CoverEdge) != 0 || slopeGrade >= 0.20f || erosion > 0.28f) && roll <= 125u)
+            // (e) 山脚滑坡/冲沟积沙裙（3），仅荒漠陡坡/冲沟布置，避开草原深色圆斑
+            if (!isJungleOrTemp && ((flags & TacticalFlagBits.CoverEdge) != 0 || slopeGrade >= 0.20f || erosion > 0.28f) && roll <= 110u)
             {
                 float contourYaw = math.atan2(normalWS.x, normalWS.z);
-                ushort arch = isJungleOrTemp ? TerrainDecalArchetypeV6.JungleMudMoss : TerrainDecalArchetypeV6.CliffSandDrift;
-                AddInstanceAligned(ref OutDecals, new float3(x, y, z), contourYaw, normalWS, 3.4f, 1f, 2.6f, arch, biomeId, 0, wear, decalFlag);
+                AddInstanceAligned(ref OutDecals, new float3(x, y, z), contourYaw, normalWS, 3.4f, 1f, 2.6f, TerrainDecalArchetypeV6.CliffSandDrift, biomeId, 0, wear, decalFlag);
                 return;
             }
 
-            // (f) 开阔起伏原野稀疏碎石(4) / 丛林湿苔(6)
-            if ((flags & TacticalFlagBits.LandmarkFootprint) == 0 && roll <= (isJungleOrTemp ? 26u : 10u))
+            // (f) 开阔荒原极稀疏碎石(4)；温带大草原与丛林不再铺规则深色圆斑印花，保持草地丝滑洁净
+            if (!isJungleOrTemp && (flags & TacticalFlagBits.LandmarkFootprint) == 0 && roll <= 10u)
             {
                 float yaw = ((h >> 8) & 0xFFu) * (6.2831853f / 256.0f);
                 float sz = 1.9f + ((h >> 20) & 0x0Fu) * 0.08f;
-                ushort arch = isJungleOrTemp ? TerrainDecalArchetypeV6.JungleMudMoss : TerrainDecalArchetypeV6.FlatPebbles;
-                AddInstanceAligned(ref OutDecals, new float3(x, y, z), yaw, normalWS, sz, 1f, sz, arch, biomeId, 0, wear, decalFlag);
+                AddInstanceAligned(ref OutDecals, new float3(x, y, z), yaw, normalWS, sz, 1f, sz, TerrainDecalArchetypeV6.FlatPebbles, biomeId, 0, wear, decalFlag);
             }
         }
 
@@ -1731,7 +1742,7 @@ namespace BinGames.Sim.TerrainGenV6
                 MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices);
 
             Mesh.ApplyAndDisposeWritableMeshData(mda, targetMesh, MeshUpdateFlags.DontRecalculateBounds);
-            targetMesh.bounds = new Bounds(new Vector3(16f, 6f, 16f), new Vector3(32f, 32f, 32f));
+            targetMesh.bounds = new Bounds(new Vector3(16f, 12f, 16f), new Vector3(32f, 48f, 32f));
 
             outVerts.Dispose();
             outIndices.Dispose();

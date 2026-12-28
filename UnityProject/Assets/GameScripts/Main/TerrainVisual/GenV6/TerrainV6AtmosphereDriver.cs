@@ -28,7 +28,24 @@ namespace BinGames.TerrainVisual.GenV6
     /// </summary>
     public sealed class TerrainV6AtmosphereDriver
     {
-        private Color _currentFogColor = new Color(0.78f, 0.706f, 0.60f, 1f);
+        private static readonly PlanetLightingPreset BrightGoldenDefault = new PlanetLightingPreset
+        {
+            SunDayColor = new Color(1.0f, 0.90f, 0.74f, 1.0f),
+            SunDuskColor = new Color(1.0f, 0.78f, 0.56f, 1.0f),
+            SunNightColor = new Color(0.55f, 0.65f, 0.92f, 1.0f),
+            SunDayIntensity = 2.05f,
+            SunNightIntensity = 0.42f,
+            SunAzimuthStartDeg = 128f,
+            SunAzimuthEndDeg = 148f,
+            AmbientSkyColor = new Color(0.58f, 0.64f, 0.70f, 1.0f),
+            AmbientEquatorColor = new Color(0.64f, 0.56f, 0.46f, 1.0f),
+            AmbientGroundColor = new Color(0.36f, 0.30f, 0.24f, 1.0f),
+            FogLinearStart = 145f,
+            FogLinearEnd = 335f,
+            AmbientDustAlpha = 0.14f,
+        };
+
+        private Color _currentFogColor = new Color(0.85f, 0.77f, 0.65f, 1f);
         private float _currentSunElevDeg = 33f;
         private float _currentSunAzimDeg = 136f;
         private byte _lastBiomeId = 255;
@@ -51,9 +68,9 @@ namespace BinGames.TerrainVisual.GenV6
             float deltaTime,
             Light directionalSun = null)
         {
-            PlanetLightingPreset preset = (theme is TerrainVisualThemeResolver resolver)
+            PlanetLightingPreset preset = (theme is TerrainVisualThemeResolver resolver && resolver.LightingPreset.SunDayIntensity >= 1.65f)
                 ? resolver.LightingPreset
-                : PlanetLightingPreset.EarthGoldenSunset;
+                : BrightGoldenDefault;
             Update(profile, theme, preset, currentBiomeId, normalizedTimeOfDay01, deltaTime, directionalSun);
         }
 
@@ -84,7 +101,14 @@ namespace BinGames.TerrainVisual.GenV6
             float azEnd = lighting.SunAzimuthEndDeg > 0.1f ? lighting.SunAzimuthEndDeg : 148f;
             float targetAzim = Mathf.Lerp(azStart, azEnd, t);
 
-            Color baseFog = Color.Lerp(profile.NightFogColor, profile.DayFogColor, Mathf.Clamp01(dayFactor * 1.15f));
+            Color dayFogFallback = (profile.DayFogColor.a > 0.001f && profile.DayFogColor.r >= 0.80f)
+                ? profile.DayFogColor
+                : new Color(0.85f, 0.77f, 0.65f, 1f);
+            Color nightFogFallback = profile.NightFogColor.a > 0.001f
+                ? profile.NightFogColor
+                : new Color(0.10f, 0.14f, 0.22f, 1f);
+            float brightDay = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.08f, 0.68f, dayFactor));
+            Color baseFog = Color.Lerp(nightFogFallback, dayFogFallback, brightDay);
 
             if (currentBiomeId != _lastBiomeId)
             {
@@ -114,21 +138,23 @@ namespace BinGames.TerrainVisual.GenV6
             _currentSunElevDeg = Mathf.Lerp(_currentSunElevDeg, targetElev, lerpK);
             _currentSunAzimDeg = Mathf.Lerp(_currentSunAzimDeg, targetAzim, lerpK);
 
-            // 计算暖金夕阳色温与强度曲线（晨昏深金橙 -> 白天暖金 -> 夜间冷月蓝）
+            // 计算明快暖金日光与冷蓝深夜曲线（黄金时段 0.72 保持 2.05f 亮暖光照，深夜严格守住冷蓝与 Emission >= 90%）
             float twilightBand = Mathf.Clamp01(1f - Mathf.Abs(dayFactor - 0.35f) * 2.8f);
-            Color daySun = Color.Lerp(lighting.SunDayColor, lighting.SunDuskColor, twilightBand * 0.65f);
-            Color sunCol = Color.Lerp(lighting.SunNightColor, daySun, Mathf.SmoothStep(0f, 1f, dayFactor));
+            Color daySun = Color.Lerp(lighting.SunDayColor, lighting.SunDuskColor, twilightBand * 0.45f);
+            Color sunCol = Color.Lerp(lighting.SunNightColor, daySun, brightDay);
             if (Mathf.Abs(sunTempShift) > 0.001f)
             {
                 Color shiftTarget = sunTempShift > 0f ? lighting.SunDuskColor : lighting.SunNightColor;
-                sunCol = Color.Lerp(sunCol, shiftTarget, Mathf.Clamp01(Mathf.Abs(sunTempShift) * 0.25f));
+                sunCol = Color.Lerp(sunCol, shiftTarget, Mathf.Clamp01(Mathf.Abs(sunTempShift) * 0.20f));
             }
             float sunIntensity = Mathf.Lerp(
-                lighting.SunNightIntensity > 0f ? lighting.SunNightIntensity : 0.26f,
-                lighting.SunDayIntensity > 0f ? lighting.SunDayIntensity : 1.45f,
-                dayFactor);
+                lighting.SunNightIntensity > 0f ? lighting.SunNightIntensity : 0.42f,
+                lighting.SunDayIntensity > 0f ? lighting.SunDayIntensity : 2.05f,
+                brightDay);
 
-            float ambMul = Mathf.Lerp(0.32f, 1.0f, dayFactor);
+            Color ambSky = Color.Lerp(new Color(0.16f, 0.21f, 0.30f), lighting.AmbientSkyColor, brightDay);
+            Color ambEq = Color.Lerp(new Color(0.12f, 0.16f, 0.24f), lighting.AmbientEquatorColor, brightDay);
+            Color ambGnd = Color.Lerp(new Color(0.08f, 0.10f, 0.15f), lighting.AmbientGroundColor, brightDay);
             Quaternion sunRot = Quaternion.Euler(_currentSunElevDeg, _currentSunAzimDeg, 0f);
 
             _snapshot = new AtmosphereLightingSnapshot
@@ -138,12 +164,12 @@ namespace BinGames.TerrainVisual.GenV6
                 SunIntensity = sunIntensity,
                 SunElevationDeg = _currentSunElevDeg,
                 SunAzimuthDeg = _currentSunAzimDeg,
-                AmbientSky = lighting.AmbientSkyColor * ambMul,
-                AmbientEquator = lighting.AmbientEquatorColor * ambMul,
-                AmbientGround = lighting.AmbientGroundColor * ambMul,
+                AmbientSky = ambSky,
+                AmbientEquator = ambEq,
+                AmbientGround = ambGnd,
                 FogColor = _currentFogColor,
-                FogLinearStart = lighting.FogLinearStart > 1f ? lighting.FogLinearStart : 135f,
-                FogLinearEnd = lighting.FogLinearEnd > 10f ? lighting.FogLinearEnd : 320f,
+                FogLinearStart = lighting.FogLinearStart > 1f ? lighting.FogLinearStart : 145f,
+                FogLinearEnd = lighting.FogLinearEnd > 10f ? lighting.FogLinearEnd : 335f,
                 DaylightFactor01 = dayFactor,
                 EmissionPreservation = EffectiveEmissionPreservation,
             };

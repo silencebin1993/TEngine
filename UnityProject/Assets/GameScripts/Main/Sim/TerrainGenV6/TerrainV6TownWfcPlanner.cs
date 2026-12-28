@@ -197,10 +197,10 @@ namespace BinGames.Sim.TerrainGenV6
                 By = packedPlazaMeta,
                 Radius = town.Radius,
                 OuterRadius = outerR,
-                MinX = town.Cx - outerR - 10,
-                MinY = town.Cy - outerR - 10,
-                MaxX = town.Cx + outerR + 10,
-                MaxY = town.Cy + outerR + 10,
+                MinX = town.Cx - outerR - 32,
+                MinY = town.Cy - outerR - 32,
+                MaxX = town.Cx + outerR + 32,
+                MaxY = town.Cy + outerR + 32,
                 SubSeed = town.Seed,
                 TargetHeight = townBaseH,
             });
@@ -551,10 +551,10 @@ namespace BinGames.Sim.TerrainGenV6
                 By = bh,
                 Radius = padR,
                 OuterRadius = outerR,
-                MinX = wx - outerR - 6,
-                MinY = wy - outerR - 6,
-                MaxX = wx + outerR + 6,
-                MaxY = wy + outerR + 6,
+                MinX = wx - outerR - 32,
+                MinY = wy - outerR - 32,
+                MaxX = wx + outerR + 32,
+                MaxY = wy + outerR + 32,
                 SubSeed = nd.Hash,
                 TargetHeight = groundY,
             });
@@ -566,7 +566,7 @@ namespace BinGames.Sim.TerrainGenV6
             int ay = (int)math.round(a.y);
             int bx = (int)math.round(b.x);
             int by = (int)math.round(b.y);
-            int pad = halfW + 10;
+            int pad = halfW + 18;
             zoneList.Add(new MacroZoneV6
             {
                 Kind = MacroZoneKind.RoadCorridor,

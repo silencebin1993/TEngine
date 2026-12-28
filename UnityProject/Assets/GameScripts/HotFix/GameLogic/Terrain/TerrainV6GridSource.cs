@@ -21,6 +21,7 @@ namespace GameLogic.Terrain
             public readonly byte[] Hazard = new byte[TerrainV6Const.ChunkCells];
             public readonly ChunkSemanticCell[] Semantic = new ChunkSemanticCell[TerrainV6Const.ChunkCells];
             public readonly Color32[] ControlPixels34 = new Color32[TerrainV6Const.ControlCells];
+            public readonly Color32[] BlendPixels34 = new Color32[TerrainV6Const.ControlCells];
         }
 
         private readonly CompiledPlanetGenData _planetData;
@@ -57,7 +58,7 @@ namespace GameLogic.Terrain
                 return existing;
             }
             var data = new ChunkData();
-            _kernel.GenerateChunkImmediate(_plan, chunkX, chunkY, data.Terrain, data.Hazard, data.Semantic, data.ControlPixels34);
+            _kernel.GenerateChunkImmediate(_plan, chunkX, chunkY, data.Terrain, data.Hazard, data.Semantic, data.ControlPixels34, data.BlendPixels34);
             _cache[key] = data;
             return data;
         }

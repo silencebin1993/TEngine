@@ -545,8 +545,11 @@ namespace BinGames.Editor.QA.Terrain
             // 13. 全套无极化升级实证（防穿山半径碰撞 + 1格门洞 + 连续障碍圆桥接 + 山脚对齐/跨块0裂隙 + 连续埋入水网 + 高程印章）
             VerifyContinuousUpgrades(failures);
 
-            // 14. 新架构门禁 N1~N4：自然开局安全、14座多生态城镇、Dual-Grid内外拐角无重复、SampleHaloCell 双环边界
+            // 14. 新架构门禁 N1~N7：自然开局安全、14座多生态城镇、泊松盘自然风化岩、连续起伏、WFC非对称、弯路0死胡同
             VerifyNaturalMultiBiomeAndTowns(failures);
+
+            // 14.5 门禁 N8：跨 32m Chunk / 128m 空间桶 / 生态斑块零接缝 + (87,223) 零紫条 + 高山悬崖/大草原地貌实证
+            VerifyCrossChunkContinuityAndLandforms(failures);
 
             // 15. 防复发门禁：GenV6 全部 ScriptableObject 必须拥有独立 MonoScript，且地球资源目录全部资产类型有效
             VerifyEarthArtPackAndScriptableObjects(failures);
@@ -868,9 +871,9 @@ namespace BinGames.Editor.QA.Terrain
                     {
                         failures.Add($"ShoreShoulder failed: checksDone={checksDone}, floodedAdjWalkable={floodedAdjWalkable}");
                     }
-                    if (maxInteriorPeakY < 3.5f || maxInteriorPeakY > 18.0f)
+                    if (maxInteriorPeakY < 3.5f || maxInteriorPeakY > 34.0f)
                     {
-                        failures.Add($"Continuous hill relief out of range: maxInteriorPeakY={maxInteriorPeakY:F2}m (expected 3.5..18.0)");
+                        failures.Add($"Continuous hill relief out of range: maxInteriorPeakY={maxInteriorPeakY:F2}m (expected 3.5..34.0)");
                     }
                     if (plainMaxY - plainMinY < 0.45f)
                     {
@@ -1184,6 +1187,207 @@ namespace BinGames.Editor.QA.Terrain
                 if (roadSegCount < 60 || curvedAngleSegs < roadSegCount / 2 || !town0Reachable || !town1Reachable)
                 {
                     failures.Add($"N7 CurvedRoad/ZeroDeadEnd failed: roadSegs={roadSegCount}, curved={curvedAngleSegs}, town0Reach={town0Reachable}, town1Reach={town1Reachable}");
+                }
+            }
+        }
+
+        private static void VerifyCrossChunkContinuityAndLandforms(List<string> failures)
+        {
+            const int CS = TerrainV6Const.ChunkSize;
+            const int Ctrl = TerrainV6Const.ControlSize;
+            const int Halo36 = TerrainV6Const.MeshHaloSize;
+            const int Margin36 = TerrainV6Const.MeshHaloMargin;
+
+            using var src = new TerrainV6GridSource(TerrainV6Config.LoadOrBuildDefault("earth", 20261228u));
+            var meshA = new Mesh();
+            var meshB = new Mesh();
+            var codeA36 = new byte[Halo36 * Halo36];
+            var codeB36 = new byte[Halo36 * Halo36];
+            var semA36 = new ChunkSemanticCell[Halo36 * Halo36];
+            var semB36 = new ChunkSemanticCell[Halo36 * Halo36];
+
+            try
+            {
+                // 8 组跨 32m Chunk / 128m CSR 空间桶 (x=4/y=4) / 生态斑块 / (87,223) 与 (51,71) 共享边
+                var edgePairs = new (int ax, int ay, int bx, int by, bool horizontal)[]
+                {
+                    (0, 0, 1, 0, true),    // 32m 基准纵边
+                    (3, 0, 4, 0, true),    // 128m CSR 空间桶纵边 (x=128)
+                    (0, 3, 0, 4, false),   // 128m CSR 空间桶横边 (y=128)
+                    (-1, 0, 0, 0, true),   // 负坐标跨原点纵边
+                    (2, 6, 3, 6, true),    // (87,223) 邻域纵边
+                    (1, 2, 2, 2, true),    // (51,71) 矿脉/生态邻域纵边
+                    (3, 3, 4, 3, true),    // 128m 空间桶交界纵边
+                    (2, 3, 2, 4, false),   // 128m 空间桶跨生态横边
+                };
+
+                float worstHeightDiff = 0f;
+                float worstNormDiff = 0f;
+                int ctrlHaloMismatches = 0;
+                int blendHaloMismatches = 0;
+
+                for (int p = 0; p < edgePairs.Length; p++)
+                {
+                    var ep = edgePairs[p];
+                    var cdA = src.GetOrGenerateChunk(ep.ax, ep.ay);
+                    var cdB = src.GetOrGenerateChunk(ep.bx, ep.by);
+
+                    // 1. 逐字节校验 ControlPixels34 与 BlendPixels34 1px 共享 Halo（两列/两行重叠像素）
+                    if (ep.horizontal)
+                    {
+                        for (int cy = 1; cy <= CS; cy++)
+                        {
+                            // A.cx=32 (世界 wx=ax*32+31) == B.cx=0; A.cx=33 (世界 wx=ax*32+32) == B.cx=1
+                            for (int k = 0; k < 2; k++)
+                            {
+                                int iA = cy * Ctrl + (CS + k);
+                                int iB = cy * Ctrl + k;
+                                if (!ColorEq(cdA.ControlPixels34[iA], cdB.ControlPixels34[iB])) ctrlHaloMismatches++;
+                                if (!ColorEq(cdA.BlendPixels34[iA], cdB.BlendPixels34[iB])) blendHaloMismatches++;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        for (int cx = 1; cx <= CS; cx++)
+                        {
+                            for (int k = 0; k < 2; k++)
+                            {
+                                int iA = (CS + k) * Ctrl + cx;
+                                int iB = k * Ctrl + cx;
+                                if (!ColorEq(cdA.ControlPixels34[iA], cdB.ControlPixels34[iB])) ctrlHaloMismatches++;
+                                if (!ColorEq(cdA.BlendPixels34[iA], cdB.BlendPixels34[iB])) blendHaloMismatches++;
+                            }
+                        }
+                    }
+
+                    // 2. 构建两侧 LOD0 连续网格并断言共享边高度差 <= 1e-4f、法线差 <= 1e-3f
+                    FillTestHalo36(src, ep.ax, ep.ay, codeA36, semA36);
+                    FillTestHalo36(src, ep.bx, ep.by, codeB36, semB36);
+                    TerrainV6MeshBuilder.BuildChunkTerrainMeshContinuous(src.Plan, ep.ax, ep.ay, codeA36, semA36, TerrainV6LodLevel.Lod0_Full32, meshA, planetId: null);
+                    TerrainV6MeshBuilder.BuildChunkTerrainMeshContinuous(src.Plan, ep.bx, ep.by, codeB36, semB36, TerrainV6LodLevel.Lod0_Full32, meshB, planetId: null);
+
+                    Vector3[] vA = meshA.vertices;
+                    Vector3[] vB = meshB.vertices;
+                    Vector3[] nA = meshA.normals;
+                    Vector3[] nB = meshB.normals;
+                    for (int s = 0; s < 33; s++)
+                    {
+                        int idxA = ep.horizontal ? (s * 33 + 32) : (32 * 33 + s);
+                        int idxB = ep.horizontal ? (s * 33 + 0) : (0 * 33 + s);
+                        float hd = Mathf.Abs(vA[idxA].y - vB[idxB].y);
+                        float nd = Vector3.Distance(nA[idxA], nB[idxB]);
+                        if (hd > worstHeightDiff) worstHeightDiff = hd;
+                        if (nd > worstNormDiff) worstNormDiff = nd;
+                    }
+                }
+
+                if (worstHeightDiff > 1e-4f || worstNormDiff > 1e-3f || ctrlHaloMismatches > 0 || blendHaloMismatches > 0)
+                {
+                    failures.Add($"N8_CrossChunkContinuity failed: maxH={worstHeightDiff:F6}m, maxN={worstNormDiff:F6}, ctrlMismatch={ctrlHaloMismatches}, blendMismatch={blendHaloMismatches}");
+                }
+
+                // 3. 验证 (87, 223) 邻域彻底消灭平行深紫 OreRare 长条带（占比 < 12% 且最长连续行/列/对角 <= 14 格）
+                int rareCount = 0;
+                int areaCells = 0;
+                int maxRareRun = 0;
+                const int minX = 60, maxX = 115, minY = 195, maxY = 250;
+                int spanX = maxX - minX + 1;
+                int spanY = maxY - minY + 1;
+                var rareGrid = new byte[spanX * spanY];
+                for (int y = minY; y <= maxY; y++)
+                {
+                    for (int x = minX; x <= maxX; x++)
+                    {
+                        src.Sample(x, y, out byte tc, out _);
+                        areaCells++;
+                        if (tc == TerrainCodeV6.OreRare)
+                        {
+                            rareCount++;
+                            rareGrid[(y - minY) * spanX + (x - minX)] = 1;
+                        }
+                    }
+                }
+                for (int y = 0; y < spanY; y++)
+                {
+                    int runH = 0;
+                    for (int x = 0; x < spanX; x++)
+                    {
+                        runH = rareGrid[y * spanX + x] != 0 ? (runH + 1) : 0;
+                        if (runH > maxRareRun) maxRareRun = runH;
+                    }
+                }
+                for (int x = 0; x < spanX; x++)
+                {
+                    int runV = 0;
+                    for (int y = 0; y < spanY; y++)
+                    {
+                        runV = rareGrid[y * spanX + x] != 0 ? (runV + 1) : 0;
+                        if (runV > maxRareRun) maxRareRun = runV;
+                    }
+                }
+                if (rareCount * 100 > areaCells * 12 || maxRareRun > 14)
+                {
+                    failures.Add($"N8_NoPurpleStripes(87,223) failed: rareCells={rareCount}/{areaCells}, maxRareRun={maxRareRun}");
+                }
+
+                // 4. 验证大尺度自然地貌：外围山脉带存在 >= 15m 雄伟高峰 + 近中景 (90..220m) 存在半径 >= 65m 温带大草原
+                float grandPeak = 0f;
+                for (int z = -260; z <= 260; z += 12)
+                {
+                    for (int x = -260; x <= 260; x += 12)
+                    {
+                        float h = TerrainV6ContinuousField.SampleHeight(src.Plan, x, z);
+                        if (h > grandPeak) grandPeak = h;
+                    }
+                }
+                bool hasNearGrassland = false;
+                for (int i = 0; i < src.Plan.Zones.Length; i++)
+                {
+                    MacroZoneV6 z = src.Plan.Zones[i];
+                    if (z.Kind == MacroZoneKind.NaturalBiomePatch && z.BiomeId == BiomeIdV6.TemperateValley && z.Radius >= 65)
+                    {
+                        float d = math.length(new float2(z.Ax - src.Plan.Planet.CoreX, z.Ay - src.Plan.Planet.CoreY));
+                        if (d >= 90f && d <= 220f)
+                        {
+                            hasNearGrassland = true;
+                            break;
+                        }
+                    }
+                }
+                if (grandPeak < 15.0f || !hasNearGrassland)
+                {
+                    failures.Add($"N8_GrandLandforms failed: grandPeak={grandPeak:F2}m (<15.0), hasNearGrassland={hasNearGrassland}");
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(meshA);
+                Object.DestroyImmediate(meshB);
+            }
+        }
+
+        private static bool ColorEq(Color32 a, Color32 b) =>
+            a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+
+        private static void FillTestHalo36(TerrainV6GridSource src, int cx, int cy, byte[] dstCode36, ChunkSemanticCell[] dstSem36)
+        {
+            const int CS = TerrainV6Const.ChunkSize;
+            const int Halo36 = TerrainV6Const.MeshHaloSize;
+            const int Margin36 = TerrainV6Const.MeshHaloMargin;
+            for (int hy = 0; hy < Halo36; hy++)
+            {
+                int gy = hy - Margin36;
+                for (int hx = 0; hx < Halo36; hx++)
+                {
+                    int gx = hx - Margin36;
+                    int ncx = cx + (gx < 0 ? -1 : (gx >= CS ? 1 : 0));
+                    int ncy = cy + (gy < 0 ? -1 : (gy >= CS ? 1 : 0));
+                    int nlx = gx < 0 ? CS + gx : (gx >= CS ? gx - CS : gx);
+                    int nly = gy < 0 ? CS + gy : (gy >= CS ? gy - CS : gy);
+                    var ncd = src.GetOrGenerateChunk(ncx, ncy);
+                    dstCode36[hy * Halo36 + hx] = ncd.Terrain[nly * CS + nlx];
+                    dstSem36[hy * Halo36 + hx] = ncd.Semantic[nly * CS + nlx];
                 }
             }
         }

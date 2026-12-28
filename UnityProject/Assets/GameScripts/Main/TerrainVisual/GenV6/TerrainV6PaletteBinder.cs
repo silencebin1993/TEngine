@@ -11,6 +11,8 @@ namespace BinGames.TerrainVisual.GenV6
     public sealed class TerrainV6PaletteBinder : IDisposable
     {
         private static readonly int PropControlTexArray = Shader.PropertyToID("_ControlTexArray");
+        private static readonly int PropBlendTexArray = Shader.PropertyToID("_BlendTexArray");
+        private static readonly int PropUseBlendArray = Shader.PropertyToID("_UseBlendArray");
         private static readonly int PropBiomeTerrainLut = Shader.PropertyToID("_BiomeTerrainLut");
         private static readonly int PropSplatAlbedoArray = Shader.PropertyToID("_SplatAlbedoArray");
         private static readonly int PropSplatNormalArray = Shader.PropertyToID("_SplatNormalArray");
@@ -51,6 +53,19 @@ namespace BinGames.TerrainVisual.GenV6
             float wetness = 0f,
             float silenceDesat = 0f)
         {
+            BindToMaterials(groundMat, controlArray, null, theme, planetId, whiteTideRevealed, wetness, silenceDesat);
+        }
+
+        public void BindToMaterials(
+            Material groundMat,
+            Texture2DArray controlArray,
+            Texture2DArray blendArray,
+            ITerrainVisualTheme theme,
+            string planetId,
+            bool whiteTideRevealed,
+            float wetness = 0f,
+            float silenceDesat = 0f)
+        {
             if (_disposed) return;
 
             bool isVulcan = string.Equals(planetId, "vulcan_forge", StringComparison.OrdinalIgnoreCase);
@@ -82,6 +97,15 @@ namespace BinGames.TerrainVisual.GenV6
             if (controlArray != null)
             {
                 groundMat.SetTexture(PropControlTexArray, controlArray);
+            }
+            if (blendArray != null)
+            {
+                groundMat.SetTexture(PropBlendTexArray, blendArray);
+                groundMat.SetFloat(PropUseBlendArray, 1.0f);
+            }
+            else
+            {
+                groundMat.SetFloat(PropUseBlendArray, 0.0f);
             }
 
             GroundSplatRuntimeData splat = theme != null ? theme.GroundSplat : default;
@@ -224,37 +248,37 @@ namespace BinGames.TerrainVisual.GenV6
 
         private void PopulateEarthPalette()
         {
-            // 低饱和写实大地色系（严守 地形饱和度 < 建筑 < 单位，校准 URP Linear 光照）
-            SetWb(0, 0.58f, 0.50f, 0.40f, 0.88f);  // buildable 干裂黄褐荒漠土
-            SetWb(1, 0.26f, 0.46f, 0.54f, 0.22f);  // water 河床蓝灰湿泥
-            SetWb(2, 0.16f, 0.15f, 0.18f, 0.28f);  // oil
-            SetWb(3, 0.72f, 0.52f, 0.34f, 0.52f);  // ore_metal 暖铜矿脉
-            SetWb(4, 0.62f, 0.46f, 0.72f, 0.45f);  // ore_rare 紫晶稀土
-            SetWb(5, 0.54f, 0.52f, 0.48f, 0.86f);  // ruin 废墟混凝土板
-            SetWb(6, 0.56f, 0.44f, 0.35f, 0.88f);  // cliff 红褐分层砂岩壁
-            SetWb(7, 0.24f, 0.20f, 0.16f, 0.86f);  // scorched
-            SetWb(8, 0.46f, 0.68f, 0.66f, 0.18f);  // glazed
-            SetWb(9, 0.66f, 0.78f, 0.86f, 0.32f);  // frozen
-            SetWb(10, 0.18f, 0.13f, 0.10f, 0.75f); // meltpit
-            SetWb(11, 0.14f, 0.30f, 0.44f, 0.16f); // deep_water
-            SetWb(12, 0.66f, 0.58f, 0.45f, 0.80f); // coast 暖沙浅滩
-            SetWb(13, 0.44f, 0.52f, 0.26f, 0.34f); // acid_marsh
-            SetWb(14, 0.58f, 0.47f, 0.38f, 0.85f); // low_cliff 红褐砂岩低崖
-            SetWb(15, 0.60f, 0.52f, 0.42f, 0.80f); // ramp 台地缓坡
-            SetWb(16, 0.48f, 0.45f, 0.42f, 0.72f); // road 碾压硬土/混凝土主干道
-            SetWb(17, 0.52f, 0.50f, 0.48f, 0.72f); // cover_wall 半高掩体
-            SetWb(18, 0.68f, 0.84f, 0.92f, 0.24f); // ice_bridge
+            // 低饱和明快写实大地色系（严守 地形饱和度 < 建筑 < 单位，对齐暖金明快日光）
+            SetWb(0, 0.625f, 0.535f, 0.425f, 0.88f); // buildable 暖亮干裂荒漠土
+            SetWb(1, 0.26f, 0.46f, 0.54f, 0.22f);    // water 河床蓝灰湿泥
+            SetWb(2, 0.16f, 0.15f, 0.18f, 0.28f);    // oil
+            SetWb(3, 0.72f, 0.54f, 0.36f, 0.52f);    // ore_metal 暖铜矿脉
+            SetWb(4, 0.50f, 0.46f, 0.49f, 0.48f);    // ore_rare 柔和稀土岩脉（去刺眼黑紫）
+            SetWb(5, 0.565f, 0.520f, 0.465f, 0.86f); // ruin 废墟混凝土板
+            SetWb(6, 0.640f, 0.515f, 0.405f, 0.88f); // cliff 暖亮砂岩分层崖壁
+            SetWb(7, 0.24f, 0.20f, 0.16f, 0.86f);    // scorched
+            SetWb(8, 0.46f, 0.68f, 0.66f, 0.18f);    // glazed
+            SetWb(9, 0.66f, 0.78f, 0.86f, 0.32f);    // frozen
+            SetWb(10, 0.18f, 0.13f, 0.10f, 0.75f);   // meltpit
+            SetWb(11, 0.14f, 0.30f, 0.44f, 0.16f);   // deep_water
+            SetWb(12, 0.695f, 0.605f, 0.485f, 0.80f);// coast 暖金浅滩沙滩
+            SetWb(13, 0.44f, 0.52f, 0.26f, 0.34f);   // acid_marsh
+            SetWb(14, 0.600f, 0.495f, 0.395f, 0.85f);// low_cliff 暖砂岩低崖
+            SetWb(15, 0.62f, 0.54f, 0.44f, 0.80f);   // ramp 台地缓坡
+            SetWb(16, 0.525f, 0.515f, 0.495f, 0.72f);// road 风化浅冷灰旧公路
+            SetWb(17, 0.54f, 0.52f, 0.49f, 0.72f);   // cover_wall 半高掩体
+            SetWb(18, 0.68f, 0.84f, 0.92f, 0.24f);   // ice_bridge
 
-            SetBiomeTint(0, 0.55f, 0.48f, 0.39f, 0.20f); // ReturnValley 归还谷地（暖黄沙土）
-            SetBiomeTint(1, 0.48f, 0.48f, 0.50f, 0.28f); // ShatteredCity 破碎都市（冷灰混凝土）
-            SetBiomeTint(2, 0.52f, 0.42f, 0.36f, 0.28f); // FoundryOutpost 铸造前哨（铁锈红褐）
-            SetBiomeTint(3, 0.40f, 0.48f, 0.44f, 0.26f); // SedimentLake 沉淀湖（湿润青灰）
-            SetBiomeTint(4, 0.48f, 0.42f, 0.46f, 0.30f); // HeatDeathDatacity 热寂数据城（冷紫矿灰）
+            SetBiomeTint(0, 0.62f, 0.54f, 0.43f, 0.16f); // ReturnValley 归还谷地（暖亮黄沙土）
+            SetBiomeTint(1, 0.52f, 0.52f, 0.53f, 0.22f); // ShatteredCity 破碎都市（冷灰混凝土）
+            SetBiomeTint(2, 0.56f, 0.46f, 0.38f, 0.22f); // FoundryOutpost 铸造前哨（铁锈暖褐）
+            SetBiomeTint(3, 0.44f, 0.52f, 0.48f, 0.22f); // SedimentLake 沉淀湖（湿润青灰）
+            SetBiomeTint(4, 0.52f, 0.48f, 0.50f, 0.22f); // HeatDeathDatacity 热寂数据城（柔和灰矿岩）
             SetBiomeTint(5, 0.78f, 0.77f, 0.74f, 0.42f); // WhiteTideBeachhead (仅第三幕揭示后生效)
-            SetBiomeTint(6, 0.56f, 0.47f, 0.37f, 0.22f); // WastelandFringe 干旱红土荒漠
-            SetBiomeTint(7, 0.32f, 0.44f, 0.52f, 0.24f); // OceanShelf 外海陆架
-            SetBiomeTint(8, 0.34f, 0.41f, 0.30f, 0.34f); // OvergrownJungle 蔓生丛林（低饱和湿润森林深绿褐）
-            SetBiomeTint(9, 0.44f, 0.47f, 0.35f, 0.28f); // TemperateValley 温带草甸河谷（低饱和橄榄草褐）
+            SetBiomeTint(6, 0.63f, 0.53f, 0.42f, 0.16f); // WastelandFringe 干旱暖砂荒漠
+            SetBiomeTint(7, 0.36f, 0.48f, 0.56f, 0.20f); // OceanShelf 外海陆架
+            SetBiomeTint(8, 0.41f, 0.47f, 0.35f, 0.24f); // OvergrownJungle 蔓生丛林（低饱和湿润森林绿）
+            SetBiomeTint(9, 0.51f, 0.54f, 0.40f, 0.22f); // TemperateValley 温带大草原（明快自然草绿）
         }
 
         private void PopulateVulcanPalette()

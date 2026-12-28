@@ -178,7 +178,7 @@ namespace BinGames.TerrainVisual.GenV6
             _activeGroundMat = splat.GroundMaterial != null ? splat.GroundMaterial : _ownedGroundMat;
             _activeWaterMat = splat.WaterMaterial != null ? splat.WaterMaterial : _ownedWaterMat;
 
-            _paletteBinder.BindToMaterials(_activeGroundMat, _controlPool.ControlArray, theme, _planetId, _whiteTideRevealed);
+            _paletteBinder.BindToMaterials(_activeGroundMat, _controlPool.ControlArray, _controlPool.BlendArray, theme, _planetId, _whiteTideRevealed);
             if (_detailSoilTex != null || _detailCliffTex != null)
             {
                 _paletteBinder.BindLegacyDetailTextures(_activeGroundMat, _detailSoilTex, _detailSoilNormal, _detailCliffTex);
@@ -208,6 +208,19 @@ namespace BinGames.TerrainVisual.GenV6
             out Mesh groundMesh,
             out Mesh waterMesh)
         {
+            return AcquireOrUpdateSlot(chunkKey, cx, cy, lodLevel, controlPixels34, null, out groundMesh, out waterMesh);
+        }
+
+        public RenderSlot AcquireOrUpdateSlot(
+            long chunkKey,
+            int cx,
+            int cy,
+            byte lodLevel,
+            Color32[] controlPixels34,
+            Color32[] blendPixels34,
+            out Mesh groundMesh,
+            out Mesh waterMesh)
+        {
             if (!_active.TryGetValue(chunkKey, out RenderSlot slot))
             {
                 slot = PopOrCreateSlot();
@@ -225,7 +238,7 @@ namespace BinGames.TerrainVisual.GenV6
                 if (!slot.RootGo.activeSelf) slot.RootGo.SetActive(true);
             }
 
-            if (_controlPool.TryAcquireOrUpdate(chunkKey, controlPixels34, out int slice))
+            if (_controlPool.TryAcquireOrUpdate(chunkKey, controlPixels34, blendPixels34, out int slice))
             {
                 slot.ControlSlice = slice;
             }

@@ -74,22 +74,22 @@ namespace BinGames.Editor.QA.Terrain
             }
 
             RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.45f, 0.51f, 0.56f);
-            RenderSettings.ambientEquatorColor = new Color(0.50f, 0.44f, 0.36f);
-            RenderSettings.ambientGroundColor = new Color(0.24f, 0.20f, 0.16f);
+            RenderSettings.ambientSkyColor = new Color(0.58f, 0.64f, 0.70f);
+            RenderSettings.ambientEquatorColor = new Color(0.64f, 0.56f, 0.46f);
+            RenderSettings.ambientGroundColor = new Color(0.36f, 0.30f, 0.24f);
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Linear;
-            RenderSettings.fogColor = new Color(0.78f, 0.70f, 0.59f, 1f);
-            RenderSettings.fogStartDistance = 120f;
-            RenderSettings.fogEndDistance = 295f;
+            RenderSettings.fogColor = new Color(0.85f, 0.77f, 0.65f, 1f);
+            RenderSettings.fogStartDistance = 145f;
+            RenderSettings.fogEndDistance = 335f;
 
             var sunGo = new GameObject("下午日光");
             var sun = sunGo.AddComponent<Light>();
             sun.type = LightType.Directional;
-            sun.color = new Color(1.0f, 0.85f, 0.65f, 1f);
-            sun.intensity = 1.56f;
+            sun.color = new Color(1.0f, 0.90f, 0.74f, 1f);
+            sun.intensity = 2.05f;
             sun.shadows = LightShadows.Soft;
-            sun.shadowStrength = 0.78f;
+            sun.shadowStrength = 0.62f;
             sun.shadowBias = 0.03f;
             sun.shadowNormalBias = 0.35f;
             sunGo.transform.rotation = Quaternion.Euler(31f, 136f, 0f);
