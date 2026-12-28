@@ -119,6 +119,18 @@ namespace BinGames.Presentation
         public const string MatDamageId = "pl.matdamage";
         /// <summary>PL-MAT-04 接地软阴影与接缝压暗。</summary>
         public const string ContactShadowId = "pl.contactshadow";
+        /// <summary>PL-TER-04 地形 shader 家族（含湿润/霜与软雾互斥）。</summary>
+        public const string GroundFamilyId = "pl.groundfamily";
+        /// <summary>PL-TER-03 群系遮罩与领地边界羽化。</summary>
+        public const string BiomesId = "pl.biomes";
+        /// <summary>PL-LIQ-00 液体折射源（URP Opaque Texture）。</summary>
+        public const string RefractionId = "pl.refraction";
+        /// <summary>PL-LIQ-01 液体家族 9 预设。</summary>
+        public const string LiquidsId = "pl.liquids";
+        /// <summary>PL-LIQ-02 岸线泡沫与浅滩渐变。</summary>
+        public const string ShorelineId = "pl.shoreline";
+        /// <summary>PL-LIQ-03b 17 种物质纹样 v2。</summary>
+        public const string MatterGlyphsId = "pl.matterglyphs";
 
         private static readonly PresentationFeature[] Table =
         {
@@ -159,6 +171,12 @@ namespace BinGames.Presentation
             new PresentationFeature(MatPaletteId, "PalettePbrLite", true, false, "-"),
             new PresentationFeature(MatDamageId, "DamageTiers", true, false, "-"),
             new PresentationFeature(ContactShadowId, "ContactShadows", true, false, "-"),
+            new PresentationFeature(GroundFamilyId, "GroundFamily", true, false, "-"),
+            new PresentationFeature(BiomesId, "BiomeMask", true, false, "-"),
+            new PresentationFeature(RefractionId, "RefractionSource", true, false, "-"),
+            new PresentationFeature(LiquidsId, "LiquidFamily", true, false, "-"),
+            new PresentationFeature(ShorelineId, "Shoreline", true, false, "-"),
+            new PresentationFeature(MatterGlyphsId, "MatterGlyphsV2", true, false, "-", PresentationAccessUse.Colorblind),
         };
 
         private static readonly Dictionary<string, bool> State = new Dictionary<string, bool>(StringComparer.Ordinal);

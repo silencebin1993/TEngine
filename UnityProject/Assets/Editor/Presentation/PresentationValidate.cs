@@ -142,6 +142,13 @@ namespace GameLogic.EditorTools
             ("MatPalette", Group5AValidate.MatPalette),
             ("MatDamage", Group5AValidate.MatDamage),
             ("MatContact", Group5AValidate.MatContact),
+            // Group 5B
+            ("GroundFamily", Group5BValidate.GroundFamily),
+            ("BiomeBlend", Group5BValidate.BiomeBlend),
+            ("RefractionSource", Group5BValidate.RefractionSource),
+            ("LiquidFamily", Group5BValidate.LiquidFamily),
+            ("Shoreline", Group5BValidate.Shoreline),
+            ("MatterGlyphs", Group5BValidate.MatterGlyphs),
         };
 
         private static StringBuilder _report;

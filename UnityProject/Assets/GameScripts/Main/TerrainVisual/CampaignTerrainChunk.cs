@@ -14,6 +14,9 @@ namespace BinGames.TerrainVisual
     {
         private readonly GameObject _root;
         private Mesh _water, _rocks;
+        /// <summary>S-41 PL-LIQ-01：由 PL 液体家族接管水面网格时置 true（保留 WaterCellCount 统计不变，默认 false）。</summary>
+        public static bool PlSkipWater;
+
         public int WaterCellCount { get; private set; }
         public int RockCount { get; private set; }
 
@@ -80,6 +83,7 @@ namespace BinGames.TerrainVisual
                     RockCount++;
                 }
             }
+            if (PlSkipWater) waterVertices.Clear(); // S-41 PL-LIQ-01
             if (waterVertices.Count > 0)
             {
                 _water = new Mesh { name = "正式 PCG 水面" };
