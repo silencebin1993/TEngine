@@ -57,17 +57,15 @@ namespace TEngine
             // 设置按钮宽度为文本的宽度，并限制最大值
             float buttonWidth = textSize.x;
             
-            // 创建弹出菜单
+            // 创建弹出菜单（拍平为一级直达列表，组间用分隔线隔开）
             var menu = new GenericMenu();
-
-            // 添加 "初始化路径" 下的场景按钮
-            AddScenesToMenu(m_InitScenes, "初始化场景", menu);
-
-            // 添加 "默认路径" 下的场景按钮
-            AddScenesToMenu(m_DefaultScenes, "默认场景", menu);
-
-            // 添加 "其他路径" 下的场景按钮
-            AddScenesToMenu(m_OtherScenes, "其他场景", menu);
+            string activeScenePath = Application.isPlaying
+                ? SceneManager.GetActiveScene().path
+                : EditorSceneManager.GetActiveScene().path;
+            bool hasAny = false;
+            hasAny = AddScenesToMenu(m_InitScenes, menu, activeScenePath, hasAny);
+            hasAny = AddScenesToMenu(m_DefaultScenes, menu, activeScenePath, hasAny);
+            AddScenesToMenu(m_OtherScenes, menu, activeScenePath, hasAny);
 
             // 自定义GUIStyle
             GUIStyle buttonStyle = new GUIStyle(GUI.skin.button)
@@ -82,15 +80,22 @@ namespace TEngine
             }
         }
 
-        private static void AddScenesToMenu(List<(string sceneName, string scenePath)> scenes, string category, GenericMenu menu)
+        private static bool AddScenesToMenu(List<(string sceneName, string scenePath)> scenes, GenericMenu menu, string activeScenePath, bool needSeparator)
         {
-            if (scenes.Count > 0)
+            if (scenes == null || scenes.Count == 0)
             {
-                foreach (var scene in scenes)
-                {
-                    menu.AddItem(new GUIContent($"{category}/{scene.sceneName}"), false, () => SwitchScene(scene.scenePath));
-                }
+                return needSeparator;
             }
+            if (needSeparator)
+            {
+                menu.AddSeparator(string.Empty);
+            }
+            foreach (var scene in scenes)
+            {
+                bool isActive = string.Equals(scene.scenePath, activeScenePath, System.StringComparison.OrdinalIgnoreCase);
+                menu.AddItem(new GUIContent(scene.sceneName), isActive, () => SwitchScene(scene.scenePath));
+            }
+            return true;
         }
 
         static void SwitchScene(string scenePath)

@@ -196,25 +196,41 @@ public class MainToolbarDropdownSceneSelector
 
     static void ShowDropdownMenu(Rect dropDownRect)
     {
-        var menu = new GenericMenu();
-        AddScenesToMenu(m_initScenes, "初始化场景", menu);
-        AddScenesToMenu(m_defaultScenes, "默认场景", menu);
-        AddScenesToMenu(m_otherScenes, "其他场景", menu);
-        menu.DropDown(dropDownRect);
+        BuildDropdownMenu().DropDown(dropDownRect);
     }
 
-    private static void AddScenesToMenu(List<(string sceneName, string scenePath)> scenes, string category, GenericMenu menu)
+    private static GenericMenu BuildDropdownMenu()
     {
-        if (scenes != null && scenes.Count > 0)
+        var menu = new GenericMenu();
+        string activeScenePath = Application.isPlaying
+            ? SceneManager.GetActiveScene().path
+            : EditorSceneManager.GetActiveScene().path;
+        bool hasAny = false;
+        hasAny = AddScenesToMenu(m_initScenes, menu, activeScenePath, hasAny);
+        hasAny = AddScenesToMenu(m_defaultScenes, menu, activeScenePath, hasAny);
+        AddScenesToMenu(m_otherScenes, menu, activeScenePath, hasAny);
+        return menu;
+    }
+
+    private static bool AddScenesToMenu(List<(string sceneName, string scenePath)> scenes, GenericMenu menu, string activeScenePath, bool needSeparator)
+    {
+        if (scenes == null || scenes.Count == 0)
         {
-            foreach (var scene in scenes)
-            {
-                menu.AddItem(new GUIContent($"{category}/{scene.sceneName}"), false, () =>
-                {
-                    SwitchScene(scene.scenePath);
-                });
-            }
+            return needSeparator;
         }
+        if (needSeparator)
+        {
+            menu.AddSeparator(string.Empty);
+        }
+        foreach (var scene in scenes)
+        {
+            bool isActive = string.Equals(scene.scenePath, activeScenePath, System.StringComparison.OrdinalIgnoreCase);
+            menu.AddItem(new GUIContent(scene.sceneName), isActive, () =>
+            {
+                SwitchScene(scene.scenePath);
+            });
+        }
+        return true;
     }
 
     static void SwitchScene(string scenePath)
