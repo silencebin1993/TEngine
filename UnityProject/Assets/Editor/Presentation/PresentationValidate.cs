@@ -132,6 +132,11 @@ namespace GameLogic.EditorTools
             ("MicroRelief", Group4BValidate.MicroRelief),
             ("BuildGridConform", Group4BValidate.BuildGridConform),
             ("FarRing", Group4BValidate.FarRing),
+            // Group 4C
+            ("VehGroundBurst", Group4CValidate.VehGroundBurst),
+            ("Chassis", Group4CValidate.Chassis),
+            ("TrackTrail", Group4CValidate.TrackTrail),
+            ("LiquidRipples", Group4CValidate.LiquidRipples),
         };
 
         private static StringBuilder _report;

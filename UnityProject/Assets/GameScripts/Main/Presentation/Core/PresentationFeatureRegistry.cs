@@ -105,6 +105,12 @@ namespace BinGames.Presentation
         public const string BuildGridId = "pl.buildgrid";
         /// <summary>PL-TER-06 远景环低精度地貌。</summary>
         public const string FarRingId = "pl.farring";
+        /// <summary>PL-VEH-06 底盘读法数据驱动档位。</summary>
+        public const string ChassisId = "pl.chassis";
+        /// <summary>PL-VEH-07 履带/轮印 4096 段环形缓冲。</summary>
+        public const string TrackTrailId = "pl.tracktrail";
+        /// <summary>PL-LIQ-04 涉液涟漪与 V 形尾迹。</summary>
+        public const string RipplesId = "pl.ripples";
 
         private static readonly PresentationFeature[] Table =
         {
@@ -138,6 +144,9 @@ namespace BinGames.Presentation
             new PresentationFeature(MicroReliefId, "MicroRelief", true, false, "-"),
             new PresentationFeature(BuildGridId, "BuildGridConform", true, false, "-", PresentationAccessUse.Colorblind),
             new PresentationFeature(FarRingId, "FarRing", true, false, "-"),
+            new PresentationFeature(ChassisId, "ChassisProfiles", true, false, "-"),
+            new PresentationFeature(TrackTrailId, "TrackTrail", true, false, "-"),
+            new PresentationFeature(RipplesId, "LiquidRipples", true, false, "-"),
         };
 
         private static readonly Dictionary<string, bool> State = new Dictionary<string, bool>(StringComparer.Ordinal);

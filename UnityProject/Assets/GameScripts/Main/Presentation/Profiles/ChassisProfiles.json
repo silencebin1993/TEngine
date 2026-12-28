@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "profiles": [
+    { "id": "wheel", "contact": "wheel", "wheelRadius": 0.35, "maxSteerDeg": 35, "hoverHeight": 0.0, "reserved": false },
+    { "id": "track", "contact": "track", "wheelRadius": 0.30, "maxSteerDeg": 0, "hoverHeight": 0.0, "reserved": false },
+    { "id": "hover", "contact": "hover", "wheelRadius": 0.0, "maxSteerDeg": 0, "hoverHeight": 0.25, "reserved": false },
+    { "id": "fixed", "contact": "fixed", "wheelRadius": 0.0, "maxSteerDeg": 0, "hoverHeight": 0.0, "reserved": false },
+    { "id": "legged", "contact": "legged", "wheelRadius": 0.0, "maxSteerDeg": 0, "hoverHeight": 0.0, "reserved": true },
+    { "id": "air", "contact": "air", "wheelRadius": 0.0, "maxSteerDeg": 0, "hoverHeight": 1.2, "reserved": true },
+    { "id": "hull", "contact": "hull", "wheelRadius": 0.0, "maxSteerDeg": 0, "hoverHeight": 0.0, "reserved": true }
+  ]
+}

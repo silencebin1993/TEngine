@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "maxSegments": 4096,
+  "strideMeters": 0.3,
+  "fadeSeconds": 20.0,
+  "maxDustInstances": 48
+}
