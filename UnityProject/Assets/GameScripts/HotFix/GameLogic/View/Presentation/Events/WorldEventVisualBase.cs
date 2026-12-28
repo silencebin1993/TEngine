@@ -179,6 +179,7 @@ namespace GameLogic.View.Presentation.Events
         private static Material _sharedUnlitMaterial;
         private static Material _sharedGlowMaterial;
         private static Material _sharedBeamMaterial;
+        private static Material _sharedDustPlumeMaterial;
         private static Material _sharedRadialMaterial;
         private static Material _sharedRadialGlowMaterial;
         private static Material _sharedRingMaterial;
@@ -193,6 +194,7 @@ namespace GameLogic.View.Presentation.Events
         private static Mesh _ringMesh;
         private static Mesh _discMesh;
         private static Mesh _cylinderMesh;
+        private static Mesh _slenderColumnMesh;
         private static Mesh _hologramCylinderMesh;
         private static Mesh _boxMesh;
         private static Mesh _sphereShellMesh;
@@ -475,7 +477,7 @@ namespace GameLogic.View.Presentation.Events
             }
         }
 
-        /// <summary>纵向柔和渐变光柱/尾迹/尘柱材质（底部柔入、顶部透明淡出，杜绝硬边塑料圆柱）。</summary>
+        /// <summary>纵向柔和渐变光柱/尾迹材质（Additive 柔光，底部柔入、顶部透明淡出，杜绝硬边塑料圆柱）。</summary>
         public static Material SharedBeamMaterial
         {
             get
@@ -485,6 +487,19 @@ namespace GameLogic.View.Presentation.Events
                     _sharedBeamMaterial = CreateSoftTexturedMaterial("PL_WorldEvents_SoftBeam", EnsureSoftBeamTexture(), additive: true);
                 }
                 return _sharedBeamMaterial;
+            }
+        }
+
+        /// <summary>纵向柔和上升尘雾材质（Alpha 混合不发光，专供沙虫破土/钻地尘柱，杜绝 Additive 土黄探照灯观感）。</summary>
+        public static Material SharedDustPlumeMaterial
+        {
+            get
+            {
+                if (_sharedDustPlumeMaterial == null)
+                {
+                    _sharedDustPlumeMaterial = CreateSoftTexturedMaterial("PL_WorldEvents_SoftDustPlume", EnsureSoftBeamTexture(), additive: false);
+                }
+                return _sharedDustPlumeMaterial;
             }
         }
 
@@ -688,6 +703,17 @@ namespace GameLogic.View.Presentation.Events
             return _cylinderMesh;
         }
 
+        /// <summary>Cached slender vertical pulse column mesh (height 1, base radius 0.48, tapered top radius 0.24) avoiding wide-top funnel look.</summary>
+        public static Mesh GetSlenderColumnMesh()
+        {
+            if (_slenderColumnMesh == null)
+            {
+                _slenderColumnMesh = BuildCylinderMesh(20, 0.48f, 0.24f);
+                _slenderColumnMesh.name = "PL_EventSlenderColumn";
+            }
+            return _slenderColumnMesh;
+        }
+
         /// <summary>Cached smooth vertical hologram shroud cylinder (height 1, base radius 1.0, top radius 0.86, 28 segments).</summary>
         public static Mesh GetHologramCylinderMesh()
         {
@@ -778,6 +804,7 @@ namespace GameLogic.View.Presentation.Events
             DestroyObjectSafe(_sharedUnlitMaterial);
             DestroyObjectSafe(_sharedGlowMaterial);
             DestroyObjectSafe(_sharedBeamMaterial);
+            DestroyObjectSafe(_sharedDustPlumeMaterial);
             DestroyObjectSafe(_sharedRadialMaterial);
             DestroyObjectSafe(_sharedRadialGlowMaterial);
             DestroyObjectSafe(_sharedRingMaterial);
@@ -791,6 +818,7 @@ namespace GameLogic.View.Presentation.Events
             _sharedUnlitMaterial = null;
             _sharedGlowMaterial = null;
             _sharedBeamMaterial = null;
+            _sharedDustPlumeMaterial = null;
             _sharedRadialMaterial = null;
             _sharedRadialGlowMaterial = null;
             _sharedRingMaterial = null;
@@ -805,12 +833,14 @@ namespace GameLogic.View.Presentation.Events
             DestroyObjectSafe(_ringMesh);
             DestroyObjectSafe(_discMesh);
             DestroyObjectSafe(_cylinderMesh);
+            DestroyObjectSafe(_slenderColumnMesh);
             DestroyObjectSafe(_hologramCylinderMesh);
             DestroyObjectSafe(_boxMesh);
             DestroyObjectSafe(_sphereShellMesh);
             _ringMesh = null;
             _discMesh = null;
             _cylinderMesh = null;
+            _slenderColumnMesh = null;
             _hologramCylinderMesh = null;
             _boxMesh = null;
             _sphereShellMesh = null;

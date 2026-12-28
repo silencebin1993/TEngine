@@ -50,6 +50,7 @@ namespace GameLogic.View.Presentation.Events
             public Renderer RingRenderer;
             public GameObject ColumnGo;
             public Renderer ColumnRenderer;
+            public GameObject TerminalModelGo;
         }
 
         private readonly List<DecoyEntry> _decoys = new List<DecoyEntry>(4);
@@ -100,15 +101,15 @@ namespace GameLogic.View.Presentation.Events
             float clampedHz = Mathf.Min(WorldEventVisualBase.ClampPulseHz(DecoyGlintPulseHz), MaxDecoyPulseHz);
             LastPulseHz = clampedHz;
 
-            // 使用 Additive 径向柔边星芒辉光位于终端顶部（y=1.64m，正式模型高 1.56m），彻底取代硬边缘实体球
+            // 使用 Additive 径向柔边星芒微光位于终端顶部（y=1.62m，正式模型高 1.56m），精致克制不糊顶
             GameObject coreGo = WorldEventVisualBase.CreateVisualObject(
                 "DecoyFlawCore",
                 WorldEventVisualBase.GetDiscMesh(),
                 WorldEventVisualBase.SharedRadialGlowMaterial,
                 GlintCoreColor);
-            coreGo.transform.position = ViewOrigin.ToView(pos + Vector3.up * 1.64f);
+            coreGo.transform.position = ViewOrigin.ToView(pos + Vector3.up * 1.62f);
             coreGo.transform.rotation = Quaternion.Euler(-35f, 0f, 0f);
-            coreGo.transform.localScale = Vector3.one * 0.85f;
+            coreGo.transform.localScale = Vector3.one * 0.48f;
 
             GameObject ringGo = WorldEventVisualBase.CreateVisualObject(
                 "DecoyFlawRing",
@@ -141,6 +142,30 @@ namespace GameLogic.View.Presentation.Events
             ActiveObjectCount += 2;
         }
 
+        /// <summary>续期或补建同位置潜伏终端微闪（供真实战役状态持续保活，避免超过默认时长后终端凭空消失）。</summary>
+        public void RefreshDecoy(Vector3 pos, double nowSeconds, float duration = DefaultDecoyDuration)
+        {
+            if (!_enabled)
+            {
+                return;
+            }
+            float safeDuration = duration > 0.2f ? duration : DefaultDecoyDuration;
+            for (int i = 0; i < _decoys.Count; i++)
+            {
+                Vector3 delta = _decoys[i].WorldPos - pos;
+                delta.y = 0f;
+                if (delta.sqrMagnitude <= 2.25f)
+                {
+                    DecoyEntry e = _decoys[i];
+                    e.StartSeconds = nowSeconds;
+                    e.Duration = safeDuration;
+                    _decoys[i] = e;
+                    return;
+                }
+            }
+            TriggerDecoy(pos, nowSeconds, safeDuration);
+        }
+
         /// <summary>Triggers the decoy ambush sequence with warning ring clamped &gt;= 0.8 s and P0 VfxPool shockwave.</summary>
         public void TriggerAmbush(Vector3 pos, double nowSeconds)
         {
@@ -159,11 +184,41 @@ namespace GameLogic.View.Presentation.Events
             LastTelegraphSeconds = safeTelegraph;
             LastPulseHz = Mathf.Min(WorldEventVisualBase.ClampPulseHz(DecoyGlintPulseHz), MaxDecoyPulseHz);
 
+            // 若同位置已有潜伏诱饵终端，停止潜伏琥珀微闪并无缝接管其正式 3D 终端模型；否则实例化正式 3D 诱饵终端本体，杜绝空心环无实体
+            GameObject termGo = null;
+            for (int i = _decoys.Count - 1; i >= 0; i--)
+            {
+                Vector3 delta = _decoys[i].WorldPos - pos;
+                delta.y = 0f;
+                if (delta.sqrMagnitude <= 2.25f)
+                {
+                    DecoyEntry existing = _decoys[i];
+                    if (termGo == null && existing.TerminalModelGo != null)
+                    {
+                        termGo = existing.TerminalModelGo;
+                        existing.TerminalModelGo = null;
+                    }
+                    DestroyDecoyObjects(in existing);
+                    _decoys.RemoveAt(i);
+                }
+            }
+            if (termGo == null)
+            {
+                termGo = WorldEventVisualBase.TryInstantiateFormalPrefab(
+                    WorldEventVisualBase.DecoyTerminalPrefabPath,
+                    "DecoyAmbushTerminalModel");
+                if (termGo != null)
+                {
+                    termGo.transform.position = ViewOrigin.ToView(pos);
+                    ActiveObjectCount++;
+                }
+            }
+
             VfxCueBinding.SpawnByPrefab(
                 "vfx_warning_ground",
                 VfxPriority.P0_AlertBoss,
                 pos + Vector3.up * GroundY,
-                2.4f,
+                1.2f,
                 safeTelegraph,
                 ProceduralVfxRecipe.WarningCircle);
 
@@ -175,14 +230,14 @@ namespace GameLogic.View.Presentation.Events
             ringGo.transform.position = ViewOrigin.ToView(pos + Vector3.up * GroundY);
             ringGo.transform.localScale = new Vector3(2.8f, 1f, 2.8f);
 
-            // 伏击冲击柱使用纵深渐隐柔光束材质，彻底杜绝硬边缘实心圆柱
+            // 伏击冲击柱使用窄直渐尖能源脉冲束从终端核心向上爆发，彻底杜绝空心倒锥漏斗观感
             GameObject columnGo = WorldEventVisualBase.CreateVisualObject(
                 "DecoyAmbushColumn",
-                WorldEventVisualBase.GetCylinderMesh(),
+                WorldEventVisualBase.GetSlenderColumnMesh(),
                 WorldEventVisualBase.SharedBeamMaterial,
                 AmbushShockColor);
-            columnGo.transform.position = ViewOrigin.ToView(pos + Vector3.up * GroundY);
-            columnGo.transform.localScale = new Vector3(0.8f, 0.1f, 0.8f);
+            columnGo.transform.position = ViewOrigin.ToView(pos + Vector3.up * 0.45f);
+            columnGo.transform.localScale = new Vector3(0.65f, 0.1f, 0.65f);
             columnGo.SetActive(false);
 
             _ambushes.Add(new AmbushEntry
@@ -196,6 +251,7 @@ namespace GameLogic.View.Presentation.Events
                 RingRenderer = ringGo.GetComponent<Renderer>(),
                 ColumnGo = columnGo,
                 ColumnRenderer = columnGo.GetComponent<Renderer>(),
+                TerminalModelGo = termGo,
             });
             ActiveObjectCount += 2;
         }
@@ -223,7 +279,7 @@ namespace GameLogic.View.Presentation.Events
                 }
 
                 float pulse = WorldEventVisualBase.EvaluatePulse01(nowSeconds, hz, flashReduced);
-                float coreScale = 0.72f + 0.34f * pulse;
+                float coreScale = 0.42f + 0.18f * pulse;
                 if (entry.CoreGo != null)
                 {
                     entry.CoreGo.transform.localScale = Vector3.one * coreScale;
@@ -310,8 +366,8 @@ namespace GameLogic.View.Presentation.Events
                     }
                     if (entry.ColumnGo != null)
                     {
-                        float colW = Mathf.Lerp(2.2f, 0.45f, t);
-                        float colH = Mathf.Lerp(4.2f, 0.3f, t);
+                        float colW = Mathf.Lerp(1.05f, 0.32f, t);
+                        float colH = Mathf.Lerp(4.6f, 0.4f, t);
                         entry.ColumnGo.transform.localScale = new Vector3(colW, colH, colW);
                     }
                     if (entry.ColumnRenderer != null)
@@ -379,6 +435,11 @@ namespace GameLogic.View.Presentation.Events
             if (entry.ColumnGo != null)
             {
                 WorldEventVisualBase.DestroyObjectSafe(entry.ColumnGo);
+                ActiveObjectCount = Mathf.Max(0, ActiveObjectCount - 1);
+            }
+            if (entry.TerminalModelGo != null)
+            {
+                WorldEventVisualBase.DestroyObjectSafe(entry.TerminalModelGo);
                 ActiveObjectCount = Mathf.Max(0, ActiveObjectCount - 1);
             }
         }

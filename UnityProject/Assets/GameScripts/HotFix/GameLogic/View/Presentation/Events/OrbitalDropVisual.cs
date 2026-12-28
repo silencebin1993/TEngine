@@ -96,7 +96,7 @@ namespace GameLogic.View.Presentation.Events
                 "vfx_warning_orbital",
                 VfxPriority.P0_AlertBoss,
                 impactPos + Vector3.up * RingGroundY,
-                2.8f,
+                0.95f,
                 safeTelegraph,
                 ProceduralVfxRecipe.WarningCircle);
 

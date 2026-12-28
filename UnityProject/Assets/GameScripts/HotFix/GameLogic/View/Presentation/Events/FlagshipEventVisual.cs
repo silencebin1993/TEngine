@@ -178,7 +178,7 @@ namespace GameLogic.View.Presentation.Events
                 "vfx_warning_orbital",
                 VfxPriority.P0_AlertBoss,
                 targetPos + Vector3.up * GroundShadowY,
-                3.0f,
+                1.0f,
                 safeTelegraph,
                 ProceduralVfxRecipe.WarningCircle);
 
@@ -567,7 +567,10 @@ namespace GameLogic.View.Presentation.Events
                 if (_shadowRenderer != null)
                 {
                     Color sc = ShadowColor;
-                    sc.a = Mathf.Lerp(0.62f, 0.38f, altFactor);
+                    // 正式旗舰自身已投射 URP 实时软阴影，地面柔边暗盘仅作柔和正下方锚定晕，避免叠成死黑块
+                    sc.a = _usingFormalFlagship
+                        ? Mathf.Lerp(0.30f, 0.18f, altFactor)
+                        : Mathf.Lerp(0.62f, 0.38f, altFactor);
                     WorldEventVisualBase.ApplyColor(_shadowRenderer, sc);
                 }
             }

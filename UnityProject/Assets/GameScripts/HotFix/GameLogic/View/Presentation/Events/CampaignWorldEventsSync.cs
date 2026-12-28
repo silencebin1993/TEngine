@@ -205,6 +205,11 @@ namespace GameLogic.View.Presentation.Events
                                     decoy.TriggerAmbush(new Vector3(r.X, 0f, r.Y), nowSeconds);
                                 }
                             }
+                            else if (r.State <= 1 && decoy.DecoyCount == 0)
+                            {
+                                // 诱饵终端仍在场等待触发：平滑续期微闪与终端本体，防止默认时长到期后凭空消失
+                                decoy.RefreshDecoy(new Vector3(r.X, 0f, r.Y), nowSeconds);
+                            }
                         }
                     }
                 }

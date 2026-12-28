@@ -153,11 +153,24 @@ namespace GameLogic.EditorTools
             var gs = new SerializedObject(GraphicsSettings.GetGraphicsSettings());
             SerializedProperty always = gs.FindProperty("m_AlwaysIncludedShaders");
             bool fallbackIncluded = false;
+            bool eventSoftIncluded = false;
+            bool groundScarIncluded = false;
             for (int i = 0; always != null && i < always.arraySize; i++)
             {
-                fallbackIncluded |= always.GetArrayElementAtIndex(i).objectReferenceValue is Shader sh && sh.name == PresentationMaterials.FallbackShader;
+                if (always.GetArrayElementAtIndex(i).objectReferenceValue is Shader sh)
+                {
+                    if (sh.name == PresentationMaterials.FallbackShader) fallbackIncluded = true;
+                    else if (sh.name == "BinGames/UrpEventSoftUnlit") eventSoftIncluded = true;
+                    else if (sh.name == "BinGames/UrpGroundScarLit") groundScarIncluded = true;
+                }
             }
             Expect(fallbackIncluded && Shader.Find(PresentationMaterials.FallbackShader) != null, $"FindShader 的退路 {PresentationMaterials.FallbackShader} 在 Always Included 里");
+            Shader softSh = PresentationMaterials.FindSoftParticleShader();
+            Shader scarSh = PresentationMaterials.FindGroundScarShader();
+            Expect(eventSoftIncluded && groundScarIncluded
+                   && softSh != null && softSh.name == "BinGames/UrpEventSoftUnlit" && StaticVerdict(softSh) == "ok"
+                   && scarSh != null && scarSh.name == "BinGames/UrpGroundScarLit" && StaticVerdict(scarSh) == "ok",
+                $"表现软边与战痕着色器已进 Always Included（防 Player Build 剥离）：EventSoft={eventSoftIncluded}/{softSh?.name}，GroundScar={groundScarIncluded}/{scarSh?.name}");
 
             var c = new Color(0.62f, 0.31f, 0.18f, 1f);
             Material vm = ViewMaterials.Standard(c);

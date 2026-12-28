@@ -24,7 +24,7 @@ namespace GameLogic.View.Presentation.Events
 
         private static readonly Color CrackWarnColor = new Color(0.95f, 0.56f, 0.18f, 0.82f);
         private static readonly Color CrackEruptColor = new Color(0.88f, 0.36f, 0.12f, 0.90f);
-        private static readonly Color DustColor = new Color(0.68f, 0.56f, 0.42f, 0.62f);
+        private static readonly Color DustColor = new Color(0.56f, 0.48f, 0.38f, 0.48f);
 
         private struct Entry
         {
@@ -101,8 +101,8 @@ namespace GameLogic.View.Presentation.Events
             GameObject dustGo = WorldEventVisualBase.CreateVisualObject(
                 "WormDustPlume",
                 WorldEventVisualBase.GetCylinderMesh(),
-                WorldEventVisualBase.SharedBeamMaterial,
-                new Color(DustColor.r, DustColor.g, DustColor.b, 0.25f));
+                WorldEventVisualBase.SharedDustPlumeMaterial,
+                new Color(DustColor.r, DustColor.g, DustColor.b, 0.22f));
             dustGo.transform.position = ViewOrigin.ToView(pos);
             dustGo.transform.localScale = new Vector3(0.6f, 0.2f, 0.6f);
 
@@ -166,10 +166,10 @@ namespace GameLogic.View.Presentation.Events
             GameObject dustGo = WorldEventVisualBase.CreateVisualObject(
                 "WormDiveDust",
                 WorldEventVisualBase.GetCylinderMesh(),
-                WorldEventVisualBase.SharedBeamMaterial,
+                WorldEventVisualBase.SharedDustPlumeMaterial,
                 DustColor);
             dustGo.transform.position = ViewOrigin.ToView(pos);
-            dustGo.transform.localScale = new Vector3(1.5f, 2.2f, 1.5f);
+            dustGo.transform.localScale = new Vector3(1.5f, 1.8f, 1.5f);
 
             _entries.Add(new Entry
             {
@@ -285,9 +285,9 @@ namespace GameLogic.View.Presentation.Events
                 }
                 if (e.DustGo != null)
                 {
-                    e.DustGo.transform.position = viewPos + Vector3.up * (b * 1.4f);
-                    float h = Mathf.Lerp(1.2f, 4.6f, Mathf.Sqrt(b));
-                    float r = Mathf.Lerp(1.3f, 2.5f, b);
+                    e.DustGo.transform.position = viewPos + Vector3.up * (b * 0.45f);
+                    float h = Mathf.Lerp(0.85f, 2.55f, Mathf.Sqrt(b));
+                    float r = Mathf.Lerp(1.25f, 2.35f, b);
                     e.DustGo.transform.localScale = new Vector3(r, h, r);
                     float dAlpha = WorldEventVisualBase.ApplyFlashAlpha(DustColor.a * fade, flashReduced);
                     WorldEventVisualBase.ApplyColor(e.DustRenderer, new Color(DustColor.r, DustColor.g, DustColor.b, dAlpha));

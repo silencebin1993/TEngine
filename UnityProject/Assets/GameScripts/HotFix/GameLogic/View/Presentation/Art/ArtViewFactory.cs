@@ -71,6 +71,7 @@ namespace GameLogic.View.Presentation.Art
         private static int _nextToken = 1;
         private static Material _buildSiteMaterial;
         private static Texture2D _buildSiteTex;
+        private static readonly Dictionary<long, Mesh> BuildSiteMeshCache = new Dictionary<long, Mesh>(4);
 
         public static int WorldGeneration => _worldGeneration;
         public static ArtContentMap ContentMap => _contentMap;
@@ -428,7 +429,8 @@ namespace GameLogic.View.Presentation.Art
             string structureContentId = null,
             string utilityContentId = null,
             string directBaseLocation = null,
-            float visualScale = 1f)
+            float visualScale = 1f,
+            float visualYawDeg = 0f)
         {
             if (hitbox == null)
             {
@@ -437,7 +439,8 @@ namespace GameLogic.View.Presentation.Art
 
             int targetId = hitbox.GetInstanceID();
             string scaleTag = Mathf.Abs(visualScale - 1f) > 1e-3f ? $"|s{visualScale:F2}" : string.Empty;
-            string loadoutSig = $"{contentId}|{weaponContentId}|{structureContentId}|{utilityContentId}|{directBaseLocation}{scaleTag}";
+            string yawTag = Mathf.Abs(visualYawDeg) > 1e-2f ? $"|y{visualYawDeg:F1}" : string.Empty;
+            string loadoutSig = $"{contentId}|{weaponContentId}|{structureContentId}|{utilityContentId}|{directBaseLocation}{scaleTag}{yawTag}";
 
             // 若当前实体已完成相同装配，不重复重建。
             if (ActiveHandles.TryGetValue(targetId, out ArtInstanceHandle existingHandle)
@@ -553,11 +556,13 @@ namespace GameLogic.View.Presentation.Art
             // 隐藏原命中盒自身 MeshRenderer 与占位剪影（保留所有 Collider）
             HidePlaceholders(hitbox, layout, handle);
 
-            // 实例化主体 Prefab：在 ArtAnchor 下严格保持 localScale=(1,1,1)，并通过 ModelForwardAlignment 对齐 +X -> +Z
+            // 实例化主体 Prefab：在 ArtAnchor 下严格保持 localScale=(1,1,1)，并通过 ModelForwardAlignment 对齐 +X -> +Z（可选叠加表现偏航）
             GameObject baseInstance = UnityEngine.Object.Instantiate(basePrefab, anchor, false);
             baseInstance.name = baseLocation;
             baseInstance.transform.localPosition = Vector3.zero;
-            baseInstance.transform.localRotation = ModelForwardAlignment;
+            baseInstance.transform.localRotation = Mathf.Abs(visualYawDeg) > 1e-2f
+                ? Quaternion.Euler(0f, visualYawDeg, 0f) * ModelForwardAlignment
+                : ModelForwardAlignment;
             baseInstance.transform.localScale = Vector3.one;
             StripColliders(baseInstance);
 
@@ -779,29 +784,95 @@ namespace GameLogic.View.Presentation.Art
 
             HidePlaceholders(hitbox, ArtAnchorLayout.BuildingCube, handle);
 
-            GameObject decal = GameObject.CreatePrimitive(PrimitiveType.Quad);
-            decal.name = "BuildSiteGridDecal";
+            // 使用按世界尺寸生成的 9-Slice 无拉伸平面网格：无论正方形或长方形建造位，四角校准角标与边线宽度始终 1:1 锐利不变形
+            var decal = new GameObject("BuildSiteGridDecal");
             if (!Application.isPlaying)
             {
                 decal.hideFlags = HideFlags.DontSave;
             }
-            Collider col = decal.GetComponent<Collider>();
-            if (col != null)
-            {
-                DestroyObject(col);
-            }
             decal.transform.SetParent(anchor, false);
             decal.transform.localPosition = new Vector3(0f, 0.06f, 0f);
-            decal.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-            decal.transform.localScale = new Vector3(safeW, safeD, 1f);
+            decal.transform.localRotation = Quaternion.identity;
+            decal.transform.localScale = Vector3.one;
 
-            MeshRenderer mr = decal.GetComponent<MeshRenderer>();
+            MeshFilter mf = decal.AddComponent<MeshFilter>();
+            mf.sharedMesh = GetOrCreateBuildSiteMesh(safeW, safeD);
+
+            MeshRenderer mr = decal.AddComponent<MeshRenderer>();
             mr.sharedMaterial = EnsureBuildSiteMaterial();
             mr.shadowCastingMode = ShadowCastingMode.Off;
             mr.receiveShadows = false;
 
             handle.MarkActive("env_build_site_grid");
             return handle;
+        }
+
+        private static Mesh GetOrCreateBuildSiteMesh(float width, float depth)
+        {
+            int wKey = Mathf.RoundToInt(width * 100f);
+            int dKey = Mathf.RoundToInt(depth * 100f);
+            long key = ((long)wKey << 32) | (uint)dKey;
+            if (BuildSiteMeshCache.TryGetValue(key, out Mesh cached) && cached != null)
+            {
+                return cached;
+            }
+
+            // 9-Slice 网格：贴图 UV [0..0.24] 与 [0.76..1.0] 为四角 L 型角标与边线安全区，对应固定世界长度 cornerWorld
+            const float uvBorder = 0.24f;
+            float halfW = width * 0.5f;
+            float halfD = depth * 0.5f;
+            float cornerWorld = Mathf.Min(0.62f, Mathf.Min(halfW, halfD) * 0.56f);
+
+            float[] xs = { -halfW, -halfW + cornerWorld, halfW - cornerWorld, halfW };
+            float[] zs = { -halfD, -halfD + cornerWorld, halfD - cornerWorld, halfD };
+            float[] us = { 0f, uvBorder, 1f - uvBorder, 1f };
+            float[] vs = { 0f, uvBorder, 1f - uvBorder, 1f };
+
+            var verts = new Vector3[16];
+            var uvs = new Vector2[16];
+            var norms = new Vector3[16];
+            for (int iz = 0; iz < 4; iz++)
+            {
+                for (int ix = 0; ix < 4; ix++)
+                {
+                    int idx = iz * 4 + ix;
+                    verts[idx] = new Vector3(xs[ix], 0f, zs[iz]);
+                    uvs[idx] = new Vector2(us[ix], vs[iz]);
+                    norms[idx] = Vector3.up;
+                }
+            }
+
+            var tris = new int[9 * 6];
+            int ti = 0;
+            for (int iz = 0; iz < 3; iz++)
+            {
+                for (int ix = 0; ix < 3; ix++)
+                {
+                    int bl = iz * 4 + ix;
+                    int br = bl + 1;
+                    int tl = bl + 4;
+                    int tr = tl + 1;
+                    tris[ti++] = bl;
+                    tris[ti++] = tl;
+                    tris[ti++] = tr;
+                    tris[ti++] = bl;
+                    tris[ti++] = tr;
+                    tris[ti++] = br;
+                }
+            }
+
+            var mesh = new Mesh
+            {
+                name = $"PL_BuildSiteMesh_{wKey}x{dKey}",
+                hideFlags = HideFlags.DontSave,
+                vertices = verts,
+                uv = uvs,
+                normals = norms,
+                triangles = tris,
+            };
+            mesh.RecalculateBounds();
+            BuildSiteMeshCache[key] = mesh;
+            return mesh;
         }
 
         private static Material EnsureBuildSiteMaterial()
@@ -851,8 +922,9 @@ namespace GameLogic.View.Presentation.Art
             };
 
             var px = new Color[size * size];
-            Color accent = new Color(0.46f, 0.86f, 1.0f, 1f);
+            Color accent = new Color(0.52f, 0.90f, 1.0f, 1f);
             Color subtle = new Color(0.28f, 0.68f, 0.88f, 1f);
+            Color outline = new Color(0.04f, 0.11f, 0.16f, 1f);
             for (int y = 0; y < size; y++)
             {
                 float v = (y + 0.5f) / size;
@@ -870,37 +942,51 @@ namespace GameLogic.View.Presentation.Art
                     // 2. 45° 细斜纹工程规划网格
                     if (edge >= 10 && ((x + y) % 24 < 2))
                     {
-                        a = Mathf.Max(a, 0.22f);
+                        a = Mathf.Max(a, 0.24f);
                     }
 
-                    // 3. 外沿细虚线框
-                    if (edge >= 5 && edge <= 8)
+                    // 3. 外沿细虚线框（带 1px 深海蓝外衬增强浅沙地对比度）
+                    if (edge >= 4 && edge <= 9)
                     {
-                        bool dash = (((dx <= 8 ? y : x) / 14) & 1) == 0;
+                        bool dash = (((dx <= 9 ? y : x) / 14) & 1) == 0;
                         if (dash)
                         {
-                            a = Mathf.Max(a, 0.58f);
-                            c = accent;
+                            if (edge >= 5 && edge <= 8)
+                            {
+                                a = Mathf.Max(a, 0.68f);
+                                c = accent;
+                            }
+                            else
+                            {
+                                a = Mathf.Max(a, 0.42f);
+                                c = outline;
+                            }
                         }
                     }
 
-                    // 4. 四角加粗直角 L 型工业校准角标
-                    const int cornerLen = 52;
-                    const int cornerThick = 11;
+                    // 4. 四角加粗直角 L 型工业校准角标（落在 9-Slice 安全区 [0..60] px 内，永不拉伸变形）
+                    const int cornerLen = 54;
+                    const int cornerThick = 12;
+                    bool inCornerHalo = (dx < cornerLen + 2 && dy < cornerThick + 2) || (dy < cornerLen + 2 && dx < cornerThick + 2);
                     bool inCornerL = (dx < cornerLen && dy < cornerThick) || (dy < cornerLen && dx < cornerThick);
                     if (inCornerL && edge >= 2)
                     {
-                        a = 0.90f;
+                        a = 0.94f;
                         c = accent;
+                    }
+                    else if (inCornerHalo && edge >= 1)
+                    {
+                        a = Mathf.Max(a, 0.48f);
+                        c = outline;
                     }
 
                     // 5. 中心精细施工对准十字准星
                     float cx = Mathf.Abs(u - 0.5f);
                     float cy = Mathf.Abs(v - 0.5f);
-                    bool inCross = (cx < 0.085f && cy < 0.008f) || (cy < 0.085f && cx < 0.008f);
+                    bool inCross = (cx < 0.088f && cy < 0.009f) || (cy < 0.088f && cx < 0.009f);
                     if (inCross && (cx > 0.018f || cy > 0.018f))
                     {
-                        a = Mathf.Max(a, 0.72f);
+                        a = Mathf.Max(a, 0.78f);
                         c = accent;
                     }
 
@@ -919,6 +1005,11 @@ namespace GameLogic.View.Presentation.Art
             DestroyObject(_buildSiteTex);
             _buildSiteMaterial = null;
             _buildSiteTex = null;
+            foreach (Mesh m in BuildSiteMeshCache.Values)
+            {
+                DestroyObject(m);
+            }
+            BuildSiteMeshCache.Clear();
         }
 
         private static void ApplyAnchorLayout(Transform anchor, Transform hitboxTransform, ArtAnchorLayout layout, float visualScale)

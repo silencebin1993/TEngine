@@ -121,7 +121,7 @@ namespace GameLogic.View.Presentation.Events
                     "vfx_warning_orbital",
                     VfxPriority.P0_AlertBoss,
                     impactPos + Vector3.up * GroundY,
-                    2.8f,
+                    0.95f,
                     safeTelegraph,
                     ProceduralVfxRecipe.WarningCircle);
 
@@ -193,13 +193,13 @@ namespace GameLogic.View.Presentation.Events
                         float pulse = WorldEventVisualBase.EvaluatePulse01(nowSeconds + dot.PhaseOffset, dotHz, flashReduced);
                         if (dot.Go != null)
                         {
-                            float scale = 0.75f + 0.35f * pulse;
+                            float scale = 0.36f + 0.18f * pulse;
                             dot.Go.transform.localScale = Vector3.one * scale;
                         }
                         if (dot.Renderer != null)
                         {
                             Color dc = FleetDotColor;
-                            dc.a = WorldEventVisualBase.ApplyFlashAlpha(0.60f + 0.38f * pulse, flashReduced);
+                            dc.a = WorldEventVisualBase.ApplyFlashAlpha(0.50f + 0.35f * pulse, flashReduced);
                             WorldEventVisualBase.ApplyColor(dot.Renderer, dc, dc * 1.4f);
                         }
                     }
@@ -332,21 +332,22 @@ namespace GameLogic.View.Presentation.Events
                 return;
             }
 
-            // Deterministic high-altitude formation around the invasion centroid (zero Random).
+            // Deterministic high-altitude starlight formation in upper orbit arc (zero Random, crisp starlike micro-glints instead of oversized gray blobs).
             for (int i = 0; i < MaxFleetDots; i++)
             {
-                float angle = i * (Mathf.PI * 2f / MaxFleetDots) + 0.35f;
-                float radius = i == 0 ? 0f : 6.0f + (i % 3) * 3.8f;
-                float altOffset = (i % 2) * 1.8f;
-                Vector3 worldPos = centroid + new Vector3(Mathf.Cos(angle) * radius, FleetAltitude + altOffset, Mathf.Sin(angle) * radius);
+                float u = (i / (float)(MaxFleetDots - 1)) * 2f - 1f;
+                float xOff = u * 13.5f;
+                float zOff = 7.5f + Mathf.Cos(u * Mathf.PI * 0.5f) * 3.8f + ((i & 1) == 0 ? 1.2f : -0.8f);
+                float altOffset = (i % 3) * 1.1f;
+                Vector3 worldPos = centroid + new Vector3(xOff, FleetAltitude + altOffset, zOff);
 
                 GameObject dotGo = WorldEventVisualBase.CreateVisualObject(
                     "WhiteTideFleetDot",
                     WorldEventVisualBase.GetDiscMesh(),
-                    WorldEventVisualBase.SharedRadialMaterial,
+                    WorldEventVisualBase.SharedRadialGlowMaterial,
                     FleetDotColor);
                 dotGo.transform.position = ViewOrigin.ToView(worldPos);
-                dotGo.transform.localScale = Vector3.one * (i == 0 ? 1.5f : 1.05f);
+                dotGo.transform.localScale = Vector3.one * (i == 3 ? 0.56f : 0.40f);
 
                 _fleetDots.Add(new FleetDot
                 {

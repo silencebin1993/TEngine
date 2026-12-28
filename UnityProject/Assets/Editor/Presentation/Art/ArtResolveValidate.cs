@@ -54,6 +54,7 @@ namespace GameLogic.EditorTools
                 CheckDisabledNoOpAndSimHash();
                 CheckStaticSeams();
                 CheckIconsGroundScarsAndRealMap();
+                CheckBuildSiteAndScaledProps();
             }
             finally
             {
@@ -523,6 +524,94 @@ namespace GameLogic.EditorTools
                 ArtViewFactory.Undress(toggleTarget);
                 Object.DestroyImmediate(toggleTarget);
                 FormalArtRuntimeBridge.Uninstall();
+                ArtViewFactory.ResetOverrides();
+            }
+        }
+
+        // ── 8. 建造位 9-Slice 工程地标（防非正方形拉伸+保留点击 Collider）与缩放/偏航正式环境道具 ──
+
+        private static void CheckBuildSiteAndScaledProps()
+        {
+            var source = new EditorArtAssetSource();
+            ArtViewFactory.SetAssetSource(source);
+            ArtContentMap realMap = LoadRealMapOrNull();
+            if (realMap == null || !realMap.IsValid)
+            {
+                Expect(false, "BuildSite/ScaledProps 测试缺少有效 art_content_map.json");
+                ArtViewFactory.ResetOverrides();
+                return;
+            }
+            ArtViewFactory.SetContentMap(realMap);
+            PresentationFeatureRegistry.Set(PresentationFeatureRegistry.HostId, true);
+            PresentationFeatureRegistry.Set(PresentationFeatureRegistry.ArtId, true);
+
+            GameObject sqSite = CreateCubeHitbox("BuildSite_generator_2", new Vector3(3f, 0.2f, 3f));
+            sqSite.transform.position = new Vector3(12f, 0.1f, -6f);
+            GameObject rectSite = CreateCubeHitbox("BuildSite_rect_5x2", new Vector3(5f, 0.2f, 2f));
+            rectSite.transform.position = new Vector3(20f, 0.1f, -6f);
+            GameObject beaconPad = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            beaconPad.name = "BeaconSlot_Reserved";
+            beaconPad.transform.position = new Vector3(10f, 0.05f, 10f);
+            beaconPad.transform.localScale = new Vector3(4f, 0.1f, 4f);
+            GameObject wreck = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            wreck.name = "Wreckage_home_valley_wreckage_1";
+            wreck.transform.position = new Vector3(-6f, 0.5f, 4f);
+            wreck.transform.localScale = new Vector3(2.5f, 0.5f, 2.5f);
+
+            try
+            {
+                ArtInstanceHandle sqH = ArtViewFactory.DressBuildSiteVisual(sqSite, 3f, 3f);
+                ArtInstanceHandle rectH = ArtViewFactory.DressBuildSiteVisual(rectSite, 5f, 2f);
+
+                MeshFilter rectMf = rectH != null ? rectH.GetComponentInChildren<MeshFilter>(true) : null;
+                bool rectMeshOk = rectMf != null && rectMf.sharedMesh != null && rectMf.sharedMesh.vertexCount == 16;
+                // 验证 9-Slice 左下角格宽度 == 高度（世界空间 1:1，无长宽比拉伸）
+                bool cornerNotStretched = false;
+                if (rectMeshOk)
+                {
+                    Vector3[] v = rectMf.sharedMesh.vertices;
+                    float cornerW = Mathf.Abs(v[1].x - v[0].x);
+                    float cornerD = Mathf.Abs(v[4].z - v[0].z);
+                    cornerNotStretched = cornerW > 0.2f && Mathf.Abs(cornerW - cornerD) < 1e-4f;
+                }
+
+                BoxCollider siteCol = sqSite.GetComponent<BoxCollider>();
+                Physics.SyncTransforms();
+                bool decalColliderFree = sqH != null && sqH.GetComponentsInChildren<Collider>(true).Length == 0;
+                bool rayHitOk = siteCol != null && siteCol.enabled
+                    && siteCol.Raycast(new Ray(new Vector3(12f, 10f, -6f), Vector3.down), out RaycastHit hit, 20f)
+                    && hit.collider != null && hit.collider.gameObject.name == "BuildSite_generator_2";
+                bool placeholderHidden = !sqSite.GetComponent<MeshRenderer>().enabled;
+
+                Expect(sqH != null && sqH.HasActiveArt && rectMeshOk && cornerNotStretched && decalColliderFree && rayHitOk && placeholderHidden,
+                    $"BuildSite 9-Slice 地标校验：16顶无拉伸={cornerNotStretched}、子物体零Collider={decalColliderFree}、射线命中原BoxCollider={rayHitOk}、占位方块隐藏={placeholderHidden}");
+
+                ArtViewFactory.Undress(sqSite);
+                ArtViewFactory.Undress(rectSite);
+                bool restoredAfterUndress = sqSite.GetComponent<MeshRenderer>().enabled && !ArtViewFactory.HasActiveVisual(sqSite);
+                Expect(restoredAfterUndress, $"BuildSite Undress 后原占位渲染器完整恢复且无残留句柄（restored={restoredAfterUndress}）");
+
+                ArtInstanceHandle padH = ArtViewFactory.DressAsync(beaconPad, "env", "env_beacon_pad", ArtAnchorLayout.PropCylinder, visualScale: 2.25f).GetAwaiter().GetResult();
+                ArtInstanceHandle wreckH = ArtViewFactory.DressAsync(wreck, "env", "wreckage_home", ArtAnchorLayout.PropCylinder, visualScale: 2.05f, visualYawDeg: 34f).GetAwaiter().GetResult();
+                // BeaconSlot_Reserved 原圆柱 y=0.05, sy=0.10（底面在 -0.05m 稳固嵌地），Wreckage 原圆柱 y=0.50, sy=0.50（底面精确 y=0.00m）
+                bool padGrounded = padH != null && padH.HasActiveArt && Mathf.Abs(padH.transform.position.y) <= 0.06f && padH.GetComponentsInChildren<Collider>(true).Length == 0;
+                bool wreckGrounded = wreckH != null && wreckH.HasActiveArt && Mathf.Abs(wreckH.transform.position.y) <= 0.01f && wreckH.GetComponentsInChildren<Collider>(true).Length == 0;
+                bool wreckYawed = wreckH != null && wreckH.HasActiveArt && wreckH.transform.childCount > 0
+                    && Mathf.Abs(Mathf.DeltaAngle(wreckH.transform.GetChild(0).localEulerAngles.y, -56f)) < 1f;
+                Expect(padGrounded && wreckGrounded && wreckYawed,
+                    $"正式环境道具 env_beacon_pad(2.25×嵌地={padGrounded}) 与 wreckage_home(2.05×接地={wreckGrounded}, +34°自然斜停={wreckYawed}) 装配通过");
+            }
+            finally
+            {
+                ArtViewFactory.Undress(sqSite);
+                ArtViewFactory.Undress(rectSite);
+                ArtViewFactory.Undress(beaconPad);
+                ArtViewFactory.Undress(wreck);
+                Object.DestroyImmediate(sqSite);
+                Object.DestroyImmediate(rectSite);
+                Object.DestroyImmediate(beaconPad);
+                Object.DestroyImmediate(wreck);
+                Expect(source.ActiveHandleCount == 0, $"BuildSite/ScaledProps 收尾后 ActiveHandleCount 归零（实际 {source.ActiveHandleCount}）");
                 ArtViewFactory.ResetOverrides();
             }
         }

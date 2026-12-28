@@ -208,8 +208,9 @@ namespace GameLogic.EditorTools
                     $"Decoy glint active={decoy.ActiveObjectCount}, pulse={decoy.LastPulseHz:F2}Hz <= {DecoyTerminalVisual.MaxDecoyPulseHz:F1}Hz");
                 int ambushShocksBefore = decoy.AmbushShockwaveCount;
                 decoy.TriggerAmbush(new Vector3(3f, 0f, -2f), simT, 0.15f);
-                Expect(decoy.LastTelegraphSeconds >= MinTelegraphSeconds - 1e-4f,
-                    $"Decoy ambush telegraph clamped >= {MinTelegraphSeconds:F1}s (requested 0.15s -> {decoy.LastTelegraphSeconds:F2}s)");
+                Expect(decoy.LastTelegraphSeconds >= MinTelegraphSeconds - 1e-4f &&
+                       decoy.DecoyCount == 0 && decoy.AmbushCount == 1 && decoy.ActiveObjectCount >= 3,
+                    $"Decoy ambush telegraph clamped >= {MinTelegraphSeconds:F1}s & seamlessly takes over terminal model (requested 0.15s -> {decoy.LastTelegraphSeconds:F2}s, decoys={decoy.DecoyCount}, ambushes={decoy.AmbushCount}, objs={decoy.ActiveObjectCount})");
                 simT = AdvanceFrames(simT, ref frame, decoy.LastTelegraphSeconds + 0.10f);
                 bool ambushFired = decoy.AmbushShockwaveCount > ambushShocksBefore;
                 simT = AdvanceFrames(simT, ref frame, DecoyTerminalVisual.AmbushShockwaveSeconds + 0.25f);
@@ -754,8 +755,8 @@ namespace GameLogic.EditorTools
                 PresentationHost.Reconcile();
                 PresentationHost.Register(mod);
 
-                SetupStageLightingAndGround(new Color(0.20f, 0.23f, 0.28f), 60f, created);
-                Camera cam = CreateCaptureCamera(new Color(0.06f, 0.09f, 0.14f), 14.5f, CameraPitchDeg, new Vector3(0f, 5.5f, 0f), created);
+                SetupStageLightingAndGround(new Color(0.20f, 0.23f, 0.28f), 68f, created);
+                Camera cam = CreateCaptureCamera(new Color(0.06f, 0.09f, 0.14f), 16.8f, CameraPitchDeg, new Vector3(0f, 6.8f, 0f), created);
 
                 double t = 30.0;
                 int frame = 1;

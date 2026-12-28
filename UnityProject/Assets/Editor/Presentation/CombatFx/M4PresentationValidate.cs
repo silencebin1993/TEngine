@@ -544,17 +544,32 @@ namespace GameLogic.EditorTools
                        Mathf.Abs(outAmp - 0.70f) <= 1e-4f,
                     $"降低闪光系数：alpha×{reducedInst.AlphaScale:F2}、amp×{reducedInst.AmplitudeScale:F2}、scale(2.0→{reducedInst.Scale:F2})");
 
-                // 3e-2. 真实 63-Prefab 粒子实例化池闭环：Spawn 激活场景 ParticleSystem，到期 Tick 归零零残留
+                // 3e-2. 真实 63-Prefab 粒子实例化池闭环：Spawn 激活场景 ParticleSystem，验证 TwoColors 预制体无障碍降闪生效，到期 Tick 归零零残留
                 BinGames.Presentation.VfxPool.Clear();
                 int visHandle = VfxCueBinding.SpawnByPrefab("vfx_attack_explosion", VfxPriority.P0_AlertBoss, Vector3.zero, 1.5f, 0.25f);
+                int muzzleReducedHandle = VfxCueBinding.SpawnByPrefab("vfx_attack_muzzle", VfxPriority.P2_Combat, Vector3.right, 1.0f, 0.25f, flashReducedOverride: true);
                 int activeVisualsOnSpawn = VfxCueBinding.ActiveVisualCount;
+                bool muzzleCached = VfxCueBinding.GetCachedPrefab("vfx_attack_muzzle") != null;
+                bool muzzleAlphaRead = VfxCueBinding.TryInspectActiveVisualAlpha(muzzleReducedHandle, out float muzzleMinA, out float muzzleMaxA);
+                bool muzzleFlashApplied = muzzleAlphaRead && muzzleMinA <= 0.46f && muzzleMaxA <= 0.46f && muzzleMinA >= 0.40f;
                 for (int f = 0; f < 30; f++)
                 {
                     BinGames.Presentation.VfxPool.Tick(FixedDt);
                 }
                 int activeVisualsAfterExpire = VfxCueBinding.ActiveVisualCount;
-                Expect(visHandle > 0 && activeVisualsOnSpawn >= 1 && activeVisualsAfterExpire == 0,
-                    $"VfxPool 真实正式粒子实例化池闭环：Spawn 激活={activeVisualsOnSpawn}(>=1)、到期回收={activeVisualsAfterExpire}(==0)");
+                Expect(visHandle > 0 && muzzleReducedHandle > 0 && activeVisualsOnSpawn >= 2 && activeVisualsAfterExpire == 0 && muzzleCached && muzzleFlashApplied,
+                    $"VfxPool 真实正式粒子实例化池闭环：Spawn 激活={activeVisualsOnSpawn}(>=2)、缓存同步={muzzleCached}、TwoColors 降闪实测=({muzzleMinA:F2},{muzzleMaxA:F2})≈0.45、到期回收={activeVisualsAfterExpire}(==0)");
+
+                // 3e-3. 真实 FeedbackCues.RaiseAt → HandleLocatedCue → VfxPool 端到端路由闭环
+                BinGames.Presentation.VfxPool.Clear();
+                int routedBefore = VfxCueBinding.RoutedCueCount;
+                FeedbackCues.RaiseAt(FeedbackCueId.WeaponFire, new Vector3(1f, 0f, 2f));
+                FeedbackCues.RaiseAt(FeedbackCueId.WorldEventWarning, new Vector3(-2f, 0f, 3f));
+                int routedDelta = VfxCueBinding.RoutedCueCount - routedBefore;
+                int activeAfterRaise = VfxCueBinding.ActiveVisualCount;
+                BinGames.Presentation.VfxPool.Clear();
+                Expect(routedDelta == 2 && activeAfterRaise >= 2 && VfxCueBinding.ActiveVisualCount == 0,
+                    $"FeedbackCues.RaiseAt → VfxCueBinding 端到端路由：RoutedDelta={routedDelta}、场景粒子激活={activeAfterRaise}、Clear 归零={VfxCueBinding.ActiveVisualCount}");
 
                 // 3f. pl.vfx 关时 OnLocatedCue / IsClaimedByPL 置空
                 bool boundOn = FeedbackCues.OnLocatedCue != null && FeedbackVfxPresenter.IsClaimedByPL != null;
@@ -917,20 +932,13 @@ namespace GameLogic.EditorTools
                         }
                     }
 
-                    GameObject uplinkVfx = LoadEffectPrefab("vfx_signal_uplink");
-                    if (uplinkVfx != null)
-                    {
-                        GameObject vfxGo = Object.Instantiate(uplinkVfx, new Vector3(0f, 0.5f, 0f), Quaternion.identity);
-                        created.Add(vfxGo);
-                        SimulateParticles(vfxGo, 0.28f);
-                    }
-                    GameObject sparkVfx = LoadEffectPrefab("vfx_attack_hit");
-                    if (sparkVfx != null)
-                    {
-                        GameObject sGo = Object.Instantiate(sparkVfx, new Vector3(0f, 1.25f, 0f), Quaternion.identity);
-                        created.Add(sGo);
-                        SimulateParticles(sGo, 0.10f);
-                    }
+                    // 经真实 VfxCueBinding/VfxPool 管线触发形变接入特效（不再手工 Instantiate）
+                    VfxCueBinding.Bind();
+                    BinGames.Presentation.VfxPool.Clear();
+                    VfxCueBinding.SpawnByPrefab("vfx_signal_uplink", VfxPriority.P1_ReactionFaction, new Vector3(0f, 0.5f, 0f), 1.0f, 1.5f, flashReducedOverride: false);
+                    VfxCueBinding.SimulateActiveParticles(0.18f);
+                    VfxCueBinding.SpawnByPrefab("vfx_attack_hit", VfxPriority.P2_Combat, new Vector3(0f, 1.25f, 0f), 1.0f, 1.5f, flashReducedOverride: false);
+                    VfxCueBinding.SimulateActiveParticles(0.10f);
                 }
 
                 RenderShotAndCheck(cam, Path.Combine(EvidenceDir, fileName), shot);
@@ -942,6 +950,7 @@ namespace GameLogic.EditorTools
             }
             finally
             {
+                VfxCueBinding.ResetForTests();
                 GameLogic.View.Presentation.Morph.MorphShowcase.Clear();
                 MachineMorphView.Clear();
                 DestroyAll(created);
@@ -1011,23 +1020,18 @@ namespace GameLogic.EditorTools
                 if (dualBattery != null) TurretRigSystem.SetInput(8002, 2, 1f, -18f, 720f, TurretFireArc.Direct, 0f);
                 TickHost(turretMod, 0.05f, 1.05, 2);
 
-                // 在真实炮口挂点激发现有正式枪口火光特效
-                GameObject muzzleVfx = LoadEffectPrefab("vfx_attack_muzzle");
-                if (muzzleVfx != null)
+                // 在真实炮口挂点经 VfxCueBinding/VfxPool 激发现有正式枪口火光特效（不再手工 Instantiate）
+                VfxCueBinding.Bind();
+                BinGames.Presentation.VfxPool.Clear();
+                if (TurretRigSystem.TryGetMuzzleWorld(8001, 0, out Vector3 mPos1))
                 {
-                    if (TurretRigSystem.TryGetMuzzleWorld(8001, 0, out Vector3 mPos1))
-                    {
-                        GameObject v1 = Object.Instantiate(muzzleVfx, mPos1, Quaternion.identity);
-                        created.Add(v1);
-                        SimulateParticles(v1, 0.07f);
-                    }
-                    if (TurretRigSystem.TryGetMuzzleWorld(8002, 0, out Vector3 mPos2))
-                    {
-                        GameObject v2 = Object.Instantiate(muzzleVfx, mPos2, Quaternion.identity);
-                        created.Add(v2);
-                        SimulateParticles(v2, 0.07f);
-                    }
+                    VfxCueBinding.SpawnByPrefab("vfx_attack_muzzle", VfxPriority.P2_Combat, mPos1, 1.0f, 0.8f, flashReducedOverride: false);
                 }
+                if (TurretRigSystem.TryGetMuzzleWorld(8002, 0, out Vector3 mPos2))
+                {
+                    VfxCueBinding.SpawnByPrefab("vfx_attack_muzzle", VfxPriority.P2_Combat, mPos2, 1.0f, 0.8f, flashReducedOverride: false);
+                }
+                VfxCueBinding.SimulateActiveParticles(0.07f);
 
                 RenderShotAndCheck(cam, Path.Combine(EvidenceDir, fileName), shot);
             }
@@ -1038,6 +1042,7 @@ namespace GameLogic.EditorTools
             }
             finally
             {
+                VfxCueBinding.ResetForTests();
                 PresentationHost.Unregister(turretMod);
                 TurretRigSystem.Clear();
                 DestroyAll(created);
@@ -1118,7 +1123,8 @@ namespace GameLogic.EditorTools
                 SetupStageLightingAndGround(new Color(0.18f, 0.20f, 0.23f), created);
                 Camera cam = CreateCaptureCamera(new Color(0.06f, 0.08f, 0.11f), 6.2f, 44f, new Vector3(0f, 0.8f, 0f), created);
 
-                // 走真实运行时 VfxPoolModule + VfxCueBinding + VfxPool 对象池管线，严禁绕过池直接 Instantiate
+                // 走真实运行时 FeedbackCues.RaiseAt → VfxCueBinding.HandleLocatedCue → VfxPool 对象池全链路，严禁绕过 Cue/池直接 Instantiate
+                VfxCueBinding.ResetForTests();
                 VfxCueBinding.Install();
                 PresentationFeatureRegistry.Set(PresentationFeatureRegistry.HostId, true);
                 PresentationFeatureRegistry.Set(PresentationFeatureRegistry.VfxId, true);
@@ -1127,43 +1133,38 @@ namespace GameLogic.EditorTools
                 BinGames.Presentation.VfxPool.Clear();
                 BinGames.Presentation.VfxPool.ResetStats();
 
-                // 每个正式 VFX 配对应正式 3D 载体上下文，清晰呈现战场实际观感（按 SimTime 从大到小错峰注入，以真实 SimulateActiveParticles 推进至各自峰值帧）
-                var showcasePrefabs = new (string VfxName, VfxPriority Priority, string ContextPrefab, Vector3 Pos, Vector3 VfxOffset, float VfxScale, float SimTime)[]
+                // 5 组正式 FeedbackCueId 配对应正式 3D 载体上下文（按 SimTime 从大到小错峰经 FeedbackCues.RaiseAt 触发，再推进统一时钟至各自峰值帧）
+                var showcaseCues = new (FeedbackCueId Cue, string ContextPrefab, Vector3 Pos, Vector3 VfxOffset, float SimTime)[]
                 {
-                    // vfx_warning_ground 采用 rateOverTime=1.5/2.0 周期脉冲，需推进至 >=0.85s 才进入清晰双环展开峰值
-                    ("vfx_warning_ground", VfxPriority.P0_AlertBoss, "Assets/GameRes/Raw/Actor/Building/bld_player_parts_workshop_base/bld_player_parts_workshop_base.prefab", new Vector3(3.6f, 0f, 0.85f), new Vector3(0f, 0.25f, -2.05f), 1.15f, 0.88f),
-                    ("vfx_signal_uplink", VfxPriority.P1_ReactionFaction, "Assets/GameRes/Raw/Actor/Machine/mch_player_hover_base/mch_player_hover_base.prefab", new Vector3(7.2f, 0f, -0.1f), new Vector3(0f, 1.35f, 0f), 1.9f, 0.26f),
-                    ("vfx_reaction_molten_overload", VfxPriority.P1_ReactionFaction, "Assets/GameRes/Raw/Actor/Machine/mch_player_tracked_base/mch_player_tracked_base.prefab", new Vector3(0f, 0f, -0.2f), new Vector3(0f, 0.85f, 0f), 1.4f, 0.24f),
-                    ("vfx_attack_explosion", VfxPriority.P2_Combat, "Assets/GameRes/Raw/Actor/Enemy/enm_foundry_step_cannon_base/enm_foundry_step_cannon_base.prefab", new Vector3(-3.3f, 0f, 0.3f), new Vector3(0f, 0.90f, 0f), 1.35f, 0.18f),
-                    ("vfx_attack_muzzle", VfxPriority.P2_Combat, "Assets/GameRes/Raw/Actor/Machine/mch_player_wheeled_base/mch_player_wheeled_base.prefab", new Vector3(-6.6f, 0f, 0f), new Vector3(0f, 0.95f, 0.85f), 1.35f, 0.08f),
+                    // WorldEventWarning -> vfx_warning_ground (duration 1.1s, rateOverTime 脉冲在 ~0.88s 呈现清晰双红预警环)
+                    (FeedbackCueId.WorldEventWarning, "Assets/GameRes/Raw/Actor/Building/bld_player_parts_workshop_base/bld_player_parts_workshop_base.prefab", new Vector3(3.6f, 0f, 1.0f), new Vector3(0f, 0.14f, -2.35f), 0.88f),
+                    // Takeover -> vfx_signal_uplink (duration 0.7s)
+                    (FeedbackCueId.Takeover, "Assets/GameRes/Raw/Actor/Machine/mch_player_hover_base/mch_player_hover_base.prefab", new Vector3(7.4f, 0f, -0.1f), new Vector3(0f, 1.05f, 0f), 0.26f),
+                    // ReactionMeltOverload -> vfx_reaction_molten_overload (duration 0.55s)
+                    (FeedbackCueId.ReactionMeltOverload, "Assets/GameRes/Raw/Actor/Machine/mch_player_tracked_base/mch_player_tracked_base.prefab", new Vector3(0f, 0f, -0.2f), new Vector3(0f, 0.75f, 0f), 0.24f),
+                    // EnemyDestroyed -> vfx_attack_explosion (duration 0.5s)
+                    (FeedbackCueId.EnemyDestroyed, "Assets/GameRes/Raw/Actor/Enemy/enm_foundry_step_cannon_base/enm_foundry_step_cannon_base.prefab", new Vector3(-3.3f, 0f, 0.3f), new Vector3(0f, 0.0f, 0f), 0.18f),
+                    // WeaponFire -> vfx_attack_muzzle (duration 0.18s)
+                    (FeedbackCueId.WeaponFire, "Assets/GameRes/Raw/Actor/Machine/mch_player_wheeled_base/mch_player_wheeled_base.prefab", new Vector3(-6.6f, 0f, 0f), new Vector3(0f, 0.0f, 0.85f), 0.08f),
                 };
 
-                for (int i = 0; i < showcasePrefabs.Length; i++)
+                for (int i = 0; i < showcaseCues.Length; i++)
                 {
-                    var spec = showcasePrefabs[i];
+                    var spec = showcaseCues[i];
                     InstantiateFormalPrefab(spec.ContextPrefab, spec.Pos, Quaternion.Euler(0f, -90f, 0f), created);
                 }
 
-                // 模拟真实运行期先后触发：高 SimTime 先 Spawn，逐步推进统一时钟直到最后一组达到各自目标展示时刻
-                float cursor = showcasePrefabs[0].SimTime;
+                // 模拟真实运行期先后触发：高 SimTime 先经 FeedbackCues.RaiseAt 路由，逐步推进统一时钟直到最后一组达到各自目标展示时刻
+                int routedStart = VfxCueBinding.RoutedCueCount;
+                float cursor = showcaseCues[0].SimTime;
                 double simT = 10.0;
                 int frame = 1;
-                for (int i = 0; i < showcasePrefabs.Length; i++)
+                for (int i = 0; i < showcaseCues.Length; i++)
                 {
-                    var spec = showcasePrefabs[i];
-                    int handle = VfxCueBinding.SpawnByPrefab(
-                        spec.VfxName,
-                        spec.Priority,
-                        spec.Pos + spec.VfxOffset,
-                        spec.VfxScale,
-                        3.0f,
-                        flashReducedOverride: false);
-                    if (handle <= 0)
-                    {
-                        shot.error = $"VfxCueBinding.SpawnByPrefab 返回无效句柄：{spec.VfxName}";
-                    }
+                    var spec = showcaseCues[i];
+                    FeedbackCues.RaiseAt(spec.Cue, spec.Pos + spec.VfxOffset);
 
-                    float nextTarget = (i + 1 < showcasePrefabs.Length) ? showcasePrefabs[i + 1].SimTime : 0f;
+                    float nextTarget = (i + 1 < showcaseCues.Length) ? showcaseCues[i + 1].SimTime : 0f;
                     float stepSpan = Mathf.Max(0f, cursor - nextTarget);
                     if (stepSpan > 1e-4f)
                     {
@@ -1179,12 +1180,13 @@ namespace GameLogic.EditorTools
                     cursor = nextTarget;
                 }
 
+                int routedNow = VfxCueBinding.RoutedCueCount - routedStart;
                 loadedCount = VfxCueBinding.ActiveVisualCount;
                 RenderShotAndCheck(cam, Path.Combine(EvidenceDir, fileName), shot);
-                if (!VfxCueBinding.IsBound || loadedCount < showcasePrefabs.Length || BinGames.Presentation.VfxPool.ActiveCount < showcasePrefabs.Length)
+                if (!VfxCueBinding.IsBound || routedNow < showcaseCues.Length || loadedCount < showcaseCues.Length || BinGames.Presentation.VfxPool.ActiveCount < showcaseCues.Length)
                 {
                     shot.passed = false;
-                    shot.error = $"VfxPool 运行时管线校验未达标：bound={VfxCueBinding.IsBound}, activeVisuals={loadedCount}/{showcasePrefabs.Length}, poolActive={BinGames.Presentation.VfxPool.ActiveCount}";
+                    shot.error = $"VfxPool 运行时管线校验未达标：bound={VfxCueBinding.IsBound}, routed={routedNow}/{showcaseCues.Length}, activeVisuals={loadedCount}/{showcaseCues.Length}, poolActive={BinGames.Presentation.VfxPool.ActiveCount}";
                 }
             }
             catch (Exception ex)
@@ -1278,26 +1280,6 @@ namespace GameLogic.EditorTools
             StripColliders(inst);
             created.Add(inst);
             return inst;
-        }
-
-        private static GameObject LoadEffectPrefab(string vfxName)
-        {
-            string[] guids = AssetDatabase.FindAssets($"{vfxName} t:Prefab", new[] { EffectsDir });
-            if (guids.Length == 0)
-            {
-                return null;
-            }
-            string path = AssetDatabase.GUIDToAssetPath(guids[0]);
-            return AssetDatabase.LoadAssetAtPath<GameObject>(path);
-        }
-
-        private static void SimulateParticles(GameObject root, float simTime)
-        {
-            ParticleSystem[] pss = root.GetComponentsInChildren<ParticleSystem>(true);
-            for (int p = 0; p < pss.Length; p++)
-            {
-                pss[p].Simulate(simTime, true, true, true);
-            }
         }
 
         private static Transform FindDeep(Transform root, string exactName)

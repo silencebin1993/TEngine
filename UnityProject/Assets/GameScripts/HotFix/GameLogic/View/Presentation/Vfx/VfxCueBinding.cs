@@ -144,6 +144,8 @@ namespace GameLogic.View.Presentation.Vfx
 
         private static readonly Dictionary<string, GameObject> LoadedPrefabs =
             new Dictionary<string, GameObject>(ExpectedPrefabCount, StringComparer.Ordinal);
+        private static readonly HashSet<string> SourceOwnedPrefabs =
+            new HashSet<string>(ExpectedPrefabCount, StringComparer.Ordinal);
         private static readonly HashSet<string> InFlightPrefabs =
             new HashSet<string>(16, StringComparer.Ordinal);
 
@@ -166,8 +168,16 @@ namespace GameLogic.View.Presentation.Vfx
             public GameObject Go;
             public Transform Transform;
             public ParticleSystem[] Systems;
-            public Color[] BaseColors;
-            public bool[] HasConstantColor;
+            public ParticleSystemGradientMode[] ColorModes;
+            public Color[] BaseColorMin;
+            public Color[] BaseColorMax;
+            public Gradient[] WorkGradMin;
+            public Gradient[] WorkGradMax;
+            public GradientAlphaKey[][] BaseAlphaKeysMin;
+            public GradientAlphaKey[][] BaseAlphaKeysMax;
+            public GradientAlphaKey[][] WorkAlphaKeysMin;
+            public GradientAlphaKey[][] WorkAlphaKeysMax;
+            public float LastAppliedAlphaScale;
             public bool InUse;
         }
 
@@ -239,6 +249,11 @@ namespace GameLogic.View.Presentation.Vfx
             VfxPool.OnSpawned = HandlePoolSpawned;
             VfxPool.OnDespawned = HandlePoolDespawned;
             VfxPool.OnCleared = HandlePoolCleared;
+
+            if (Application.isPlaying)
+            {
+                PreloadAllPrefabsAsync().Forget();
+            }
         }
 
         /// <summary>Unbinds all hooks, clears VfxPool, destroys pooled visuals, clears claimed flags, and releases all loaded prefab references.</summary>
@@ -443,6 +458,7 @@ namespace GameLogic.View.Presentation.Vfx
             }
 
             LoadedPrefabs[prefabName] = loaded;
+            SourceOwnedPrefabs.Add(prefabName);
             if (PrefabToRecipeId.TryGetValue(prefabName, out int rid) && rid >= 0 && rid < ExpectedPrefabCount)
             {
                 LoadedPrefabsById[rid] = loaded;
@@ -450,21 +466,86 @@ namespace GameLogic.View.Presentation.Vfx
             return loaded;
         }
 
+        /// <summary>异步预加载全部 63 个正式 vfx_* 预制体，杜绝真实游戏运行期首次触发特效因尚未加载而静默丢失。</summary>
+        public static async UniTask PreloadAllPrefabsAsync()
+        {
+            int gen = _loadGeneration;
+            for (int i = 0; i < AllPrefabNames.Length; i++)
+            {
+                if (gen != _loadGeneration || !IsBound)
+                {
+                    return;
+                }
+                await PreloadPrefabAsync(AllPrefabNames[i]);
+            }
+        }
+
         /// <summary>Releases all cached prefab references back to ArtViewFactory.ActiveSource.</summary>
         public static void ReleaseAllPrefabs()
         {
             _loadGeneration++;
             IArtAssetSource source = ArtViewFactory.ActiveSource;
-            foreach (GameObject prefab in LoadedPrefabs.Values)
+            foreach (KeyValuePair<string, GameObject> kv in LoadedPrefabs)
             {
-                if (prefab != null)
+                if (kv.Value != null && SourceOwnedPrefabs.Contains(kv.Key))
                 {
-                    source.Release(prefab);
+                    source.Release(kv.Value);
                 }
             }
             LoadedPrefabs.Clear();
+            SourceOwnedPrefabs.Clear();
             InFlightPrefabs.Clear();
             Array.Clear(LoadedPrefabsById, 0, LoadedPrefabsById.Length);
+        }
+
+        /// <summary>读取指定激活池句柄下首个粒子发射器当前 startColor 的 min/max Alpha（供自动化无障碍降闪实测）。</summary>
+        public static bool TryInspectActiveVisualAlpha(int handle, out float minAlpha, out float maxAlpha)
+        {
+            minAlpha = 0f;
+            maxAlpha = 0f;
+            if (handle <= 0)
+            {
+                return false;
+            }
+            int idx = handle & ActiveMapMask;
+            for (int probe = 0; probe < ActiveMapSize; probe++)
+            {
+                int slot = (idx + probe) & ActiveMapMask;
+                int existing = ActiveMapHandles[slot];
+                if (existing == 0)
+                {
+                    return false;
+                }
+                if (existing == handle)
+                {
+                    VisualNode node = ActiveMapNodes[slot];
+                    if (node?.Systems == null || node.Systems.Length == 0 || node.Systems[0] == null)
+                    {
+                        return false;
+                    }
+                    ParticleSystem.MinMaxGradient sc = node.Systems[0].main.startColor;
+                    switch (sc.mode)
+                    {
+                        case ParticleSystemGradientMode.Color:
+                            minAlpha = maxAlpha = sc.color.a;
+                            return true;
+                        case ParticleSystemGradientMode.TwoColors:
+                            minAlpha = sc.colorMin.a;
+                            maxAlpha = sc.colorMax.a;
+                            return true;
+                        case ParticleSystemGradientMode.Gradient:
+                            minAlpha = maxAlpha = sc.gradient != null && sc.gradient.alphaKeys.Length > 0 ? sc.gradient.alphaKeys[0].alpha : 1f;
+                            return true;
+                        case ParticleSystemGradientMode.TwoGradients:
+                            minAlpha = sc.gradientMin != null && sc.gradientMin.alphaKeys.Length > 0 ? sc.gradientMin.alphaKeys[0].alpha : 1f;
+                            maxAlpha = sc.gradientMax != null && sc.gradientMax.alphaKeys.Length > 0 ? sc.gradientMax.alphaKeys[0].alpha : 1f;
+                            return true;
+                        default:
+                            return false;
+                    }
+                }
+            }
+            return false;
         }
 
         /// <summary>非 Play 离屏验证/截帧时推进当前所有激活粒子系统的模拟时间。</summary>
@@ -653,6 +734,7 @@ namespace GameLogic.View.Presentation.Vfx
                     if (prefab != null)
                     {
                         LoadedPrefabsById[recipeId] = prefab;
+                        LoadedPrefabs[prefabName] = prefab;
                     }
                 }
 #endif
@@ -676,16 +758,48 @@ namespace GameLogic.View.Presentation.Vfx
             }
 
             ParticleSystem[] systems = inst.GetComponentsInChildren<ParticleSystem>(true);
-            var baseColors = new Color[systems.Length];
-            var hasConst = new bool[systems.Length];
-            for (int i = 0; i < systems.Length; i++)
+            int sysCount = systems.Length;
+            var colorModes = new ParticleSystemGradientMode[sysCount];
+            var baseMin = new Color[sysCount];
+            var baseMax = new Color[sysCount];
+            var workGradMin = new Gradient[sysCount];
+            var workGradMax = new Gradient[sysCount];
+            var baseKeysMin = new GradientAlphaKey[sysCount][];
+            var baseKeysMax = new GradientAlphaKey[sysCount][];
+            var workKeysMin = new GradientAlphaKey[sysCount][];
+            var workKeysMax = new GradientAlphaKey[sysCount][];
+
+            for (int i = 0; i < sysCount; i++)
             {
                 ParticleSystem.MainModule main = systems[i].main;
                 main.stopAction = ParticleSystemStopAction.None;
-                if (main.startColor.mode == ParticleSystemGradientMode.Color)
+                ParticleSystem.MinMaxGradient sc = main.startColor;
+                colorModes[i] = sc.mode;
+                switch (sc.mode)
                 {
-                    hasConst[i] = true;
-                    baseColors[i] = main.startColor.color;
+                    case ParticleSystemGradientMode.Color:
+                        baseMax[i] = sc.color;
+                        break;
+                    case ParticleSystemGradientMode.TwoColors:
+                        baseMin[i] = sc.colorMin;
+                        baseMax[i] = sc.colorMax;
+                        break;
+                    case ParticleSystemGradientMode.Gradient:
+                        if (sc.gradient != null)
+                        {
+                            workGradMax[i] = CloneGradient(sc.gradient, out baseKeysMax[i], out workKeysMax[i]);
+                        }
+                        break;
+                    case ParticleSystemGradientMode.TwoGradients:
+                        if (sc.gradientMin != null)
+                        {
+                            workGradMin[i] = CloneGradient(sc.gradientMin, out baseKeysMin[i], out workKeysMin[i]);
+                        }
+                        if (sc.gradientMax != null)
+                        {
+                            workGradMax[i] = CloneGradient(sc.gradientMax, out baseKeysMax[i], out workKeysMax[i]);
+                        }
+                        break;
                 }
             }
 
@@ -695,8 +809,16 @@ namespace GameLogic.View.Presentation.Vfx
                 Go = inst,
                 Transform = inst.transform,
                 Systems = systems,
-                BaseColors = baseColors,
-                HasConstantColor = hasConst,
+                ColorModes = colorModes,
+                BaseColorMin = baseMin,
+                BaseColorMax = baseMax,
+                WorkGradMin = workGradMin,
+                WorkGradMax = workGradMax,
+                BaseAlphaKeysMin = baseKeysMin,
+                BaseAlphaKeysMax = baseKeysMax,
+                WorkAlphaKeysMin = workKeysMin,
+                WorkAlphaKeysMax = workKeysMax,
+                LastAppliedAlphaScale = 1f,
                 InUse = false,
             };
             BucketCreatedCounts[recipeId]++;
@@ -704,23 +826,91 @@ namespace GameLogic.View.Presentation.Vfx
             return node;
         }
 
+        private static Gradient CloneGradient(Gradient src, out GradientAlphaKey[] baseAlphas, out GradientAlphaKey[] workAlphas)
+        {
+            GradientColorKey[] cKeys = src.colorKeys;
+            GradientAlphaKey[] aKeys = src.alphaKeys;
+            baseAlphas = new GradientAlphaKey[aKeys.Length];
+            workAlphas = new GradientAlphaKey[aKeys.Length];
+            Array.Copy(aKeys, baseAlphas, aKeys.Length);
+            Array.Copy(aKeys, workAlphas, aKeys.Length);
+            var g = new Gradient { mode = src.mode };
+            g.SetKeys(cKeys, workAlphas);
+            return g;
+        }
+
         private static void ApplyNodeFlashScale(VisualNode node, float alphaScale)
         {
-            if (node.Systems == null)
+            if (node.Systems == null || Mathf.Approximately(node.LastAppliedAlphaScale, alphaScale))
             {
                 return;
             }
+            node.LastAppliedAlphaScale = alphaScale;
             for (int i = 0; i < node.Systems.Length; i++)
             {
-                if (!node.HasConstantColor[i] || node.Systems[i] == null)
+                ParticleSystem ps = node.Systems[i];
+                if (ps == null)
                 {
                     continue;
                 }
-                Color c = node.BaseColors[i];
-                c.a = Mathf.Clamp01(c.a * alphaScale);
-                ParticleSystem.MainModule main = node.Systems[i].main;
-                main.startColor = c;
+                ParticleSystem.MainModule main = ps.main;
+                switch (node.ColorModes[i])
+                {
+                    case ParticleSystemGradientMode.Color:
+                    {
+                        Color c = node.BaseColorMax[i];
+                        c.a = Mathf.Clamp01(c.a * alphaScale);
+                        main.startColor = c;
+                        break;
+                    }
+                    case ParticleSystemGradientMode.TwoColors:
+                    {
+                        Color cMin = node.BaseColorMin[i];
+                        Color cMax = node.BaseColorMax[i];
+                        cMin.a = Mathf.Clamp01(cMin.a * alphaScale);
+                        cMax.a = Mathf.Clamp01(cMax.a * alphaScale);
+                        main.startColor = new ParticleSystem.MinMaxGradient(cMin, cMax);
+                        break;
+                    }
+                    case ParticleSystemGradientMode.Gradient:
+                    {
+                        Gradient g = node.WorkGradMax[i];
+                        GradientAlphaKey[] src = node.BaseAlphaKeysMax[i];
+                        GradientAlphaKey[] dst = node.WorkAlphaKeysMax[i];
+                        if (g != null && src != null && dst != null)
+                        {
+                            for (int k = 0; k < src.Length; k++)
+                            {
+                                dst[k] = new GradientAlphaKey(Mathf.Clamp01(src[k].alpha * alphaScale), src[k].time);
+                            }
+                            g.alphaKeys = dst;
+                            main.startColor = new ParticleSystem.MinMaxGradient(g);
+                        }
+                        break;
+                    }
+                    case ParticleSystemGradientMode.TwoGradients:
+                    {
+                        Gradient gMin = node.WorkGradMin[i];
+                        Gradient gMax = node.WorkGradMax[i];
+                        if (gMin != null && gMax != null && node.BaseAlphaKeysMin[i] != null && node.BaseAlphaKeysMax[i] != null)
+                        {
+                            ScaleGradientAlpha(gMin, node.BaseAlphaKeysMin[i], node.WorkAlphaKeysMin[i], alphaScale);
+                            ScaleGradientAlpha(gMax, node.BaseAlphaKeysMax[i], node.WorkAlphaKeysMax[i], alphaScale);
+                            main.startColor = new ParticleSystem.MinMaxGradient(gMin, gMax);
+                        }
+                        break;
+                    }
+                }
             }
+        }
+
+        private static void ScaleGradientAlpha(Gradient g, GradientAlphaKey[] src, GradientAlphaKey[] dst, float alphaScale)
+        {
+            for (int k = 0; k < src.Length; k++)
+            {
+                dst[k] = new GradientAlphaKey(Mathf.Clamp01(src[k].alpha * alphaScale), src[k].time);
+            }
+            g.alphaKeys = dst;
         }
 
         private static void ReturnNodeToFreeStack(VisualNode node)

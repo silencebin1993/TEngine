@@ -1958,8 +1958,9 @@ namespace GameLogic.Campaign.Regions
             go.transform.localScale = new Vector3(2.5f, 0.5f, 2.5f);
             Renderer renderer = go.GetComponent<Renderer>();
             renderer.sharedMaterial = ViewMaterials.Standard(new Color(0.45f, 0.35f, 0.25f));
-            // env_prop_wreck_vehicle_base 原始尺寸 1.60m × 0.62m，均匀放大至 ~3.28m × 1.27m 以匹配 2.5m 残骸占地与战车比例
-            PresentationArt.DressProp(go, "wreckage_home", ArtAnchorLayout.PropCylinder, 2.05f);
+            // env_prop_wreck_vehicle_base 原始尺寸 1.60m × 0.62m，均匀放大至 ~3.28m × 1.27m 以匹配 2.5m 残骸占地与战车比例，赋予两处残骸自然斜停偏航
+            float yawDeg = string.Equals(wreckage.Id, HomeValleyLayout.Wreckage1NodeId, StringComparison.Ordinal) ? 34f : -48f;
+            PresentationArt.DressProp(go, "wreckage_home", ArtAnchorLayout.PropCylinder, 2.05f, yawDeg);
         }
 
         /// <summary>ER3-WRK-01 Build：尚未建成的建造位占位（半透明，与 <see cref="BuildBeaconSlotVisual"/>
