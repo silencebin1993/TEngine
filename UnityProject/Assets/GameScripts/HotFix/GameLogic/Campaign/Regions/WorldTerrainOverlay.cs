@@ -237,9 +237,17 @@ namespace GameLogic.Campaign.Regions
             _placeholder = _localGrid ? null : BuildPlaceholder();
         }
 
+        /// <summary>S-40 PL-TER-05：建造局部格线贴合微地形钩子（默认 null；返回 true 时隐藏原平面格线）。</summary>
+        public static System.Func<GridCell, bool, bool> PlLocalGridHook;
+
         /// <summary>建造参考只画鼠标附近的透明格线，不绘制地形底色、不加载区块。</summary>
         private void UpdateLocalGrid(GridCell focus)
         {
+            if (PlLocalGridHook != null && PlLocalGridHook(focus, GridLines))
+            {
+                if (_localGridGo != null && _localGridGo.activeSelf) _localGridGo.SetActive(false);
+                return;
+            } // S-40 PL-TER-05
             if (!GridLines)
             {
                 if (_localGridGo != null && _localGridGo.activeSelf)

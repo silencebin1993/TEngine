@@ -99,6 +99,12 @@ namespace BinGames.Presentation
         public const string SignalNetId = "pl.signalnet";
         /// <summary>PL-INF-06 画质注册表与滞回自动降级。</summary>
         public const string QualityId = "pl.quality";
+        /// <summary>PL-TER-02 微地形纯表现缓起伏。</summary>
+        public const string MicroReliefId = "pl.microrelief";
+        /// <summary>PL-TER-05 建造格线贴合起伏与不可建淡出。</summary>
+        public const string BuildGridId = "pl.buildgrid";
+        /// <summary>PL-TER-06 远景环低精度地貌。</summary>
+        public const string FarRingId = "pl.farring";
 
         private static readonly PresentationFeature[] Table =
         {
@@ -129,6 +135,9 @@ namespace BinGames.Presentation
             new PresentationFeature(DmgNumId, "DamageNumbers", true, false, "-", PresentationAccessUse.Flash),
             new PresentationFeature(SignalNetId, "SignalNetView", true, false, "-", PresentationAccessUse.Flash),
             new PresentationFeature(QualityId, "PresentationQuality", true, false, "-"),
+            new PresentationFeature(MicroReliefId, "MicroRelief", true, false, "-"),
+            new PresentationFeature(BuildGridId, "BuildGridConform", true, false, "-", PresentationAccessUse.Colorblind),
+            new PresentationFeature(FarRingId, "FarRing", true, false, "-"),
         };
 
         private static readonly Dictionary<string, bool> State = new Dictionary<string, bool>(StringComparer.Ordinal);

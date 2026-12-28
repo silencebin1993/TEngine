@@ -126,6 +126,12 @@ namespace GameLogic.EditorTools
             ("LogSignalNet", Group4AValidate.LogSignalNet),
             ("QualitySwitch", Group4AValidate.QualitySwitch),
             ("QualityAutoDowngrade", Group4AValidate.QualityAutoDowngrade),
+            // Group 4B
+            ("CampaignSamplerTruth", Group4BValidate.CampaignSamplerTruth),
+            ("CampaignTileParity", Group4BValidate.CampaignTileParity),
+            ("MicroRelief", Group4BValidate.MicroRelief),
+            ("BuildGridConform", Group4BValidate.BuildGridConform),
+            ("FarRing", Group4BValidate.FarRing),
         };
 
         private static StringBuilder _report;
