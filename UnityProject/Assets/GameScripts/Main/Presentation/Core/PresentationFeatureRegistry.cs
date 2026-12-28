@@ -89,6 +89,16 @@ namespace BinGames.Presentation
         public const string UiMotionId = "pl.uimotion";
         /// <summary>PL-CAM-04 拍照模式与宣传机位。</summary>
         public const string PhotoModeId = "pl.photomode";
+        /// <summary>PL-CAM-01 RTS 相机平滑缩放与惯性。</summary>
+        public const string CamFeelId = "pl.camfeel";
+        /// <summary>PL-CAM-03 镜头序列扩展。</summary>
+        public const string CutscenesId = "pl.cutscenes";
+        /// <summary>PL-HUD-01b 伤害数字（B+C 混合聚合）。</summary>
+        public const string DmgNumId = "pl.dmgnum";
+        /// <summary>PL-LOG-01c 信号网络数据流与静默夜熄灭。</summary>
+        public const string SignalNetId = "pl.signalnet";
+        /// <summary>PL-INF-06 画质注册表与滞回自动降级。</summary>
+        public const string QualityId = "pl.quality";
 
         private static readonly PresentationFeature[] Table =
         {
@@ -114,6 +124,11 @@ namespace BinGames.Presentation
             new PresentationFeature(ThreatId, "ThreatIndicators", true, false, "-", PresentationAccessUse.Flash | PresentationAccessUse.Colorblind),
             new PresentationFeature(UiMotionId, "UiMotion", true, false, "-", PresentationAccessUse.Shake | PresentationAccessUse.SlowMotion | PresentationAccessUse.Nudge),
             new PresentationFeature(PhotoModeId, "PhotoMode", true, false, "-"),
+            new PresentationFeature(CamFeelId, "CameraFeel", true, false, "-"),
+            new PresentationFeature(CutscenesId, "CutsceneShots", true, false, "-", PresentationAccessUse.Nudge),
+            new PresentationFeature(DmgNumId, "DamageNumbers", true, false, "-", PresentationAccessUse.Flash),
+            new PresentationFeature(SignalNetId, "SignalNetView", true, false, "-", PresentationAccessUse.Flash),
+            new PresentationFeature(QualityId, "PresentationQuality", true, false, "-"),
         };
 
         private static readonly Dictionary<string, bool> State = new Dictionary<string, bool>(StringComparer.Ordinal);

@@ -29,10 +29,14 @@ namespace GameLogic.Narrative
         public static float Seconds => Mathf.Max(0.01f, Core.UiTuningValues.Get("narrative.camera.sky_seconds"));
         public static float ElevationDegrees => Mathf.Clamp(Core.UiTuningValues.Get("narrative.camera.sky_elevation_deg"), 1f, 80f);
 
+        /// <summary>S-39 PL-CAM-03：未知镜头名委托给 PL 镜头库（默认 null）。</summary>
+        public static System.Func<string, bool> PlShotHook;
+
         public static void Begin(string shot)
         {
             if (shot != ShotSky)
             {
+                PlShotHook?.Invoke(shot); // S-39 PL-CAM-03
                 return;
             }
             Shot = shot;

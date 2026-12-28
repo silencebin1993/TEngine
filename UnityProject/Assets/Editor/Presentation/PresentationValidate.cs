@@ -119,6 +119,13 @@ namespace GameLogic.EditorTools
             ("ThreatIndicator", Group3DValidate.ThreatIndicator),
             ("UiMotion", Group3DValidate.UiMotion),
             ("PhotoMode", Group3DValidate.PhotoMode),
+            // Group 4A
+            ("CameraFeel", Group4AValidate.CameraFeel),
+            ("CutsceneShots", Group4AValidate.CutsceneShots),
+            ("DamageNumbers", Group4AValidate.DamageNumbers),
+            ("LogSignalNet", Group4AValidate.LogSignalNet),
+            ("QualitySwitch", Group4AValidate.QualitySwitch),
+            ("QualityAutoDowngrade", Group4AValidate.QualityAutoDowngrade),
         };
 
         private static StringBuilder _report;

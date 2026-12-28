@@ -729,8 +729,14 @@ namespace GameLogic.View
             return new Vector3(focus.x + _followOffset.x, _followOffset.y, focus.y + _followOffset.z);
         }
 
+        /// <summary>S-38 PL-CAM-01：可选平滑缩放显示值钩子（默认 null，不改变 _strategyOrthographicSize 目标值语义）。</summary>
+        public static System.Func<float, float, float> PlZoomSmoothHook;
+        /// <summary>S-38 PL-CAM-01：可选平移惯性钩子（输入速度、有无输入、是否边缘/跟随、dt）。</summary>
+        public static System.Func<float2, bool, bool, float, float2> PlPanInertiaHook;
+
         private void ApplyViewSize(float halfView)
         {
+            if (PlZoomSmoothHook != null) halfView = PlZoomSmoothHook(halfView, Time.unscaledDeltaTime); // S-38 PL-CAM-01
             // 半高继续作为缩放、地点记忆与震屏的统一尺度；透视相机同步换算实际视角。
             _camera.orthographicSize = halfView;
             if (!_camera.orthographic && _perspectiveDistance > 0f)

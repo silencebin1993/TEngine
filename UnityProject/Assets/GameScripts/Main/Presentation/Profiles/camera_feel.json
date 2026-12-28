@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "zoomLambda": 18.0,
+  "panInertiaHalfLife": 0.08,
+  "cursorCenteredZoom": true,
+  "bookmarkSlots": 4
+}
