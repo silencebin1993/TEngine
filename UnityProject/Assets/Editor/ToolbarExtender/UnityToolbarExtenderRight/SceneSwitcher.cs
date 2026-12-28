@@ -110,6 +110,7 @@ namespace TEngine
         private static readonly HashSet<string> s_hiddenScenePaths = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase)
         {
             "Assets/PresentationLab/Scenes/PresentationLab.unity",
+            "Assets/Scenes/FirstPlayableDemo.unity",
         };
 
         public static bool PromptSaveCurrentScene()
@@ -151,6 +152,10 @@ namespace TEngine
             foreach (var guid in guids)
             {
                 var scenePath = AssetDatabase.GUIDToAssetPath(guid);
+                if (s_hiddenScenePaths.Contains(scenePath))
+                {
+                    continue;
+                }
                 var sceneName = Path.GetFileNameWithoutExtension(scenePath);
                 scenes.Add((sceneName, scenePath));
             }

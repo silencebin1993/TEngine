@@ -161,6 +161,7 @@ public class MainToolbarDropdownSceneSelector
     private static readonly HashSet<string> s_hiddenScenePaths = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase)
     {
         "Assets/PresentationLab/Scenes/PresentationLab.unity",
+        "Assets/Scenes/FirstPlayableDemo.unity",
     };
 
     private static string initScenePath = "Assets/Scenes";
@@ -295,6 +296,10 @@ public class MainToolbarDropdownSceneSelector
             foreach (var guid in guids)
             {
                 var scenePath = AssetDatabase.GUIDToAssetPath(guid);
+                if (s_hiddenScenePaths.Contains(scenePath))
+                {
+                    continue;
+                }
                 var sceneName = Path.GetFileNameWithoutExtension(scenePath);
                 scenes.Add((sceneName, scenePath));
             }
