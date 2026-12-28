@@ -3,6 +3,7 @@ using BinGames.Presentation;
 
 namespace GameLogic.View.Presentation
 {
+    [PresentationTime(TimeDomain.Game)]
     public sealed class PipeFlowAdapter : IPresentationModule
     {
         public string Id => PresentationFeatureRegistry.PipeFlowId;

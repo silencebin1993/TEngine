@@ -11,6 +11,7 @@ namespace GameLogic.View.Presentation
     /// <summary>
     /// PL-VFX-04 残骸持续表现热更适配器（只读内核残骸 + OrbitalDropService.LastWreckId）。
     /// </summary>
+    [PresentationTime(TimeDomain.Game)]
     public sealed class WreckPresenter : IPresentationModule
     {
         public string Id => PresentationFeatureRegistry.VfxId;

@@ -45,6 +45,10 @@ namespace GameLogic.View.Presentation
 
         public static IReadOnlyList<IPresentationModule> GameModules => GameModulesTable;
 
+        /// <summary>PL-CAM-04 经宿主桥读写暂停状态（避免表现模块直引 GameClock）。</summary>
+        public static bool ReadGamePaused() => GameClock.Paused;
+        public static void SetGamePaused(bool paused) => GameClock.SetPaused(paused);
+
         public static void Tick(bool inWorld)
         {
             if (!_registered)

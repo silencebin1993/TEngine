@@ -11,6 +11,7 @@ namespace GameLogic.View.Presentation
     /// PL-VFX-03 持续区域与物质反应表现适配器。
     /// 只读内核斑块与 ReactionLog（按 Serial 游标增量消费）；严禁触发慢放/镜头轻推/弹字（避免与主线 ReactionFeedback 重复）。
     /// </summary>
+    [PresentationTime(TimeDomain.Game)]
     public sealed class MatterVfxPresenter : IPresentationModule
     {
         public string Id => PresentationFeatureRegistry.VfxId;

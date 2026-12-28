@@ -3,6 +3,7 @@ using BinGames.Presentation;
 
 namespace GameLogic.View.Presentation
 {
+    [PresentationTime(TimeDomain.Game)]
     public sealed class BeltDetailAdapter : IPresentationModule
     {
         public string Id => PresentationFeatureRegistry.BeltDetailId;

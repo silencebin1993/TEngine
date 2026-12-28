@@ -8,6 +8,7 @@ namespace GameLogic.View.Presentation
     /// <summary>
     /// PL-VFX-06 消灭瞬间热更适配器：监听建筑摧毁接缝 S-32 与机器/敌人死亡事件，驱动解析抛射碎片。
     /// </summary>
+    [PresentationTime(TimeDomain.Game)]
     public sealed class DeathSequencePresenter : IPresentationModule
     {
         public string Id => PresentationFeatureRegistry.VfxId;

@@ -19,6 +19,7 @@ namespace GameLogic.View.Presentation.Combat
     /// 3) 同步全部飞行弹体，绘制拉长弹体并喂入 CombatVfxTracker 生成炮口焰/命中/爆炸/震屏。
     /// 开关关闭时立即复位 CombatRenderer.PresentationHide* = false 并释放缓冲。
     /// </summary>
+    [PresentationTime(TimeDomain.Game)]
     public sealed class CombatFormModule : IPresentationModule
     {
         private const int MaxBatchSize = 1023;

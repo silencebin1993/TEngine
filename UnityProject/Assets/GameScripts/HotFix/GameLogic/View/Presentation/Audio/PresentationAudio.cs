@@ -421,6 +421,7 @@ namespace GameLogic.View.Presentation.Audio
     }
 
     /// <summary>PL-AUD-01 表现宿主模块。</summary>
+    [PresentationTime(TimeDomain.Real)]
     public sealed class PresentationAudioModule : IPresentationModule
     {
         public string Id => PresentationFeatureRegistry.AudioId;
@@ -450,6 +451,7 @@ namespace GameLogic.View.Presentation.Audio
     }
 
     /// <summary>PL-INF-08 可访问性同步宿主模块。</summary>
+    [PresentationTime(TimeDomain.Real)]
     public sealed class PresentationAccessModule : IPresentationModule
     {
         public string Id => PresentationFeatureRegistry.AccessId;

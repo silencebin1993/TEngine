@@ -39,8 +39,8 @@ namespace GameLogic.View.Presentation
             _active = true;
             LastError = null;
             _cam = camera;
-            _savedPaused = GameClock.Paused;
-            GameClock.SetPaused(true);
+            _savedPaused = PresentationHostBridge.ReadGamePaused();
+            PresentationHostBridge.SetGamePaused(true);
             if (_cam != null)
             {
                 _savedCamPos = _cam.transform.position;
@@ -70,7 +70,7 @@ namespace GameLogic.View.Presentation
         {
             if (!_active) return;
             _active = false;
-            GameClock.SetPaused(_savedPaused);
+            PresentationHostBridge.SetGamePaused(_savedPaused);
             if (_cam != null)
             {
                 _cam.transform.position = _savedCamPos;

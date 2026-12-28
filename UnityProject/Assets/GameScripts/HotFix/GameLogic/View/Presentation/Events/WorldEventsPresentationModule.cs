@@ -208,6 +208,7 @@ namespace GameLogic.View.Presentation.Events
                 _campaignSync.Sync(this, CampaignSession.Current, now);
             }
 
+            PresentationAccessBridge.Sync();
             bool flashReduced = PresentationAccess.FlashReduction;
             int count = _visuals.Count;
             for (int i = 0; i < count; i++)
