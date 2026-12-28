@@ -436,7 +436,7 @@ namespace BinGames.Presentation
         /// <summary>累计检测到的开火跳升事件总数（供自检核对）。</summary>
         public static int TotalFireEventsDetected { get; private set; }
 
-        /// <summary>全局降低闪光开关（同步自 GameSettings.FlashReductionEnabled）。</summary>
+        /// <summary>全局降低闪光开关（同步自 PresentationAccess.FlashReduction）。</summary>
         public static bool FlashReduced { get; set; }
 
         public static bool IsRegistered(int key) => IndexOfKey.ContainsKey(key);

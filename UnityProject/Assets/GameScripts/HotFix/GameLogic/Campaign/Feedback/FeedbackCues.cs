@@ -304,6 +304,10 @@ namespace GameLogic.Campaign.Feedback
                 : null;
         }
 
+        /// <summary>PL-AUD-01：表现层音频钩子（默认 null，不接管时走原 AudioModule 路径）。</summary>
+        internal static System.Func<string, AudioType, float, Vector3?, bool> PresentationAudioHook;
+        private static Vector3? _hookPosition;
+
         private static void RaiseInternal(FeedbackCueId cue, string detail, string sfxOverride, float volumeScale, Vector3? position = null,
             bool notify = true)
         {
@@ -327,6 +331,7 @@ namespace GameLogic.Campaign.Feedback
             if (!string.IsNullOrEmpty(sfx) && now - LastPlayRealtime[index] >= def.MinIntervalSeconds)
             {
                 LastPlayRealtime[index] = now;
+                _hookPosition = position;
                 PlayClip(sfx, def.Channel, def.Volume * volumeScale);
             }
 
@@ -402,6 +407,13 @@ namespace GameLogic.Campaign.Feedback
         {
             LastSfxId = sfxId;
             SfxRequestCount++;
+            System.Func<string, AudioType, float, Vector3?, bool> hook = PresentationAudioHook;
+            Vector3? pos = _hookPosition;
+            _hookPosition = null;
+            if (hook != null && hook(sfxId, channel, Mathf.Clamp01(volume), pos))
+            {
+                return;
+            }
             if (!Application.isPlaying)
             {
                 return;

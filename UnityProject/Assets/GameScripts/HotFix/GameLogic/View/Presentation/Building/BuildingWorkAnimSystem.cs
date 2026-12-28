@@ -655,12 +655,14 @@ namespace GameLogic.View.Presentation.Building
         public void OnEnable()
         {
             BuildingWorkAnimSystem.IsEnabled = true;
+            Machine.BuildingStatusPresenter.Install();
         }
 
         public void OnDisable()
         {
             BuildingWorkAnimSystem.IsEnabled = false;
             BuildingWorkAnimSystem.RestoreAll();
+            Machine.BuildingStatusPresenter.Uninstall();
         }
 
         public void Rebuild(RebuildReason reason)
@@ -668,6 +670,7 @@ namespace GameLogic.View.Presentation.Building
             if (reason == RebuildReason.Reload || reason == RebuildReason.SiteSwitch)
             {
                 BuildingWorkAnimSystem.Clear();
+                Machine.BuildingStatusPresenter.Clear();
             }
             else if (!BuildingWorkAnimSystem.IsEnabled)
             {
@@ -677,7 +680,13 @@ namespace GameLogic.View.Presentation.Building
 
         public void Tick(in PresentationFrame frame)
         {
-            if (!BuildingWorkAnimSystem.IsEnabled || frame.Paused || frame.GameDt <= 0f)
+            if (!BuildingWorkAnimSystem.IsEnabled)
+            {
+                return;
+            }
+            float ortho = frame.Camera != null && frame.Camera.orthographic ? frame.Camera.orthographicSize : 25f;
+            Machine.BuildingStatusPresenter.Tick(frame.GameDt, ortho, frame.Paused);
+            if (frame.Paused || frame.GameDt <= 0f)
             {
                 return;
             }

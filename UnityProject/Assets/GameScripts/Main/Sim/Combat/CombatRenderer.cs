@@ -57,6 +57,10 @@ namespace BinGames.Sim.Combat
         private int _preparedRevision = int.MinValue;
         private bool _disposed;
 
+        /// <summary>PL-CMB-01 表现层开关：隐藏非全息的内核圆片单位与短线弹体（默认 false，登记 SEAMS）。</summary>
+        public static bool PresentationHideUnits;
+        public static bool PresentationHideProjectiles;
+
         public int LastUnitInstances { get; private set; }
         public int LastProjectileInstances { get; private set; }
         /// <summary>FG2-FW-02：读法生成的区域与无人机（第三次绘制调用，只在有的时候画；画在单位下面一层）。</summary>
@@ -254,11 +258,11 @@ namespace BinGames.Sim.Combat
             {
                 Submit(_fxBuf, _fxProps, 0f, a, height - 0.05f, camera, bounds, _effects.Length);
             }
-            if (_units.Length > 0)
+            if (_units.Length > 0 && !(PresentationHideUnits && !Hologram))
             {
                 Submit(_unitBuf, _unitProps, 0f, a, height, camera, bounds, _units.Length);
             }
-            if (_projectiles.Length > 0)
+            if (_projectiles.Length > 0 && !(PresentationHideProjectiles && !Hologram))
             {
                 Submit(_projBuf, _projProps, 1f, a, height + 0.4f, camera, bounds, _projectiles.Length);
             }

@@ -21,15 +21,18 @@ namespace GameLogic.View.Presentation
         /// </summary>
         private static readonly IPresentationModule[] GameModulesTable =
         {
+            new Audio.PresentationAccessModule(), // PL-INF-08
             new VehicleRigModule(), // PL-VEH-02
             new VehicleGroundModule(), // PL-VEH-03a
             new Vehicle.LocomotionDriverModule(), // PL-VEH-06 / PL-VEH-08
             new Art.PresentationArtModule(), // PL-ART-01
             new TurretRigModule(), // PL-VEH-05
             new Morph.MorphShowcaseModule(), // PL-MORPH-01
+            new Combat.CombatFormModule(), // PL-CMB-01
             new VfxPoolModule(), // PL-VFX-01 / PL-VFX-02
             new Building.BuildingWorkAnimModule(), // PL-LOG-02 / PL-LOG-03
             new Events.WorldEventsPresentationModule(), // M5 / PL-EVT-01
+            new Audio.PresentationAudioModule(), // PL-AUD-01
         };
 
         private static bool _registered;

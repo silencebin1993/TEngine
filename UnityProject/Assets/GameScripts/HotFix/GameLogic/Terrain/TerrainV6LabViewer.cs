@@ -756,7 +756,7 @@ namespace GameLogic.Terrain
         private void BuildBaseEmissiveAnchors(Transform parent)
         {
             _anchorPlacements.Clear();
-            Shader lit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            Shader lit = BinGames.Presentation.PresentationMaterials.FindShader(BinGames.Presentation.PresentationMaterialUse.Lit);
             if (lit == null) return;
 
             var hullMat = new Material(lit) { color = new Color(0.84f, 0.86f, 0.88f, 1f) };

@@ -349,7 +349,7 @@ namespace GameLogic.View.Presentation.Vfx
             ProceduralVfxRecipe fallback = ProceduralVfxRecipe.Burst, bool? flashReducedOverride = null)
         {
             int recipeId = ResolveRecipeOrFallback(prefabName, fallback);
-            bool reduced = flashReducedOverride ?? GameSettings.FlashReductionEnabled;
+            bool reduced = flashReducedOverride ?? PresentationAccess.FlashReduction;
             return VfxPool.Spawn(recipeId, priority, worldPos, scale, duration, reduced);
         }
 
@@ -360,7 +360,7 @@ namespace GameLogic.View.Presentation.Vfx
             {
                 return -1;
             }
-            bool reduced = flashReducedOverride ?? GameSettings.FlashReductionEnabled;
+            bool reduced = flashReducedOverride ?? PresentationAccess.FlashReduction;
             Vector3 pos = new Vector3(worldPos.x, worldPos.y + spec.HeightOffset, worldPos.z);
             return VfxPool.Spawn(spec.RecipeId, spec.Priority, pos, spec.Scale, spec.Duration, reduced);
         }
@@ -1069,7 +1069,7 @@ namespace GameLogic.View.Presentation.Vfx
 
             ref readonly VfxCueSpec spec = ref CueSpecs[idx];
             Vector3 pos = new Vector3(worldPosition.x, worldPosition.y + spec.HeightOffset, worldPosition.z);
-            VfxPool.Spawn(spec.RecipeId, spec.Priority, pos, spec.Scale, spec.Duration, GameSettings.FlashReductionEnabled);
+            VfxPool.Spawn(spec.RecipeId, spec.Priority, pos, spec.Scale, spec.Duration, PresentationAccess.FlashReduction);
             RoutedCueCount++;
         }
 

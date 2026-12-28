@@ -18,14 +18,22 @@ namespace BinGames.Presentation
         public readonly bool DefaultPL;
         public readonly bool DefaultMain;
         public readonly string TierKey;
+        public readonly PresentationAccessUse AccessUse;
 
-        public PresentationFeature(string id, string switchName, bool defaultPL, bool defaultMain, string tierKey)
+        public PresentationFeature(
+            string id,
+            string switchName,
+            bool defaultPL,
+            bool defaultMain,
+            string tierKey,
+            PresentationAccessUse accessUse = PresentationAccessUse.None)
         {
             Id = id;
             Switch = switchName;
             DefaultPL = defaultPL;
             DefaultMain = defaultMain;
             TierKey = tierKey;
+            AccessUse = accessUse;
         }
 
         public bool Default => PresentationBranch.IsPL ? DefaultPL : DefaultMain;
@@ -61,6 +69,12 @@ namespace BinGames.Presentation
         public const string BldAnimId = "pl.bldanim";
         /// <summary>M5 / PL-EVT-01 世界事件演出调度与八项事件视觉（WorldEventsPresentationModule）：正式游戏登记，PL 分支开、合主线关。</summary>
         public const string EventsId = "pl.events";
+        /// <summary>PL-INF-08 可访问性订阅桥（PresentationAccessBridge）：正式游戏登记，PL 分支开、合主线关。</summary>
+        public const string AccessId = "pl.access";
+        /// <summary>PL-AUD-01 音频框架（PresentationAudio：定位发声、并发上限、循环与闪避）：正式游戏登记，PL 分支开、合主线关。</summary>
+        public const string AudioId = "pl.audio";
+        /// <summary>PL-CMB-01 内核实例化单位与弹体立体化（CombatFormModule）：正式游戏登记，PL 分支开、合主线关。</summary>
+        public const string CmbFormsId = "pl.cmbforms";
 
         private static readonly PresentationFeature[] Table =
         {
@@ -71,11 +85,14 @@ namespace BinGames.Presentation
             new PresentationFeature(VehRigId, "VehicleRigModule", true, false, "VehicleRig"),
             new PresentationFeature(VehGroundId, "VehicleGroundModule", true, false, "-"),
             new PresentationFeature(ArtId, "PresentationArt", true, false, "-"),
-            new PresentationFeature(TurretRigId, "TurretRigModule", true, false, "TurretRig"),
-            new PresentationFeature(MorphId, "MorphShowcaseModule", true, false, "-"),
-            new PresentationFeature(VfxId, "VfxPoolModule", true, false, "-"),
+            new PresentationFeature(TurretRigId, "TurretRigModule", true, false, "TurretRig", PresentationAccessUse.Flash),
+            new PresentationFeature(MorphId, "MorphShowcaseModule", true, false, "-", PresentationAccessUse.Flash | PresentationAccessUse.Shake | PresentationAccessUse.Nudge),
+            new PresentationFeature(VfxId, "VfxPoolModule", true, false, "-", PresentationAccessUse.Flash),
             new PresentationFeature(BldAnimId, "BuildingWorkAnimModule", true, false, "-"),
-            new PresentationFeature(EventsId, "WorldEventsPresentationModule", true, false, "-"),
+            new PresentationFeature(EventsId, "WorldEventsPresentationModule", true, false, "-", PresentationAccessUse.Flash),
+            new PresentationFeature(AccessId, "PresentationAccess", true, false, "-"),
+            new PresentationFeature(AudioId, "PresentationAudio", true, false, "-"),
+            new PresentationFeature(CmbFormsId, "CombatFormModule", true, false, "-", PresentationAccessUse.Flash),
         };
 
         private static readonly Dictionary<string, bool> State = new Dictionary<string, bool>(StringComparer.Ordinal);

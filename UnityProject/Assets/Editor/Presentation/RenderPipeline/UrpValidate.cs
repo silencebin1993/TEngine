@@ -28,15 +28,15 @@ namespace GameLogic.EditorTools
         public const string RendererPath = Folder + "/URP_ForwardPlus_Renderer.asset";
         public const string DefaultAsset = Folder + "/URP_Ultra.asset";
 
-        /// <summary>画质档 → URP Asset（与原 QualitySettings 的阴影 / 级联 / 距离 / 抗锯齿一致；生成器见交接卡）。</summary>
+        /// <summary>画质档 → URP Asset（与当前正式 URP 资产配置一致，含 TerrainV6 / VehicleLab 性能优化成果）。</summary>
         public static readonly (string Quality, string Asset, bool Shadows, bool Soft, int Res, int Cascades, float Distance, int Msaa)[] Tiers =
         {
             ("Very Low", "URP_VeryLow", false, false, 1024, 1, 15f, 1),
             ("Low", "URP_Low", false, false, 1024, 1, 20f, 1),
-            ("Medium", "URP_Medium", true, false, 1024, 1, 20f, 1),
-            ("High", "URP_High", true, true, 2048, 2, 40f, 1),
-            ("Very High", "URP_VeryHigh", true, true, 2048, 2, 70f, 2),
-            ("Ultra", "URP_Ultra", true, true, 2048, 4, 150f, 2),
+            ("Medium", "URP_Medium", true, false, 2048, 2, 180f, 1),
+            ("High", "URP_High", true, true, 2048, 2, 220f, 1),
+            ("Very High", "URP_VeryHigh", true, true, 2048, 2, 240f, 2),
+            ("Ultra", "URP_Ultra", true, true, 2048, 2, 180f, 2),
         };
 
         /// <summary>原写死 Standard 的 FG 建材质处（PL-RP-02 改走 PresentationMaterials，逐文件列进 MERGE-PLAN）。</summary>
@@ -74,11 +74,11 @@ namespace GameLogic.EditorTools
                 var so = new SerializedObject(ssao);
                 float falloff = so.FindProperty("m_Settings.Falloff")?.floatValue ?? -1f;
                 int source = so.FindProperty("m_Settings.Source")?.intValue ?? -1;
-                Expect(!ssao.isActive && falloff >= 1000f && source == 0, $"SSAO 特性默认关、Falloff {falloff} ≥ 1000 米（战略镜头约 146 米）、深度来源 Depth（{source}）");
+                Expect(ssao.isActive && falloff >= 300f && source == 0, $"SSAO 特性已启用（TerrainV6 正式配置）、Falloff {falloff} ≥ 300 米、深度来源 Depth（{source}）");
             }
             else
             {
-                Expect(false, "Renderer 上有 SSAO 特性（默认关）");
+                Expect(false, "Renderer 上有 SSAO 特性");
             }
 
             string[] names = QualitySettings.names;

@@ -72,6 +72,16 @@ namespace GameLogic.EditorTools
             ("BuildingWorkAnim", M4PresentationValidate.BuildingWorkAnim),
             // M5 / PL-EVT-01 World events quantitative validate
             ("WorldEvents", WorldEventsValidate.Run),
+            // PL-INF-08 / PL-AUD-01 Group 1A
+            ("AccessFollow", Group1AValidate.AccessFollow),
+            ("AccessCoverage", Group1AValidate.AccessCoverage),
+            ("Audio", Group1AValidate.Audio),
+            // PL-CMB-01 / PL-VFX-02 Group 1B
+            ("CmbForms", Group1BValidate.CmbForms),
+            ("VfxCombat", Group1BValidate.VfxCombat),
+            // PL-LOG-02 / PL-LOG-03 Group 1C
+            ("LogStatus", Group1CValidate.LogStatus),
+            ("LogLifecycle", Group1CValidate.LogLifecycle),
         };
 
         private static StringBuilder _report;

@@ -1456,6 +1456,7 @@ namespace GameLogic.Campaign.Regions
             {
                 badge.SetIcon(icon);
             }
+            GameLogic.View.Presentation.Building.PresentationBuildingHooks.VisualChanged?.Invoke(building, go.gameObject);
         }
 
         /// <summary>FG3-LOG-09：建筑 ID → 本地键（缓存，不在每次重画时截字符串）。</summary>
@@ -1511,6 +1512,7 @@ namespace GameLogic.Campaign.Regions
             _buildingVisuals.Clear();
             _visualsRecordsRef = null;
             ClearVisualCaches();
+            GameLogic.View.Presentation.Building.PresentationBuildingHooks.Reset?.Invoke();
 
             foreach (BuildingRecord building in state.BuildingRecords.Where(b => b.RegionId == HomeValleyLayout.RegionId))
             {
@@ -1727,6 +1729,7 @@ namespace GameLogic.Campaign.Regions
                 {
                     if (_buildingVisuals.TryGetValue(gone, out Transform t) && t != null)
                     {
+                        GameLogic.View.Presentation.Building.PresentationBuildingHooks.Removed?.Invoke(gone, t.position);
                         GameLogic.View.UnityObjects.Release(t.gameObject);
                     }
                     _buildingVisuals.Remove(gone);
@@ -1868,6 +1871,7 @@ namespace GameLogic.Campaign.Regions
             // FG3-LOG-09：建好就按当前状态（虚影进度、施工标记）重画一次并记下外观签名——之后状态不变的轮询一次都不写。
             RefreshBuildingVisual(building);
             PresentationArt.DressBuilding(go, building);
+            GameLogic.View.Presentation.Building.PresentationBuildingHooks.Placed?.Invoke(building, go);
         }
 
         /// <summary>建筑状态 → 悬浮标记（外形区分：损坏✕圆 / 欠电闪电三角 / 出口堵塞横杠八边形 /
@@ -3172,6 +3176,7 @@ namespace GameLogic.Campaign.Regions
             _buildingBadges.Clear();
             _visualsRecordsRef = null;
             ClearVisualCaches();
+            GameLogic.View.Presentation.Building.PresentationBuildingHooks.Reset?.Invoke();
             _siteView.Release(); // 规划传送带的表现对象挂在 _root 下（已随之销毁），这里清池、释放材质与悬停。
             if (_squadCtx != null)
             {

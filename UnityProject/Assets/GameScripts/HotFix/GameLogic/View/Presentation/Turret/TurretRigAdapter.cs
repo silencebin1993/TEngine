@@ -39,7 +39,7 @@ namespace GameLogic.View.Presentation.Turret
 
         public static void SyncFromSettings()
         {
-            TurretRigSystem.FlashReduced = GameSettings.FlashReductionEnabled;
+            TurretRigSystem.FlashReduced = PresentationAccess.FlashReduction;
         }
 
         public static bool BindTurretHead(
@@ -157,7 +157,7 @@ namespace GameLogic.View.Presentation.Turret
 
         public static void OnTurretHit(int key)
         {
-            TurretRigSystem.TriggerHit(key, GameSettings.FlashReductionEnabled);
+            TurretRigSystem.TriggerHit(key, PresentationAccess.FlashReduction);
         }
 
         public static void OnTurretFired(int key)
