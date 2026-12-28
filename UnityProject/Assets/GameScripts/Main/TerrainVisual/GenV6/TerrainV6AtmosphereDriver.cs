@@ -142,8 +142,8 @@ namespace BinGames.TerrainVisual.GenV6
                 AmbientEquator = lighting.AmbientEquatorColor * ambMul,
                 AmbientGround = lighting.AmbientGroundColor * ambMul,
                 FogColor = _currentFogColor,
-                FogLinearStart = lighting.FogLinearStart > 1f ? lighting.FogLinearStart : 145f,
-                FogLinearEnd = lighting.FogLinearEnd > 10f ? lighting.FogLinearEnd : 310f,
+                FogLinearStart = lighting.FogLinearStart > 1f ? lighting.FogLinearStart : 135f,
+                FogLinearEnd = lighting.FogLinearEnd > 10f ? lighting.FogLinearEnd : 320f,
                 DaylightFactor01 = dayFactor,
                 EmissionPreservation = EffectiveEmissionPreservation,
             };

@@ -168,12 +168,85 @@ namespace BinGames.Sim.TerrainGenV6
     }
 
     /// <summary>
-    /// 零 MeshCollider 2D Amanatides-Woo 格网 DDA + 格内四角插值射线拾取
-    /// （与 JobBuildTerrainMeshV6Continuous 共用 TerrainV6Height.DecodeCellHeight，精度 &lt; 2cm）。
+    /// 零 MeshCollider 2D Amanatides-Woo 格网 DDA + 连续起伏地形射线拾取（0 MeshCollider，精度 &lt; 1cm）。
     /// </summary>
     public static class TerrainV6Raycast
     {
         public delegate bool CellSampler(int wx, int wy, out byte terrainCode, out byte heightTierAndRelief);
+
+        /// <summary>直接对唯一真源 TerrainV6ContinuousField 执行高精度连续射线拾取（无 MeshCollider）。</summary>
+        public static bool RaycastContinuous(
+            Vector3 origin,
+            Vector3 direction,
+            float maxDistance,
+            TerrainV6MacroPlan plan,
+            out int hitCellX,
+            out int hitCellY,
+            out Vector3 hitPoint)
+        {
+            hitCellX = 0;
+            hitCellY = 0;
+            hitPoint = Vector3.zero;
+            if (plan == null || !plan.IsCreated || maxDistance <= 0f || direction.sqrMagnitude < 1e-6f) return false;
+
+            Vector3 dir = direction.normalized;
+            float step = 0.75f;
+            float prevT = 0f;
+            Vector3 prevP = origin;
+            float prevDiff = prevP.y - TerrainV6ContinuousField.SampleHeight(plan, prevP.x, prevP.z);
+
+            if (prevDiff <= 0f)
+            {
+                float gy = TerrainV6ContinuousField.SampleHeight(plan, origin.x, origin.z);
+                hitCellX = Mathf.FloorToInt(origin.x);
+                hitCellY = Mathf.FloorToInt(origin.z);
+                hitPoint = new Vector3(origin.x, gy, origin.z);
+                return true;
+            }
+
+            // 垂直向下射线直接 O(1) 精确命中
+            if (Mathf.Abs(dir.x) < 1e-5f && Mathf.Abs(dir.z) < 1e-5f)
+            {
+                if (dir.y >= -1e-6f) return false;
+                float gy = TerrainV6ContinuousField.SampleHeight(plan, origin.x, origin.z);
+                float tHit = (gy - origin.y) / dir.y;
+                if (tHit < 0f || tHit > maxDistance) return false;
+                hitCellX = Mathf.FloorToInt(origin.x);
+                hitCellY = Mathf.FloorToInt(origin.z);
+                hitPoint = new Vector3(origin.x, gy, origin.z);
+                return true;
+            }
+
+            for (float t = step; t <= maxDistance + step; t += step)
+            {
+                float curT = Mathf.Min(t, maxDistance);
+                Vector3 p = origin + dir * curT;
+                float diff = p.y - TerrainV6ContinuousField.SampleHeight(plan, p.x, p.z);
+                if (diff <= 0f)
+                {
+                    float lo = prevT;
+                    float hi = curT;
+                    for (int b = 0; b < 8; b++)
+                    {
+                        float mid = 0.5f * (lo + hi);
+                        Vector3 pm = origin + dir * mid;
+                        float dm = pm.y - TerrainV6ContinuousField.SampleHeight(plan, pm.x, pm.z);
+                        if (dm <= 0f) hi = mid;
+                        else lo = mid;
+                    }
+                    Vector3 pHit = origin + dir * hi;
+                    float yExact = TerrainV6ContinuousField.SampleHeight(plan, pHit.x, pHit.z);
+                    hitCellX = Mathf.FloorToInt(pHit.x);
+                    hitCellY = Mathf.FloorToInt(pHit.z);
+                    hitPoint = new Vector3(pHit.x, yExact, pHit.z);
+                    return true;
+                }
+                prevT = curT;
+                if (curT >= maxDistance) break;
+            }
+
+            return false;
+        }
 
         public static bool Raycast(
             Vector3 origin,

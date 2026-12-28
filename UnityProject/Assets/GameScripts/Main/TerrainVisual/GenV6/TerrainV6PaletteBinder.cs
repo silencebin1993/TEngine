@@ -94,7 +94,13 @@ namespace BinGames.TerrainVisual.GenV6
                              splat.NormalSmoothAoArray != null;
 
             groundMat.SetFloat(PropUseTextureArrays, useArrays ? 1.0f : 0.0f);
-            groundMat.SetFloat(PropWaterLevelY, -0.52f);
+            const float waterLevelY = -0.45f;
+            groundMat.SetFloat(PropWaterLevelY, waterLevelY);
+            if (splat.WaterMaterial != null && splat.WaterMaterial.HasProperty(PropWaterLevelY))
+            {
+                splat.WaterMaterial.SetFloat(PropWaterLevelY, waterLevelY);
+            }
+            Shader.SetGlobalFloat(PropWaterLevelY, waterLevelY);
             if (splat.AlbedoHeightArray != null) groundMat.SetTexture(PropSplatAlbedoArray, splat.AlbedoHeightArray);
             if (splat.NormalSmoothAoArray != null) groundMat.SetTexture(PropSplatNormalArray, splat.NormalSmoothAoArray);
         }
@@ -142,11 +148,11 @@ namespace BinGames.TerrainVisual.GenV6
                     switch (code)
                     {
                         case 0: // buildable
-                            if (isJungle)         { pri = 12; sec = 13; blend = 145; } // 丛林腐殖土 + 深绿苔草
-                            else if (isTemperate) { pri = 14; sec = 13; blend = 105; } // 温带野草泥土 + 苔草
-                            else if (isWetland)   { pri = 11; sec = 12; blend = 115; } // 湿泥沙 + 腐殖土
-                            else if (isCity)      { pri = 0;  sec = 3;  blend = 90;  } // 干裂土 + 残破水泥
-                            else                  { pri = 0;  sec = 1;  blend = 120; } // 干裂荒漠土 + 风积沙纹
+                            if (isJungle)         { pri = 12; sec = 13; blend = 135; } // 丛林腐殖土 + 深绿苔草
+                            else if (isTemperate) { pri = 14; sec = 13; blend = 100; } // 温带野草泥土 + 苔草
+                            else if (isWetland)   { pri = 11; sec = 12; blend = 110; } // 湿泥沙 + 腐殖土
+                            else if (isCity)      { pri = 0;  sec = 3;  blend = 85;  } // 干裂土 + 残破水泥
+                            else                  { pri = 0;  sec = 1;  blend = 105; } // 干裂荒漠土 + 自然荒漠沙地
                             break;
                         case 1:  // water
                         case 11: // deep_water
@@ -198,9 +204,9 @@ namespace BinGames.TerrainVisual.GenV6
                             else          { pri = 5;  sec = 2; blend = 120; }
                             break;
                         case 16: // road
-                            if (isJungle)         { pri = 2; sec = 12; blend = 85; }
-                            else if (isTemperate) { pri = 2; sec = 14; blend = 65; }
-                            else                  { pri = 2; sec = 1;  blend = 55; }
+                            if (isJungle)         { pri = 2; sec = 12; blend = 95; }
+                            else if (isTemperate) { pri = 2; sec = 14; blend = 80; }
+                            else                  { pri = 2; sec = 1;  blend = 75; }
                             break;
                         default:
                             pri = (byte)(code & 15);

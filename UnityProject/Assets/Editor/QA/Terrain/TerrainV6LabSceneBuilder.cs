@@ -171,7 +171,10 @@ namespace BinGames.Editor.QA.Terrain
                 viewer.FocusPreset(2);
                 int magJungle = CaptureView(cam, rt, readTex, viewer, Path.Combine(VerifyOutputDir, "terrainlab_verify_jungle.png"));
 
-                int totalMag = magStart + magJungle;
+                viewer.FocusPreset(3);
+                int magLake = CaptureView(cam, rt, readTex, viewer, Path.Combine(VerifyOutputDir, "terrainlab_verify_lake_road.png"));
+
+                int totalMag = magStart + magJungle + magLake;
                 bool ok = totalMag == 0
                           && viewer.ActiveChunkCount >= 49
                           && viewer.ActiveBucketCount >= 12
@@ -182,7 +185,7 @@ namespace BinGames.Editor.QA.Terrain
 
                 report = $"[TerrainLabVerify] pass={ok} | missingScripts={missingScripts} | chunks={viewer.ActiveChunkCount} | buckets={viewer.ActiveBucketCount} | " +
                          $"trims={viewer.TrimCount}, ruins={viewer.RuinCount}, decals={viewer.DecalCount}, scatter={viewer.ScatterCount} | " +
-                         $"magentaStart={magStart}, magentaJungle={magJungle} | town0={viewer.Town0Pos}, town1={viewer.Town1Pos}";
+                         $"magentaStart={magStart}, magentaJungle={magJungle}, magentaLake={magLake} | town0={viewer.Town0Pos}, town1={viewer.Town1Pos}";
                 return ok;
             }
             finally

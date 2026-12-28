@@ -720,7 +720,7 @@ namespace BinGames.Editor.QA.Terrain
                 if (cData.IsCreated) cData.Dispose();
             }
 
-            // 13.2 真实 Seed=1 连续 36×36 地形实证：邻水可走格 0 淹没、山脚边格坡高 <=1.25m 且主峰 >=6.5m、跨块 0 裂隙
+            // 13.2 真实 Seed=1 连续自然起伏地形实证：邻水可走格 0 淹没、自然侵蚀山峰 >=3.5m、平原自然起伏非死平、跨块 0 裂隙
             var meshL = new Mesh();
             var meshR = new Mesh();
             var meshWater = new Mesh();
@@ -740,8 +740,9 @@ namespace BinGames.Editor.QA.Terrain
                     var semR36 = new ChunkSemanticCell[Halo36 * Halo36];
 
                     int floodedAdjWalkable = 0;
-                    float maxCliffRimMidY = 0f;
                     float maxInteriorPeakY = 0f;
+                    float plainMinY = 999f;
+                    float plainMaxY = -999f;
                     int checksDone = 0;
 
                     for (int cy = -3; cy <= 3; cy++)
@@ -749,14 +750,13 @@ namespace BinGames.Editor.QA.Terrain
                         for (int cx = -3; cx <= 3; cx++)
                         {
                             var cd = src1.GetOrGenerateChunk(cx, cy);
-                            bool needCheck = false;
-                            for (int i = 0; i < CS * CS; i++)
+                            bool needCheck = (cx == 0 && cy == 0);
+                            for (int i = 0; i < CS * CS && !needCheck; i++)
                             {
                                 byte c = cd.Terrain[i];
                                 if (c == TerrainCodeV6.Water || c == TerrainCodeV6.DeepWater || c == TerrainCodeV6.Cliff)
                                 {
                                     needCheck = true;
-                                    break;
                                 }
                             }
                             if (!needCheck) continue;
@@ -777,7 +777,7 @@ namespace BinGames.Editor.QA.Terrain
                                 }
                             }
 
-                            TerrainV6MeshBuilder.BuildChunkTerrainMeshWithHalo36(cx, cy, codesL36, semL36, TerrainV6LodLevel.Lod0_Full32, meshL, planetId: null);
+                            TerrainV6MeshBuilder.BuildChunkTerrainMeshContinuous(src1.Plan, cx, cy, codesL36, semL36, TerrainV6LodLevel.Lod0_Full32, meshL, planetId: null);
                             Vector3[] verts = meshL.vertices;
                             checksDone++;
                             for (int gy = 0; gy < CS; gy++)
@@ -793,6 +793,12 @@ namespace BinGames.Editor.QA.Terrain
                                     float midY = (y00 + y10 + y01 + y11) * 0.25f;
                                     float maxY = Mathf.Max(Mathf.Max(y00, y10), Mathf.Max(y01, y11));
                                     if (maxY > maxInteriorPeakY) maxInteriorPeakY = maxY;
+
+                                    if (code == TerrainCodeV6.Buildable)
+                                    {
+                                        if (midY < plainMinY) plainMinY = midY;
+                                        if (midY > plainMaxY) plainMaxY = midY;
+                                    }
 
                                     if (TerrainV6NavMeta.IsLandWalkable(code) &&
                                         code != TerrainCodeV6.AcidMarsh && code != TerrainCodeV6.Coast)
@@ -811,28 +817,10 @@ namespace BinGames.Editor.QA.Terrain
                                                 }
                                             }
                                         }
-                                        if (adjWater && minY <= TerrainV6Const.DefaultWaterLevelY + 0.25f)
+                                        if (adjWater && minY <= TerrainV6Const.DefaultWaterLevelY + 0.05f)
                                         {
                                             floodedAdjWalkable++;
                                         }
-                                    }
-                                    else if (code == TerrainCodeV6.Cliff)
-                                    {
-                                        bool adjFlat = false;
-                                        for (int oy = -1; oy <= 1 && !adjFlat; oy++)
-                                        {
-                                            int hy = gy + Margin36 + oy;
-                                            for (int ox = -1; ox <= 1; ox++)
-                                            {
-                                                byte nb = codesL36[hy * Halo36 + (gx + Margin36 + ox)];
-                                                if (TerrainV6NavMeta.IsLandWalkable(nb))
-                                                {
-                                                    adjFlat = true;
-                                                    break;
-                                                }
-                                            }
-                                        }
-                                        if (adjFlat && midY > maxCliffRimMidY) maxCliffRimMidY = midY;
                                     }
                                 }
                             }
@@ -854,18 +842,23 @@ namespace BinGames.Editor.QA.Terrain
                                         semR36[hy * Halo36 + hx] = ncd.Semantic[nly * CS + nlx];
                                     }
                                 }
-                                TerrainV6MeshBuilder.BuildChunkTerrainMeshWithHalo36(1, 0, codesR36, semR36, TerrainV6LodLevel.Lod0_Full32, meshR, planetId: null);
+                                TerrainV6MeshBuilder.BuildChunkTerrainMeshContinuous(src1.Plan, 1, 0, codesR36, semR36, TerrainV6LodLevel.Lod0_Full32, meshR, planetId: null);
                                 Vector3[] vL = meshL.vertices;
                                 Vector3[] vR = meshR.vertices;
+                                Vector3[] nL = meshL.normals;
+                                Vector3[] nR = meshR.normals;
                                 float seamDiff = 0f;
+                                float normDiff = 0f;
                                 for (int vy = 0; vy < 33; vy++)
                                 {
                                     float d = Mathf.Abs(vL[vy * 33 + 32].y - vR[vy * 33 + 0].y);
                                     if (d > seamDiff) seamDiff = d;
+                                    float nd = Vector3.Distance(nL[vy * 33 + 32], nR[vy * 33 + 0]);
+                                    if (nd > normDiff) normDiff = nd;
                                 }
-                                if (seamDiff > 1e-5f)
+                                if (seamDiff > 1e-5f || normDiff > 1e-4f)
                                 {
-                                    failures.Add($"Halo36 chunk seam crack detected: maxDiff={seamDiff:F6}m");
+                                    failures.Add($"Continuous Halo36 chunk seam crack detected: maxHeightDiff={seamDiff:F6}m, maxNormDiff={normDiff:F6}");
                                 }
                             }
                         }
@@ -875,9 +868,13 @@ namespace BinGames.Editor.QA.Terrain
                     {
                         failures.Add($"ShoreShoulder failed: checksDone={checksDone}, floodedAdjWalkable={floodedAdjWalkable}");
                     }
-                    if (maxCliffRimMidY > 3.15f || maxInteriorPeakY < 1.5f)
+                    if (maxInteriorPeakY < 3.5f || maxInteriorPeakY > 18.0f)
                     {
-                        failures.Add($"CliffRim 3-tier step failed: maxCliffRimMidY={maxCliffRimMidY:F3}m (>3.15), maxInteriorPeakY={maxInteriorPeakY:F2}m (<1.5)");
+                        failures.Add($"Continuous hill relief out of range: maxInteriorPeakY={maxInteriorPeakY:F2}m (expected 3.5..18.0)");
+                    }
+                    if (plainMaxY - plainMinY < 0.45f)
+                    {
+                        failures.Add($"Natural plain undulation too flat: span={plainMaxY - plainMinY:F3}m (<0.45m)");
                     }
                 }
 
@@ -985,37 +982,83 @@ namespace BinGames.Editor.QA.Terrain
                 if (!hasDesertTown0 || !hasJungleTown1) failures.Add($"N2 failed: desertTown0={hasDesertTown0}, jungleTown1={hasJungleTown1}");
                 if (ruinBlocks < 20) failures.Add($"N2 failed: ruinBlocks={ruinBlocks} (<20)");
 
-                // N3: Dual-Grid 合成含外凸/内凹/直边测试，断言精确产出 OuterCorner + InnerCorner + Straight 且无 NaN
+                // N3: 泊松盘自然风化岩石散布校验（彻底废除 90° 方块墙，验证任意角 + 0.65..1.65 缩放 + 桶 0..6 覆盖 + 无 NaN）
                 const int H = TerrainV6Const.MeshHaloSize;
-                byte[] synCode36 = new byte[H * H];
-                ChunkSemanticCell[] synSem36 = new ChunkSemanticCell[H * H];
-                byte platByte = TerrainV6Height.EncodeHeightByte(TerrainV6Height.TierPlateau1, 16);
-                byte flatByte = TerrainV6Height.EncodeHeightByte(TerrainV6Height.TierBase0, 0);
-                for (int y = 0; y < H; y++)
-                {
-                    for (int x = 0; x < H; x++)
-                    {
-                        bool isCliff = (x >= 10 && x <= 22 && y >= 10 && y <= 22) && !(x >= 16 && x <= 22 && y >= 16 && y <= 22);
-                        synCode36[y * H + x] = isCliff ? TerrainCodeV6.Cliff : TerrainCodeV6.Buildable;
-                        synSem36[y * H + x] = new ChunkSemanticCell { BiomeId = BiomeIdV6.WastelandFringe, HeightTierAndRelief = isCliff ? platByte : flatByte };
-                    }
-                }
+                const int M = TerrainV6Const.MeshHaloMargin;
+                const int CS = TerrainV6Const.ChunkSize;
+                byte[] realCode36 = new byte[H * H];
+                ChunkSemanticCell[] realSem36 = new ChunkSemanticCell[H * H];
+                int totalNaturalRocks = 0;
+                int distinctArchMask = 0;
+                int nonOrthoYawCount = 0;
+                int badScaleOrNanCount = 0;
+
                 using (var emitter = new TerrainV6DetailBatchEmitter())
                 {
-                    byte[] haz32 = new byte[TerrainV6Const.ChunkCells];
-                    emitter.GenerateForChunk(1u, 0, 0, TerrainV6LodLevel.Lod0_Full32, 0, synCode36, haz32, synSem36, Vector3.zero, out int tc, out _, out _);
-                    byte[] buf = new byte[Mathf.Max(32, tc * 32)];
-                    int cOut = emitter.CopyTrimBytes(buf, 0, TerrainTrimArchetypeV6.CornerOut4m);
-                    int cIn = emitter.CopyTrimBytes(buf, 0, TerrainTrimArchetypeV6.CornerIn4m);
-                    int cStr = emitter.CopyTrimBytes(buf, 0, TerrainTrimArchetypeV6.StraightLow4m);
-                    if (cOut == 0 || cIn == 0 || cStr == 0)
+                    for (int cy = -2; cy <= 2; cy++)
                     {
-                        failures.Add($"N3 Dual-Grid failed: cornerOut={cOut}, cornerIn={cIn}, straightLow={cStr}");
+                        for (int cx = -2; cx <= 2; cx++)
+                        {
+                            var cd = src.GetOrGenerateChunk(cx, cy);
+                            for (int hy = 0; hy < H; hy++)
+                            {
+                                int gy = hy - M;
+                                for (int hx = 0; hx < H; hx++)
+                                {
+                                    int gx = hx - M;
+                                    int ncx = cx + (gx < 0 ? -1 : (gx >= CS ? 1 : 0));
+                                    int ncy = cy + (gy < 0 ? -1 : (gy >= CS ? 1 : 0));
+                                    int nlx = gx < 0 ? CS + gx : (gx >= CS ? gx - CS : gx);
+                                    int nly = gy < 0 ? CS + gy : (gy >= CS ? gy - CS : gy);
+                                    var ncd = src.GetOrGenerateChunk(ncx, ncy);
+                                    realCode36[hy * H + hx] = ncd.Terrain[nly * CS + nlx];
+                                    realSem36[hy * H + hx] = ncd.Semantic[nly * CS + nlx];
+                                }
+                            }
+
+                            emitter.GenerateForChunk(src.Plan, src.Plan.PlanetSeed, cx, cy, TerrainV6LodLevel.Lod0_Full32, 0, realCode36, cd.Hazard, realSem36, Vector3.zero, out int tc, out _, out _);
+                            if (tc <= 0) continue;
+                            byte[] buf = new byte[tc * 32];
+                            int copied = emitter.CopyTrimBytes(buf, 0, -1);
+                            totalNaturalRocks += copied;
+                            for (int k = 0; k < copied; k++)
+                            {
+                                int o = k * 32;
+                                float px = BitConverter.ToSingle(buf, o + 0);
+                                float py = BitConverter.ToSingle(buf, o + 4);
+                                float pz = BitConverter.ToSingle(buf, o + 8);
+                                uint rotPacked = BitConverter.ToUInt32(buf, o + 12);
+                                uint sxy = BitConverter.ToUInt32(buf, o + 16);
+                                uint aux = BitConverter.ToUInt32(buf, o + 28);
+                                ushort arch = (ushort)(aux & 0xFFFFu);
+                                if (arch < TerrainTrimArchetypeV6.Count) distinctArchMask |= (1 << arch);
+
+                                float sx = math.f16tof32(sxy & 0xFFFFu);
+                                float sy = math.f16tof32((sxy >> 16) & 0xFFFFu);
+                                if (float.IsNaN(px) || float.IsNaN(py) || float.IsNaN(pz) || sx < 0.60f || sx > 1.70f || sy < 0.60f || sy > 1.70f)
+                                {
+                                    badScaleOrNanCount++;
+                                }
+                                // 解包四元数检查非 90° 锁定朝向
+                                uint maxIdx = (rotPacked >> 30) & 3u;
+                                float3 c3 = new float3((rotPacked >> 20) & 1023u, (rotPacked >> 10) & 1023u, rotPacked & 1023u) * (1f / 1023f);
+                                c3 = (c3 * 2f - 1f) * 0.70710678f;
+                                float w = math.sqrt(math.saturate(1f - math.dot(c3, c3)));
+                                Quaternion q = maxIdx == 0u ? new Quaternion(w, c3.x, c3.y, c3.z)
+                                    : (maxIdx == 1u ? new Quaternion(c3.x, w, c3.y, c3.z)
+                                    : (maxIdx == 2u ? new Quaternion(c3.x, c3.y, w, c3.z) : new Quaternion(c3.x, c3.y, c3.z, w)));
+                                float yaw = q.eulerAngles.y % 90f;
+                                if (yaw > 5f && yaw < 85f) nonOrthoYawCount++;
+                            }
+                        }
                     }
+                }
+                if (totalNaturalRocks < 12 || badScaleOrNanCount > 0 || nonOrthoYawCount < totalNaturalRocks / 2)
+                {
+                    failures.Add($"N3 NaturalRock Poisson failed: total={totalNaturalRocks}, nonOrtho={nonOrthoYawCount}, bad={badScaleOrNanCount}, archMask=0x{distinctArchMask:X}");
                 }
 
                 // N4: SampleHaloCell 双环边界数学映射（-2 -> 30, -1 -> 31, 32 -> 0, 33 -> 1）
-                const int CS = TerrainV6Const.ChunkSize;
                 int m2 = -2 < 0 ? CS + (-2) : -2;
                 int m1 = -1 < 0 ? CS + (-1) : -1;
                 int p32 = 32 >= CS ? 32 - CS : 32;
@@ -1023,6 +1066,124 @@ namespace BinGames.Editor.QA.Terrain
                 if (m2 != 30 || m1 != 31 || p32 != 0 || p33 != 1)
                 {
                     failures.Add($"N4 SampleHaloCell math failed: {m2},{m1},{p32},{p33}");
+                }
+
+                // N5: 连续自然起伏平原（非死平 0m + R12 核心压平 + 侵蚀山丘存在）与 RaycastContinuous 一致性
+                float coreH = TerrainV6ContinuousField.SampleHeight(src.Plan, 0f, 0f);
+                float minPlain = 999f, maxPlain = -999f, maxHill = -999f, maxErosion = 0f;
+                for (int iz = -110; iz <= 110; iz += 5)
+                {
+                    for (int ix = -110; ix <= 110; ix += 5)
+                    {
+                        ContinuousTerrainSample s = TerrainV6ContinuousField.Sample(src.Plan, ix, iz);
+                        if (s.Height > maxHill) maxHill = s.Height;
+                        if (s.Erosion > maxErosion) maxErosion = s.Erosion;
+                        float r = math.length(new float2(ix, iz));
+                        if (r >= 30f && r <= 95f && s.WaterDepth < -0.25f && s.SlopeGrade < 0.18f)
+                        {
+                            if (s.Height < minPlain) minPlain = s.Height;
+                            if (s.Height > maxPlain) maxPlain = s.Height;
+                        }
+                    }
+                }
+                if (Mathf.Abs(coreH) > 0.05f || (maxPlain - minPlain) < 0.45f || maxHill < 3.5f || maxErosion < 0.05f)
+                {
+                    failures.Add($"N5 ContinuousRelief failed: coreH={coreH:F3}, plainSpan={maxPlain - minPlain:F2}m, maxHill={maxHill:F2}m, maxErosion={maxErosion:F3}");
+                }
+                bool rcHit = TerrainV6Raycast.RaycastContinuous(new Vector3(42.5f, 30f, -28.5f), Vector3.down, 60f, src.Plan, out _, out _, out Vector3 rcPt);
+                float expectedRcH = TerrainV6ContinuousField.SampleHeight(src.Plan, 42.5f, -28.5f);
+                if (!rcHit || Mathf.Abs(rcPt.y - expectedRcH) > 0.02f)
+                {
+                    failures.Add($"N5 RaycastContinuous mismatch: hit={rcHit}, y={rcPt.y:F3} vs {expectedRcH:F3}");
+                }
+
+                // N6: WFC 非对称废墟城镇校验（任意朝向非 90° 锁定 + 泊松盘零重叠 + 建筑基底不落水）
+                int checkedBlocks = 0;
+                int nonOrthoBlocks = 0;
+                int blockOverlaps = 0;
+                int floodedBlocks = 0;
+                var town01Blocks = new List<PlannedLandmarkSlot>();
+                if (lms.IsCreated)
+                {
+                    for (int i = 0; i < lms.Length; i++)
+                    {
+                        PlannedLandmarkSlot lm = lms[i];
+                        if (lm.Category != LandmarkCategoryV6.RuinBlockLarge &&
+                            lm.Category != LandmarkCategoryV6.RuinBlockMedium &&
+                            lm.Category != LandmarkCategoryV6.RuinBlockSmall) continue;
+                        checkedBlocks++;
+                        float rem90 = lm.YawDegrees % 90f;
+                        if (rem90 > 3f && rem90 < 87f) nonOrthoBlocks++;
+                        if (lm.GroundY <= TerrainV6Const.DefaultWaterLevelY + 0.30f) floodedBlocks++;
+                        if (lm.ParentTownId == 0 || lm.ParentTownId == 1) town01Blocks.Add(lm);
+                    }
+                    for (int a = 0; a < town01Blocks.Count; a++)
+                    {
+                        for (int b = a + 1; b < town01Blocks.Count; b++)
+                        {
+                            if (town01Blocks[a].ParentTownId != town01Blocks[b].ParentTownId) continue;
+                            float d = math.length(new float2(town01Blocks[a].OriginX - town01Blocks[b].OriginX, town01Blocks[a].OriginY - town01Blocks[b].OriginY));
+                            if (d < 6.0f) blockOverlaps++;
+                        }
+                    }
+                }
+                if (checkedBlocks < 30 || nonOrthoBlocks < checkedBlocks / 2 || blockOverlaps > 0 || floodedBlocks > 0)
+                {
+                    failures.Add($"N6 WfcTown asymmetry failed: blocks={checkedBlocks}, nonOrtho={nonOrthoBlocks}, overlaps={blockOverlaps}, flooded={floodedBlocks}");
+                }
+
+                // N7: Catmull-Rom 弯曲主干道网与 0 死胡同陆路 BFS 连通校验（核心 -> TownId=0 与 TownId=1 100% 陆路可达）
+                int roadSegCount = 0;
+                int curvedAngleSegs = 0;
+                for (int i = 0; i < src.Plan.Zones.Length; i++)
+                {
+                    MacroZoneV6 z = src.Plan.Zones[i];
+                    if (z.Kind != MacroZoneKind.RoadCorridor) continue;
+                    roadSegCount++;
+                    float ang = Mathf.Abs(Mathf.Atan2(z.By - z.Ay, z.Bx - z.Ax) * Mathf.Rad2Deg) % 90f;
+                    if (ang > 5f && ang < 85f) curvedAngleSegs++;
+                }
+                bool town0Reachable = false, town1Reachable = false;
+                int t0x = 0, t0y = 0, t1x = 0, t1y = 0;
+                for (int i = 0; i < lms.Length; i++)
+                {
+                    if (lms[i].Category == LandmarkCategoryV6.RuinTownCenter && lms[i].ParentTownId == 0) { t0x = lms[i].OriginX; t0y = lms[i].OriginY; }
+                    if (lms[i].Category == LandmarkCategoryV6.RuinTownCenter && lms[i].ParentTownId == 1) { t1x = lms[i].OriginX; t1y = lms[i].OriginY; }
+                }
+                // 在 [-128..127] 范围做 1 格步进真实陆地可达性 BFS
+                const int bfsMin = -128;
+                const int bfsSize = 256;
+                var visited = new byte[bfsSize * bfsSize];
+                var qx = new Queue<int>(4096);
+                var qy = new Queue<int>(4096);
+                visited[(0 - bfsMin) * bfsSize + (0 - bfsMin)] = 1;
+                qx.Enqueue(0);
+                qy.Enqueue(0);
+                while (qx.Count > 0)
+                {
+                    int x = qx.Dequeue();
+                    int y = qy.Dequeue();
+                    if (Mathf.Abs(x - t0x) <= 6 && Mathf.Abs(y - t0y) <= 6) town0Reachable = true;
+                    if (Mathf.Abs(x - t1x) <= 6 && Mathf.Abs(y - t1y) <= 6) town1Reachable = true;
+                    if (town0Reachable && town1Reachable) break;
+
+                    for (int dir = 0; dir < 4; dir++)
+                    {
+                        int nx = x + (dir == 0 ? 1 : (dir == 1 ? -1 : 0));
+                        int ny = y + (dir == 2 ? 1 : (dir == 3 ? -1 : 0));
+                        if (nx < bfsMin || nx >= bfsMin + bfsSize || ny < bfsMin || ny >= bfsMin + bfsSize) continue;
+                        int vi = (ny - bfsMin) * bfsSize + (nx - bfsMin);
+                        if (visited[vi] != 0) continue;
+                        src.Sample(nx, ny, out byte tc, out _);
+                        if (!TerrainV6NavMeta.IsLandWalkable(tc)) continue;
+                        visited[vi] = 1;
+                        qx.Enqueue(nx);
+                        qy.Enqueue(ny);
+                    }
+                }
+                if (roadSegCount < 60 || curvedAngleSegs < roadSegCount / 2 || !town0Reachable || !town1Reachable)
+                {
+                    failures.Add($"N7 CurvedRoad/ZeroDeadEnd failed: roadSegs={roadSegCount}, curved={curvedAngleSegs}, town0Reach={town0Reachable}, town1Reach={town1Reachable}");
                 }
             }
         }

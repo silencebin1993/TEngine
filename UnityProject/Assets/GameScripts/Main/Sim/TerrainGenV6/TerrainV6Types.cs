@@ -23,7 +23,7 @@ namespace BinGames.Sim.TerrainGenV6
         public const int JobRingSlots = 8;
         public const int MinVersion = 6;
         public const float DefaultTierStepMeters = 2.0f;
-        public const float DefaultWaterLevelY = -0.48f;
+        public const float DefaultWaterLevelY = -0.45f;
     }
 
     /// <summary>
@@ -86,16 +86,16 @@ namespace BinGames.Sim.TerrainGenV6
         public const byte RuinBlockSmall = 9;
     }
 
-    /// <summary>断崖模块化 Trim 原型编号（对应 AuxMeta 低 16 位）。</summary>
+    /// <summary>自然风化岩石/岩脊原型编号（复用桶 0..6 槽位，对应 AuxMeta 低 16 位）。</summary>
     public static class TerrainTrimArchetypeV6
     {
-        public const ushort StraightLow4m = 0;
-        public const ushort StraightHigh4m = 1;
-        public const ushort CornerOut4m = 2;
-        public const ushort CornerIn4m = 3;
-        public const ushort End2m = 4;
-        public const ushort TJunction4m = 5;
-        public const ushort Boulder01 = 6;
+        public const ushort StraightLow4m = 0;   // 0: 宽大层理砂岩岩脊 (4.5x2.4x2.6m)
+        public const ushort StraightHigh4m = 1;  // 1: 高耸侵蚀岩柱 (4.2x2.6x4.0m)
+        public const ushort CornerOut4m = 2;     // 2: 锐角风化楔岩 (3.4x3.0x2.5m)
+        public const ushort CornerIn4m = 3;      // 3: 低矮平展岩板 (3.8x3.2x1.6m)
+        public const ushort End2m = 4;           // 4: 倾斜层理碎岩 (2.6x2.2x2.0m)
+        public const ushort TJunction4m = 5;     // 5: 三联乱石簇 (4.4x3.6x2.4m)
+        public const ushort Boulder01 = 6;       // 6: 圆润风化巨石 (2.2x1.9x1.4m)
         public const int Count = 7;
     }
 
@@ -377,6 +377,25 @@ namespace BinGames.Sim.TerrainGenV6
         public int MaxX;
         public int MaxY;
         public uint SubSeed;
+        public float TargetHeight; // 城镇/建筑基底/竞技场连续平滑目标高程（米）
+    }
+
+    /// <summary>连续自然地形单点采样结果（Sim / Mesh / Detail / Viewer 唯一真源契约）。</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ContinuousTerrainSample
+    {
+        public float Height;                     // 连续地表高程（米，WaterLevelY = -0.45f）
+        public Unity.Mathematics.float3 Normal;  // 连续光滑地表法线（世界空间）
+        public float Slope;                      // 1 - Normal.y（直接对齐 PlanetGroundV6 坡度混合权重）
+        public float SlopeGrade;                 // |grad H| = rise/run（0.176=10°, 0.42=22.8° 岩石门槛）
+        public float Erosion;                    // 解析水力侵蚀沟壑强度 [0..1]
+        public float WaterDepth;                 // >0 水下深度（WaterLevelY - Height），<=0 水面之上
+        public float RoadMask;                   // [0..1] 弯曲道路覆盖权重（>0.5 为路面）
+        public Unity.Mathematics.float2 RoadTangent; // 单位道路切线方向 (dx, dz)，驱动 0-360° 车辙贴合
+        public float FlatPadMask;                // [0..1] 核心/建筑地基/竞技场平滑压平权重
+        public byte DominantBiome;               // 主导生态编号 (0..15，生成期绝不产出 5)
+        public byte HazardLevel;                 // 危害等级 (0..3)
+        public byte IsOcean;                     // 1=外海扇区
     }
 
     /// <summary>地标锚点槽位统一契约（Sim 产出只读数据，不入存档，表现层按 YooAsset/白盒替换）。</summary>
@@ -398,8 +417,10 @@ namespace BinGames.Sim.TerrainGenV6
         public byte FallbackWhiteboxKind;
         public short ParentTownId;     // -1=非城镇地标, 0..15=所属废墟城镇编号
         public byte ArchetypeVariant;  // 废墟印章原型编号（0..3 起步 4 组 / 0..10 全星球）
-        public byte ElevationTier;     // 所在阶梯高程层（通常 TierBase0）
+        public byte ElevationTier;     // 所在阶梯高程层（兼容旧逻辑，连续高度请取 GroundY）
         public byte BiomeOverlayId;    // 表现层生态变装覆层（如 6=荒漠沾沙, 8=丛林青苔藤蔓, 9=温带湿苔）
+        public float YawDegrees;       // 任意连续朝向（0..360°，沿街切线 ±12°，视觉实例与圆形碰撞同步旋转）
+        public float GroundY;          // 建筑地基连续世界高程（米）
     }
 
     /// <summary>运行时生态覆写区（用于 FGR-GEN-041 第三幕白潮着陆激活等事件）。</summary>

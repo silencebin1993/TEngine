@@ -110,20 +110,31 @@ namespace BinGames.Editor.TerrainVisual
                 mat.SetFloat("_UseTextureArrays", 1.0f);
                 mat.SetFloat("_UseLegacyDetailTex", 0.0f);
                 mat.SetFloat("_WorldTileScale", 0.25f);
-                mat.SetFloat("_HexScale", 1.65f);
+                mat.SetFloat("_HexScale", 0.42f);
+                mat.SetFloat("_HexBlendSharpness", 2.8f);
+                mat.SetFloat("_HeightBlendContrast", 0.22f);
+                mat.SetFloat("_EdgeWarpAmplitude", 0.75f);
+                mat.SetFloat("_MacroTileRatio", 0.27f);
+                mat.SetFloat("_MacroToneStrength", 0.12f);
+                mat.SetFloat("_ScreeSlopeStart", 0.15f);
+                mat.SetFloat("_ScreeSlopePeak", 0.26f);
+                mat.SetFloat("_CliffSlopeThreshold", 0.28f);
                 mat.SetFloat("_CliffSliceIndex", 6.0f);
                 mat.SetFloat("_JungleCliffSliceIndex", 15.0f);
                 mat.SetFloat("_PurifiedSliceIndex", 4.0f);
-                mat.SetFloat("_CliffStrataScaleY", 1.65f);
-                mat.SetFloat("_WaterLevelY", -0.48f);
+                mat.SetFloat("_CliffStrataScaleY", 1.55f);
+                mat.SetFloat("_MicroReliefAmplitude", 0.03f);
+                mat.SetFloat("_WaterLevelY", -0.45f);
             });
 
             Material waterMat = CreateOrUpdateMat(EarthRoot + "/ter_earth_water_mat.mat", WaterShader, mat =>
             {
-                mat.SetFloat("_WaterLevelY", -0.48f);
-                mat.SetColor("_ShallowColor", new Color(0.24f, 0.37f, 0.42f, 0.78f));
-                mat.SetColor("_DeepColor", new Color(0.08f, 0.16f, 0.22f, 0.96f));
-                mat.SetColor("_ShoreFoamColor", new Color(0.62f, 0.64f, 0.60f, 0.62f));
+                mat.SetFloat("_WaterLevelY", -0.45f);
+                mat.SetColor("_ShallowColor", new Color(0.28f, 0.39f, 0.42f, 0.72f));
+                mat.SetColor("_DeepColor", new Color(0.07f, 0.16f, 0.22f, 0.96f));
+                mat.SetColor("_ShoreFoamColor", new Color(0.62f, 0.64f, 0.60f, 0.38f));
+                mat.SetFloat("_ShoreTransparentDepth", 0.38f);
+                mat.SetFloat("_ShoreFoamStrength", 0.26f);
                 mat.SetFloat("_AbsorptionCoeff", 1.85f);
             });
 
@@ -149,13 +160,16 @@ namespace BinGames.Editor.TerrainVisual
                 if (decalAlb != null) mat.SetTexture("_BaseMap", decalAlb);
                 if (decalNrm != null) mat.SetTexture("_BumpMap", decalNrm);
                 // 暖褐沙尘柔化色调 + 适度透明度，避免车辙与碎石变成死黑印记
-                mat.SetColor("_BaseColor", new Color(1.38f, 1.22f, 1.02f, 0.38f));
+                mat.SetColor("_BaseColor", new Color(1.52f, 1.38f, 1.20f, 0.20f));
                 mat.SetFloat("_Smoothness", 0.08f);
                 mat.SetFloat("_BumpScale", 0.45f);
                 mat.SetFloat("_AtlasCols", 4.0f);
                 mat.SetFloat("_AtlasRows", 2.0f);
                 mat.SetFloat("_FlipAtlasRows", 0.0f);
-                mat.SetFloat("_EdgeFeather", 0.24f);
+                mat.SetFloat("_EdgeFeather", 0.18f);
+                mat.SetFloat("_LongitudinalFeather", 0.24f);
+                mat.SetFloat("_MicroReliefAmplitude", 0.03f);
+                mat.SetFloat("_WaterLevelY", -0.45f);
                 mat.SetFloat("_HeightBias", 0.028f);
                 mat.EnableKeyword("_TERRAIN_INDIRECT_BUFFER");
             });

@@ -10,8 +10,8 @@ namespace GameLogic.Terrain
 {
     /// <summary>
     /// 地球新地形自由飞图验收场漫游组件（仅挂载于 TerrainLab.unity 开发验收场景）。
-    /// 支持无战争迷雾自由飞行、切换种子、一键瞬移原野与废墟镇、切换昼夜时刻、
-    /// 对比正式高清贴图与白盒、以及开关低空风沙和起点基地发光参照建筑。
+    /// 支持无战争迷雾自由飞行、切换种子、一键瞬移原野/废墟镇/自然湖泊与弯道、切换昼夜时刻、
+    /// 对比正式高清贴图与白盒、以及开关低空风沙和贴合连续起伏地表的起点基地发光参照建筑。
     /// </summary>
     public sealed class TerrainV6LabViewer : MonoBehaviour
     {
@@ -26,6 +26,16 @@ namespace GameLogic.Terrain
         [Range(3, 6)]
         public int ViewRadiusChunks = 4;
 
+        private struct AnchorPlacement
+        {
+            public Transform Transform;
+            public float WorldX;
+            public float WorldZ;
+            public float LocalCenterY;
+            public float GroundOffsetX;
+            public float GroundOffsetZ;
+        }
+
         private PlanetRuntimeContext _context;
         private TerrainV6WorldPresenter _presenter;
         private TerrainV6AmbientDust _ambientDust;
@@ -35,6 +45,7 @@ namespace GameLogic.Terrain
         private GameObject _volumeGo;
         private VolumeProfile _volumeProfile;
         private readonly List<Material> _ownedMaterials = new List<Material>();
+        private readonly List<AnchorPlacement> _anchorPlacements = new List<AnchorPlacement>(8);
         private Camera _cam;
 
         private int _seed;
@@ -48,6 +59,8 @@ namespace GameLogic.Terrain
 
         private Vector3 _town0Pos = new Vector3(68f, 0f, 12f);
         private Vector3 _town1Pos = new Vector3(-24f, 0f, 76f);
+        private Vector3 _lakeCurvePos = new Vector3(0f, 0f, 18f);
+        private Vector3 _lakeCurveCamOffset = new Vector3(-26f, 22f, -24f);
         private Vector3 _currentFocusPos = Vector3.zero;
 
         private float _yaw;
@@ -71,6 +84,7 @@ namespace GameLogic.Terrain
         public int RuinCount => _presenter != null ? _presenter.LastRuinInstanceCount : 0;
         public Vector3 Town0Pos => _town0Pos;
         public Vector3 Town1Pos => _town1Pos;
+        public Vector3 LakeCurvePos => _lakeCurvePos;
 
         private void Start()
         {
@@ -106,26 +120,37 @@ namespace GameLogic.Terrain
             _presenter?.Renderer.SubmitAllIndirectBuckets(targetCamera);
         }
 
-        /// <summary>切换镜头预设：0=开局原野，1=荒漠废墟镇，2=丛林废墟镇。</summary>
+        /// <summary>切换镜头预设：0=开局原野，1=荒漠废墟镇，2=丛林废墟镇，3=自然湖泊与弯道。</summary>
         public void FocusPreset(int presetIndex)
         {
             Vector3 lookAt;
-            Vector3 camPos;
+            Vector3 camOffset;
             if (presetIndex == 1)
             {
                 lookAt = _town0Pos;
-                camPos = _town0Pos + new Vector3(-28f, 26f, -30f);
+                camOffset = new Vector3(-28f, 26f, -30f);
             }
             else if (presetIndex == 2)
             {
                 lookAt = _town1Pos;
-                camPos = _town1Pos + new Vector3(-34f, 30f, -36f);
+                camOffset = new Vector3(-34f, 30f, -36f);
+            }
+            else if (presetIndex == 3)
+            {
+                lookAt = _lakeCurvePos;
+                camOffset = _lakeCurveCamOffset;
             }
             else
             {
-                lookAt = Vector3.zero;
-                camPos = new Vector3(-34f, 28f, -38f);
+                float h0 = SampleGroundHeight(0f, 0f);
+                lookAt = new Vector3(0f, h0, 0f);
+                camOffset = new Vector3(-34f, 28f, -38f);
             }
+
+            lookAt.y = Mathf.Max(SampleGroundHeight(lookAt.x, lookAt.z), TerrainV6Const.DefaultWaterLevelY);
+            Vector3 camPos = lookAt + camOffset;
+            float camGround = SampleGroundHeight(camPos.x, camPos.z);
+            camPos.y = Mathf.Max(camPos.y, Mathf.Max(camGround, TerrainV6Const.DefaultWaterLevelY) + 8f);
 
             _currentFocusPos = lookAt;
             transform.position = camPos;
@@ -265,8 +290,9 @@ namespace GameLogic.Terrain
                 _context.BindVisualTheme(new TerrainVisualThemeResolver("earth", null, TerrainVisualMode.Whitebox));
             }
 
-            LocateSampleTowns();
             _presenter = new TerrainV6WorldPresenter(_context, _terrainRoot.transform, 256);
+            LocateSamplePoints();
+            AlignBaseAnchorsToGround();
 
             if (resetCamera)
             {
@@ -281,21 +307,81 @@ namespace GameLogic.Terrain
             }
         }
 
-        private void LocateSampleTowns()
+        private void LocateSamplePoints()
         {
             _town0Pos = new Vector3(68f, 0f, 12f);
             _town1Pos = new Vector3(-24f, 0f, 76f);
+            _lakeCurvePos = new Vector3(-0.5f, 0f, 16.5f);
+            _lakeCurveCamOffset = new Vector3(-26f, 22f, -24f);
             if (_context?.Source == null) return;
 
-            var lms = _context.Source.Plan.Landmarks;
-            if (!lms.IsCreated) return;
-            for (int i = 0; i < lms.Length; i++)
+            TerrainV6MacroPlan plan = _context.Source.Plan;
+            var lms = plan.Landmarks;
+            if (lms.IsCreated)
             {
-                if (lms[i].Category == LandmarkCategoryV6.RuinTownCenter)
+                for (int i = 0; i < lms.Length; i++)
                 {
-                    if (lms[i].ParentTownId == 0) _town0Pos = new Vector3(lms[i].OriginX, 0f, lms[i].OriginY);
-                    else if (lms[i].ParentTownId == 1) _town1Pos = new Vector3(lms[i].OriginX, 0f, lms[i].OriginY);
+                    if (lms[i].Category == LandmarkCategoryV6.RuinTownCenter)
+                    {
+                        float gy = SampleGroundHeight(lms[i].OriginX, lms[i].OriginY);
+                        if (lms[i].ParentTownId == 0) _town0Pos = new Vector3(lms[i].OriginX, gy, lms[i].OriginY);
+                        else if (lms[i].ParentTownId == 1) _town1Pos = new Vector3(lms[i].OriginX, gy, lms[i].OriginY);
+                    }
                 }
+            }
+
+            // 定位最佳“自然湖泊与弯道”观景点：在近中景水体区优先挑靠路弯且水面开阔的湖岸
+            float bestScore = -1f;
+            Vector3 bestPt = new Vector3(-0.5f, SampleGroundHeight(-0.5f, 16.5f), 16.5f);
+            if (plan.Zones.IsCreated)
+            {
+                for (int i = 0; i < plan.Zones.Length; i++)
+                {
+                    MacroZoneV6 z = plan.Zones[i];
+                    if (z.Kind != MacroZoneKind.LakeBasin && z.Kind != MacroZoneKind.RiverChannel) continue;
+                    float cx = (z.Ax + z.Bx) * 0.5f;
+                    float cz = (z.Ay + z.By) * 0.5f;
+                    float dist = Mathf.Sqrt(cx * cx + cz * cz);
+                    if (dist > 150f) continue;
+
+                    ContinuousTerrainSample s = TerrainV6ContinuousField.Sample(plan, cx, cz);
+                    if (s.WaterDepth < 0.15f) continue;
+
+                    // 向外沿湖岸找邻近弯道的视角锚点
+                    float score = (z.Kind == MacroZoneKind.LakeBasin ? 3.0f : 2.0f) + Mathf.Clamp01(s.WaterDepth) * 2.0f - dist * 0.012f;
+                    for (int k = 0; k < 8; k++)
+                    {
+                        float ang = k * (Mathf.PI * 0.25f);
+                        float px = cx + Mathf.Cos(ang) * Mathf.Max(8f, z.Radius * 0.85f);
+                        float pz = cz + Mathf.Sin(ang) * Mathf.Max(8f, z.Radius * 0.85f);
+                        ContinuousTerrainSample edgeS = TerrainV6ContinuousField.Sample(plan, px, pz);
+                        if (edgeS.RoadMask > 0.25f)
+                        {
+                            score += 4.0f;
+                            cx = (cx + px) * 0.5f;
+                            cz = (cz + pz) * 0.5f;
+                            break;
+                        }
+                    }
+
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        bestPt = new Vector3(cx, Mathf.Max(SampleGroundHeight(cx, cz), TerrainV6Const.DefaultWaterLevelY), cz);
+                    }
+                }
+            }
+            _lakeCurvePos = bestPt;
+        }
+
+        private void AlignBaseAnchorsToGround()
+        {
+            for (int i = 0; i < _anchorPlacements.Count; i++)
+            {
+                AnchorPlacement ap = _anchorPlacements[i];
+                if (ap.Transform == null) continue;
+                float groundY = SampleGroundHeight(ap.GroundOffsetX, ap.GroundOffsetZ);
+                ap.Transform.position = new Vector3(ap.WorldX, groundY + ap.LocalCenterY, ap.WorldZ);
             }
         }
 
@@ -307,16 +393,19 @@ namespace GameLogic.Terrain
             _smoothedFrame = Mathf.Lerp(_smoothedFrame, dt, 0.05f);
 
             if (Input.GetKeyDown(KeyCode.Tab)) _showUi = !_showUi;
-            if (Input.GetKeyDown(KeyCode.Space)) FocusPreset(0);
+            if (Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.Alpha1)) FocusPreset(0);
+            if (Input.GetKeyDown(KeyCode.Alpha2)) FocusPreset(1);
+            if (Input.GetKeyDown(KeyCode.Alpha3)) FocusPreset(2);
+            if (Input.GetKeyDown(KeyCode.Alpha4)) FocusPreset(3);
 
             if (Input.GetMouseButton(1))
             {
                 _yaw += Input.GetAxisRaw("Mouse X") * 2.2f;
-                _pitch = Mathf.Clamp(_pitch - Input.GetAxisRaw("Mouse Y") * 2.2f, 10f, 82f);
+                _pitch = Mathf.Clamp(_pitch - Input.GetAxisRaw("Mouse Y") * 2.2f, 8f, 84f);
                 transform.rotation = Quaternion.Euler(_pitch, _yaw, 0f);
             }
 
-            float speed = (Input.GetKey(KeyCode.LeftShift) ? 85f : 32f) * dt;
+            float speed = (Input.GetKey(KeyCode.LeftShift) ? 90f : 34f) * dt;
             Vector3 forward = Vector3.ProjectOnPlane(transform.forward, Vector3.up);
             if (forward.sqrMagnitude > 1e-4f) forward.Normalize();
             Vector3 right = Vector3.ProjectOnPlane(transform.right, Vector3.up);
@@ -330,9 +419,10 @@ namespace GameLogic.Terrain
             if (Input.GetKey(KeyCode.E)) move += Vector3.up;
             if (Input.GetKey(KeyCode.Q)) move -= Vector3.up;
 
-            Vector3 pos = transform.position + move * speed + transform.forward * (Input.mouseScrollDelta.y * 6f);
+            Vector3 pos = transform.position + move * speed + transform.forward * (Input.mouseScrollDelta.y * 6.5f);
             float groundH = SampleGroundHeight(pos.x, pos.z);
-            pos.y = Mathf.Clamp(pos.y, Mathf.Max(groundH + 2.5f, 2.5f), 220f);
+            float minCamY = Mathf.Max(groundH, TerrainV6Const.DefaultWaterLevelY) + 2.5f;
+            pos.y = Mathf.Clamp(pos.y, minCamY, 240f);
             transform.position = pos;
 
             _currentFocusPos = ComputeCameraGroundFocus();
@@ -397,8 +487,8 @@ namespace GameLogic.Terrain
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Linear;
             RenderSettings.fogColor = fogCol;
-            RenderSettings.fogStartDistance = 120f;
-            RenderSettings.fogEndDistance = 295f;
+            RenderSettings.fogStartDistance = 135f;
+            RenderSettings.fogEndDistance = 320f;
 
             if (_cam != null)
             {
@@ -410,32 +500,42 @@ namespace GameLogic.Terrain
             Shader.SetGlobalVector("_TerrainViewOriginOffset", Vector4.zero);
         }
 
+        /// <summary>从连续自然高度场实时采样精确渲染地表高度（对齐网格 OriginOffset.y，0 悬空 0 半埋）。</summary>
         private float SampleGroundHeight(float wx, float wz)
         {
             if (_context?.Source == null) return 0f;
-            if (_context.Source.SampleSemantic(Mathf.FloorToInt(wx), Mathf.FloorToInt(wz), out byte code, out ChunkSemanticCell sem))
-            {
-                return TerrainV6Height.DecodeCellHeight(code, sem.HeightTierAndRelief, TerrainV6Const.DefaultTierStepMeters);
-            }
-            return 0f;
+            float offsetY = _presenter != null ? _presenter.Renderer.OriginOffset.y : -0.04f;
+            return TerrainV6ContinuousField.SampleHeight(_context.Source.Plan, wx, wz) + offsetY;
         }
 
+        /// <summary>沿相机视线迭代求交连续起伏地形高度，确保在山丘/谷地漫游时焦点始终准确。</summary>
         private Vector3 ComputeCameraGroundFocus()
         {
             Vector3 origin = transform.position;
             Vector3 fwd = transform.forward;
             if (fwd.y < -0.05f)
             {
-                float dist = -origin.y / fwd.y;
-                dist = Mathf.Clamp(dist, 0f, 60f);
-                return new Vector3(origin.x + fwd.x * dist, 0f, origin.z + fwd.z * dist);
+                float estY = SampleGroundHeight(origin.x, origin.z);
+                float dist = Mathf.Clamp((estY - origin.y) / fwd.y, 4f, 80f);
+                for (int iter = 0; iter < 3; iter++)
+                {
+                    Vector3 p = origin + fwd * dist;
+                    float gh = SampleGroundHeight(p.x, p.z);
+                    dist = Mathf.Clamp((gh - origin.y) / fwd.y, 4f, 90f);
+                }
+                Vector3 hit = origin + fwd * dist;
+                hit.y = SampleGroundHeight(hit.x, hit.z);
+                return hit;
             }
             Vector3 flatFwd = Vector3.ProjectOnPlane(fwd, Vector3.up).normalized;
-            return new Vector3(origin.x + flatFwd.x * 32f, 0f, origin.z + flatFwd.z * 32f);
+            float fx = origin.x + flatFwd.x * 32f;
+            float fz = origin.z + flatFwd.z * 32f;
+            return new Vector3(fx, SampleGroundHeight(fx, fz), fz);
         }
 
         private void BuildBaseEmissiveAnchors(Transform parent)
         {
+            _anchorPlacements.Clear();
             Shader lit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
             if (lit == null) return;
 
@@ -453,22 +553,41 @@ namespace GameLogic.Terrain
             orangeEm.SetColor("_EmissionColor", new Color(2.2f, 0.85f, 0.18f, 1f));
             _ownedMaterials.Add(orangeEm);
 
-            CreateAnchorBox(parent, "BaseCore", new Vector3(0f, 2.6f, 0f), new Vector3(3.8f, 5.2f, 3.8f), hullMat);
-            CreateAnchorBox(parent, "BaseCoreGlow", new Vector3(0f, 4.1f, 0f), new Vector3(4.0f, 1.2f, 1.4f), blueEm);
-            CreateAnchorBox(parent, "SmelterHull", new Vector3(-7.5f, 1.5f, 2.0f), new Vector3(4.2f, 3.0f, 3.4f), hullMat);
-            CreateAnchorBox(parent, "SmelterFurnaceGlow", new Vector3(-7.5f, 0.8f, 0.25f), new Vector3(2.4f, 1.0f, 0.35f), orangeEm);
+            CreateAnchorBox(parent, "BaseCore", 0f, 2.6f, 0f, 0f, 0f, new Vector3(3.8f, 5.2f, 3.8f), hullMat);
+            CreateAnchorBox(parent, "BaseCoreGlow", 0f, 4.1f, 0f, 0f, 0f, new Vector3(4.0f, 1.2f, 1.4f), blueEm);
+            CreateAnchorBox(parent, "SmelterHull", -7.5f, 1.5f, 2.0f, -7.5f, 2.0f, new Vector3(4.2f, 3.0f, 3.4f), hullMat);
+            CreateAnchorBox(parent, "SmelterFurnaceGlow", -7.5f, 0.8f, 0.25f, -7.5f, 2.0f, new Vector3(2.4f, 1.0f, 0.35f), orangeEm);
         }
 
-        private static void CreateAnchorBox(Transform parent, string objName, Vector3 pos, Vector3 scale, Material mat)
+        private void CreateAnchorBox(
+            Transform parent,
+            string objName,
+            float wx,
+            float localCenterY,
+            float wz,
+            float groundRefX,
+            float groundRefZ,
+            Vector3 scale,
+            Material mat)
         {
             var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
             go.name = objName;
             go.transform.SetParent(parent, false);
-            go.transform.position = pos;
+            go.transform.position = new Vector3(wx, localCenterY, wz);
             go.transform.localScale = scale;
             go.GetComponent<Renderer>().sharedMaterial = mat;
             Collider col = go.GetComponent<Collider>();
             if (col != null) SafeDestroy(col);
+
+            _anchorPlacements.Add(new AnchorPlacement
+            {
+                Transform = go.transform,
+                WorldX = wx,
+                WorldZ = wz,
+                LocalCenterY = localCenterY,
+                GroundOffsetX = groundRefX,
+                GroundOffsetZ = groundRefZ,
+            });
         }
 
         private void EnsureGuiStyles()
@@ -517,19 +636,19 @@ namespace GameLogic.Terrain
             if (!_showUi || !_initialized || _presenter == null) return;
             EnsureGuiStyles();
 
-            GUILayout.BeginArea(new Rect(18, 18, 378, 462), _panelStyle);
+            GUILayout.BeginArea(new Rect(18, 18, 392, 512), _panelStyle);
             GUILayout.Label("地球新地形 · 自由飞图验收场", _titleStyle);
-            GUILayout.Label("WASD 移动 · 右键转动视角 · 滚轮推拉\nQ/E 升降 · Shift 加速 · 空格回起点 · Tab 隐藏面板", _labelStyle);
+            GUILayout.Label("WASD 移动 · 右键转动视角 · 滚轮推拉 · Q/E 升降\nShift 加速 · 1~4 快速切机位 · 空格回起点 · Tab 隐藏面板", _labelStyle);
             GUILayout.Space(6);
 
             GUILayout.BeginHorizontal();
             GUILayout.Label("种子", _labelStyle, GUILayout.Width(36));
-            _seedInput = GUILayout.TextField(_seedInput, GUILayout.Width(130));
-            if (GUILayout.Button("生成", _buttonStyle, GUILayout.Width(72)) && int.TryParse(_seedInput, out int parsed))
+            _seedInput = GUILayout.TextField(_seedInput, GUILayout.Width(138));
+            if (GUILayout.Button("生成", _buttonStyle, GUILayout.Width(76)) && int.TryParse(_seedInput, out int parsed))
             {
                 RebuildWorld(parsed, resetCamera: false);
             }
-            if (GUILayout.Button("换一张", _buttonStyle, GUILayout.Width(82)))
+            if (GUILayout.Button("换一张", _buttonStyle, GUILayout.Width(86)))
             {
                 RebuildWorld(unchecked(_seed + 104729), resetCamera: false);
             }
@@ -538,9 +657,12 @@ namespace GameLogic.Terrain
             GUILayout.Space(4);
             GUILayout.Label("一键飞到重点区域：", _labelStyle);
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("开局原野", _buttonStyle)) FocusPreset(0);
-            if (GUILayout.Button("荒漠废墟镇", _buttonStyle)) FocusPreset(1);
-            if (GUILayout.Button("丛林废墟镇", _buttonStyle)) FocusPreset(2);
+            if (GUILayout.Button("1 开局原野", _buttonStyle)) FocusPreset(0);
+            if (GUILayout.Button("2 荒漠废墟镇", _buttonStyle)) FocusPreset(1);
+            GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("3 丛林废墟镇", _buttonStyle)) FocusPreset(2);
+            if (GUILayout.Button("4 自然湖泊与弯道", _buttonStyle)) FocusPreset(3);
             GUILayout.EndHorizontal();
 
             GUILayout.Space(4);
@@ -585,16 +707,19 @@ namespace GameLogic.Terrain
             ViewRadiusChunks = Mathf.RoundToInt(GUILayout.HorizontalSlider(ViewRadiusChunks, 3f, 6f));
 
             GUILayout.Space(6);
-            int fx = Mathf.FloorToInt(_currentFocusPos.x);
-            int fz = Mathf.FloorToInt(_currentFocusPos.z);
-            byte biomeId = 0;
-            if (_context != null && _context.Source.SampleSemantic(fx, fz, out _, out ChunkSemanticCell sem))
-            {
-                biomeId = sem.BiomeId;
-            }
+            float fx = _currentFocusPos.x;
+            float fz = _currentFocusPos.z;
+            ContinuousTerrainSample cs = _context != null
+                ? TerrainV6ContinuousField.Sample(_context.Source.Plan, fx, fz)
+                : default;
+            float slopeDeg = Mathf.Atan(cs.SlopeGrade) * Mathf.Rad2Deg;
+            string extraTag = cs.WaterDepth > 0.05f
+                ? $"水深 {cs.WaterDepth:F2}m"
+                : (cs.RoadMask > 0.35f ? "弯曲土路" : "自然地表");
             float fps = 1f / Mathf.Max(0.001f, _smoothedFrame);
-            GUILayout.Label($"当前生态：{BiomeDisplayName(biomeId)} | 坐标 ({fx}, {fz}) | {fps:F0} 帧/秒", _labelStyle);
-            GUILayout.Label($"已加载 {ActiveChunkCount} 块地形 · 断崖 {TrimCount} 段 · 废墟 {RuinCount} 组", _labelStyle);
+            GUILayout.Label($"当前生态：{BiomeDisplayName(cs.DominantBiome)} | 坐标 ({fx:F0}, {fz:F0}) | {fps:F0} 帧/秒", _labelStyle);
+            GUILayout.Label($"连续海拔：{cs.Height:F2}m · 坡度 {slopeDeg:F1}° · {extraTag}", _labelStyle);
+            GUILayout.Label($"已加载 {ActiveChunkCount} 块地形 · 风化巨岩 {TrimCount} 块 · 废墟 {RuinCount} 组", _labelStyle);
             GUILayout.Label($"贴地印花 {DecalCount} 处 · 植物与散件 {ScatterCount} 处", _labelStyle);
             if (EarthArtPack == null)
             {
@@ -625,7 +750,7 @@ namespace GameLogic.Terrain
         private static float NormalizePitch(float eulerX)
         {
             float p = eulerX > 180f ? eulerX - 360f : eulerX;
-            return Mathf.Clamp(p, 10f, 82f);
+            return Mathf.Clamp(p, 8f, 84f);
         }
 
         private static void SafeDestroy(UnityEngine.Object obj)
@@ -647,6 +772,7 @@ namespace GameLogic.Terrain
             _context?.Dispose();
             _context = null;
 
+            _anchorPlacements.Clear();
             for (int i = 0; i < _ownedMaterials.Count; i++)
             {
                 SafeDestroy(_ownedMaterials[i]);

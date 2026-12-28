@@ -133,7 +133,6 @@ namespace BinGames.Sim.TerrainGenV6
         {
             public int TownId;
             public byte Tier;       // 0=Small, 1=Medium, 2=Large
-            public byte Rotation90;
             public byte BiomeId;
             public int Cx;
             public int Cy;
@@ -152,8 +151,8 @@ namespace BinGames.Sim.TerrainGenV6
             var sw = Stopwatch.StartNew();
             uint planetSeed = TerrainV6Math.DerivePlanetSeed(planet.WorldSeed, planet.PlanetSalt);
 
-            var zoneList = new NativeList<MacroZoneV6>(256, Allocator.Temp);
-            var landmarkList = new NativeList<PlannedLandmarkSlot>(160, Allocator.Temp);
+            var zoneList = new NativeList<MacroZoneV6>(1024, Allocator.Temp);
+            var landmarkList = new NativeList<PlannedLandmarkSlot>(192, Allocator.Temp);
             int l1Count = 0;
             int l2Count = 0;
             int l3Count = 0;
@@ -162,6 +161,7 @@ namespace BinGames.Sim.TerrainGenV6
             int oceanStartDeg = 0;
             int oceanEndDeg = 0;
             int oceanMidDeg = 0;
+            MacroZoneV6 oceanZone = default;
 
             // M1: 外海扇区（75~105度，海岸弧距核心 380~540 格）
             if (hasOcean)
@@ -177,7 +177,7 @@ namespace BinGames.Sim.TerrainGenV6
                 int coastDist = 420;
                 int seaCenterX = planet.CoreX + (int)(((long)cosQ * (coastDist + 900)) >> 16);
                 int seaCenterY = planet.CoreY + (int)(((long)sinQ * (coastDist + 900)) >> 16);
-                AddZone(ref zoneList, new MacroZoneV6
+                oceanZone = new MacroZoneV6
                 {
                     Kind = MacroZoneKind.OceanSector,
                     BiomeId = planet.OceanBiomeId,
@@ -193,7 +193,8 @@ namespace BinGames.Sim.TerrainGenV6
                     MaxX = planet.CoreX + 2400,
                     MaxY = planet.CoreY + 2400,
                     SubSeed = (uint)oceanMidDeg, // 存储中心角，ChunkJob 直接读取
-                });
+                };
+                AddZone(ref zoneList, in oceanZone);
             }
 
             // 家园中心与自然柔和保护区（不强造人造盆地墙，完整保护 START_LAYOUT 至 R28 与五级起始保障）
@@ -364,7 +365,7 @@ namespace BinGames.Sim.TerrainGenV6
                     SubSeed = factions[i].Seed,
                 });
 
-                // 沉淀湖（BiomeId == 3）加不规则湖盆与低污染堤道
+                // 沉淀湖（BiomeId == 3）加不规则湖盆与低污染堤道（AABB 预留域翘曲 36m 边距）
                 if (hasOcean && factions[i].BiomeId == 3)
                 {
                     AddZone(ref zoneList, new MacroZoneV6
@@ -377,10 +378,10 @@ namespace BinGames.Sim.TerrainGenV6
                         Ay = factions[i].Cy,
                         Radius = 90,
                         OuterRadius = 140,
-                        MinX = factions[i].Cx - 160,
-                        MinY = factions[i].Cy - 160,
-                        MaxX = factions[i].Cx + 160,
-                        MaxY = factions[i].Cy + 160,
+                        MinX = factions[i].Cx - 178,
+                        MinY = factions[i].Cy - 178,
+                        MaxX = factions[i].Cx + 178,
+                        MaxY = factions[i].Cy + 178,
                         SubSeed = factions[i].Seed ^ 0x4C414B45u,
                     });
                 }
@@ -500,11 +501,11 @@ namespace BinGames.Sim.TerrainGenV6
                 int headX = planet.CoreX + (int)(((long)sCos * 260) >> 16);
                 int headY = planet.CoreY + (int)(((long)sSin * 260) >> 16);
 
-                // 分段曲率主河道：源头 -> 船坞内港 -> 外海入海口
+                // 分段 Catmull-Rom 自然弯曲主河道：源头 -> 船坞内港 -> 外海入海口
                 AddRiverSegment(ref zoneList, headX, headY, dockX, dockY, 6, s2 ^ 0x52495631u);
                 AddRiverSegment(ref zoneList, dockX, dockY, mouthX, mouthY, 8, s2 ^ 0x52495632u);
 
-                // 近景景观与战略主河：在核心外侧 58~78 格绕行（严守 >= 36 格绝不侵入 R28 起始区），让玩家开局可见清晰大河
+                // 近景景观与战略主河：在核心外侧 58~78 格绕行（严守 >= 36 格绝不侵入 R28 起始区），让玩家开局可见清晰自然弯曲大河
                 int nearLeftDeg = (oceanMidDeg + 290) % 360;
                 int nearRightDeg = (oceanMidDeg + 42) % 360;
                 TerrainV6Math.SinCosDegQ16(nearLeftDeg, out int nlSin, out int nlCos);
@@ -533,10 +534,10 @@ namespace BinGames.Sim.TerrainGenV6
                     Ay = (nearBendY + dockY) / 2,
                     Radius = 48,
                     OuterRadius = 60,
-                    MinX = (nearBendX + dockX) / 2 - 64,
-                    MinY = (nearBendY + dockY) / 2 - 64,
-                    MaxX = (nearBendX + dockX) / 2 + 64,
-                    MaxY = (nearBendY + dockY) / 2 + 64,
+                    MinX = (nearBendX + dockX) / 2 - 84,
+                    MinY = (nearBendY + dockY) / 2 - 84,
+                    MaxX = (nearBendX + dockX) / 2 + 84,
+                    MaxY = (nearBendY + dockY) / 2 + 84,
                     SubSeed = s2 ^ 0x544D5056u,
                 });
 
@@ -566,19 +567,21 @@ namespace BinGames.Sim.TerrainGenV6
                     ArchetypeVariant = 0,
                     ElevationTier = TerrainV6Height.TierBase0,
                     BiomeOverlayId = planet.DefaultBiomeId,
+                    YawDegrees = oceanMidDeg,
+                    GroundY = 0.0f,
                 });
             }
 
-            // M4: 战略主干道网（Dead Cells MST + 环线），宽度 >= 6 格（halfWidth=4 => 总宽 8~9 格）
+            // M4: Catmull-Rom 地形感知弯曲主干道网（14~20m 控制点绕陡坡/水域，宽度 >= 6 格，0 死胡同）
             int nextSlotId = 20;
+            int hasOceanInt = hasOcean ? 1 : 0;
             for (int i = 0; i < factionCount; i++)
             {
-                // 从核心连接到近距阵营，或从前一个阵营串联 MST + 环线
                 int fromX = i < 2 ? planet.CoreX : factions[i - 2].Cx;
                 int fromY = i < 2 ? planet.CoreY : factions[i - 2].Cy;
-                AddRoadSpineWithFords(ref zoneList, fromX, fromY, factions[i].Cx, factions[i].Cy, 4, s2 ^ (uint)(0x524F4144u + i));
+                AddCurvedRoadSpine(ref zoneList, in planet, planetSeed, hasOceanInt, in oceanZone, fromX, fromY, factions[i].Cx, factions[i].Cy, 4, s2 ^ (uint)(0x524F4144u + i));
 
-                // 阵营主入口竞技场与锚点
+                float arenaH = math.max(0.25f, TerrainV6ContinuousField.EvaluateRawPlainHeight(in planet, planetSeed, factions[i].Cx, factions[i].Cy));
                 AddZone(ref zoneList, new MacroZoneV6
                 {
                     Kind = MacroZoneKind.ArenaSite,
@@ -588,11 +591,12 @@ namespace BinGames.Sim.TerrainGenV6
                     Ay = factions[i].Cy,
                     Radius = 18,
                     OuterRadius = 24,
-                    MinX = factions[i].Cx - 28,
-                    MinY = factions[i].Cy - 28,
-                    MaxX = factions[i].Cx + 28,
-                    MaxY = factions[i].Cy + 28,
+                    MinX = factions[i].Cx - 34,
+                    MinY = factions[i].Cy - 34,
+                    MaxX = factions[i].Cx + 34,
+                    MaxY = factions[i].Cy + 34,
                     SubSeed = factions[i].Seed ^ 0x41524E41u,
+                    TargetHeight = arenaH,
                 });
                 landmarkList.Add(new PlannedLandmarkSlot
                 {
@@ -612,28 +616,29 @@ namespace BinGames.Sim.TerrainGenV6
                     ArchetypeVariant = 0,
                     ElevationTier = TerrainV6Height.TierBase0,
                     BiomeOverlayId = factions[i].BiomeId,
+                    YawDegrees = factions[i].AngleDeg,
+                    GroundY = arenaH,
                 });
             }
             if (factionCount >= 2)
             {
-                // 战略环线连接第一幕双阵营（静默 <-> 铸造）
-                AddRoadSpineWithFords(ref zoneList, factions[0].Cx, factions[0].Cy, factions[1].Cx, factions[1].Cy, 4, s2 ^ 0x52494E47u);
+                AddCurvedRoadSpine(ref zoneList, in planet, planetSeed, hasOceanInt, in oceanZone, factions[0].Cx, factions[0].Cy, factions[1].Cx, factions[1].Cy, 4, s2 ^ 0x52494E47u);
             }
             if (hasWt)
             {
-                AddRoadSpineWithFords(ref zoneList, planet.CoreX, planet.CoreY, wtX, wtY, 4, s2 ^ 0x57545244u);
+                AddCurvedRoadSpine(ref zoneList, in planet, planetSeed, hasOceanInt, in oceanZone, planet.CoreX, planet.CoreY, wtX, wtY, 4, s2 ^ 0x57545244u);
             }
             if (hasOcean)
             {
-                AddRoadSpineWithFords(ref zoneList, planet.CoreX, planet.CoreY, dockX, dockY, 4, s2 ^ 0x444B5244u);
+                AddCurvedRoadSpine(ref zoneList, in planet, planetSeed, hasOceanInt, in oceanZone, planet.CoreX, planet.CoreY, dockX, dockY, 4, s2 ^ 0x444B5244u);
             }
 
-            // M4.5: RuinTownPlanner — 全星球 14 座三档废墟城镇（3 Large + 5 Medium + 6 Small）
-            // 其中 TownId=0 为近景荒漠废墟镇(65~78m)，TownId=1 为近景蔓生丛林废墟镇(75~95m，与 TownId=0 夹角 >= 70°)
+            // M4.5: RuinTownWfcPlanner — 全星球 14 座三档有机非对称废墟城镇（弯曲主街 + 1~2 支路 + WFC 泊松盘建筑）
             PlanRuinTowns(
                 in planet,
                 planetSeed,
                 hasOcean,
+                in oceanZone,
                 oceanMidDeg,
                 oceanSpan,
                 availStart,
@@ -686,10 +691,10 @@ namespace BinGames.Sim.TerrainGenV6
                         Bx = slot.OriginX,
                         By = slot.OriginY,
                         Radius = 4, // 8 格宽确定性直连通道
-                        MinX = math.min(planet.CoreX, slot.OriginX) - 8,
-                        MinY = math.min(planet.CoreY, slot.OriginY) - 8,
-                        MaxX = math.max(planet.CoreX, slot.OriginX) + 8,
-                        MaxY = math.max(planet.CoreY, slot.OriginY) + 8,
+                        MinX = math.min(planet.CoreX, slot.OriginX) - 14,
+                        MinY = math.min(planet.CoreY, slot.OriginY) - 14,
+                        MaxX = math.max(planet.CoreX, slot.OriginX) + 14,
+                        MaxY = math.max(planet.CoreY, slot.OriginY) + 14,
                         SubSeed = slot.SeedHash,
                     });
                 }
@@ -773,6 +778,7 @@ namespace BinGames.Sim.TerrainGenV6
             in PlanetGenConfigBlittable planet,
             uint planetSeed,
             bool hasOcean,
+            in MacroZoneV6 oceanZone,
             int oceanMidDeg,
             int oceanSpan,
             int availStart,
@@ -953,13 +959,11 @@ namespace BinGames.Sim.TerrainGenV6
 
                     // 确定该城镇生态融合色/覆层（绝不产出 BiomeId=5 白潮剧透）
                     byte townBiome = ResolveTownBiome(in planet, hasOcean, ti, cx, cy, factions, factionCount, ref zoneList);
-                    byte rot90 = (byte)((h >> 20) & 3u);
 
                     cand = new TownPlacement
                     {
                         TownId = ti,
                         Tier = tier,
-                        Rotation90 = rot90,
                         BiomeId = townBiome,
                         Cx = cx,
                         Cy = cy,
@@ -988,10 +992,10 @@ namespace BinGames.Sim.TerrainGenV6
                         Ay = cand.Cy,
                         Radius = 46,
                         OuterRadius = 56,
-                        MinX = cand.Cx - 60,
-                        MinY = cand.Cy - 60,
-                        MaxX = cand.Cx + 60,
-                        MaxY = cand.Cy + 60,
+                        MinX = cand.Cx - 84,
+                        MinY = cand.Cy - 84,
+                        MaxX = cand.Cx + 84,
+                        MaxY = cand.Cy + 84,
                         SubSeed = cand.Seed ^ 0x44535254u,
                     });
                 }
@@ -1006,35 +1010,15 @@ namespace BinGames.Sim.TerrainGenV6
                         Ay = cand.Cy,
                         Radius = 50,
                         OuterRadius = 62,
-                        MinX = cand.Cx - 66,
-                        MinY = cand.Cy - 66,
-                        MaxX = cand.Cx + 66,
-                        MaxY = cand.Cy + 66,
+                        MinX = cand.Cx - 88,
+                        MinY = cand.Cy - 88,
+                        MaxX = cand.Cx + 88,
+                        MaxY = cand.Cy + 88,
                         SubSeed = cand.Seed ^ 0x4A4E474Cu,
                     });
                 }
 
-                // 写入城镇边界与内部主街/广场语法 Zone
-                int outerR = cand.Radius + 6;
-                AddZone(ref zoneList, new MacroZoneV6
-                {
-                    Kind = MacroZoneKind.RuinTownBounds,
-                    BiomeId = cand.BiomeId,
-                    Priority = 75,
-                    Ax = cand.Cx,
-                    Ay = cand.Cy,
-                    Bx = (cand.Tier << 8) | (cand.Rotation90 & 3) | ((cand.TownId & 0xFF) << 16),
-                    By = (cand.PlazaR & 0xFF) | ((cand.StreetHalfW & 0xFF) << 8),
-                    Radius = cand.Radius,
-                    OuterRadius = outerR,
-                    MinX = cand.Cx - outerR - 4,
-                    MinY = cand.Cy - outerR - 4,
-                    MaxX = cand.Cx + outerR + 4,
-                    MaxY = cand.Cy + outerR + 4,
-                    SubSeed = cand.Seed,
-                });
-
-                // 接入宽 6~8m 主干道：精确对接城镇最近的十字正交街口（防斜向主干道切穿象限废墟大楼）
+                // 选取外部接入枢纽（优先最近的核心/邻镇/阵营）
                 int connX = planet.CoreX;
                 int connY = planet.CoreY;
                 long bestConnDist = DistSq(cand.Cx, cand.Cy, connX, connY);
@@ -1061,11 +1045,45 @@ namespace BinGames.Sim.TerrainGenV6
                         }
                     }
                 }
-                GetClosestTownStreetGate(in cand, connX, connY, out int gateX, out int gateY);
-                AddRoadSpineWithFords(ref zoneList, connX, connY, gateX, gateY, cand.StreetHalfW, cand.Seed ^ 0x54524430u);
 
-                // 发射城镇中心地标 + 四象限废墟印章槽位（退让主街 >= 2m、巷道 >= 4m）
-                EmitTownLandmarks(in cand, ref zoneList, ref landmarkList, ref nextSlotId);
+                // 由 TerrainV6TownWfcPlanner 生成有机弯曲主街 + 1~2 非对称支路 + 不规则广场 + WFC 泊松盘任意朝向建筑
+                var organicSpec = new OrganicTownSpec
+                {
+                    TownId = cand.TownId,
+                    Tier = cand.Tier,
+                    BiomeId = cand.BiomeId,
+                    Cx = cand.Cx,
+                    Cy = cand.Cy,
+                    Radius = cand.Radius,
+                    PlazaR = cand.PlazaR,
+                    StreetHalfW = cand.StreetHalfW,
+                    Seed = cand.Seed,
+                };
+                TerrainV6TownWfcPlanner.BuildOrganicTown(
+                    in planet,
+                    planetSeed,
+                    in organicSpec,
+                    connX,
+                    connY,
+                    ref zoneList,
+                    ref landmarkList,
+                    ref nextSlotId,
+                    out int gateX,
+                    out int gateY);
+
+                // 用 Catmull-Rom 地形感知弯曲主干道将枢纽无缝接入城镇弯曲主街口（0 死胡同）
+                AddCurvedRoadSpine(
+                    ref zoneList,
+                    in planet,
+                    planetSeed,
+                    hasOcean ? 1 : 0,
+                    in oceanZone,
+                    connX,
+                    connY,
+                    gateX,
+                    gateY,
+                    cand.StreetHalfW,
+                    cand.Seed ^ 0x54524430u);
             }
         }
 
@@ -1119,192 +1137,6 @@ namespace BinGames.Sim.TerrainGenV6
             return planet.FringeBiomeId == BiomeIdV6.WhiteTideBeachhead ? planet.DefaultBiomeId : planet.FringeBiomeId;
         }
 
-        private static void EmitTownLandmarks(
-            in TownPlacement town,
-            ref NativeList<MacroZoneV6> zoneList,
-            ref NativeList<PlannedLandmarkSlot> landmarkList,
-            ref int nextSlotId)
-        {
-            // 1. 城镇中心锚点（Category=6）
-            landmarkList.Add(new PlannedLandmarkSlot
-            {
-                SlotId = nextSlotId++,
-                Category = LandmarkCategoryV6.RuinTownCenter,
-                BiomeId = town.BiomeId,
-                FactionId = 0,
-                Rotation90 = town.Rotation90,
-                OriginX = town.Cx,
-                OriginY = town.Cy,
-                FootprintW = town.PlazaR * 2,
-                FootprintH = town.PlazaR * 2,
-                FootprintRadius = town.Radius,
-                BlendWidth = 6,
-                SeedHash = town.Seed,
-                FallbackWhiteboxKind = 4,
-                ParentTownId = (short)town.TownId,
-                ArchetypeVariant = town.Tier,
-                ElevationTier = TerrainV6Height.TierBase0,
-                BiomeOverlayId = town.BiomeId,
-            });
-
-            // 2. 四象限废墟印章槽位（全部严格避开主街 |u|<=sw / |v|<=sw 与中心广场，且楼间小巷 >= 4m）
-            // 4 组起步废墟印章尺寸对齐 #11:
-            // variant 0 = corner_shell_a (8x8), 1 = warehouse_shell (10x8), 2 = yard_rubble (6x6), 3 = street_choke (6x4)
-            for (int q = 0; q < 4; q++)
-            {
-                int su = (q == 0 || q == 3) ? 1 : -1;
-                int sv = (q == 0 || q == 1) ? 1 : -1;
-                uint qh = TerrainV6Math.Hash(town.Seed, (uint)q, 0x51554144u, 1u);
-                byte bRot = (byte)((town.Rotation90 + q) & 3);
-
-                if (town.Tier == 0)
-                {
-                    // Small: 每象限 1 组（共 3~4 组）
-                    if (q == 3 && (qh & 1u) == 0u) continue;
-                    byte var0 = (byte)((town.TownId + q) & 3);
-                    GetRuinArchetypeSize(var0, out int w, out int h);
-                    EmitRuinBlockSlot(in town, su * 11, sv * 11, w, h, bRot, LandmarkCategoryV6.RuinBlockSmall, var0, qh, ref zoneList, ref landmarkList, ref nextSlotId);
-                }
-                else if (town.Tier == 1)
-                {
-                    // Medium（含样板镇 0/1）：每象限 2 组（内街大件 + 侧街中/小件，巷道 >= 4m）
-                    byte varA = (byte)((q & 1) == 0 ? 0 : 1); // 0=corner_shell_a(8x8), 1=warehouse_shell(10x8)
-                    GetRuinArchetypeSize(varA, out int wA, out int hA);
-                    EmitRuinBlockSlot(in town, su * 15, sv * 10, wA, hA, bRot, LandmarkCategoryV6.RuinBlockMedium, varA, qh, ref zoneList, ref landmarkList, ref nextSlotId);
-
-                    if (town.TownId < 2 || (qh & 3u) != 0u)
-                    {
-                        byte varB = (byte)((q & 1) == 0 ? 3 : 2); // 3=street_choke(6x4), 2=yard_rubble(6x6)
-                        GetRuinArchetypeSize(varB, out int wB, out int hB);
-                        EmitRuinBlockSlot(in town, su * 9, sv * 20, wB, hB, (byte)((bRot + 1) & 3), LandmarkCategoryV6.RuinBlockSmall, varB, qh ^ 0x77u, ref zoneList, ref landmarkList, ref nextSlotId);
-                    }
-                }
-                else
-                {
-                    // Large (R=44, sw=4, plazaR=13, 环路 29..34)：每象限 3 组（共 12 组）
-                    byte varA = (byte)((q & 1) == 0 ? 1 : 0);
-                    GetRuinArchetypeSize(varA, out int wA, out int hA);
-                    EmitRuinBlockSlot(in town, su * 20, sv * 10, wA, hA, bRot, LandmarkCategoryV6.RuinBlockLarge, varA, qh, ref zoneList, ref landmarkList, ref nextSlotId);
-
-                    byte varB = (byte)((q & 1) == 0 ? 0 : 1);
-                    GetRuinArchetypeSize(varB, out int wB, out int hB);
-                    EmitRuinBlockSlot(in town, su * 21, sv * 22, wB, hB, (byte)((bRot + 1) & 3), LandmarkCategoryV6.RuinBlockMedium, varB, qh ^ 0x31u, ref zoneList, ref landmarkList, ref nextSlotId);
-
-                    byte varC = (byte)((q & 1) == 0 ? 2 : 3);
-                    GetRuinArchetypeSize(varC, out int wC, out int hC);
-                    EmitRuinBlockSlot(in town, su * 10, sv * 22, wC, hC, (byte)((bRot + 2) & 3), LandmarkCategoryV6.RuinBlockSmall, varC, qh ^ 0x9Au, ref zoneList, ref landmarkList, ref nextSlotId);
-                }
-            }
-        }
-
-        private static void GetRuinArchetypeSize(byte variant, out int w, out int h)
-        {
-            switch (variant & 3)
-            {
-                case 0: w = 8; h = 8; break;  // env_earth_ruin_corner_shell_a
-                case 1: w = 10; h = 8; break; // env_earth_ruin_warehouse_shell
-                case 2: w = 6; h = 6; break;  // env_earth_ruin_yard_rubble
-                default: w = 6; h = 4; break; // env_earth_ruin_street_choke
-            }
-        }
-
-        private static void EmitRuinBlockSlot(
-            in TownPlacement town,
-            int localU,
-            int localV,
-            int w,
-            int h,
-            byte rot90,
-            byte category,
-            byte variant,
-            uint seedHash,
-            ref NativeList<MacroZoneV6> zoneList,
-            ref NativeList<PlannedLandmarkSlot> landmarkList,
-            ref int nextSlotId)
-        {
-            RotateLocalToWorld(town.Cx, town.Cy, localU, localV, town.Rotation90, out int wx, out int wy);
-            int effW = (rot90 & 1) == 0 ? w : h;
-            int effH = (rot90 & 1) == 0 ? h : w;
-            int halfW = effW / 2;
-            int halfH = effH / 2;
-            int minX = wx - halfW;
-            int maxX = minX + effW - 1;
-            int minY = wy - halfH;
-            int maxY = minY + effH - 1;
-
-            landmarkList.Add(new PlannedLandmarkSlot
-            {
-                SlotId = nextSlotId++,
-                Category = category,
-                BiomeId = town.BiomeId,
-                FactionId = 0,
-                Rotation90 = rot90,
-                OriginX = wx,
-                OriginY = wy,
-                FootprintW = effW,
-                FootprintH = effH,
-                FootprintRadius = math.max(halfW, halfH) + 1,
-                BlendWidth = 2,
-                SeedHash = seedHash,
-                FallbackWhiteboxKind = (byte)(10 + (variant & 3)),
-                ParentTownId = (short)town.TownId,
-                ArchetypeVariant = variant,
-                ElevationTier = TerrainV6Height.TierBase0,
-                BiomeOverlayId = town.BiomeId,
-            });
-
-            // 单一真相：同步写入 LandmarkPad Zone 进 CSR 空间桶，让 ChunkJob 将印章脚下强制压平为 Ruin(5) + TierBase0
-            AddZone(ref zoneList, new MacroZoneV6
-            {
-                Kind = MacroZoneKind.LandmarkPad,
-                BiomeId = town.BiomeId,
-                Priority = 78,
-                Ax = wx,
-                Ay = wy,
-                Bx = effW,
-                By = effH,
-                Radius = math.max(halfW, halfH),
-                OuterRadius = math.max(halfW, halfH) + 2,
-                MinX = minX,
-                MinY = minY,
-                MaxX = maxX,
-                MaxY = maxY,
-                SubSeed = seedHash,
-            });
-        }
-
-        private static void GetClosestTownStreetGate(in TownPlacement town, int targetX, int targetY, out int gateX, out int gateY)
-        {
-            int reach = town.Radius + 2;
-            gateX = town.Cx;
-            gateY = town.Cy;
-            long bestSq = long.MaxValue;
-            for (int d = 0; d < 4; d++)
-            {
-                int lu = d == 0 ? reach : (d == 1 ? -reach : 0);
-                int lv = d == 2 ? reach : (d == 3 ? -reach : 0);
-                RotateLocalToWorld(town.Cx, town.Cy, lu, lv, town.Rotation90, out int gx, out int gy);
-                long dSq = DistSq(gx, gy, targetX, targetY);
-                if (dSq < bestSq)
-                {
-                    bestSq = dSq;
-                    gateX = gx;
-                    gateY = gy;
-                }
-            }
-        }
-
-        private static void RotateLocalToWorld(int cx, int cy, int u, int v, byte rot90, out int wx, out int wy)
-        {
-            switch (rot90 & 3)
-            {
-                case 1: wx = cx - v; wy = cy + u; break;
-                case 2: wx = cx - u; wy = cy - v; break;
-                case 3: wx = cx + v; wy = cy - u; break;
-                default: wx = cx + u; wy = cy + v; break;
-            }
-        }
-
         private static long DistSq(int ax, int ay, int bx, int by)
         {
             long dx = ax - bx;
@@ -1314,45 +1146,176 @@ namespace BinGames.Sim.TerrainGenV6
 
         private static void AddRiverSegment(ref NativeList<MacroZoneV6> list, int ax, int ay, int bx, int by, int halfWidth, uint seed)
         {
-            // 中点位移形成自然弯折河段
-            int mx = (ax + bx) / 2;
-            int my = (ay + by) / 2;
-            int dx = bx - ax;
-            int dy = by - ay;
-            int len = TerrainV6Math.IntSqrt((long)dx * dx + (long)dy * dy);
-            if (len > 40)
+            // Catmull-Rom 柔和曲流河道（多控制点 S 形自然蜿蜒，彻底消除单一尖折弯）
+            float dx = bx - ax;
+            float dy = by - ay;
+            float len = math.sqrt(dx * dx + dy * dy);
+            if (len < 24f)
             {
-                int off = TerrainV6Math.RangeInt(seed, -len / 8, len / 8 + 1);
-                int nx = -(dy * off) / len;
-                int ny = (dx * off) / len;
-                mx += nx;
-                my += ny;
+                AddSegZone(ref list, MacroZoneKind.RiverChannel, ax, ay, bx, by, halfWidth, seed);
+                return;
             }
-            AddSegZone(ref list, MacroZoneKind.RiverChannel, ax, ay, mx, my, halfWidth, seed);
-            AddSegZone(ref list, MacroZoneKind.RiverChannel, mx, my, bx, by, halfWidth, seed ^ 0x9E37u);
+
+            float2 dir = new float2(dx / len, dy / len);
+            float2 perp = new float2(-dir.y, dir.x);
+            int ctrlCount = math.clamp((int)math.round(len / 42.0f) + 1, 4, 14);
+            var ctrl = new NativeArray<float2>(ctrlCount, Allocator.Temp);
+            float amp = math.min(len * 0.14f, 34.0f);
+            float phase = (seed & 0xFFu) * 0.02454f;
+
+            for (int i = 0; i < ctrlCount; i++)
+            {
+                float t = i / (float)(ctrlCount - 1);
+                float2 basePt = new float2(ax + dx * t, ay + dy * t);
+                if (i > 0 && i < ctrlCount - 1)
+                {
+                    float env = math.sin(t * 3.14159265f);
+                    float wave = math.sin(t * 6.2831853f + phase) * 0.65f
+                                 + TerrainV6FastNoise.OpenSimplex2S(unchecked((int)seed), basePt.x * 0.015f, basePt.y * 0.015f) * 0.55f;
+                    basePt += perp * (wave * amp * env);
+                }
+                ctrl[i] = basePt;
+            }
+
+            int subdivs = math.clamp((int)math.round(len / 20.0f), 4, 32);
+            float2 prev = ctrl[0];
+            for (int s = 1; s <= subdivs; s++)
+            {
+                float2 cur = EvalCatmullRom(ctrl, s / (float)subdivs);
+                AddSegZone(ref list, MacroZoneKind.RiverChannel, (int)math.round(prev.x), (int)math.round(prev.y), (int)math.round(cur.x), (int)math.round(cur.y), halfWidth, seed ^ (uint)(s * 977));
+                prev = cur;
+            }
+            ctrl.Dispose();
         }
 
-        private static void AddRoadSpineWithFords(ref NativeList<MacroZoneV6> list, int ax, int ay, int bx, int by, int halfWidth, uint seed)
+        /// <summary>
+        /// 地形感知 Catmull-Rom 弯曲主干道网生成器：
+        /// 按 14~20m 间隔采样控制点并绕开陡坡高山与天然深水，经两次平滑与 Catmull-Rom 插值写入 CSR 空间桶。
+        /// </summary>
+        private static void AddCurvedRoadSpine(
+            ref NativeList<MacroZoneV6> list,
+            in PlanetGenConfigBlittable planet,
+            uint planetSeed,
+            int hasOcean,
+            in MacroZoneV6 oceanZone,
+            int ax,
+            int ay,
+            int bx,
+            int by,
+            int halfWidth,
+            uint seed)
         {
-            // 折线微扰主干道（保持宽 >= 6 格），如与已知河段附近交叉自动加浅滩保护区
-            int mx = (ax + bx) / 2;
-            int my = (ay + by) / 2;
-            int dx = bx - ax;
-            int dy = by - ay;
-            int len = TerrainV6Math.IntSqrt((long)dx * dx + (long)dy * dy);
-            if (len > 80)
+            float dx = bx - ax;
+            float dy = by - ay;
+            float len = math.sqrt(dx * dx + dy * dy);
+            if (len < 16.0f)
             {
-                int off = TerrainV6Math.RangeInt(seed, -len / 12, len / 12 + 1);
-                mx += -(dy * off) / len;
-                my += (dx * off) / len;
+                AddSegZone(ref list, MacroZoneKind.RoadCorridor, ax, ay, bx, by, halfWidth, seed);
+                return;
             }
-            AddSegZone(ref list, MacroZoneKind.RoadCorridor, ax, ay, mx, my, halfWidth, seed);
-            AddSegZone(ref list, MacroZoneKind.RoadCorridor, mx, my, bx, by, halfWidth, seed ^ 0x517Cu);
+
+            float2 dir = new float2(dx / len, dy / len);
+            float2 perp = new float2(-dir.y, dir.x);
+
+            // 近景/城镇连线按 22m 间隔采样引导，远距跨阵营高速按 48m 引导 + 18~36m 曲线细分（保弯曲丝滑同时压低规划与空间桶耗时）
+            float guideStep = len <= 280.0f ? 22.0f : 48.0f;
+            int ctrlCount = math.clamp((int)math.round(len / guideStep) + 1, 3, 20);
+            var ctrl = new NativeArray<float2>(ctrlCount, Allocator.Temp);
+            ctrl[0] = new float2(ax, ay);
+            ctrl[ctrlCount - 1] = new float2(bx, by);
+
+            float meanderAmp = math.min(len * 0.11f, 18.0f);
+            float phase = (seed & 0xFFu) * 0.02454f;
+
+            for (int i = 1; i < ctrlCount - 1; i++)
+            {
+                float t = i / (float)(ctrlCount - 1);
+                float env = math.sin(t * 3.14159265f);
+                float2 basePt = new float2(ax + dx * t, ay + dy * t);
+                // 自然低频 S 形弯道偏置（即便平缓原野也呈现真实公路弧线）
+                float naturalS = (math.sin(t * 6.2831853f + phase) * 0.55f
+                                  + TerrainV6FastNoise.OpenSimplex2S(unchecked((int)seed), basePt.x * 0.014f, basePt.y * 0.014f) * 0.45f)
+                                 * meanderAmp * env;
+
+                float bestScore = float.MaxValue;
+                float2 bestPt = basePt + perp * naturalS;
+
+                // 3 档横向候选偏移自动绕开陡坡山脊与深水湖盆
+                for (int c = -1; c <= 1; c++)
+                {
+                    float lateral = naturalS + c * 11.0f * env;
+                    float2 cand = basePt + perp * lateral;
+                    float tCost = TerrainV6ContinuousField.EvaluateRouteTerrainCost(in planet, planetSeed, hasOcean, in oceanZone, cand.x, cand.y);
+                    float devCost = math.abs(c) * 4.5f;
+                    float score = tCost + devCost;
+                    if (score < bestScore)
+                    {
+                        bestScore = score;
+                        bestPt = cand;
+                    }
+                }
+
+                ctrl[i] = bestPt;
+            }
+
+            // 两次拉普拉斯平滑消除生硬折角，确保曲率柔和自然
+            var tmp = new NativeArray<float2>(ctrlCount, Allocator.Temp);
+            for (int pass = 0; pass < 2; pass++)
+            {
+                tmp[0] = ctrl[0];
+                tmp[ctrlCount - 1] = ctrl[ctrlCount - 1];
+                for (int i = 1; i < ctrlCount - 1; i++)
+                {
+                    tmp[i] = ctrl[i - 1] * 0.25f + ctrl[i] * 0.50f + ctrl[i + 1] * 0.25f;
+                }
+                for (int i = 0; i < ctrlCount; i++) ctrl[i] = tmp[i];
+            }
+            tmp.Dispose();
+
+            // 按 Catmull-Rom 细分为平滑折线段写入 CSR 空间桶（兼顾曲率丝滑与空间桶紧凑）
+            int outSegs = math.clamp((int)math.round(len / (len <= 280.0f ? 18.0f : 36.0f)), 3, 36);
+            float2 prev = ctrl[0];
+            for (int s = 1; s <= outSegs; s++)
+            {
+                float2 cur = EvalCatmullRom(ctrl, s / (float)outSegs);
+                AddSegZone(
+                    ref list,
+                    MacroZoneKind.RoadCorridor,
+                    (int)math.round(prev.x),
+                    (int)math.round(prev.y),
+                    (int)math.round(cur.x),
+                    (int)math.round(cur.y),
+                    halfWidth,
+                    seed ^ (uint)(s * 1319));
+                prev = cur;
+            }
+            ctrl.Dispose();
+        }
+
+        private static float2 EvalCatmullRom(NativeArray<float2> pts, float t01)
+        {
+            int segCount = pts.Length - 1;
+            float u = math.saturate(t01) * segCount;
+            int seg = math.min(segCount - 1, (int)math.floor(u));
+            float t = u - seg;
+
+            float2 p0 = pts[math.max(0, seg - 1)];
+            float2 p1 = pts[seg];
+            float2 p2 = pts[math.min(pts.Length - 1, seg + 1)];
+            float2 p3 = pts[math.min(pts.Length - 1, seg + 2)];
+
+            float t2 = t * t;
+            float t3 = t2 * t;
+            return 0.5f * (
+                (2.0f * p1)
+                + (-p0 + p2) * t
+                + (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * t2
+                + (-p0 + 3.0f * p1 - 3.0f * p2 + p3) * t3);
         }
 
         private static void AddSegZone(ref NativeList<MacroZoneV6> list, MacroZoneKind kind, int ax, int ay, int bx, int by, int halfWidth, uint seed)
         {
-            int pad = halfWidth + 4;
+            int pad = halfWidth + (kind == MacroZoneKind.RiverChannel ? 12 : 10);
             list.Add(new MacroZoneV6
             {
                 Kind = kind,
@@ -1376,7 +1339,7 @@ namespace BinGames.Sim.TerrainGenV6
             out NativeArray<int> flatIndices)
         {
             const int bucketSpanCells = TerrainV6Const.ChunkSize * TerrainV6Const.BucketSpanChunks; // 128m
-            var multi = new NativeParallelMultiHashMap<long, int>(math.max(64, zones.Length * 8), Allocator.Temp);
+            var multi = new NativeParallelMultiHashMap<long, int>(math.max(64, zones.Length * 4), Allocator.Temp);
             var uniqueKeys = new NativeList<long>(128, Allocator.Temp);
             var seenKeys = new NativeHashSet<long>(128, Allocator.Temp);
 

@@ -115,6 +115,23 @@ namespace GameLogic.Terrain
         public int WindowChunkY { get; private set; }
         public int WindowRadius { get; private set; }
 
+        /// <summary>采样唯一真源连续自然地形高度（供 LabViewer 锚点贴地、镜头防穿地与表现层对齐）。</summary>
+        public float SampleContinuousHeight(float wx, float wz)
+        {
+            if (_disposed || _context?.Source?.Plan == null) return 0f;
+            return TerrainV6ContinuousField.SampleHeight(_context.Source.Plan, wx, wz);
+        }
+
+        /// <summary>采样唯一真源连续自然地形完整语义（高度、光滑法线、坡度、侵蚀度、弯道切线与生态）。</summary>
+        public ContinuousTerrainSample SampleContinuous(float wx, float wz)
+        {
+            if (_disposed || _context?.Source?.Plan == null)
+            {
+                return new ContinuousTerrainSample { Normal = new float3(0f, 1f, 0f), RoadTangent = new float2(0f, 1f) };
+            }
+            return TerrainV6ContinuousField.Sample(_context.Source.Plan, wx, wz);
+        }
+
         public TerrainV6WorldPresenter(PlanetRuntimeContext context, Transform parent, int controlPoolCapacity = TerrainV6ControlTexPool.DefaultSliceCapacity)
         {
             _context = context ?? throw new ArgumentNullException(nameof(context));
@@ -210,7 +227,7 @@ namespace GameLogic.Terrain
 
                 var slot = _renderer.AcquireOrUpdateSlot(key, cc.X, cc.Y, cc.Lod, chunkData.ControlPixels34, out Mesh gMesh, out Mesh wMesh);
                 FillHalo36And34(cc.X, cc.Y, chunkData.Terrain, chunkData.Semantic, null);
-                TerrainV6MeshBuilder.BuildChunkTerrainMeshWithHalo36(cc.X, cc.Y, _mergedTerrain36, _mergedSemantic36, (TerrainV6LodLevel)cc.Lod, gMesh, controlSlice: slot.ControlSlice, planetId: _context.PlanetId);
+                TerrainV6MeshBuilder.BuildChunkTerrainMeshContinuous(_context.Source.Plan, cc.X, cc.Y, _mergedTerrain36, _mergedSemantic36, (TerrainV6LodLevel)cc.Lod, gMesh, controlSlice: slot.ControlSlice, planetId: _context.PlanetId);
                 bool hasWater = TerrainV6MeshBuilder.BuildChunkWaterMesh(_mergedTerrain34, (TerrainV6LodLevel)cc.Lod, wMesh);
                 _renderer.SetSlotWaterVisible(slot, hasWater);
                 RebuildChunkDetailCache(key, cc.X, cc.Y, (TerrainV6LodLevel)cc.Lod, slot.ControlSlice, chunkData.Hazard);
@@ -391,7 +408,7 @@ namespace GameLogic.Terrain
                 FillHalo36And34(cc.X, cc.Y, _mergedTerrain, _mergedSemantic, map);
 
                 var slot = _renderer.AcquireOrUpdateSlot(key, cc.X, cc.Y, cc.Lod, _mergedControl34, out Mesh gMesh, out Mesh wMesh);
-                TerrainV6MeshBuilder.BuildChunkTerrainMeshWithHalo36(cc.X, cc.Y, _mergedTerrain36, _mergedSemantic36, (TerrainV6LodLevel)cc.Lod, gMesh, controlSlice: slot.ControlSlice, planetId: _context.PlanetId);
+                TerrainV6MeshBuilder.BuildChunkTerrainMeshContinuous(_context.Source.Plan, cc.X, cc.Y, _mergedTerrain36, _mergedSemantic36, (TerrainV6LodLevel)cc.Lod, gMesh, controlSlice: slot.ControlSlice, planetId: _context.PlanetId);
                 bool hasWater = TerrainV6MeshBuilder.BuildChunkWaterMesh(_mergedTerrain34, (TerrainV6LodLevel)cc.Lod, wMesh);
                 _renderer.SetSlotWaterVisible(slot, hasWater);
                 RebuildChunkDetailCache(key, cc.X, cc.Y, (TerrainV6LodLevel)cc.Lod, slot.ControlSlice, logicChunk != null ? logicChunk.Pollution : baseData.Hazard);
@@ -771,6 +788,7 @@ namespace GameLogic.Terrain
             if (lod == TerrainV6LodLevel.Lod2_Coarse8) return;
 
             _detailEmitter.GenerateForChunk(
+                _context.Source.Plan,
                 _context.Source.Plan.PlanetSeed,
                 cx,
                 cy,
@@ -909,20 +927,18 @@ namespace GameLogic.Terrain
         private void AppendRotatedLandmarkCircles(in PlannedLandmarkSlot lm, Vector3[] localCircles)
         {
             if (localCircles == null || localCircles.Length == 0 || _activePropCircles.Count >= 480) return;
-            int rot = lm.Rotation90 & 3;
+            // 与 TerrainV6DetailBatchEmitter.WriteLandmarkInstance 的 quaternion.RotateY(YawDegrees) 严格同步任意角度旋转
+            float yawDeg = Mathf.Abs(lm.YawDegrees) > 1e-4f ? lm.YawDegrees : (lm.Rotation90 & 3) * 90f;
+            float rad = yawDeg * Mathf.Deg2Rad;
+            float cos = Mathf.Cos(rad);
+            float sin = Mathf.Sin(rad);
             for (int c = 0; c < localCircles.Length && _activePropCircles.Count < 480; c++)
             {
                 Vector3 lc = localCircles[c];
                 float dx = lc.x;
                 float dz = lc.y;
-                float rx, rz;
-                switch (rot)
-                {
-                    case 1: rx = dz; rz = -dx; break;
-                    case 2: rx = -dx; rz = -dz; break;
-                    case 3: rx = -dz; rz = dx; break;
-                    default: rx = dx; rz = dz; break;
-                }
+                float rx = dx * cos + dz * sin;
+                float rz = -dx * sin + dz * cos;
                 _activePropCircles.Add(new TerrainPropColliderCircle(lm.OriginX + 0.5f + rx, lm.OriginY + 0.5f + rz, lc.z));
             }
         }
