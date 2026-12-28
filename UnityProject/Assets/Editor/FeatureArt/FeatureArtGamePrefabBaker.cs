@@ -155,6 +155,7 @@ namespace BinGames.EditorTools.FeatureArt
             "p_aux", "p_drill", "p_blade", "p_turret", "p_cradle", "p_barrel", "p_mortar",
             "p_arm", "p_leg", "p_foot", "p_head", "p_door", "p_wing", "p_jaw", "p_claw",
             "p_cannon", "p_emitter", "p_module", "p_wheel", "p_fender", "p_track",
+            "p_sprocket", "p_idler", "p_roller",
             "p_suspend", "p_uplink", "p_skirt", "p_filler", "kit_",
             "p_thruster", "p_rotor", "p_piston", "p_shield", "p_pod", "p_crest", "p_ring", "p_spade",
         };
@@ -847,12 +848,16 @@ namespace BinGames.EditorTools.FeatureArt
 
             var matPath = $"{matFolder}/{canonical}_{safeName}.mat";
             var mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
-            var shader = Shader.Find(DefaultRuntimeShader);
+            var isTrackBelt = safeName.IndexOf("track_belt", StringComparison.OrdinalIgnoreCase) >= 0;
+            var preferredShaderName = isTrackBelt
+                ? BinGames.Presentation.PresentationMaterials.TrackScrollShader
+                : DefaultRuntimeShader;
+            var shader = Shader.Find(preferredShaderName) ?? Shader.Find(DefaultRuntimeShader);
             if (mat == null)
             {
                 if (shader == null)
                 {
-                    Debug.LogError($"[FeatureArtGamePrefabBaker] 找不到着色器 {DefaultRuntimeShader}，无法创建辅材 {matPath}");
+                    Debug.LogError($"[FeatureArtGamePrefabBaker] 找不到着色器 {preferredShaderName} / {DefaultRuntimeShader}，无法创建辅材 {matPath}");
                     return null;
                 }
 
@@ -904,6 +909,16 @@ namespace BinGames.EditorTools.FeatureArt
                 }
             }
 
+            if (isTrackBelt)
+            {
+                if (mat.HasProperty(BinGames.Presentation.PresentationMaterials.TrackScrollPropId))
+                {
+                    mat.SetFloat(BinGames.Presentation.PresentationMaterials.TrackScrollPropId, 0f);
+                }
+
+                EnsureMaterialTexturesRepeat(mat);
+            }
+
             EditorUtility.SetDirty(mat);
             if (srcMat != null)
             {
@@ -911,6 +926,43 @@ namespace BinGames.EditorTools.FeatureArt
             }
 
             return mat;
+        }
+
+        static void EnsureMaterialTexturesRepeat(Material mat)
+        {
+            if (mat == null)
+            {
+                return;
+            }
+
+            var propNames = new[] { "_BaseMap", "_MainTex", "_BumpMap", "_MetallicGlossMap", "_OcclusionMap", "_EmissionMap" };
+            var visitedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var prop in propNames)
+            {
+                if (!mat.HasProperty(prop))
+                {
+                    continue;
+                }
+
+                var tex = mat.GetTexture(prop);
+                if (tex == null)
+                {
+                    continue;
+                }
+
+                var path = AssetDatabase.GetAssetPath(tex);
+                if (string.IsNullOrEmpty(path) || !visitedPaths.Add(path))
+                {
+                    continue;
+                }
+
+                var ti = AssetImporter.GetAtPath(path) as TextureImporter;
+                if (ti != null && ti.wrapMode != TextureWrapMode.Repeat)
+                {
+                    ti.wrapMode = TextureWrapMode.Repeat;
+                    ti.SaveAndReimport();
+                }
+            }
         }
 
         static bool TryBindAuxDiskTextures(Material mat, string packageDir, string canonical, string baseMatName)

@@ -830,7 +830,8 @@ namespace BinGames.EditorTools.QA
                    || name == "Universal Render Pipeline/Particles/Unlit"
                    || name == "BinGames/SimBioGlass"
                    || name == "BinGames/SimInstancedUnlit"
-                   || name == "BinGames/UrpLeggedVatInstanced";
+                   || name == "BinGames/UrpLeggedVatInstanced"
+                   || name == "BinGames/UrpTrackScrollLit";
         }
 
         static Dictionary<string, List<string>> BuildRawAssetIndex()

@@ -70,6 +70,7 @@ namespace GameLogic.View.Presentation.Art
             _installed = true;
             ArtViewFactory.OnArtDressed += HandleArtDressed;
             ArtViewFactory.OnArtUndressed += HandleArtUndressed;
+            PresentationHooks.MachineViewAttached += HandleMachineViewAttached;
             BuildingWorkAnimModule.OnBeforeTick = SyncBuildingStatesFromCampaign;
             TurretRigModule.OnBeforeTick = SyncTurretsFromCampaign;
         }
@@ -83,6 +84,7 @@ namespace GameLogic.View.Presentation.Art
             _installed = false;
             ArtViewFactory.OnArtDressed -= HandleArtDressed;
             ArtViewFactory.OnArtUndressed -= HandleArtUndressed;
+            PresentationHooks.MachineViewAttached -= HandleMachineViewAttached;
             if (BuildingWorkAnimModule.OnBeforeTick == SyncBuildingStatesFromCampaign)
             {
                 BuildingWorkAnimModule.OnBeforeTick = null;
@@ -303,27 +305,38 @@ namespace GameLogic.View.Presentation.Art
                     && LocomotionDriverModule.ActiveInstance != null)
                 {
                     string lower = (contentId + "_" + assetId).ToLowerInvariant();
+                    InspectLocomotionNodes(anchor, out bool hasTrackNodes, out bool hasWheelNodes, out bool hasDrillNodes, out bool hasThrusterOrRotorNodes);
+
                     if (lower.Contains("legged"))
                     {
                         // 全平台统一入口：缓存命中则立即挂接 4 材质 VAT，未命中则经 IArtAssetSource 异步加载完再挂接
                         anyBound = true;
-                        AttachLeggedVatOverlayAsync(rec, anchor, logicKey).Forget();
+                        AttachLeggedVatOverlayAsync(rec, hitbox, anchor, logicKey).Forget();
                     }
-                    else if (lower.Contains("wheel") || lower.Contains("caravan"))
+                    else if (hasTrackNodes || lower.Contains("track") || lower.Contains("colossus"))
+                    {
+                        LocomotionDriverModule.ActiveInstance.RegisterTracked(logicKey, anchor);
+                        if (hasDrillNodes || lower.Contains("burrow"))
+                        {
+                            Transform modelChild = anchor.childCount > 0 ? anchor.GetChild(0) : null;
+                            LocomotionDriverModule.ActiveInstance.AttachHoverBurrowSpinner(logicKey, anchor, modelChild, enableHoverMotion: false);
+                        }
+                        rec.LocomotionKey = logicKey;
+                        anyBound = true;
+                    }
+                    else if (hasWheelNodes || lower.Contains("wheel") || lower.Contains("caravan"))
                     {
                         LocomotionDriverModule.ActiveInstance.RegisterWheeled(logicKey, anchor);
                         rec.LocomotionKey = logicKey;
                         anyBound = true;
                     }
-                    else if (lower.Contains("track"))
+                    else if (hasThrusterOrRotorNodes || hasDrillNodes
+                             || lower.Contains("hover") || lower.Contains("burrow")
+                             || lower.Contains("drone") || lower.Contains("worm")
+                             || lower.Contains("air") || lower.Contains("flyer"))
                     {
-                        LocomotionDriverModule.ActiveInstance.RegisterTracked(logicKey, anchor);
-                        rec.LocomotionKey = logicKey;
-                        anyBound = true;
-                    }
-                    else if (lower.Contains("hover") || lower.Contains("burrow") || lower.Contains("drone") || lower.Contains("worm"))
-                    {
-                        bool enableHover = lower.Contains("hover") || lower.Contains("drone");
+                        bool enableHover = lower.Contains("hover") || lower.Contains("drone")
+                                           || lower.Contains("air") || lower.Contains("flyer");
                         // 传入 Prefab 子节点作为 bodyNode，避免与 VehicleRigSystem Slot C 抢写 ArtAnchor 自身局部变换
                         Transform modelChild = anchor.childCount > 0 ? anchor.GetChild(0) : null;
                         LocomotionDriverModule.ActiveInstance.RegisterHoverBurrow(logicKey, anchor, modelChild, enableHover);
@@ -346,6 +359,29 @@ namespace GameLogic.View.Presentation.Art
             if (anyBound)
             {
                 Bindings[targetId] = rec;
+            }
+        }
+
+        private static void HandleMachineViewAttached(HomeValleyMachineMarker marker)
+        {
+            if (!_installed || marker?.View == null)
+            {
+                return;
+            }
+
+            int targetId = marker.View.gameObject.GetInstanceID();
+            if (!Bindings.TryGetValue(targetId, out BindingRecord rec))
+            {
+                return;
+            }
+
+            if (rec.LocomotionKey != 0 && rec.LocomotionKey != marker.LogicId)
+            {
+                if (LocomotionDriverModule.ActiveInstance != null
+                    && LocomotionDriverModule.ActiveInstance.RebindKey(rec.LocomotionKey, marker.LogicId))
+                {
+                    rec.LocomotionKey = marker.LogicId;
+                }
             }
         }
 
@@ -414,7 +450,7 @@ namespace GameLogic.View.Presentation.Art
             }
         }
 
-        private static async UniTaskVoid AttachLeggedVatOverlayAsync(BindingRecord rec, Transform anchor, int logicKey)
+        private static async UniTaskVoid AttachLeggedVatOverlayAsync(BindingRecord rec, GameObject hitbox, Transform anchor, int logicKey)
         {
             int tokenAtStart = rec.Token;
             bool loaded = await PreloadLeggedVatAssetsAsync();
@@ -433,16 +469,17 @@ namespace GameLogic.View.Presentation.Art
                 return;
             }
 
-            if (TryAttachLeggedVatOverlay(anchor, logicKey, _cachedVatMesh, _cachedVatMaterials,
+            int resolvedKey = hitbox != null && VehicleRigAdapter.TryGetLogicId(hitbox, out int mappedId) ? mappedId : logicKey;
+            if (TryAttachLeggedVatOverlay(anchor, resolvedKey, _cachedVatMesh, _cachedVatMaterials,
                 out GameObject vatGo, out Renderer vatRenderer, out MeshRenderer[] hiddenRenderers))
             {
                 rec.VatOverlayGo = vatGo;
                 rec.HiddenStaticLeggedRenderers = hiddenRenderers;
-                rec.LocomotionKey = logicKey;
+                rec.LocomotionKey = resolvedKey;
                 LocomotionDriverModule.ActiveInstance.RegisterLeggedVat(
-                    logicKey,
+                    resolvedKey,
                     vatRenderer,
-                    LeggedVatDriver.DeterministicPhase(logicKey),
+                    LeggedVatDriver.DeterministicPhase(resolvedKey),
                     usingMergedVat: true);
             }
         }
@@ -561,6 +598,79 @@ namespace GameLogic.View.Presentation.Art
                        && (buildingId.Length - colon - 1) == localKey.Length;
             }
             return false;
+        }
+
+        private static void InspectLocomotionNodes(
+            Transform root,
+            out bool hasTrackNodes,
+            out bool hasWheelNodes,
+            out bool hasDrillNodes,
+            out bool hasThrusterOrRotorNodes)
+        {
+            hasTrackNodes = false;
+            hasWheelNodes = false;
+            hasDrillNodes = false;
+            hasThrusterOrRotorNodes = false;
+            if (root == null)
+            {
+                return;
+            }
+
+            Transform[] all = root.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < all.Length; i++)
+            {
+                Transform t = all[i];
+                if (t == null || t == root)
+                {
+                    continue;
+                }
+
+                string lower = t.name.ToLowerInvariant();
+                if (lower.StartsWith("skt_", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (lower.Contains("p_track_belt")
+                    || lower.StartsWith("j_track", StringComparison.Ordinal)
+                    || lower.Contains("p_track"))
+                {
+                    hasTrackNodes = true;
+                }
+                else
+                {
+                    Renderer r = t.GetComponent<Renderer>();
+                    if (r != null)
+                    {
+                        Material[] mats = r.sharedMaterials;
+                        for (int m = 0; mats != null && m < mats.Length; m++)
+                        {
+                            if (mats[m] != null && mats[m].HasProperty(PresentationMaterials.TrackScrollPropId))
+                            {
+                                hasTrackNodes = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if ((lower.Contains("p_wheel") || lower.Contains("j_wheel")) && !lower.Contains("fender"))
+                {
+                    hasWheelNodes = true;
+                }
+
+                if (lower.Contains("j_drill") || lower.Contains("p_drill")
+                    || lower.Contains("cutter") || lower.Contains("auger")
+                    || lower.Contains("rotary_cutter_head"))
+                {
+                    hasDrillNodes = true;
+                }
+
+                if (lower.Contains("j_thruster") || lower.Contains("j_rotor"))
+                {
+                    hasThrusterOrRotorNodes = true;
+                }
+            }
         }
 
         private static bool HasTurretYawJoint(Transform root)

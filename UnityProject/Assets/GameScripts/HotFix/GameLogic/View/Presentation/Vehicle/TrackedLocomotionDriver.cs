@@ -6,39 +6,71 @@ using UnityEngine;
 namespace GameLogic.View.Presentation.Vehicle
 {
     /// <summary>
-    /// 履带式行走机构驱动器：按 MoveSpeed 与 TurnRate 计算左右履带差速滚速，
-    /// 同步驱动两侧负重轮/主动轮/诱导轮节点滚动（不做昂贵逐片履带网格形变）。
+    /// 履带式行走机构驱动器：按 MoveSpeed 与 TurnRate 计算左右履带差速线速度，
+    /// 1) 通过单个复用 MaterialPropertyBlock 零克隆/零 GC 写入每实例 _TrackScroll 驱动左右闭环履带带面 UV 滚动；
+    /// 2) 按各独立主动轮/诱导轮/负重轮自身包围盒半径同步差速滚动（保证大小轮与带面线速度一致）；
+    /// 3) 仅当无正式带面且无独立轮子时，对整体履带盒 j_track* 保留 ≤ 4mm 微振兜底。
     /// 遵循正式 Prefab 轴向：+X 为车头前向、+Z 为左、-Z 为右、+Y 为上。
     /// </summary>
     public sealed class TrackedLocomotionDriver
     {
         public const float DefaultWheelRadius = 0.22f;
         public const float DefaultTrackHalfWidth = 0.56f;
+        public const float DefaultTrackTileLength = 0.36f;
+        public const float MinWheelRadius = 0.06f;
+        public const float MaxWheelRadius = 0.45f;
+
+        private struct TrackBeltSlot
+        {
+            public Renderer Renderer;
+            public bool IsLeft;
+            public float TileLengthMeters;
+            public float Scroll;
+        }
 
         private struct RollerSlot
         {
             public Transform Node;
             public Quaternion BaseLocalRotation;
-            public Vector3 BaseLocalPosition;
+            public float Radius;
+            public float RollDeg;
             public bool IsLeft;
-            public bool IsTrackShell;
         }
 
-        private readonly List<RollerSlot> _rollers = new List<RollerSlot>(12);
+        private struct TrackShellSlot
+        {
+            public Transform Node;
+            public Vector3 BaseLocalPosition;
+            public bool IsLeft;
+        }
+
+        private static readonly MaterialPropertyBlock SharedMpb = new MaterialPropertyBlock();
+
+        private readonly List<TrackBeltSlot> _belts = new List<TrackBeltSlot>(4);
+        private readonly List<RollerSlot> _rollers = new List<RollerSlot>(16);
+        private readonly List<TrackShellSlot> _trackShells = new List<TrackShellSlot>(4);
+
         private float _wheelRadius = DefaultWheelRadius;
         private float _trackHalfWidth = DefaultTrackHalfWidth;
+        private float _leftBeltTileLen = DefaultTrackTileLength;
+        private float _rightBeltTileLen = DefaultTrackTileLength;
         private float _leftRollDeg;
         private float _rightRollDeg;
+        private float _leftBeltScroll;
+        private float _rightBeltScroll;
         private float _leftSpeed;
         private float _rightSpeed;
         private int _trackAssemblyCount;
 
+        public int BeltCount => _belts.Count;
         public int RollerCount => _rollers.Count;
         public int TrackAssemblyCount => _trackAssemblyCount;
         public float LeftSpeed => _leftSpeed;
         public float RightSpeed => _rightSpeed;
         public float LeftRollAngleDeg => _leftRollDeg;
         public float RightRollAngleDeg => _rightRollDeg;
+        public float LeftBeltScroll => _leftBeltScroll;
+        public float RightBeltScroll => _rightBeltScroll;
 
         /// <summary>
         /// 差速公式：俯视顺时针为右转（TurnRate &gt; 0），外侧左履带加速、内侧右履带减速。
@@ -61,12 +93,18 @@ namespace GameLogic.View.Presentation.Vehicle
             float wheelRadius = DefaultWheelRadius,
             float trackHalfWidth = DefaultTrackHalfWidth)
         {
+            _belts.Clear();
             _rollers.Clear();
+            _trackShells.Clear();
             _trackAssemblyCount = 0;
             _leftRollDeg = 0f;
             _rightRollDeg = 0f;
+            _leftBeltScroll = 0f;
+            _rightBeltScroll = 0f;
             _leftSpeed = 0f;
             _rightSpeed = 0f;
+            _leftBeltTileLen = DefaultTrackTileLength;
+            _rightBeltTileLen = DefaultTrackTileLength;
             _wheelRadius = Mathf.Max(0.05f, wheelRadius);
             _trackHalfWidth = Mathf.Max(0.1f, trackHalfWidth);
 
@@ -75,7 +113,12 @@ namespace GameLogic.View.Presentation.Vehicle
                 return;
             }
 
-            var candidates = new List<Transform>(12);
+            Transform modelSpace = ResolveModelSpaceRoot(root);
+            var rollerCandidates = new List<Transform>(16);
+            var trackShellCandidates = new List<Transform>(4);
+            bool hasLeftBeltTile = false;
+            bool hasRightBeltTile = false;
+
             Transform[] all = root.GetComponentsInChildren<Transform>(true);
             for (int i = 0; i < all.Length; i++)
             {
@@ -91,30 +134,59 @@ namespace GameLogic.View.Presentation.Vehicle
                     continue;
                 }
 
-                if (lower.Contains("p_track"))
+                Renderer renderer = t.GetComponent<Renderer>();
+                bool isBelt = renderer != null && (lower.Contains("p_track_belt") || HasTrackScrollProperty(renderer));
+                if (isBelt)
                 {
                     _trackAssemblyCount++;
+                    bool isLeft = InferIsLeft(lower, modelSpace.InverseTransformPoint(t.position).z);
+                    float tileLen = ResolveTileLength(renderer);
+                    if (isLeft && !hasLeftBeltTile)
+                    {
+                        _leftBeltTileLen = tileLen;
+                        hasLeftBeltTile = true;
+                    }
+                    else if (!isLeft && !hasRightBeltTile)
+                    {
+                        _rightBeltTileLen = tileLen;
+                        hasRightBeltTile = true;
+                    }
+
+                    _belts.Add(new TrackBeltSlot
+                    {
+                        Renderer = renderer,
+                        IsLeft = isLeft,
+                        TileLengthMeters = tileLen,
+                        Scroll = 0f,
+                    });
+                    ApplyBeltScroll(renderer, 0f);
                     continue;
                 }
 
                 if (lower.StartsWith("j_track", StringComparison.Ordinal))
                 {
                     _trackAssemblyCount++;
-                    candidates.Add(t);
+                    trackShellCandidates.Add(t);
+                    continue;
+                }
+
+                if (lower.Contains("p_track"))
+                {
+                    _trackAssemblyCount++;
                     continue;
                 }
 
                 if (IsRollerName(lower))
                 {
-                    candidates.Add(t);
+                    rollerCandidates.Add(t);
                 }
             }
 
-            var candidateSet = new HashSet<Transform>(candidates);
+            var candidateSet = new HashSet<Transform>(rollerCandidates);
             var parentsWithSpinChild = new HashSet<Transform>();
-            for (int i = 0; i < candidates.Count; i++)
+            for (int i = 0; i < rollerCandidates.Count; i++)
             {
-                Transform t = candidates[i];
+                Transform t = rollerCandidates[i];
                 if (t.name.ToLowerInvariant().Contains("spin"))
                 {
                     Transform p = t.parent;
@@ -130,25 +202,59 @@ namespace GameLogic.View.Presentation.Vehicle
                 }
             }
 
-            for (int i = 0; i < candidates.Count; i++)
+            for (int i = 0; i < rollerCandidates.Count; i++)
             {
-                Transform t = candidates[i];
+                Transform t = rollerCandidates[i];
                 if (parentsWithSpinChild.Contains(t))
                 {
                     continue;
                 }
 
                 string lower = t.name.ToLowerInvariant();
-                bool isTrackShell = lower.StartsWith("j_track", StringComparison.Ordinal);
-                bool isLeft = InferIsLeft(lower, root.InverseTransformPoint(t.position).z);
+                bool hasRollerAncestor = false;
+                Transform p = t.parent;
+                while (p != null && p != root)
+                {
+                    if (candidateSet.Contains(p))
+                    {
+                        hasRollerAncestor = true;
+                        break;
+                    }
+                    p = p.parent;
+                }
+
+                if (hasRollerAncestor && !lower.Contains("spin"))
+                {
+                    continue;
+                }
+
+                bool isLeft = InferIsLeft(lower, modelSpace.InverseTransformPoint(t.position).z);
+                float radius = ResolveRollerRadius(t, _wheelRadius);
                 _rollers.Add(new RollerSlot
                 {
                     Node = t,
                     BaseLocalRotation = t.localRotation,
-                    BaseLocalPosition = t.localPosition,
+                    Radius = radius,
+                    RollDeg = 0f,
                     IsLeft = isLeft,
-                    IsTrackShell = isTrackShell,
                 });
+            }
+
+            // 仅在既无正式带面又无独立负重轮时，保留旧整体履带盒 j_track* 的 ≤4mm 微振兜底
+            if (_belts.Count == 0 && _rollers.Count == 0)
+            {
+                for (int i = 0; i < trackShellCandidates.Count; i++)
+                {
+                    Transform t = trackShellCandidates[i];
+                    string lower = t.name.ToLowerInvariant();
+                    bool isLeft = InferIsLeft(lower, modelSpace.InverseTransformPoint(t.position).z);
+                    _trackShells.Add(new TrackShellSlot
+                    {
+                        Node = t,
+                        BaseLocalPosition = t.localPosition,
+                        IsLeft = isLeft,
+                    });
+                }
             }
         }
 
@@ -167,34 +273,71 @@ namespace GameLogic.View.Presentation.Vehicle
                 // 前进 +X 对应绕 +Z 负向滚动
                 _leftRollDeg = Mathf.Repeat(_leftRollDeg - _leftSpeed * dt * radToDegInvR, 360f);
                 _rightRollDeg = Mathf.Repeat(_rightRollDeg - _rightSpeed * dt * radToDegInvR, 360f);
+
+                _leftBeltScroll = Mathf.Repeat(_leftBeltScroll + (_leftSpeed * dt) / _leftBeltTileLen, 1f);
+                _rightBeltScroll = Mathf.Repeat(_rightBeltScroll + (_rightSpeed * dt) / _rightBeltTileLen, 1f);
             }
 
-            if (_rollers.Count == 0)
+            int beltCount = _belts.Count;
+            if (beltCount > 0)
             {
-                return;
+                for (int i = 0; i < beltCount; i++)
+                {
+                    TrackBeltSlot belt = _belts[i];
+                    if (belt.Renderer == null)
+                    {
+                        continue;
+                    }
+
+                    if (dt > 0f)
+                    {
+                        float sideSpeed = belt.IsLeft ? _leftSpeed : _rightSpeed;
+                        belt.Scroll = Mathf.Repeat(belt.Scroll + (sideSpeed * dt) / belt.TileLengthMeters, 1f);
+                        _belts[i] = belt;
+                    }
+
+                    ApplyBeltScroll(belt.Renderer, belt.Scroll);
+                }
             }
 
-            Quaternion leftRot = Quaternion.AngleAxis(_leftRollDeg, Vector3.forward);
-            Quaternion rightRot = Quaternion.AngleAxis(_rightRollDeg, Vector3.forward);
-
-            for (int i = 0; i < _rollers.Count; i++)
+            int rollerCount = _rollers.Count;
+            if (rollerCount > 0)
             {
-                RollerSlot slot = _rollers[i];
-                if (slot.Node == null)
+                for (int i = 0; i < rollerCount; i++)
                 {
-                    continue;
+                    RollerSlot slot = _rollers[i];
+                    if (slot.Node == null)
+                    {
+                        continue;
+                    }
+
+                    if (dt > 0f)
+                    {
+                        float sideSpeed = slot.IsLeft ? _leftSpeed : _rightSpeed;
+                        slot.RollDeg = Mathf.Repeat(slot.RollDeg - (sideSpeed * dt * Mathf.Rad2Deg) / slot.Radius, 360f);
+                        _rollers[i] = slot;
+                    }
+
+                    slot.Node.localRotation = Quaternion.AngleAxis(slot.RollDeg, Vector3.forward) * slot.BaseLocalRotation;
                 }
-                if (slot.IsTrackShell)
+            }
+            else if (beltCount == 0 && _trackShells.Count > 0)
+            {
+                // 兜底：无带面且无轮子节点时，对整体履带总成节点输出细微履带节拍机械微振（≤ 4mm）
+                for (int i = 0; i < _trackShells.Count; i++)
                 {
-                    // 整体履带总成节点（如 mch_player_tracked_base 的 j_track_l/r）：按该侧履带线速度输出细微履带节拍机械微振（≤ 4mm）
-                    float sideSpeed = slot.IsLeft ? _leftSpeed : _rightSpeed;
-                    float sidePhase = (slot.IsLeft ? _leftRollDeg : _rightRollDeg) * Mathf.Deg2Rad * 2f;
-                    float vib = Mathf.Abs(sideSpeed) > 0.05f ? Mathf.Sin(sidePhase) * 0.004f * Mathf.Clamp01(Mathf.Abs(sideSpeed) / 1.5f) : 0f;
-                    slot.Node.localPosition = slot.BaseLocalPosition + new Vector3(0f, vib, 0f);
-                }
-                else
-                {
-                    slot.Node.localRotation = (slot.IsLeft ? leftRot : rightRot) * slot.BaseLocalRotation;
+                    TrackShellSlot shell = _trackShells[i];
+                    if (shell.Node == null)
+                    {
+                        continue;
+                    }
+
+                    float sideSpeed = shell.IsLeft ? _leftSpeed : _rightSpeed;
+                    float sidePhase = (shell.IsLeft ? _leftRollDeg : _rightRollDeg) * Mathf.Deg2Rad * 2f;
+                    float vib = Mathf.Abs(sideSpeed) > 0.05f
+                        ? Mathf.Sin(sidePhase) * 0.004f * Mathf.Clamp01(Mathf.Abs(sideSpeed) / 1.5f)
+                        : 0f;
+                    shell.Node.localPosition = shell.BaseLocalPosition + new Vector3(0f, vib, 0f);
                 }
             }
         }
@@ -203,40 +346,158 @@ namespace GameLogic.View.Presentation.Vehicle
         {
             _leftRollDeg = 0f;
             _rightRollDeg = 0f;
+            _leftBeltScroll = 0f;
+            _rightBeltScroll = 0f;
             _leftSpeed = 0f;
             _rightSpeed = 0f;
+
+            for (int i = 0; i < _belts.Count; i++)
+            {
+                TrackBeltSlot belt = _belts[i];
+                belt.Scroll = 0f;
+                _belts[i] = belt;
+                if (belt.Renderer != null)
+                {
+                    ApplyBeltScroll(belt.Renderer, 0f);
+                }
+            }
+
             for (int i = 0; i < _rollers.Count; i++)
             {
                 RollerSlot slot = _rollers[i];
+                slot.RollDeg = 0f;
+                _rollers[i] = slot;
                 if (slot.Node != null)
                 {
                     slot.Node.localRotation = slot.BaseLocalRotation;
-                    if (slot.IsTrackShell)
-                    {
-                        slot.Node.localPosition = slot.BaseLocalPosition;
-                    }
+                }
+            }
+
+            for (int i = 0; i < _trackShells.Count; i++)
+            {
+                TrackShellSlot shell = _trackShells[i];
+                if (shell.Node != null)
+                {
+                    shell.Node.localPosition = shell.BaseLocalPosition;
                 }
             }
         }
 
+        private static void ApplyBeltScroll(Renderer renderer, float scroll)
+        {
+            renderer.GetPropertyBlock(SharedMpb);
+            SharedMpb.SetFloat(PresentationMaterials.TrackScrollPropId, scroll);
+            renderer.SetPropertyBlock(SharedMpb);
+        }
+
+        private static bool HasTrackScrollProperty(Renderer renderer)
+        {
+            Material[] mats = renderer.sharedMaterials;
+            if (mats == null)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < mats.Length; i++)
+            {
+                Material m = mats[i];
+                if (m != null && m.HasProperty(PresentationMaterials.TrackScrollPropId))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static float ResolveTileLength(Renderer renderer)
+        {
+            Material[] mats = renderer.sharedMaterials;
+            if (mats != null)
+            {
+                for (int i = 0; i < mats.Length; i++)
+                {
+                    Material m = mats[i];
+                    if (m != null && m.HasProperty(PresentationMaterials.TrackTileLengthPropId))
+                    {
+                        float v = m.GetFloat(PresentationMaterials.TrackTileLengthPropId);
+                        if (v > 0.01f)
+                        {
+                            return Mathf.Clamp(v, 0.05f, 4f);
+                        }
+                    }
+                }
+            }
+
+            return DefaultTrackTileLength;
+        }
+
+        private static float ResolveRollerRadius(Transform node, float fallbackRadius)
+        {
+            MeshFilter mf = node.GetComponent<MeshFilter>();
+            if (mf != null && mf.sharedMesh != null)
+            {
+                float extY = mf.sharedMesh.bounds.extents.y;
+                if (extY > 1e-4f)
+                {
+                    return Mathf.Clamp(extY, MinWheelRadius, MaxWheelRadius);
+                }
+            }
+
+            return fallbackRadius;
+        }
+
+        private static Transform ResolveModelSpaceRoot(Transform root)
+        {
+            if (root != null && string.Equals(root.name, "ArtAnchor", StringComparison.Ordinal) && root.childCount > 0)
+            {
+                return root.GetChild(0);
+            }
+
+            return root;
+        }
+
         private static bool IsRollerName(string lower)
         {
-            return lower.Contains("wheel")
-                   || lower.Contains("roller")
-                   || lower.Contains("sprocket")
-                   || lower.Contains("idler");
+            if (lower.Contains("fender") || lower.Contains("frame") || lower.Contains("belt"))
+            {
+                return false;
+            }
+
+            return lower.Contains("sprocket")
+                   || lower.Contains("idler")
+                   || lower.Contains("wheel")
+                   || lower.Contains("roller");
         }
 
         private static bool InferIsLeft(string lower, float localZ)
         {
-            if (lower.Contains("_fl") || lower.Contains("_ml") || lower.Contains("_rl") || lower.Contains("_l") || lower.Contains("left"))
+            if (lower.EndsWith("_l", StringComparison.Ordinal)
+                || lower.EndsWith("_fl", StringComparison.Ordinal)
+                || lower.EndsWith("_ml", StringComparison.Ordinal)
+                || lower.EndsWith("_rl", StringComparison.Ordinal)
+                || lower.Contains("_fl_")
+                || lower.Contains("_ml_")
+                || lower.Contains("_rl_")
+                || lower.Contains("_l_")
+                || lower.Contains("left"))
             {
                 return true;
             }
-            if (lower.Contains("_fr") || lower.Contains("_mr") || lower.Contains("_rr") || lower.Contains("_r") || lower.Contains("right"))
+
+            if (lower.EndsWith("_r", StringComparison.Ordinal)
+                || lower.EndsWith("_fr", StringComparison.Ordinal)
+                || lower.EndsWith("_mr", StringComparison.Ordinal)
+                || lower.EndsWith("_rr", StringComparison.Ordinal)
+                || lower.Contains("_fr_")
+                || lower.Contains("_mr_")
+                || lower.Contains("_rr_")
+                || lower.Contains("_r_")
+                || lower.Contains("right"))
             {
                 return false;
             }
+
             return localZ >= 0f;
         }
     }

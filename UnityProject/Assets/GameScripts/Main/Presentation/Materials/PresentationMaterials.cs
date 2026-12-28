@@ -31,6 +31,11 @@ namespace BinGames.Presentation
         /// <summary>PL-RP-02：引用 URP Lit 的 Resources 材质，只为把 URP Lit 带进 Player 构建（运行时 Shader.Find 找得到）；不在运行时加载。</summary>
         public const string UrpLitKeepResource = "PL_UrpLitKeep";
 
+        /// <summary>URP PBR 每实例履带带面 UV 滚动着色器（已加入 AlwaysIncludedShaders 防 Player Build 剥离）。</summary>
+        public const string TrackScrollShader = "BinGames/UrpTrackScrollLit";
+        public static readonly int TrackScrollPropId = Shader.PropertyToID("_TrackScroll");
+        public static readonly int TrackTileLengthPropId = Shader.PropertyToID("_TrackTileLength");
+
         public static bool IsBuiltIn => GraphicsSettings.currentRenderPipeline == null;
 
         public static int Count => Cache.Count;
@@ -89,6 +94,20 @@ namespace BinGames.Presentation
                 }
             }
             return FindSoftParticleShader();
+        }
+
+        /// <summary>返回支持每实例 MPB 履带 UV 滚动的 5 通道 URP PBR 履带带面着色器（找不到退回 Lit）。</summary>
+        public static Shader FindTrackScrollShader()
+        {
+            if (!IsBuiltIn)
+            {
+                Shader s = Shader.Find(TrackScrollShader);
+                if (s != null)
+                {
+                    return s;
+                }
+            }
+            return FindShader(PresentationMaterialUse.Lit);
         }
 
         public static Material Get(PresentationMaterialUse use, Color color)

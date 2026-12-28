@@ -11802,7 +11802,7 @@
             "notes": "宽履带重装机器，正面巨大的方形盾甲，侧面装甲裙板，正面几乎看不到弱点",
             "designId": "enm_foundry_armor_machine",
             "faction": "铸造",
-            "requirementStatus": "待验收",
+            "requirementStatus": "已绑定",
             "designSources": [
                 "production/design/art-rules/05-提示词-机器与角色.md:94",
                 "TEngine/UnityProject/DesignDocs/fullgame/FG09_Factions_Enemies_Leaders.md:105"
@@ -11820,7 +11820,7 @@
             "notes": "宽履带重装机器，正面巨大的方形盾甲，侧面装甲裙板，正面几乎看不到弱点",
             "designId": "enm_foundry_armor_machine_base",
             "faction": "铸造",
-            "requirementStatus": "待制作",
+            "requirementStatus": "已绑定",
             "designSources": [
                 "production/design/art-rules/05-提示词-机器与角色.md:94",
                 "TEngine/UnityProject/DesignDocs/fullgame/FG09_Factions_Enemies_Leaders.md:105"
@@ -11856,7 +11856,7 @@
             "notes": "中型履带维修车，车顶一条焊接机械臂，车尾拖着零件拖斗",
             "designId": "enm_foundry_repair_machine",
             "faction": "铸造",
-            "requirementStatus": "待验收",
+            "requirementStatus": "已绑定",
             "designSources": [
                 "production/design/art-rules/05-提示词-机器与角色.md:95",
                 "TEngine/UnityProject/DesignDocs/fullgame/FG09_Factions_Enemies_Leaders.md:105"
@@ -11874,7 +11874,7 @@
             "notes": "中型履带维修车，车顶一条焊接机械臂，车尾拖着零件拖斗",
             "designId": "enm_foundry_repair_machine_base",
             "faction": "铸造",
-            "requirementStatus": "待制作",
+            "requirementStatus": "已绑定",
             "designSources": [
                 "production/design/art-rules/05-提示词-机器与角色.md:95",
                 "TEngine/UnityProject/DesignDocs/fullgame/FG09_Factions_Enemies_Leaders.md:105"
@@ -11964,7 +11964,7 @@
             "notes": "履带车体后部一个布雷滑槽，车顶堆着圆盘形地雷",
             "designId": "enm_foundry_mine_layer",
             "faction": "铸造",
-            "requirementStatus": "待验收",
+            "requirementStatus": "已绑定",
             "designSources": [
                 "production/design/art-rules/05-提示词-机器与角色.md:97",
                 "TEngine/UnityProject/DesignDocs/fullgame/FG09_Factions_Enemies_Leaders.md:105"
@@ -11982,7 +11982,7 @@
             "notes": "履带车体后部一个布雷滑槽，车顶堆着圆盘形地雷",
             "designId": "enm_foundry_mine_layer_base",
             "faction": "铸造",
-            "requirementStatus": "待制作",
+            "requirementStatus": "已绑定",
             "designSources": [
                 "production/design/art-rules/05-提示词-机器与角色.md:97",
                 "TEngine/UnityProject/DesignDocs/fullgame/FG09_Factions_Enemies_Leaders.md:105"
@@ -12072,7 +12072,7 @@
             "notes": "小型履带车，车上是自动装弹机械臂和弹药架",
             "designId": "enm_foundry_loader",
             "faction": "铸造",
-            "requirementStatus": "待验收",
+            "requirementStatus": "已绑定",
             "designSources": [
                 "production/design/art-rules/05-提示词-机器与角色.md:99",
                 "TEngine/UnityProject/DesignDocs/fullgame/FG09_Factions_Enemies_Leaders.md:105"
@@ -12090,7 +12090,7 @@
             "notes": "小型履带车，车上是自动装弹机械臂和弹药架",
             "designId": "enm_foundry_loader_base",
             "faction": "铸造",
-            "requirementStatus": "待制作",
+            "requirementStatus": "已绑定",
             "designSources": [
                 "production/design/art-rules/05-提示词-机器与角色.md:99",
                 "TEngine/UnityProject/DesignDocs/fullgame/FG09_Factions_Enemies_Leaders.md:105"
@@ -12126,7 +12126,7 @@
             "notes": "巨型四足步行机，正面层层叠叠的厚重装甲几乎免伤，背部一组暴露的散热口是弱点，冲锋前身体压低蓄力",
             "designId": "enm_foundry_siege_elite",
             "faction": "铸造",
-            "requirementStatus": "待验收",
+            "requirementStatus": "已绑定",
             "designSources": [
                 "production/design/art-rules/05-提示词-机器与角色.md:100",
                 "TEngine/UnityProject/DesignDocs/fullgame/FG09_Factions_Enemies_Leaders.md:105"
@@ -12144,7 +12144,7 @@
             "notes": "巨型四足步行机，正面层层叠叠的厚重装甲几乎免伤，背部一组暴露的散热口是弱点，冲锋前身体压低蓄力",
             "designId": "enm_foundry_siege_elite_base",
             "faction": "铸造",
-            "requirementStatus": "待制作",
+            "requirementStatus": "已绑定",
             "designSources": [
                 "production/design/art-rules/05-提示词-机器与角色.md:100",
                 "TEngine/UnityProject/DesignDocs/fullgame/FG09_Factions_Enemies_Leaders.md:105"
@@ -12588,7 +12588,7 @@
             "notes": "缓慢移动的机柜式机器，外露的服务器模块和线缆，顶部散热鳍全开，周围有一圈红色光环",
             "designId": "enm_overclocked_compute_node",
             "faction": "超频",
-            "requirementStatus": "待验收",
+            "requirementStatus": "已绑定",
             "designSources": [
                 "production/design/art-rules/05-提示词-机器与角色.md:128",
                 "TEngine/UnityProject/DesignDocs/fullgame/FG09_Factions_Enemies_Leaders.md:177"
@@ -12606,7 +12606,7 @@
             "notes": "缓慢移动的机柜式机器，外露的服务器模块和线缆，顶部散热鳍全开，周围有一圈红色光环",
             "designId": "enm_overclocked_compute_node_base",
             "faction": "超频",
-            "requirementStatus": "待制作",
+            "requirementStatus": "已绑定",
             "designSources": [
                 "production/design/art-rules/05-提示词-机器与角色.md:128",
                 "TEngine/UnityProject/DesignDocs/fullgame/FG09_Factions_Enemies_Leaders.md:177"

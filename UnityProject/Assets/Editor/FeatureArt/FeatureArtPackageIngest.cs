@@ -764,10 +764,16 @@ namespace BinGames.EditorTools.FeatureArt
                         continue;
                     }
 
+                    var mLower = (mm.name ?? "").ToLowerInvariant();
+                    var isTrackBeltMat = mLower.Contains("track_belt");
                     var shaderName = mm.shader != null ? mm.shader.name : "null";
-                    if (!string.Equals(shaderName, "Universal Render Pipeline/Lit", StringComparison.Ordinal))
+                    var shaderAllowed = string.Equals(shaderName, "Universal Render Pipeline/Lit", StringComparison.Ordinal)
+                                        || (isTrackBeltMat && string.Equals(shaderName, BinGames.Presentation.PresentationMaterials.TrackScrollShader, StringComparison.Ordinal));
+                    if (!shaderAllowed)
                     {
-                        error = $"材质 {mm.name} 的着色器为 {shaderName}（期望 Universal Render Pipeline/Lit）。";
+                        error = isTrackBeltMat
+                            ? $"履带带面材质 {mm.name} 的着色器为 {shaderName}（期望 {BinGames.Presentation.PresentationMaterials.TrackScrollShader} 或 Universal Render Pipeline/Lit）。"
+                            : $"材质 {mm.name} 的着色器为 {shaderName}（期望 Universal Render Pipeline/Lit）。";
                         return false;
                     }
 
@@ -777,7 +783,6 @@ namespace BinGames.EditorTools.FeatureArt
                         return false;
                     }
 
-                    var mLower = (mm.name ?? "").ToLowerInvariant();
                     var isAuxMat = mLower.StartsWith("aux_", StringComparison.Ordinal)
                                    || mLower.StartsWith("kit_", StringComparison.Ordinal)
                                    || mLower.StartsWith(cLower + "_aux_", StringComparison.Ordinal)

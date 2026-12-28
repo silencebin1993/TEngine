@@ -137,6 +137,10 @@ namespace BinGames.PresentationLab.ArtPreview
         private Transform _singleBarrelsNode;
         private Quaternion _singleTurretBaseRot = Quaternion.identity;
         private Quaternion _singleBarrelsBaseRot = Quaternion.identity;
+        private readonly List<PreviewWheelPart> _singleWheels = new List<PreviewWheelPart>();
+        private readonly List<PreviewBeltPart> _singleBelts = new List<PreviewBeltPart>();
+        private readonly MaterialPropertyBlock _previewMpb = new MaterialPropertyBlock();
+        private bool _previewAnimWasActive;
         private ArtMeshStats _currentStats;
         private ArtMeshStats _lowPolyStats;
         private ArtMeshStats _highPolyStats;
@@ -186,6 +190,21 @@ namespace BinGames.PresentationLab.ArtPreview
             public Transform Node;
             public Vector3 BaseLocalPos;
             public Vector3 ExplodeDir;
+        }
+
+        private struct PreviewWheelPart
+        {
+            public Transform Node;
+            public Quaternion BaseLocalRot;
+            public float Radius;
+            public float RollDeg;
+        }
+
+        private struct PreviewBeltPart
+        {
+            public Renderer Renderer;
+            public float TileLength;
+            public float Scroll;
         }
 
         private struct SwarmPrefabUnit
@@ -1087,6 +1106,9 @@ namespace BinGames.PresentationLab.ArtPreview
 
             _singleParts.Clear();
             _singleSockets.Clear();
+            _singleWheels.Clear();
+            _singleBelts.Clear();
+            _previewAnimWasActive = false;
             _singleTurretYawNode = null;
             _singleBarrelsNode = null;
 
@@ -1107,9 +1129,10 @@ namespace BinGames.PresentationLab.ArtPreview
                 });
             }
 
+            var wheelCandidates = new List<Transform>();
             foreach (var t in _singleRoot.GetComponentsInChildren<Transform>(true))
             {
-                if (t == null)
+                if (t == null || t == _singleRoot.transform)
                 {
                     continue;
                 }
@@ -1117,8 +1140,10 @@ namespace BinGames.PresentationLab.ArtPreview
                 if (t.name.StartsWith("skt_", StringComparison.OrdinalIgnoreCase))
                 {
                     _singleSockets.Add(t);
+                    continue;
                 }
-                else if (_singleTurretYawNode == null && string.Equals(t.name, "p_turret", StringComparison.OrdinalIgnoreCase))
+
+                if (_singleTurretYawNode == null && string.Equals(t.name, "p_turret", StringComparison.OrdinalIgnoreCase))
                 {
                     _singleTurretYawNode = t;
                     _singleTurretBaseRot = t.localRotation;
@@ -1128,6 +1153,65 @@ namespace BinGames.PresentationLab.ArtPreview
                     _singleBarrelsNode = t;
                     _singleBarrelsBaseRot = t.localRotation;
                 }
+
+                string lower = t.name.ToLowerInvariant();
+                Renderer r = t.GetComponent<Renderer>();
+                if (r != null && (lower.Contains("p_track_belt") || HasTrackScrollProperty(r)))
+                {
+                    _singleBelts.Add(new PreviewBeltPart
+                    {
+                        Renderer = r,
+                        TileLength = ResolveTrackTileLength(r),
+                        Scroll = 0f,
+                    });
+                    r.GetPropertyBlock(_previewMpb);
+                    _previewMpb.SetFloat(PresentationMaterials.TrackScrollPropId, 0f);
+                    r.SetPropertyBlock(_previewMpb);
+                    continue;
+                }
+
+                if (!lower.Contains("fender") && !lower.Contains("frame") && !lower.Contains("belt")
+                    && (lower.Contains("sprocket") || lower.Contains("idler") || lower.Contains("wheel") || lower.Contains("roller")))
+                {
+                    wheelCandidates.Add(t);
+                }
+            }
+
+            var wheelSet = new HashSet<Transform>(wheelCandidates);
+            for (int i = 0; i < wheelCandidates.Count; i++)
+            {
+                Transform wt = wheelCandidates[i];
+                bool hasWheelParent = false;
+                Transform p = wt.parent;
+                while (p != null && p != _singleRoot.transform)
+                {
+                    if (wheelSet.Contains(p))
+                    {
+                        hasWheelParent = true;
+                        break;
+                    }
+                    p = p.parent;
+                }
+
+                if (hasWheelParent && !wt.name.ToLowerInvariant().Contains("spin"))
+                {
+                    continue;
+                }
+
+                float radius = 0.22f;
+                MeshFilter wmf = wt.GetComponent<MeshFilter>();
+                if (wmf != null && wmf.sharedMesh != null && wmf.sharedMesh.bounds.extents.y > 1e-4f)
+                {
+                    radius = Mathf.Clamp(wmf.sharedMesh.bounds.extents.y, 0.06f, 0.45f);
+                }
+
+                _singleWheels.Add(new PreviewWheelPart
+                {
+                    Node = wt,
+                    BaseLocalRot = wt.localRotation,
+                    Radius = radius,
+                    RollDeg = 0f,
+                });
             }
 
             CacheOriginalMaterials();
@@ -1520,11 +1604,67 @@ namespace BinGames.PresentationLab.ArtPreview
                         float pitch = Mathf.Sin(t * 2.1f) * 3.5f;
                         _singleBarrelsNode.localRotation = _singleBarrelsBaseRot * Quaternion.Euler(0f, 0f, pitch);
                     }
+
+                    const float previewCruiseSpeed = 1.8f;
+                    float dt = Time.unscaledDeltaTime;
+                    for (int i = 0; i < _singleBelts.Count; i++)
+                    {
+                        PreviewBeltPart belt = _singleBelts[i];
+                        if (belt.Renderer == null)
+                        {
+                            continue;
+                        }
+                        belt.Scroll = Mathf.Repeat(belt.Scroll + (previewCruiseSpeed * dt) / belt.TileLength, 1f);
+                        _singleBelts[i] = belt;
+                        belt.Renderer.GetPropertyBlock(_previewMpb);
+                        _previewMpb.SetFloat(PresentationMaterials.TrackScrollPropId, belt.Scroll);
+                        belt.Renderer.SetPropertyBlock(_previewMpb);
+                    }
+
+                    for (int i = 0; i < _singleWheels.Count; i++)
+                    {
+                        PreviewWheelPart wheel = _singleWheels[i];
+                        if (wheel.Node == null)
+                        {
+                            continue;
+                        }
+                        wheel.RollDeg = Mathf.Repeat(wheel.RollDeg - (previewCruiseSpeed * dt / wheel.Radius) * Mathf.Rad2Deg, 360f);
+                        _singleWheels[i] = wheel;
+                        wheel.Node.localRotation = Quaternion.AngleAxis(wheel.RollDeg, Vector3.forward) * wheel.BaseLocalRot;
+                    }
+
+                    _previewAnimWasActive = true;
                 }
                 else
                 {
                     if (_singleTurretYawNode != null) _singleTurretYawNode.localRotation = _singleTurretBaseRot;
                     if (_singleBarrelsNode != null) _singleBarrelsNode.localRotation = _singleBarrelsBaseRot;
+                    if (_previewAnimWasActive)
+                    {
+                        for (int i = 0; i < _singleBelts.Count; i++)
+                        {
+                            PreviewBeltPart belt = _singleBelts[i];
+                            belt.Scroll = 0f;
+                            _singleBelts[i] = belt;
+                            if (belt.Renderer != null)
+                            {
+                                belt.Renderer.GetPropertyBlock(_previewMpb);
+                                _previewMpb.SetFloat(PresentationMaterials.TrackScrollPropId, 0f);
+                                belt.Renderer.SetPropertyBlock(_previewMpb);
+                            }
+                        }
+                        for (int i = 0; i < _singleWheels.Count; i++)
+                        {
+                            PreviewWheelPart wheel = _singleWheels[i];
+                            wheel.RollDeg = 0f;
+                            _singleWheels[i] = wheel;
+                            if (wheel.Node != null)
+                            {
+                                wheel.Node.localRotation = wheel.BaseLocalRot;
+                            }
+                        }
+                        _previewAnimWasActive = false;
+                    }
                 }
             }
             else if (Mode == PreviewMode.SwarmBenchmark && RenderPath == SwarmRenderPath.PrefabInstances)
@@ -1664,9 +1804,42 @@ namespace BinGames.PresentationLab.ArtPreview
             }
             _singleParts.Clear();
             _singleSockets.Clear();
+            _singleWheels.Clear();
+            _singleBelts.Clear();
+            _previewAnimWasActive = false;
             _swarmPrefabUnits.Clear();
             _instancedParts.Clear();
             _instancedOverrideCount = 0;
+        }
+
+        private static bool HasTrackScrollProperty(Renderer renderer)
+        {
+            Material[] mats = renderer.sharedMaterials;
+            for (int i = 0; mats != null && i < mats.Length; i++)
+            {
+                if (mats[i] != null && mats[i].HasProperty(PresentationMaterials.TrackScrollPropId))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static float ResolveTrackTileLength(Renderer renderer)
+        {
+            Material[] mats = renderer.sharedMaterials;
+            for (int i = 0; mats != null && i < mats.Length; i++)
+            {
+                if (mats[i] != null && mats[i].HasProperty(PresentationMaterials.TrackTileLengthPropId))
+                {
+                    float v = mats[i].GetFloat(PresentationMaterials.TrackTileLengthPropId);
+                    if (v > 0.01f)
+                    {
+                        return Mathf.Clamp(v, 0.05f, 4f);
+                    }
+                }
+            }
+            return 0.36f;
         }
 
         private void CleanupStage()

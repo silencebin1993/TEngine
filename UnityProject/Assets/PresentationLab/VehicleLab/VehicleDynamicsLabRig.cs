@@ -96,7 +96,17 @@ namespace BinGames.PresentationLab
         {
             public Transform Node;
             public Quaternion BaseRot;
+            public float Radius;
+            public float RollDeg;
             public bool IsFront;
+            public bool IsTrackWheel;
+        }
+
+        private struct BeltPart
+        {
+            public Renderer Renderer;
+            public float TileLength;
+            public float Scroll;
         }
 
         private struct SpinnerPart
@@ -112,6 +122,7 @@ namespace BinGames.PresentationLab
             public Transform BodyPivot;
             public Transform ModelNode;
             public WheelPart[] Wheels;
+            public BeltPart[] Belts;
             public SpinnerPart[] Spinners;
             public Transform[] Thrusters;
             public Quaternion[] ThrusterBaseRots;
@@ -787,7 +798,8 @@ namespace BinGames.PresentationLab
             GameObject bodyPivot = CreateDontSaveObject("BodyPivot", root.transform);
             Transform modelNode = bodyPivot.transform;
 
-            var wheels = new List<WheelPart>(6);
+            var wheels = new List<WheelPart>(16);
+            var belts = new List<BeltPart>(4);
             var spinners = new List<SpinnerPart>(4);
             var thrusters = new List<Transform>(4);
 
@@ -815,6 +827,7 @@ namespace BinGames.PresentationLab
                     }
                 }
 
+                _mpb ??= new MaterialPropertyBlock();
                 Transform[] all = instance.GetComponentsInChildren<Transform>(true);
                 for (int i = 0; i < all.Length; i++)
                 {
@@ -828,10 +841,36 @@ namespace BinGames.PresentationLab
                     {
                         continue;
                     }
-                    if (lower.Contains("wheel") && !lower.Contains("fender"))
+
+                    Renderer r = t.GetComponent<Renderer>();
+                    if (r != null && (lower.Contains("p_track_belt") || HasTrackScrollProp(r)))
                     {
-                        bool isFront = lower.Contains("_fl") || lower.Contains("_fr") || lower.Contains("front");
-                        wheels.Add(new WheelPart { Node = t, BaseRot = t.localRotation, IsFront = isFront });
+                        float tileLen = ResolveTrackTileLength(r);
+                        belts.Add(new BeltPart { Renderer = r, TileLength = tileLen, Scroll = 0f });
+                        r.GetPropertyBlock(_mpb);
+                        _mpb.SetFloat(PresentationMaterials.TrackScrollPropId, 0f);
+                        r.SetPropertyBlock(_mpb);
+                        continue;
+                    }
+
+                    if (!lower.Contains("fender") && !lower.Contains("frame") && !lower.Contains("belt")
+                        && (lower.Contains("sprocket") || lower.Contains("idler") || lower.Contains("wheel") || lower.Contains("roller")))
+                    {
+                        bool isTrackWheel = arch == VehicleArchetype.Track
+                                            || lower.Contains("sprocket")
+                                            || lower.Contains("idler")
+                                            || lower.Contains("roller");
+                        bool isFront = !isTrackWheel && (lower.Contains("_fl") || lower.Contains("_fr") || lower.Contains("front"));
+                        float radius = ResolveWheelRadius(t, isTrackWheel ? 0.22f : WheelRadius);
+                        wheels.Add(new WheelPart
+                        {
+                            Node = t,
+                            BaseRot = t.localRotation,
+                            Radius = radius,
+                            RollDeg = 0f,
+                            IsFront = isFront,
+                            IsTrackWheel = isTrackWheel,
+                        });
                     }
                     else if (lower.Contains("j_drill") || lower.Contains("j_cutter") || lower.Contains("rotary_cutter"))
                     {
@@ -857,6 +896,7 @@ namespace BinGames.PresentationLab
                 BodyPivot = bodyPivot.transform,
                 ModelNode = modelNode,
                 Wheels = wheels.ToArray(),
+                Belts = belts.ToArray(),
                 Spinners = spinners.ToArray(),
                 Thrusters = thrusters.ToArray(),
                 ThrusterBaseRots = thrusterBaseRots,
@@ -900,21 +940,43 @@ namespace BinGames.PresentationLab
 
         private void DriveVehicleParts(DemoVehicle v, float gameDt, float signedSpeed, float steerDeg, int index)
         {
-            if (gameDt > 0f && v.Wheels.Length > 0)
+            if (gameDt > 0f && v.Belts != null && v.Belts.Length > 0)
+            {
+                _mpb ??= new MaterialPropertyBlock();
+                for (int b = 0; b < v.Belts.Length; b++)
+                {
+                    BeltPart bp = v.Belts[b];
+                    if (bp.Renderer == null)
+                    {
+                        continue;
+                    }
+                    bp.Scroll = Mathf.Repeat(bp.Scroll + (signedSpeed * gameDt) / bp.TileLength, 1f);
+                    v.Belts[b] = bp;
+                    bp.Renderer.GetPropertyBlock(_mpb);
+                    _mpb.SetFloat(PresentationMaterials.TrackScrollPropId, bp.Scroll);
+                    bp.Renderer.SetPropertyBlock(_mpb);
+                }
+            }
+
+            if (gameDt > 0f && v.Wheels != null && v.Wheels.Length > 0)
             {
                 // 正式 Prefab 遵循 +X 车头、+Z 左轴：前进对应绕 +Z 负角滚动
                 float deltaDeg = (signedSpeed * gameDt / WheelRadius) * Mathf.Rad2Deg;
                 v.WheelAngleDeg = Mathf.Repeat(v.WheelAngleDeg - deltaDeg, 360f);
-                Quaternion spin = Quaternion.AngleAxis(v.WheelAngleDeg, Vector3.forward);
-                Quaternion frontCombined = Quaternion.AngleAxis(Mathf.Clamp(steerDeg, -MaxSteerDeg, MaxSteerDeg), Vector3.up) * spin;
+                Quaternion steerRot = Quaternion.AngleAxis(Mathf.Clamp(steerDeg, -MaxSteerDeg, MaxSteerDeg), Vector3.up);
 
                 for (int w = 0; w < v.Wheels.Length; w++)
                 {
                     WheelPart wp = v.Wheels[w];
-                    if (wp.Node != null)
+                    if (wp.Node == null)
                     {
-                        wp.Node.localRotation = (wp.IsFront ? frontCombined : spin) * wp.BaseRot;
+                        continue;
                     }
+                    float wheelDelta = (signedSpeed * gameDt / wp.Radius) * Mathf.Rad2Deg;
+                    wp.RollDeg = Mathf.Repeat(wp.RollDeg - wheelDelta, 360f);
+                    v.Wheels[w] = wp;
+                    Quaternion spin = Quaternion.AngleAxis(wp.RollDeg, Vector3.forward);
+                    wp.Node.localRotation = (wp.IsFront && !wp.IsTrackWheel ? steerRot * spin : spin) * wp.BaseRot;
                 }
             }
 
@@ -966,6 +1028,50 @@ namespace BinGames.PresentationLab
                 _mpb.SetFloat(VatSpeedPropId, speedFactor);
                 mr.SetPropertyBlock(_mpb);
             }
+        }
+
+        private static bool HasTrackScrollProp(Renderer renderer)
+        {
+            Material[] mats = renderer.sharedMaterials;
+            for (int i = 0; mats != null && i < mats.Length; i++)
+            {
+                if (mats[i] != null && mats[i].HasProperty(PresentationMaterials.TrackScrollPropId))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static float ResolveTrackTileLength(Renderer renderer)
+        {
+            Material[] mats = renderer.sharedMaterials;
+            for (int i = 0; mats != null && i < mats.Length; i++)
+            {
+                if (mats[i] != null && mats[i].HasProperty(PresentationMaterials.TrackTileLengthPropId))
+                {
+                    float v = mats[i].GetFloat(PresentationMaterials.TrackTileLengthPropId);
+                    if (v > 0.01f)
+                    {
+                        return Mathf.Clamp(v, 0.05f, 4f);
+                    }
+                }
+            }
+            return 0.36f;
+        }
+
+        private static float ResolveWheelRadius(Transform node, float fallback)
+        {
+            MeshFilter mf = node.GetComponent<MeshFilter>();
+            if (mf != null && mf.sharedMesh != null)
+            {
+                float extY = mf.sharedMesh.bounds.extents.y;
+                if (extY > 1e-4f)
+                {
+                    return Mathf.Clamp(extY, 0.06f, 0.45f);
+                }
+            }
+            return fallback;
         }
 
         private static Transform FindDeep(Transform root, string exactName)

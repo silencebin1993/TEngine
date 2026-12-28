@@ -5,6 +5,10 @@ using System.Diagnostics;
 using System.IO;
 using BinGames.Presentation;
 using BinGames.PresentationLab;
+using GameLogic.Campaign.Regions;
+using GameLogic.View;
+using GameLogic.View.Presentation;
+using GameLogic.View.Presentation.Art;
 using GameLogic.View.Presentation.Vehicle;
 using Unity.Mathematics;
 using UnityEditor;
@@ -26,6 +30,19 @@ namespace GameLogic.EditorTools
         public const int ShotHeight = 720;
         public const float MagentaMaxRatio = 0.005f;
         private const float FixedDt = 1f / 60f;
+
+        private static readonly string[] AllTrackedPrefabPaths =
+        {
+            "Assets/GameRes/Raw/Actor/Machine/mch_player_tracked_base/mch_player_tracked_base.prefab",
+            "Assets/GameRes/Raw/Actor/Machine/mch_player_colossus_base/mch_player_colossus_base.prefab",
+            "Assets/GameRes/Raw/Actor/Machine/mch_player_burrow_base/mch_player_burrow_base.prefab",
+            "Assets/GameRes/Raw/Actor/Enemy/enm_foundry_armor_machine_base/enm_foundry_armor_machine_base.prefab",
+            "Assets/GameRes/Raw/Actor/Enemy/enm_foundry_loader_base/enm_foundry_loader_base.prefab",
+            "Assets/GameRes/Raw/Actor/Enemy/enm_foundry_mine_layer_base/enm_foundry_mine_layer_base.prefab",
+            "Assets/GameRes/Raw/Actor/Enemy/enm_foundry_repair_machine_base/enm_foundry_repair_machine_base.prefab",
+            "Assets/GameRes/Raw/Actor/Enemy/enm_foundry_siege_elite_base/enm_foundry_siege_elite_base.prefab",
+            "Assets/GameRes/Raw/Actor/Enemy/enm_overclocked_compute_node_base/enm_overclocked_compute_node_base.prefab",
+        };
 
         [Serializable]
         private sealed class ShotReport
@@ -337,7 +354,7 @@ namespace GameLogic.EditorTools
                                frontYaw <= 35.1f;
                 Expect(wheelOk, $"轮式驱动器：轮数={wd.WheelCount}(前={wd.FrontWheelCount})、滚动={wd.RollAngleDeg:F1}°、转向钳制={wd.LastSteerAngleDeg:F1}°（限 ±35°）");
 
-                // 3b. 履带：差速滚速（右转左快右慢）
+                // 3b. 履带：差速滚速（右转左快右慢）+ 带面 UV 滚动差速 + 零克隆复位
                 TrackedLocomotionDriver.ComputeDifferentialSpeeds(2f, 90f, 0.6f, out float ls, out float rs);
                 var trackRoot = new GameObject("drv_tracked");
                 cleanup.Add(trackRoot);
@@ -348,8 +365,8 @@ namespace GameLogic.EditorTools
                 td.Update(0.1f, new VehicleRigSignals { MoveSpeed = 2f, TurnRate = 90f });
                 float leftDelta = Mathf.Abs(Mathf.DeltaAngle(0f, td.LeftRollAngleDeg));
                 float rightDelta = Mathf.Abs(Mathf.DeltaAngle(0f, td.RightRollAngleDeg));
-                bool trackOk = ls > rs && leftDelta > rightDelta;
-                Expect(trackOk, $"履带差速驱动器：右转左速 {ls:F2} > 右速 {rs:F2} m/s，滚角位移 |Δ左|={leftDelta:F1}° > |Δ右|={rightDelta:F1}°（原 wrap 角 左={td.LeftRollAngleDeg:F1}° / 右={td.RightRollAngleDeg:F1}°）");
+                bool trackOk = ls > rs && leftDelta > rightDelta && td.LeftBeltScroll > td.RightBeltScroll && td.RightBeltScroll > 0f;
+                Expect(trackOk, $"履带差速驱动器：右转左速 {ls:F2} > 右速 {rs:F2} m/s，滚角 |Δ左|={leftDelta:F1}° > |Δ右|={rightDelta:F1}°，带面滚动 左={td.LeftBeltScroll:F3} > 右={td.RightBeltScroll:F3}");
 
                 // 3c. 悬浮起伏 + 掘进钻头自旋
                 var hoverRoot = new GameObject("drv_hover");
@@ -465,7 +482,7 @@ namespace GameLogic.EditorTools
                 Expect(okCount == 100 && !anyClone,
                     $"六足 VAT 100 台 4-Material 错峰 MPB 写入：成功 {okCount}/100，克隆材质={anyClone}（严禁克隆）");
 
-                // 3e. 正式 3D Prefab 驱动真机验证（mch_player_wheeled_base + mch_player_burrow_base）
+                // 3e. 正式 3D Prefab 驱动真机验证（轮式 + 掘进 + 全部 9 台正式履带车 + 3 处运行时断链回归）
                 GameObject wheeledPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(VehicleDynamicsLabRig.WheeledPrefabPath);
                 GameObject burrowPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(VehicleDynamicsLabRig.BurrowPrefabPath);
                 if (wheeledPrefab != null)
@@ -488,6 +505,9 @@ namespace GameLogic.EditorTools
                     Expect(fhd.SpinnerCount >= 1 && fhd.CurrentSpinAngleDeg > 10f,
                         $"正式掘进 Prefab mch_player_burrow_base 钻头关节绑定：spinners={fhd.SpinnerCount}, spinDeg={fhd.CurrentSpinAngleDeg:F1}°");
                 }
+
+                CheckAllNineFormalTrackedPrefabs(cleanup);
+                CheckRuntimeTrackedBridgeRegressions(cleanup);
             }
             finally
             {
@@ -495,6 +515,287 @@ namespace GameLogic.EditorTools
                 {
                     if (g != null) Object.DestroyImmediate(g);
                 }
+            }
+        }
+
+        private static void CheckAllNineFormalTrackedPrefabs(List<GameObject> cleanup)
+        {
+            var mpbCheck = new MaterialPropertyBlock();
+            string[] texProps = { "_BaseMap", "_BumpMap", "_MetallicGlossMap", "_OcclusionMap" };
+            int passedModels = 0;
+            var failures = new List<string>();
+
+            for (int p = 0; p < AllTrackedPrefabPaths.Length; p++)
+            {
+                string path = AllTrackedPrefabPaths[p];
+                string modelName = Path.GetFileNameWithoutExtension(path);
+                GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                if (prefab == null)
+                {
+                    failures.Add($"{modelName}:Prefab缺失");
+                    continue;
+                }
+
+                GameObject inst = Object.Instantiate(prefab);
+                cleanup.Add(inst);
+
+                var beltRenderers = new List<Renderer>(4);
+                var beltOriginalMats = new List<Material[]>(4);
+                var wheelNodes = new List<Transform>(12);
+                var wheelRestRots = new List<Quaternion>(12);
+
+                bool shaderOk = true;
+                bool instancingOk = true;
+                bool repeatWrapOk = true;
+
+                Transform[] all = inst.GetComponentsInChildren<Transform>(true);
+                for (int i = 0; i < all.Length; i++)
+                {
+                    Transform t = all[i];
+                    if (t == null || t == inst.transform) continue;
+                    string lower = t.name.ToLowerInvariant();
+                    if (lower.StartsWith("skt_", StringComparison.Ordinal)) continue;
+
+                    Renderer mr = t.GetComponent<Renderer>();
+                    if (mr != null && lower.Contains("p_track_belt"))
+                    {
+                        beltRenderers.Add(mr);
+                        Material[] origMats = mr.sharedMaterials;
+                        var copy = new Material[origMats.Length];
+                        Array.Copy(origMats, copy, origMats.Length);
+                        beltOriginalMats.Add(copy);
+
+                        for (int m = 0; m < origMats.Length; m++)
+                        {
+                            Material mat = origMats[m];
+                            if (mat == null || mat.shader == null || mat.shader.name != PresentationMaterials.TrackScrollShader)
+                            {
+                                shaderOk = false;
+                            }
+                            if (mat == null || !mat.enableInstancing)
+                            {
+                                instancingOk = false;
+                            }
+                            if (mat != null)
+                            {
+                                for (int tp = 0; tp < texProps.Length; tp++)
+                                {
+                                    if (!mat.HasProperty(texProps[tp])) continue;
+                                    Texture tex = mat.GetTexture(texProps[tp]);
+                                    if (tex != null && tex.wrapMode != TextureWrapMode.Repeat)
+                                    {
+                                        repeatWrapOk = false;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else if (!lower.Contains("fender") && !lower.Contains("frame") && !lower.Contains("belt")
+                             && (lower.Contains("sprocket") || lower.Contains("idler") || lower.Contains("wheel") || lower.Contains("roller")))
+                    {
+                        wheelNodes.Add(t);
+                        wheelRestRots.Add(t.localRotation);
+                    }
+                }
+
+                var driver = new TrackedLocomotionDriver();
+                driver.Bind(inst.transform);
+                // dt=0.10s、MoveSpeed=2.0、TurnRate=45°/s：左滚≈0.678、右滚≈0.433，均落在 (0, 1) 内不回绕
+                driver.Update(0.10f, new VehicleRigSignals { MoveSpeed = 2.0f, TurnRate = 45f });
+
+                bool beltsScrolled = beltRenderers.Count >= 2;
+                bool zeroClone = true;
+                float maxLeftScroll = -1f;
+                float maxRightScroll = -1f;
+                for (int b = 0; b < beltRenderers.Count; b++)
+                {
+                    Renderer r = beltRenderers[b];
+                    r.GetPropertyBlock(mpbCheck);
+                    float sc = mpbCheck.GetFloat(PresentationMaterials.TrackScrollPropId);
+                    if (sc <= 1e-4f) beltsScrolled = false;
+                    string bn = r.name.ToLowerInvariant();
+                    if (bn.EndsWith("_l", StringComparison.Ordinal) || bn.EndsWith("_fl", StringComparison.Ordinal) || bn.EndsWith("_rl", StringComparison.Ordinal))
+                    {
+                        maxLeftScroll = Mathf.Max(maxLeftScroll, sc);
+                    }
+                    else
+                    {
+                        maxRightScroll = Mathf.Max(maxRightScroll, sc);
+                    }
+
+                    Material[] afterMats = r.sharedMaterials;
+                    Material[] beforeMats = beltOriginalMats[b];
+                    if (afterMats.Length != beforeMats.Length) zeroClone = false;
+                    for (int m = 0; m < Math.Min(afterMats.Length, beforeMats.Length); m++)
+                    {
+                        if (!ReferenceEquals(afterMats[m], beforeMats[m]) || (afterMats[m] != null && afterMats[m].name.Contains("(Instance)")))
+                        {
+                            zeroClone = false;
+                        }
+                    }
+                }
+
+                bool diffScrollOk = maxLeftScroll > maxRightScroll && maxRightScroll > 0f;
+                int rotatedWheels = 0;
+                for (int w = 0; w < wheelNodes.Count; w++)
+                {
+                    if (QuaternionMaxCompDiff(wheelNodes[w].localRotation, wheelRestRots[w]) > 1e-3f)
+                    {
+                        rotatedWheels++;
+                    }
+                }
+
+                driver.Reset();
+                bool resetZeroOk = true;
+                for (int b = 0; b < beltRenderers.Count; b++)
+                {
+                    beltRenderers[b].GetPropertyBlock(mpbCheck);
+                    if (Mathf.Abs(mpbCheck.GetFloat(PresentationMaterials.TrackScrollPropId)) > 1e-5f)
+                    {
+                        resetZeroOk = false;
+                    }
+                }
+
+                bool modelOk = driver.BeltCount >= 2 && driver.RollerCount >= 8
+                               && shaderOk && instancingOk && repeatWrapOk
+                               && beltsScrolled && diffScrollOk && rotatedWheels >= 8
+                               && zeroClone && resetZeroOk;
+                if (modelOk)
+                {
+                    passedModels++;
+                }
+                else
+                {
+                    failures.Add($"{modelName}(belts={driver.BeltCount},rollers={driver.RollerCount},rotWheels={rotatedWheels},sh={shaderOk},inst={instancingOk},rep={repeatWrapOk},sc={beltsScrolled},diff={diffScrollOk},noClone={zeroClone},rst={resetZeroOk})");
+                }
+            }
+
+            Expect(passedModels == AllTrackedPrefabPaths.Length,
+                $"全 9 台正式履带 Prefab（Belt>=2、Roller>=8、UrpTrackScrollLit+Instancing+Repeat、差速滚动+轮转、零克隆、Reset归零）：{passedModels}/{AllTrackedPrefabPaths.Length}" +
+                (failures.Count > 0 ? "；失败=" + string.Join("；", failures) : string.Empty));
+        }
+
+        private static void CheckRuntimeTrackedBridgeRegressions(List<GameObject> cleanup)
+        {
+            var rigMod = new VehicleRigModule();
+            var locoMod = new LocomotionDriverModule();
+            var editorSource = new EditorArtAssetSource();
+            bool prevHost = PresentationFeatureRegistry.IsOn(PresentationFeatureRegistry.HostId);
+            bool prevRig = PresentationFeatureRegistry.IsOn(PresentationFeatureRegistry.VehRigId);
+            bool prevGround = PresentationFeatureRegistry.IsOn(PresentationFeatureRegistry.VehGroundId);
+            bool prevArt = PresentationFeatureRegistry.IsOn(PresentationFeatureRegistry.ArtId);
+
+            try
+            {
+                PresentationFeatureRegistry.Set(PresentationFeatureRegistry.HostId, true);
+                PresentationFeatureRegistry.Set(PresentationFeatureRegistry.VehRigId, true);
+                PresentationFeatureRegistry.Set(PresentationFeatureRegistry.VehGroundId, true);
+                PresentationFeatureRegistry.Set(PresentationFeatureRegistry.ArtId, true);
+
+                VehicleRigSystem.Clear();
+                ArtViewFactory.ClearAll();
+                ArtViewFactory.SetAssetSource(editorSource);
+                VehicleRigAdapter.Install();
+                FormalArtRuntimeBridge.Install();
+                PresentationHost.Register(rigMod);
+                PresentationHost.Register(locoMod);
+
+                // 回归 1：缓存命中时先 DressMachine（同步触发 OnArtDressed）、后 AttachView → RebindKey 切至 LogicId 后可正常读到 VehicleRigSignals 滚动履带
+                const int testLogicId = 987654;
+                var playerGo = new GameObject("Regression_PlayerTracked");
+                cleanup.Add(playerGo);
+                var sil = new GameObject(PlaceholderSilhouette.PartsName);
+                sil.transform.SetParent(playerGo.transform, false);
+
+                ArtInstanceHandle playerHandle = ArtViewFactory.DressAsync(
+                    playerGo, "machine", "chassis_track", ArtAnchorLayout.UnitCapsule).GetAwaiter().GetResult();
+                bool initiallyBoundByInstanceId = playerHandle != null && locoMod.ContainsKey(playerGo.GetInstanceID());
+
+                MachineView view = playerGo.AddComponent<MachineView>();
+                var marker = new HomeValleyMachineMarker(testLogicId, "chassis_track", null, -1);
+                marker.AttachView(view);
+
+                TrackedLocomotionDriver playerDriver = null;
+                bool reboundToLogicId = locoMod.ContainsKey(testLogicId) && !locoMod.ContainsKey(playerGo.GetInstanceID())
+                                        && locoMod.TryGetTrackedDriver(testLogicId, out playerDriver);
+                double t = 50.0;
+                for (int f = 0; f < 8; f++)
+                {
+                    double z = f * 0.05;
+                    double prevZ = Math.Max(0.0, z - 0.05);
+                    VehicleRigSystem.SetSyntheticInput(testLogicId, new double2(0.0, prevZ), new double2(0.0, z), new float2(0f, 1f), false);
+                    t += FixedDt;
+                    PresentationHost.Tick(new PresentationFrame(FixedDt, FixedDt, t, f + 1, 0f, false, true, "reg_track", null, 1f, 1f, t));
+                }
+                bool playerTrackMoved = reboundToLogicId && playerDriver != null && playerDriver.BeltCount >= 2 && playerDriver.LeftBeltScroll > 0f && playerDriver.LeftSpeed > 0.5f;
+                Expect(initiallyBoundByInstanceId && playerTrackMoved,
+                    $"缓存命中先 DressMachine 后 AttachView 断链回归：先挂 InstanceID={initiallyBoundByInstanceId}、RebindKey({testLogicId})={reboundToLogicId}、带面滚动={playerDriver?.LeftBeltScroll:F3}、线速={playerDriver?.LeftSpeed:F2}m/s");
+
+                marker.DetachView();
+                ArtViewFactory.Undress(playerGo);
+
+                // 回归 2：敌方无 \"track\" 命名的履带单位（enemy_armorbot -> enm_foundry_armor_machine_base）按节点结构自动注册并经 Transform 差分估算器滚动与转向差速
+                var enemyGo = new GameObject("Regression_EnemyArmorBot");
+                cleanup.Add(enemyGo);
+                ArtInstanceHandle enemyHandle = ArtViewFactory.DressAsync(
+                    enemyGo, "enemy", "enemy_armorbot", ArtAnchorLayout.UnitCapsule).GetAwaiter().GetResult();
+                int enemyKey = enemyGo.GetInstanceID();
+                TrackedLocomotionDriver enemyDriver = null;
+                bool enemyRegistered = enemyHandle != null
+                                       && locoMod.TryGetTrackedDriver(enemyKey, out enemyDriver)
+                                       && enemyDriver.BeltCount >= 2 && enemyDriver.RollerCount >= 8;
+                // 前进 + 顺时针右转（1 初始化帧 + 6 推进帧，验证 Transform 差分速度与左右差速且不回绕 1.0）
+                for (int f = 0; f < 7; f++)
+                {
+                    float yawDeg = f * 2.0f;
+                    enemyGo.transform.rotation = Quaternion.Euler(0f, yawDeg, 0f);
+                    enemyGo.transform.position += enemyGo.transform.forward * (2.4f * FixedDt);
+                    locoMod.UpdateAll(FixedDt);
+                }
+                bool enemyMovedAndDiff = enemyRegistered && enemyDriver.LeftSpeed > enemyDriver.RightSpeed && enemyDriver.RightSpeed > 0.5f && enemyDriver.LeftBeltScroll > enemyDriver.RightBeltScroll;
+
+                // 瞬移跳变保护：单帧平移 100m 不炸速度
+                enemyGo.transform.position += new Vector3(100f, 0f, 0f);
+                locoMod.UpdateAll(FixedDt);
+                bool teleportFiltered = enemyRegistered && Mathf.Abs(enemyDriver.LeftSpeed) < 0.01f;
+
+                Expect(enemyMovedAndDiff && teleportFiltered,
+                    $"敌方无 \"track\" 命名自动注册 + Transform 差分速度回归（enemy_armorbot）：注册={enemyRegistered}、差速 左={enemyDriver?.LeftSpeed:F2} > 右={enemyDriver?.RightSpeed:F2}、滚动 左={enemyDriver?.LeftBeltScroll:F3} > 右={enemyDriver?.RightBeltScroll:F3}、瞬移过滤={teleportFiltered}");
+
+                ArtViewFactory.Undress(enemyGo);
+
+                // 回归 3：掘进车复合行走（履带 + 前钻头并行驱动）
+                var burrowGo = new GameObject("Regression_BurrowComposite");
+                cleanup.Add(burrowGo);
+                ArtInstanceHandle burrowHandle = ArtViewFactory.DressAsync(
+                    burrowGo, "machine", "chassis_burrow", ArtAnchorLayout.UnitCapsule).GetAwaiter().GetResult();
+                int burrowKey = burrowGo.GetInstanceID();
+                TrackedLocomotionDriver burrowTd = null;
+                HoverBurrowLocomotionDriver burrowHd = null;
+                bool burrowBothBound = burrowHandle != null
+                                       && locoMod.TryGetTrackedDriver(burrowKey, out burrowTd)
+                                       && locoMod.TryGetHoverBurrowDriver(burrowKey, out burrowHd)
+                                       && burrowTd.BeltCount >= 2 && burrowHd.SpinnerCount >= 1;
+                locoMod.SetSyntheticSignals(burrowKey, new VehicleRigSignals { MoveSpeed = 2.0f, TurnRate = 0f });
+                locoMod.UpdateAll(0.15f);
+                bool burrowBothMoved = burrowBothBound && burrowTd.LeftBeltScroll > 0f && burrowHd.CurrentSpinAngleDeg > 10f;
+                Expect(burrowBothMoved,
+                    $"掘进车复合行走（履带+钻头并行）：绑定={burrowBothBound}、履带滚动={burrowTd?.LeftBeltScroll:F3}、钻头自旋={burrowHd?.CurrentSpinAngleDeg:F1}°");
+
+                ArtViewFactory.Undress(burrowGo);
+            }
+            finally
+            {
+                ArtViewFactory.ClearAll();
+                ArtViewFactory.ResetOverrides();
+                FormalArtRuntimeBridge.Uninstall();
+                PresentationHost.Unregister(locoMod);
+                PresentationHost.Unregister(rigMod);
+                VehicleRigSystem.Clear();
+                PresentationFeatureRegistry.Set(PresentationFeatureRegistry.HostId, prevHost);
+                PresentationFeatureRegistry.Set(PresentationFeatureRegistry.VehRigId, prevRig);
+                PresentationFeatureRegistry.Set(PresentationFeatureRegistry.VehGroundId, prevGround);
+                PresentationFeatureRegistry.Set(PresentationFeatureRegistry.ArtId, prevArt);
             }
         }
 
