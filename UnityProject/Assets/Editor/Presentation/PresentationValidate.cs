@@ -85,6 +85,14 @@ namespace GameLogic.EditorTools
             // PL-NS-01 / PL-SHOW-01 Group 1D
             ("NorthStarDoc", Group1DValidate.NorthStarDoc),
             ("ShowJourney", Group1DValidate.ShowJourney),
+            // PL-PERF-02 / PL-INF-02 / PL-PERF-01 Group 2A
+            ("ShaderInventory", Group2AValidate.ShaderInventory),
+            ("PerfBench", Group2AValidate.PerfBench),
+            ("ProfileRoundTrip", Group2AValidate.ProfileRoundTrip),
+            ("ProfileAB", Group2AValidate.ProfileAB),
+            ("TuningPanelText", Group2AValidate.TuningPanelText),
+            ("Perf01Compare", Group2AValidate.Perf01Compare),
+            ("Perf01Picking", Group2AValidate.Perf01Picking),
         };
 
         private static StringBuilder _report;
