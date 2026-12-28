@@ -400,6 +400,8 @@ namespace BinGames.Presentation
             public Transform PitchNode;
             public Quaternion BaseYawRot;
             public Quaternion BasePitchRot;
+            public Vector3 PitchLocalAxis;
+            public Vector3 RecoilLocalAxis;
             public Transform[] BarrelNodes;
             public Vector3[] BarrelBasePos;
             public Transform[] MuzzleSockets;
@@ -483,8 +485,10 @@ namespace BinGames.Presentation
             Transform pitchSearchRoot = yawNode != null ? yawNode : baseNode;
             Transform pitchNode = FindDeepByName(pitchSearchRoot, "p_gun")
                 ?? FindDeepByName(pitchSearchRoot, "j_gun_pitch")
+                ?? FindDeepByName(pitchSearchRoot, "j_turret_pitch")
                 ?? FindDeepByName(root, "p_gun")
-                ?? FindDeepByName(root, "j_gun_pitch");
+                ?? FindDeepByName(root, "j_gun_pitch")
+                ?? FindDeepByName(root, "j_turret_pitch");
 
             ScratchBarrels.Clear();
             ScratchMuzzles.Clear();
@@ -516,6 +520,12 @@ namespace BinGames.Presentation
                 ScratchMuzzles.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
             }
             Transform[] muzzles = ScratchMuzzles.Count > 0 ? ScratchMuzzles.ToArray() : Array.Empty<Transform>();
+
+            // 自动识别正式 3D Prefab（+X 前向）与传统 +Z 节点朝向：
+            // 若炮口相对俯仰/炮管节点主要沿 +X，则绕 +Z 正角仰起炮口、沿 -X 轴后坐；否则沿 -Z 后坐、绕 -X 仰起。
+            bool plusXForward = DetectPlusXForward(pitchNode ?? yawNode ?? root, barrelNodes, muzzles);
+            Vector3 pitchLocalAxis = plusXForward ? Vector3.forward : Vector3.left;
+            Vector3 recoilLocalAxis = plusXForward ? Vector3.right : Vector3.forward;
 
             Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
             Color[] baseColors = new Color[renderers.Length];
@@ -551,6 +561,8 @@ namespace BinGames.Presentation
                 PitchNode = pitchNode,
                 BaseYawRot = yawNode != null ? yawNode.localRotation : Quaternion.identity,
                 BasePitchRot = pitchNode != null ? pitchNode.localRotation : Quaternion.identity,
+                PitchLocalAxis = pitchLocalAxis,
+                RecoilLocalAxis = recoilLocalAxis,
                 BarrelNodes = barrelNodes,
                 BarrelBasePos = barrelBasePos,
                 MuzzleSockets = muzzles,
@@ -898,8 +910,7 @@ namespace BinGames.Presentation
                 }
                 if (e.PitchNode != null)
                 {
-                    // Unity 左手系下绕 +X 负角度 = 炮口仰起
-                    e.PitchNode.localRotation = e.BasePitchRot * Quaternion.Euler(-s.PitchDeg + s.JitterDeg, 0f, 0f);
+                    e.PitchNode.localRotation = e.BasePitchRot * Quaternion.AngleAxis(s.PitchDeg - s.JitterDeg, e.PitchLocalAxis);
                 }
 
                 int bBase = i * TurretRigKinematics.MaxBarrels;
@@ -909,7 +920,7 @@ namespace BinGames.Presentation
                     if (bt != null)
                     {
                         Vector3 basePos = e.BarrelBasePos[b];
-                        bt.localPosition = new Vector3(basePos.x, basePos.y, basePos.z + Barrels[bBase + b].Offset);
+                        bt.localPosition = basePos + e.RecoilLocalAxis * Barrels[bBase + b].Offset;
                     }
                 }
 
@@ -1022,6 +1033,35 @@ namespace BinGames.Presentation
             Version++;
         }
 
+        private static bool DetectPlusXForward(Transform frameNode, Transform[] barrels, Transform[] muzzles)
+        {
+            if (frameNode == null)
+            {
+                return false;
+            }
+            if (muzzles != null && muzzles.Length > 0 && muzzles[0] != null)
+            {
+                Vector3 localMuzzle = frameNode.InverseTransformPoint(muzzles[0].position);
+                if (Mathf.Abs(localMuzzle.x) > Mathf.Abs(localMuzzle.z) + 0.05f && localMuzzle.x > 0f)
+                {
+                    return true;
+                }
+                if (Mathf.Abs(localMuzzle.z) > Mathf.Abs(localMuzzle.x) + 0.05f)
+                {
+                    return false;
+                }
+            }
+            if (barrels != null && barrels.Length > 0 && barrels[0] != null)
+            {
+                Vector3 localBarrel = frameNode.InverseTransformPoint(barrels[0].position);
+                if (Mathf.Abs(localBarrel.x) > Mathf.Abs(localBarrel.z) + 0.05f && localBarrel.x > 0f)
+                {
+                    return true;
+                }
+            }
+            return string.Equals(frameNode.name, "j_turret_pitch", StringComparison.Ordinal);
+        }
+
         private static void CollectBarrels(Transform parent, List<Transform> results)
         {
             if (parent == null)
@@ -1032,7 +1072,14 @@ namespace BinGames.Presentation
             {
                 Transform c = parent.GetChild(i);
                 string name = c.name;
-                if (name.StartsWith("p_barrel", StringComparison.Ordinal))
+                if (name.StartsWith("skt_", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                if (name.StartsWith("p_barrel", StringComparison.Ordinal)
+                    || name.IndexOf("_barrel", StringComparison.OrdinalIgnoreCase) >= 0
+                    || name.IndexOf("mortar_tube", StringComparison.OrdinalIgnoreCase) >= 0
+                    || name.IndexOf("railgun_rails", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
                     Transform slide = FindDirectOrDeepByName(c, "j_barrel_slide");
                     results.Add(slide != null ? slide : c);

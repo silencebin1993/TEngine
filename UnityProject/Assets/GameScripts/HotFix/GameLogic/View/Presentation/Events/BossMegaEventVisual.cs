@@ -58,6 +58,7 @@ namespace GameLogic.View.Presentation.Events
             public float TelegraphSeconds;
             public float TotalDuration;
             public bool ImpactFired;
+            public GameObject BossModelGo;
             public GameObject RingGo;
             public Renderer RingRenderer;
             public DetachedChunk[] Chunks;
@@ -65,6 +66,9 @@ namespace GameLogic.View.Presentation.Events
 
         private readonly List<BossShiftEntry> _shifts = new List<BossShiftEntry>(4);
 
+        private GameObject _megaFormalGo;
+        private Transform _megaEmitterSpin;
+        private int _megaFormalBuiltStage;
         private GameObject _megaPlinthGo;
         private readonly GameObject[] _megaPylons = new GameObject[MaxMegastructureStages];
         private readonly Renderer[] _megaPylonRenderers = new Renderer[MaxMegastructureStages];
@@ -183,6 +187,15 @@ namespace GameLogic.View.Presentation.Events
                 };
             }
 
+            GameObject bossModelGo = WorldEventVisualBase.TryInstantiateFormalPrefab(
+                WorldEventVisualBase.BossPrefabPathForFaction(faction),
+                $"BossFormal_{faction}");
+            if (bossModelGo != null)
+            {
+                bossModelGo.transform.position = ViewOrigin.ToView(pos);
+                ActiveObjectCount++;
+            }
+
             _shifts.Add(new BossShiftEntry
             {
                 BossId = bossId ?? string.Empty,
@@ -194,6 +207,7 @@ namespace GameLogic.View.Presentation.Events
                 TelegraphSeconds = safeTelegraph,
                 TotalDuration = safeTelegraph + PhaseShockwaveSeconds,
                 ImpactFired = false,
+                BossModelGo = bossModelGo,
                 RingGo = ringGo,
                 RingRenderer = ringGo.GetComponent<Renderer>(),
                 Chunks = chunks,
@@ -354,6 +368,50 @@ namespace GameLogic.View.Presentation.Events
 
         private void EnsureMegastructureObjects()
         {
+            // 按阶段 1..5 切换对应的正式 3D 返航巨构模型（bld_player_megastructure_{foundation,energy,antenna,calibration,ignition}）
+            int stageIdx = Mathf.Clamp(_megaStage - 1, 0, WorldEventVisualBase.MegastructureStagePrefabPaths.Length - 1);
+            if (_megaFormalBuiltStage != _megaStage)
+            {
+                if (_megaFormalGo != null)
+                {
+                    WorldEventVisualBase.DestroyObjectSafe(_megaFormalGo);
+                    _megaFormalGo = null;
+                    _megaEmitterSpin = null;
+                    ActiveObjectCount = Mathf.Max(0, ActiveObjectCount - 1);
+                }
+
+                GameObject formal = WorldEventVisualBase.TryInstantiateFormalPrefab(
+                    WorldEventVisualBase.MegastructureStagePrefabPaths[stageIdx],
+                    $"MegaFormal_Stage{_megaStage}");
+                if (formal != null)
+                {
+                    _megaFormalGo = formal;
+                    _megaEmitterSpin = WorldEventVisualBase.FindDeepChild(formal.transform, "j_emitter_spin");
+                    _megaFormalBuiltStage = _megaStage;
+                    ActiveObjectCount++;
+                }
+                else
+                {
+                    _megaFormalBuiltStage = 0;
+                }
+            }
+
+            if (_megaFormalGo != null)
+            {
+                // 正式巨构已加载时，叠加简洁能量核心光柱表达阶段能量上升，不生成杂乱的圆柱/方块替身
+                if (_megaCoreColumnGo == null)
+                {
+                    _megaCoreColumnGo = WorldEventVisualBase.CreateVisualObject(
+                        "MegaCoreColumn",
+                        WorldEventVisualBase.GetCylinderMesh(),
+                        WorldEventVisualBase.SharedGlowMaterial,
+                        MegaLitColor);
+                    _megaCoreColumnRenderer = _megaCoreColumnGo.GetComponent<Renderer>();
+                    ActiveObjectCount++;
+                }
+                return;
+            }
+
             if (_megaPlinthGo != null)
             {
                 return;
@@ -405,6 +463,15 @@ namespace GameLogic.View.Presentation.Events
             float pulse = WorldEventVisualBase.EvaluatePulse01(nowSeconds, pulseHz, flashReduced);
             float stage01 = (_megaStage - 1) / (float)(MaxMegastructureStages - 1);
             MegastructureElevation = Mathf.Lerp(0.8f, 6.2f, stage01);
+
+            if (_megaFormalGo != null)
+            {
+                _megaFormalGo.transform.position = ViewOrigin.ToView(_megaWorldPos);
+                if (_megaEmitterSpin != null)
+                {
+                    _megaEmitterSpin.localRotation = Quaternion.Euler(0f, (float)(nowSeconds * 45.0), 0f);
+                }
+            }
 
             if (_megaPlinthGo != null)
             {
@@ -490,6 +557,11 @@ namespace GameLogic.View.Presentation.Events
 
         private void DestroyShiftObjects(in BossShiftEntry entry)
         {
+            if (entry.BossModelGo != null)
+            {
+                WorldEventVisualBase.DestroyObjectSafe(entry.BossModelGo);
+                ActiveObjectCount = Mathf.Max(0, ActiveObjectCount - 1);
+            }
             if (entry.RingGo != null)
             {
                 WorldEventVisualBase.DestroyObjectSafe(entry.RingGo);
@@ -510,6 +582,14 @@ namespace GameLogic.View.Presentation.Events
 
         private void DestroyMegastructureObjects()
         {
+            if (_megaFormalGo != null)
+            {
+                WorldEventVisualBase.DestroyObjectSafe(_megaFormalGo);
+                _megaFormalGo = null;
+                _megaEmitterSpin = null;
+                _megaFormalBuiltStage = 0;
+                ActiveObjectCount = Mathf.Max(0, ActiveObjectCount - 1);
+            }
             if (_megaPlinthGo != null)
             {
                 WorldEventVisualBase.DestroyObjectSafe(_megaPlinthGo);

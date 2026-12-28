@@ -368,10 +368,39 @@ namespace GameLogic.EditorTools
                 bool hoverOk = hd.SpinnerCount == 1 && (maxY - minY) > 0.02f && hd.CurrentSpinAngleDeg > 100f;
                 Expect(hoverOk, $"悬浮+掘进驱动器：起伏跨度 {maxY - minY:F4} m、钻头数={hd.SpinnerCount}、累计自旋={hd.CurrentSpinAngleDeg:F1}°");
 
-                // 3d. 六足 VAT：merged.asset（保留硬边/UV 拆点 + UV2(TEXCOORD1) 精确索引 0..27173）+ _VatVertexOffset == 0 + 100 台错峰 MPB 零克隆材质
+                // 3d. 六足 VAT：4-Submesh merged.asset（机身/上腿/下腿/脚掌各自绑定原 PBR 贴图 + UV2 索引 0..27173）+ 4 共享材质零克隆
                 Mesh merged = AssetDatabase.LoadAssetAtPath<Mesh>(LeggedVatDriver.MergedMeshAssetPath);
-                Material vatMat = AssetDatabase.LoadAssetAtPath<Material>(LeggedVatDriver.VatMaterialAssetPath);
+                var vatMats = new Material[LeggedVatDriver.VatMaterialAssetPaths.Length];
+                var baseMaps = new HashSet<Texture>();
+                bool allMatsPresent = true;
+                bool allMatsInstanced = true;
+                bool allOffsetsZero = true;
+                bool allPbrMapsBound = true;
+                for (int m = 0; m < vatMats.Length; m++)
+                {
+                    Material mat = AssetDatabase.LoadAssetAtPath<Material>(LeggedVatDriver.VatMaterialAssetPaths[m]);
+                    vatMats[m] = mat;
+                    if (mat == null)
+                    {
+                        allMatsPresent = false;
+                        allMatsInstanced = false;
+                        allOffsetsZero = false;
+                        allPbrMapsBound = false;
+                        continue;
+                    }
+                    if (!mat.enableInstancing) allMatsInstanced = false;
+                    float vo = mat.HasProperty("_VatVertexOffset") ? mat.GetFloat("_VatVertexOffset") : float.NaN;
+                    if (float.IsNaN(vo) || Mathf.Abs(vo) > 1e-6f) allOffsetsZero = false;
+                    Texture bm = mat.HasProperty("_BaseMap") ? mat.GetTexture("_BaseMap") : null;
+                    Texture nm = mat.HasProperty("_BumpMap") ? mat.GetTexture("_BumpMap") : null;
+                    Texture ms = mat.HasProperty("_MetallicGlossMap") ? mat.GetTexture("_MetallicGlossMap") : null;
+                    Texture ao = mat.HasProperty("_OcclusionMap") ? mat.GetTexture("_OcclusionMap") : null;
+                    if (bm == null || nm == null || ms == null || ao == null) allPbrMapsBound = false;
+                    if (bm != null) baseMaps.Add(bm);
+                }
+
                 int vertCount = merged != null ? merged.vertexCount : -1;
+                int subMeshCount = merged != null ? merged.subMeshCount : -1;
                 Vector2[] uv2 = merged != null ? merged.uv2 : null;
                 bool uv2LenOk = merged != null && uv2 != null && uv2.Length == vertCount && vertCount >= 27174;
                 bool uv2RangeOk = uv2LenOk;
@@ -395,15 +424,14 @@ namespace GameLogic.EditorTools
                         }
                     }
                 }
-                float vatOffset = vatMat != null && vatMat.HasProperty("_VatVertexOffset") ? vatMat.GetFloat("_VatVertexOffset") : float.NaN;
-                Expect(merged != null && uv2LenOk && uv2RangeOk && uniqueControlIds == 27174,
-                    $"六足 VAT 合并网格 UV2 索引：{LeggedVatDriver.MergedMeshAssetPath} 拆点顶点={vertCount}（≥27174）、uv2长度匹配={uv2LenOk}、范围校验={uv2RangeOk}、唯一控制点覆盖={uniqueControlIds}/27174（19 部件全覆盖）");
-                Expect(vatMat != null && Mathf.Abs(vatOffset) <= 1e-6f,
-                    $"六足 VAT 共享材质：_VatVertexOffset = {vatOffset}（应 == 0）");
+                Expect(merged != null && subMeshCount == LeggedVatDriver.ExpectedSubMeshCount && uv2LenOk && uv2RangeOk && uniqueControlIds == 27174,
+                    $"六足 VAT 合并网格 4-Submesh + UV2 索引：{LeggedVatDriver.MergedMeshAssetPath} subMeshes={subMeshCount}/4、拆点顶点={vertCount}（≥27174）、唯一控制点={uniqueControlIds}/27174");
+                Expect(allMatsPresent && allMatsInstanced && allOffsetsZero && allPbrMapsBound && baseMaps.Count == LeggedVatDriver.ExpectedSubMeshCount,
+                    $"六足 VAT 4 份共享 PBR 材质（机身/上腿/下腿/脚掌各自独立贴图）：present={allMatsPresent}, instancing={allMatsInstanced}, offset0={allOffsetsZero}, pbr4Ch={allPbrMapsBound}, distinctBaseMaps={baseMaps.Count}/4");
 
                 int okCount = 0;
                 bool anyClone = false;
-                if (merged != null && vatMat != null)
+                if (merged != null && allMatsPresent)
                 {
                     for (int i = 0; i < 100; i++)
                     {
@@ -413,18 +441,53 @@ namespace GameLogic.EditorTools
                         var mr = go.AddComponent<MeshRenderer>();
                         float phase = (i * 0.137f) % 1f;
                         float speed = i % 5 == 0 ? 0f : 1f;
-                        if (LeggedVatDriver.TryApplyMergedVatSetup(mf, mr, merged, vatMat, phase, speed))
+                        if (LeggedVatDriver.TryApplyMergedVatSetup(mf, mr, merged, vatMats, phase, speed))
                         {
                             okCount++;
                         }
-                        if (!ReferenceEquals(mr.sharedMaterial, vatMat) || mr.sharedMaterial.name.Contains("(Instance)"))
+                        Material[] assigned = mr.sharedMaterials;
+                        if (assigned == null || assigned.Length != vatMats.Length)
                         {
                             anyClone = true;
+                        }
+                        else
+                        {
+                            for (int s = 0; s < vatMats.Length; s++)
+                            {
+                                if (!ReferenceEquals(assigned[s], vatMats[s]) || assigned[s].name.Contains("(Instance)"))
+                                {
+                                    anyClone = true;
+                                }
+                            }
                         }
                     }
                 }
                 Expect(okCount == 100 && !anyClone,
-                    $"六足 VAT 100 台错峰 MPB 写入：成功 {okCount}/100，克隆材质={anyClone}（严禁克隆）");
+                    $"六足 VAT 100 台 4-Material 错峰 MPB 写入：成功 {okCount}/100，克隆材质={anyClone}（严禁克隆）");
+
+                // 3e. 正式 3D Prefab 驱动真机验证（mch_player_wheeled_base + mch_player_burrow_base）
+                GameObject wheeledPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(VehicleDynamicsLabRig.WheeledPrefabPath);
+                GameObject burrowPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(VehicleDynamicsLabRig.BurrowPrefabPath);
+                if (wheeledPrefab != null)
+                {
+                    GameObject wInst = Object.Instantiate(wheeledPrefab);
+                    cleanup.Add(wInst);
+                    var fwd = new WheeledLocomotionDriver();
+                    fwd.Bind(wInst.transform);
+                    fwd.Update(0.1f, new VehicleRigSignals { MoveSpeed = 3f, SteerAngle = 20f });
+                    Expect(fwd.WheelCount == 4 && fwd.FrontWheelCount == 2,
+                        $"正式轮式 Prefab mch_player_wheeled_base 轮节点绑定：wheels={fwd.WheelCount}, front={fwd.FrontWheelCount}");
+                }
+                if (burrowPrefab != null)
+                {
+                    GameObject bInst = Object.Instantiate(burrowPrefab);
+                    cleanup.Add(bInst);
+                    var fhd = new HoverBurrowLocomotionDriver();
+                    fhd.Bind(bInst.transform, null, false);
+                    fhd.Update(0.1f, new VehicleRigSignals { MoveSpeed = 2f });
+                    Expect(fhd.SpinnerCount >= 1 && fhd.CurrentSpinAngleDeg > 10f,
+                        $"正式掘进 Prefab mch_player_burrow_base 钻头关节绑定：spinners={fhd.SpinnerCount}, spinDeg={fhd.CurrentSpinAngleDeg:F1}°");
+                }
             }
             finally
             {
@@ -605,15 +668,23 @@ namespace GameLogic.EditorTools
                     (LabCameraPreset.StepCloseUp, "track_step_closeup.png"),
                     (LabCameraPreset.VatLegion, "vat_100_legion.png"),
                     (LabCameraPreset.Stress120, "stress_120_zone.png"),
+                    (LabCameraPreset.VatCloseUp, "vat_closeup_compare.png"),
                 };
 
-                RenderTexture rt = new RenderTexture(ShotWidth, ShotHeight, 24, RenderTextureFormat.ARGB32) { antiAliasing = 1 };
-                Texture2D tex = new Texture2D(ShotWidth, ShotHeight, TextureFormat.RGBA32, false);
+                RenderTexture rt = new RenderTexture(ShotWidth, ShotHeight, 24, RenderTextureFormat.ARGB32) { antiAliasing = 1, hideFlags = HideFlags.DontSave };
+                Texture2D tex = new Texture2D(ShotWidth, ShotHeight, TextureFormat.RGBA32, false) { hideFlags = HideFlags.DontSave };
                 try
                 {
                     Camera cam = rig.LabCamera;
                     cam.targetTexture = rt;
                     cam.aspect = (float)ShotWidth / ShotHeight;
+
+                    // GPU Warmup: 预渲染 3 帧确保 Unity 6 URP 材质 CBuffer 与 2K 纹理完全上传就绪，杜绝首帧薄荷绿/花屏
+                    rig.ApplyCameraPreset(LabCameraPreset.Overview);
+                    for (int w = 0; w < 3; w++)
+                    {
+                        cam.Render();
+                    }
 
                     foreach (var (preset, fileName) in presets)
                     {
@@ -621,6 +692,7 @@ namespace GameLogic.EditorTools
                         try
                         {
                             rig.ApplyCameraPreset(preset);
+                            cam.Render();
                             cam.Render();
 
                             RenderTexture prev = RenderTexture.active;
@@ -666,11 +738,11 @@ namespace GameLogic.EditorTools
 
                 string reportPath = Path.Combine(EvidenceDir, "report.json");
                 File.WriteAllText(reportPath, JsonUtility.ToJson(report, true));
-                bool vatOk = report.vatUsingMergedAsset;
-                Debug.Log($"[VehicleDynamicsValidate] CaptureM3Shots passed={report.passed} failed={report.failed} vatUsingMergedAsset={vatOk} vatVertexCount={report.vatVertexCount} report={reportPath}");
+                bool vatOk = report.vatUsingMergedAsset && rig.LaneDemosUsingFormalAssets && rig.StressZoneUsingFormalAssets;
+                Debug.Log($"[VehicleDynamicsValidate] CaptureM3Shots passed={report.passed} failed={report.failed} vatUsingMergedAsset={report.vatUsingMergedAsset} laneFormal={rig.LaneDemosUsingFormalAssets} stressFormal={rig.StressZoneUsingFormalAssets} vatVertexCount={report.vatVertexCount} report={reportPath}");
                 if (!vatOk)
                 {
-                    Debug.LogError("[VehicleDynamicsValidate] CaptureM3Shots failed: VAT merged asset was not loaded (fallback capsules would be captured).");
+                    Debug.LogError("[VehicleDynamicsValidate] CaptureM3Shots failed: formal 3D assets or 4-Submesh VAT merged asset were not loaded.");
                     report.failed++;
                 }
             }

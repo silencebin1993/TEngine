@@ -1,16 +1,19 @@
 // PL-VEH-02 → production/design/presentation-track/handoff/PL-VEH-02.md
+using System.Collections.Generic;
 using BinGames.Presentation;
 using GameLogic.Campaign.Blueprint;
 using GameLogic.Campaign.Combat;
 using GameLogic.Campaign.Content;
 using GameLogic.Campaign.Regions;
+using GameLogic.View.Presentation.Art;
 using UnityEngine;
 
 namespace GameLogic.View.Presentation
 {
     /// <summary>
     /// PL-VEH-02 热更适配（O(1) 事件驱动，不每帧跑）：机器表现挂上 / 摘下时在 <see cref="VehicleRigSystem"/> 登记 / 注销两个节点
-    /// （白模剪影 <see cref="PlaceholderSilhouette.PartsName"/> 与形变挂点根 <see cref="MachineMorphView.RigName"/>）；
+    /// （优先正式美术节点 <see cref="ArtViewFactory.AnchorName"/>，未挂正式美术时退回 <see cref="PlaceholderSilhouette.PartsName"/>；
+    /// 以及形变挂点根 <see cref="MachineMorphView.RigName"/>）；
     /// 装配变更（<see cref="CombatSite.MachineWeaponRefreshed"/>）后 MorphRig 可能被重建，只重取那一台的节点。
     /// 安装：<see cref="Install"/>（PresentationHostBridge 第一次 Tick 时调；自检自己调）。
     /// </summary>
@@ -18,6 +21,7 @@ namespace GameLogic.View.Presentation
     {
         private static bool _installed;
         private static bool _weaponHooked;
+        private static readonly Dictionary<int, int> HitboxToLogicId = new Dictionary<int, int>(32);
 
         public static void Install()
         {
@@ -28,6 +32,18 @@ namespace GameLogic.View.Presentation
             _installed = true;
             PresentationHooks.MachineViewAttached += OnAttached;
             PresentationHooks.MachineViewDetached += OnDetached;
+            ArtViewFactory.OnArtDressed += OnArtDressed;
+            ArtViewFactory.OnArtUndressed += OnArtUndressed;
+        }
+
+        public static bool TryGetLogicId(GameObject hitbox, out int logicId)
+        {
+            if (hitbox == null)
+            {
+                logicId = 0;
+                return false;
+            }
+            return HitboxToLogicId.TryGetValue(hitbox.GetInstanceID(), out logicId);
         }
 
         public static VehicleArchetype ArchetypeOf(string chassisId)
@@ -63,9 +79,15 @@ namespace GameLogic.View.Presentation
                 _weaponHooked = true;
                 CombatSite.MachineWeaponRefreshed += OnWeaponRefreshed;
             }
+            Transform artAnchor = view.transform.Find(ArtViewFactory.AnchorName);
             Transform silhouette = view.transform.Find(PlaceholderSilhouette.PartsName);
+            HitboxToLogicId[view.gameObject.GetInstanceID()] = marker.LogicId;
             PresentationCombatBridge.RegisterVehicleRig(marker.Site, marker.LogicId, view, marker.UnitId, ArchetypeOf(marker.ChassisId),
                 silhouette, MorphRigOf(marker.LogicId, view));
+            if (artAnchor != null)
+            {
+                VehicleRigSystem.ReplaceNode(marker.LogicId, 2, artAnchor);
+            }
         }
 
         private static bool OwnsView(int logicId, MachineView view)
@@ -74,7 +96,38 @@ namespace GameLogic.View.Presentation
             return n0 != null && n0.parent == view.transform;
         }
 
-        private static void OnDetached(int logicId, MachineView view) => VehicleRigSystem.Unregister(logicId, view);
+        private static void OnDetached(int logicId, MachineView view)
+        {
+            if (view != null)
+            {
+                HitboxToLogicId.Remove(view.gameObject.GetInstanceID());
+            }
+            VehicleRigSystem.Unregister(logicId, view);
+        }
+
+        private static void OnArtDressed(GameObject hitbox, string kind, string contentId, ArtInstanceHandle handle)
+        {
+            if (hitbox == null || handle == null || !HitboxToLogicId.TryGetValue(hitbox.GetInstanceID(), out int logicId))
+            {
+                return;
+            }
+            if (VehicleRigSystem.IsRegistered(logicId))
+            {
+                VehicleRigSystem.ReplaceNode(logicId, 2, handle.transform);
+            }
+        }
+
+        private static void OnArtUndressed(GameObject hitbox)
+        {
+            if (hitbox == null || !HitboxToLogicId.TryGetValue(hitbox.GetInstanceID(), out int logicId))
+            {
+                return;
+            }
+            if (VehicleRigSystem.IsRegistered(logicId))
+            {
+                VehicleRigSystem.ReplaceNode(logicId, 2, null);
+            }
+        }
 
         private static void OnWeaponRefreshed(CombatSite site, int logicId)
         {

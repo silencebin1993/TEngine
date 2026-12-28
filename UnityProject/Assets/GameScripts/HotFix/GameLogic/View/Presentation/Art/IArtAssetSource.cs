@@ -28,8 +28,15 @@ namespace GameLogic.View.Presentation.Art
         private readonly Dictionary<string, UnityEngine.Object> _cachedAssets = new Dictionary<string, UnityEngine.Object>(StringComparer.Ordinal);
         private readonly Dictionary<int, string> _instanceToLocation = new Dictionary<int, string>();
         private int _activeHandleCount;
+#if UNITY_EDITOR
+        private EditorArtAssetSource _editorFallback;
+#endif
 
-        public int ActiveHandleCount => _activeHandleCount;
+        public int ActiveHandleCount => _activeHandleCount
+#if UNITY_EDITOR
+            + (_editorFallback != null ? _editorFallback.ActiveHandleCount : 0)
+#endif
+            ;
 
         public int GetRefCount(string location)
         {
@@ -38,7 +45,14 @@ namespace GameLogic.View.Presentation.Art
                 return 0;
             }
 
-            return _refCounts.TryGetValue(location, out int count) ? count : 0;
+            int count = _refCounts.TryGetValue(location, out int c) ? c : 0;
+#if UNITY_EDITOR
+            if (_editorFallback != null)
+            {
+                count += _editorFallback.GetRefCount(location);
+            }
+#endif
+            return count;
         }
 
         public UniTask<GameObject> LoadPrefabAsync(string location) => LoadInternalAsync<GameObject>(location);
@@ -60,21 +74,40 @@ namespace GameLogic.View.Presentation.Art
                 return existingTyped;
             }
 
-            T loaded;
+            T loaded = null;
+            IResourceModule resource = null;
             try
             {
-                IResourceModule resource = GameModule.Resource;
-                if (resource == null)
+                resource = GameModule.Resource;
+                if (resource != null)
                 {
-                    return null;
+                    loaded = await resource.LoadAssetAsync<T>(location);
                 }
-
-                loaded = await resource.LoadAssetAsync<T>(location);
             }
             catch (Exception)
             {
+                loaded = null;
+            }
+
+#if UNITY_EDITOR
+            if (loaded == null && (!Application.isPlaying || resource == null))
+            {
+                _editorFallback ??= new EditorArtAssetSource();
+                if (typeof(T) == typeof(GameObject))
+                {
+                    return (await _editorFallback.LoadPrefabAsync(location)) as T;
+                }
+                if (typeof(T) == typeof(Texture2D))
+                {
+                    return (await _editorFallback.LoadTextureAsync(location)) as T;
+                }
+                if (typeof(T) == typeof(TextAsset))
+                {
+                    return (await _editorFallback.LoadTextAsync(location)) as T;
+                }
                 return null;
             }
+#endif
 
             if (loaded == null)
             {
@@ -116,6 +149,9 @@ namespace GameLogic.View.Presentation.Art
             int id = asset.GetInstanceID();
             if (!_instanceToLocation.TryGetValue(id, out string location))
             {
+#if UNITY_EDITOR
+                _editorFallback?.Release(asset);
+#endif
                 return;
             }
 

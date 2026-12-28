@@ -19,7 +19,9 @@ namespace GameLogic.View.Presentation.Vehicle
         {
             public Transform Node;
             public Quaternion BaseLocalRotation;
+            public Vector3 BaseLocalPosition;
             public bool IsLeft;
+            public bool IsTrackShell;
         }
 
         private readonly List<RollerSlot> _rollers = new List<RollerSlot>(12);
@@ -95,6 +97,13 @@ namespace GameLogic.View.Presentation.Vehicle
                     continue;
                 }
 
+                if (lower.StartsWith("j_track", StringComparison.Ordinal))
+                {
+                    _trackAssemblyCount++;
+                    candidates.Add(t);
+                    continue;
+                }
+
                 if (IsRollerName(lower))
                 {
                     candidates.Add(t);
@@ -130,12 +139,15 @@ namespace GameLogic.View.Presentation.Vehicle
                 }
 
                 string lower = t.name.ToLowerInvariant();
+                bool isTrackShell = lower.StartsWith("j_track", StringComparison.Ordinal);
                 bool isLeft = InferIsLeft(lower, root.InverseTransformPoint(t.position).z);
                 _rollers.Add(new RollerSlot
                 {
                     Node = t,
                     BaseLocalRotation = t.localRotation,
+                    BaseLocalPosition = t.localPosition,
                     IsLeft = isLeft,
+                    IsTrackShell = isTrackShell,
                 });
             }
         }
@@ -168,7 +180,19 @@ namespace GameLogic.View.Presentation.Vehicle
             for (int i = 0; i < _rollers.Count; i++)
             {
                 RollerSlot slot = _rollers[i];
-                if (slot.Node != null)
+                if (slot.Node == null)
+                {
+                    continue;
+                }
+                if (slot.IsTrackShell)
+                {
+                    // 整体履带总成节点（如 mch_player_tracked_base 的 j_track_l/r）：按该侧履带线速度输出细微履带节拍机械微振（≤ 4mm）
+                    float sideSpeed = slot.IsLeft ? _leftSpeed : _rightSpeed;
+                    float sidePhase = (slot.IsLeft ? _leftRollDeg : _rightRollDeg) * Mathf.Deg2Rad * 2f;
+                    float vib = Mathf.Abs(sideSpeed) > 0.05f ? Mathf.Sin(sidePhase) * 0.004f * Mathf.Clamp01(Mathf.Abs(sideSpeed) / 1.5f) : 0f;
+                    slot.Node.localPosition = slot.BaseLocalPosition + new Vector3(0f, vib, 0f);
+                }
+                else
                 {
                     slot.Node.localRotation = (slot.IsLeft ? leftRot : rightRot) * slot.BaseLocalRotation;
                 }
@@ -187,6 +211,10 @@ namespace GameLogic.View.Presentation.Vehicle
                 if (slot.Node != null)
                 {
                     slot.Node.localRotation = slot.BaseLocalRotation;
+                    if (slot.IsTrackShell)
+                    {
+                        slot.Node.localPosition = slot.BaseLocalPosition;
+                    }
                 }
             }
         }

@@ -9,8 +9,13 @@ using UnityEngine.Rendering;
 namespace BinGames.EditorTools.FeatureArt
 {
     /// <summary>
-    /// 六足 VAT 合并单网格构建器（纯命令行 -executeMethod 入口，不注册编辑器菜单）。
+    /// 六足 VAT 合并多子网网格构建器（纯命令行 -executeMethod 入口，不注册编辑器菜单）。
     /// 保留 Unity 导入 FBX 后的全部硬边法线/UV 拆点顶点与三角形（绝不焊接、绝不 Optimize），
+    /// 按原始 Prefab 4 套独立 2K PBR 材质精确拆分为 4 个 Submesh：
+    ///   Submesh 0 = p_hull（机身主材质）
+    ///   Submesh 1 = p_leg_upper_*（6 条上腿节）
+    ///   Submesh 2 = p_leg_lower_*（6 条下腿节）
+    ///   Submesh 3 = p_leg_foot_*（6 只脚掌）
     /// 并读取 Blender 无头导出的 27174 控制点 rest 坐标做空间哈希最近邻匹配，
     /// 将全局 VAT 顶点下标写入 UV2 (TEXCOORD1): (vid + 0.5f, 1.0f)，与 1024x1024 VAT 贴图 1:1 无损对齐。
     /// 用法：-executeMethod BinGames.EditorTools.FeatureArt.LeggedVatMergedMeshBuilder.BuildFromCommandLine
@@ -22,6 +27,7 @@ namespace BinGames.EditorTools.FeatureArt
         public const string RestPointsJsonPath = "G:/AI-Work/Temp/art_integration/legged_vat_rest_pts.json";
         public const string OutputAssetPath = "Assets/GameRes/Raw/Actor/Machine/mch_player_legged_base/mch_player_legged_vat_merged.asset";
         public const int ExpectedPartCount = 19;
+        public const int ExpectedSubMeshCount = 4;
         public const int ExpectedVatControlVertexCount = 27174;
         public const float MaxAllowedMatchErrorMeters = 0.002f;
         private const float HashCellSize = 0.005f;
@@ -58,7 +64,12 @@ namespace BinGames.EditorTools.FeatureArt
         {
             if (TryBuildAndSave(out Mesh savedMesh, out string detail))
             {
-                Debug.Log($"[VAT_MERGED_MESH_OK] path={OutputAssetPath} unityVerts={savedMesh.vertexCount} tris={savedMesh.GetIndexCount(0) / 3} {detail}");
+                long totalTris = 0;
+                for (int sm = 0; sm < savedMesh.subMeshCount; sm++)
+                {
+                    totalTris += savedMesh.GetIndexCount(sm) / 3;
+                }
+                Debug.Log($"[VAT_MERGED_MESH_OK] path={OutputAssetPath} unityVerts={savedMesh.vertexCount} subMeshes={savedMesh.subMeshCount} tris={totalTris} {detail}");
                 ExitBatch(0);
             }
             else
@@ -185,7 +196,11 @@ namespace BinGames.EditorTools.FeatureArt
             var outTangents = new List<Vector4>(ExpectedVatControlVertexCount * 3);
             var outUvs = new List<Vector2>(ExpectedVatControlVertexCount * 3);
             var outUv2 = new List<Vector2>(ExpectedVatControlVertexCount * 3);
-            var outIndices = new List<int>(ExpectedVatControlVertexCount * 6);
+            var subMeshIndices = new List<int>[ExpectedSubMeshCount];
+            for (int sm = 0; sm < ExpectedSubMeshCount; sm++)
+            {
+                subMeshIndices[sm] = new List<int>(ExpectedVatControlVertexCount * 2);
+            }
             var uniqueVatIds = new HashSet<int>();
 
             int runningControlOffset = 0;
@@ -301,12 +316,20 @@ namespace BinGames.EditorTools.FeatureArt
                     outUv2.Add(new Vector2(globalVid + 0.5f, 1.0f));
                 }
 
+                int targetSubMesh = ResolveSubMeshSlot(part.name);
+                if (targetSubMesh < 0 || targetSubMesh >= ExpectedSubMeshCount)
+                {
+                    detail = $"Unrecognized part for subMesh slot: {part.name}";
+                    return false;
+                }
+
+                List<int> bucketIndices = subMeshIndices[targetSubMesh];
                 for (int sm = 0; sm < src.subMeshCount; sm++)
                 {
                     int[] tris = src.GetTriangles(sm);
                     for (int t = 0; t < tris.Length; t++)
                     {
-                        outIndices.Add(unityBaseIndex + tris[t]);
+                        bucketIndices.Add(unityBaseIndex + tris[t]);
                     }
                 }
 
@@ -331,29 +354,57 @@ namespace BinGames.EditorTools.FeatureArt
                 return false;
             }
 
-            if (outIndices.Count == 0 || outIndices.Count % 3 != 0)
+            for (int sm = 0; sm < ExpectedSubMeshCount; sm++)
             {
-                detail = $"Invalid merged triangle index count: {outIndices.Count}";
-                return false;
+                if (subMeshIndices[sm].Count == 0 || subMeshIndices[sm].Count % 3 != 0)
+                {
+                    detail = $"Invalid triangle index count for subMesh[{sm}]: {subMeshIndices[sm].Count}";
+                    return false;
+                }
             }
 
             var merged = new Mesh
             {
                 name = "mch_player_legged_vat_merged",
-                indexFormat = IndexFormat.UInt32
+                indexFormat = IndexFormat.UInt32,
+                subMeshCount = ExpectedSubMeshCount,
             };
             merged.SetVertices(outVerts);
             merged.SetNormals(outNormals);
             merged.SetTangents(outTangents);
             merged.SetUVs(0, outUvs);
             merged.SetUVs(1, outUv2);
-            merged.SetTriangles(outIndices, 0, true);
+            for (int sm = 0; sm < ExpectedSubMeshCount; sm++)
+            {
+                merged.SetTriangles(subMeshIndices[sm], sm, false);
+            }
             merged.RecalculateBounds();
-            // 严禁调用 Optimize() 或任何焊接操作，保留全部硬边法线/UV 拆点与 UV2 映射
+            // 严禁调用 Optimize() 或任何焊接操作，保留全部硬边法线/UV 拆点、4 材质 Submesh 与 UV2 映射
 
             mesh = merged;
-            detail = $"parts={ExpectedPartCount} controlVerts={ExpectedVatControlVertexCount} uniqueMapped={uniqueVatIds.Count} mirrorXParts={mirrorXParts}/{ExpectedPartCount} maxErr={globalMaxMatchErr:F6}m bounds={merged.bounds.size}";
+            detail = $"parts={ExpectedPartCount} subMeshes={ExpectedSubMeshCount} (hull={subMeshIndices[0].Count / 3},upper={subMeshIndices[1].Count / 3},lower={subMeshIndices[2].Count / 3},foot={subMeshIndices[3].Count / 3}) controlVerts={ExpectedVatControlVertexCount} uniqueMapped={uniqueVatIds.Count} mirrorXParts={mirrorXParts}/{ExpectedPartCount} maxErr={globalMaxMatchErr:F6}m bounds={merged.bounds.size}";
             return true;
+        }
+
+        private static int ResolveSubMeshSlot(string partName)
+        {
+            if (string.Equals(partName, "p_hull", StringComparison.Ordinal))
+            {
+                return 0;
+            }
+            if (partName.StartsWith("p_leg_upper_", StringComparison.Ordinal))
+            {
+                return 1;
+            }
+            if (partName.StartsWith("p_leg_lower_", StringComparison.Ordinal))
+            {
+                return 2;
+            }
+            if (partName.StartsWith("p_leg_foot_", StringComparison.Ordinal))
+            {
+                return 3;
+            }
+            return -1;
         }
 
         private static int[] MatchPartVertices(

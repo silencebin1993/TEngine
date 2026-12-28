@@ -41,13 +41,27 @@ namespace GameLogic.View.Presentation.Building
         public const float DefaultApertureHingeDeg = 55f;
         public const float DefaultApertureLerpSpeed = 5.0f;
 
-        private static readonly string[] RotateTokens = { "fan", "rotor", "radar", "mixer", "turbine", "spinner" };
-        private static readonly string[] ReciprocateTokens = { "piston", "stamp", "pump", "hammer", "pile", "press" };
-        private static readonly string[] ApertureTokens = { "door", "hatch", "gate", "petal", "mast", "shutter" };
+        private static readonly string[] RotateTokens =
+        {
+            "fan", "rotor", "radar", "mixer", "turbine", "spinner",
+            "_spin", "crown", "emitter", "agitator", "carousel", "purifier", "dish", "gimbal", "harmonic",
+        };
+        private static readonly string[] ReciprocateTokens =
+        {
+            "piston", "stamp", "pump", "hammer", "pile", "press",
+            "gantry", "crane", "carriage", "bridge", "_slide",
+        };
+        private static readonly string[] ApertureTokens =
+        {
+            "door", "hatch", "gate", "petal", "mast", "shutter",
+            "_fold", "clamp", "pylon", "tower",
+        };
         private static readonly string[] EmissiveTokens = { "glow", "core", "emiss", "lamp", "light", "beacon", "coil", "indicator" };
 
         private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+        private static readonly int BaseMapId = Shader.PropertyToID("_BaseMap");
+        private static readonly int EmissionMapId = Shader.PropertyToID("_EmissionMap");
 
         private static MaterialPropertyBlock _sharedMpb;
 
@@ -91,9 +105,14 @@ namespace GameLogic.View.Presentation.Building
         /// <summary>Classifies a transform name into Rotate, Reciprocate, Aperture, or None.</summary>
         public static BuildingAnimPartKind ClassifyPartName(string partName)
         {
-            if (string.IsNullOrEmpty(partName))
+            if (string.IsNullOrEmpty(partName) || partName.StartsWith("skt_", StringComparison.OrdinalIgnoreCase))
             {
                 return BuildingAnimPartKind.None;
+            }
+            // Aperture 关键词优先（如 j_door_l_slide、j_petal_00_fold 归入开合件而非滑动/旋转件）
+            if (ContainsAnyIgnoreCase(partName, ApertureTokens))
+            {
+                return BuildingAnimPartKind.Aperture;
             }
             if (ContainsAnyIgnoreCase(partName, RotateTokens))
             {
@@ -103,7 +122,7 @@ namespace GameLogic.View.Presentation.Building
             {
                 return BuildingAnimPartKind.Reciprocate;
             }
-            if (ContainsAnyIgnoreCase(partName, ApertureTokens))
+            if (ContainsIgnoreCase(partName, "_pitch"))
             {
                 return BuildingAnimPartKind.Aperture;
             }
@@ -148,7 +167,7 @@ namespace GameLogic.View.Presentation.Building
             ScratchTransforms.Clear();
             root.GetComponentsInChildren(true, ScratchTransforms);
 
-            int partIdx = 0;
+            var matchedSet = new HashSet<Transform>();
             for (int i = 0; i < ScratchTransforms.Count; i++)
             {
                 Transform t = ScratchTransforms[i];
@@ -156,11 +175,40 @@ namespace GameLogic.View.Presentation.Building
                 {
                     continue;
                 }
-                BuildingAnimPartKind kind = ClassifyPartName(t.name);
-                if (kind == BuildingAnimPartKind.None)
+                if (ClassifyPartName(t.name) != BuildingAnimPartKind.None)
+                {
+                    matchedSet.Add(t);
+                }
+            }
+
+            int partIdx = 0;
+            for (int i = 0; i < ScratchTransforms.Count; i++)
+            {
+                Transform t = ScratchTransforms[i];
+                if (t == null || t == root || !matchedSet.Contains(t))
                 {
                     continue;
                 }
+
+                // 若父关节已在动画清单中（如 j_press_slide -> p_press、j_petal_00_fold -> p_petal_00、j_fan_spin -> p_cooling_fan），
+                // 仅驱动父关节，杜绝父子叠加造成双倍位移或撕裂。
+                bool hasAnimatedAncestor = false;
+                Transform p = t.parent;
+                while (p != null && p != root)
+                {
+                    if (matchedSet.Contains(p))
+                    {
+                        hasAnimatedAncestor = true;
+                        break;
+                    }
+                    p = p.parent;
+                }
+                if (hasAnimatedAncestor)
+                {
+                    continue;
+                }
+
+                BuildingAnimPartKind kind = ClassifyPartName(t.name);
 
                 Vector3 axis = Vector3.up;
                 bool useHinge = false;
@@ -169,8 +217,12 @@ namespace GameLogic.View.Presentation.Building
                 if (kind == BuildingAnimPartKind.Rotate)
                 {
                     axis = (ContainsIgnoreCase(t.name, "fan") || ContainsIgnoreCase(t.name, "turbine"))
-                        ? Vector3.forward
+                        ? Vector3.up
                         : Vector3.up;
+                    if (ContainsIgnoreCase(t.name, "j_fan_rotor"))
+                    {
+                        axis = Vector3.forward;
+                    }
                     speed = DefaultRotateDegPerSec;
                 }
                 else if (kind == BuildingAnimPartKind.Reciprocate)
@@ -181,7 +233,10 @@ namespace GameLogic.View.Presentation.Building
                 }
                 else if (kind == BuildingAnimPartKind.Aperture)
                 {
-                    useHinge = ContainsIgnoreCase(t.name, "petal") || ContainsIgnoreCase(t.name, "mast");
+                    useHinge = ContainsIgnoreCase(t.name, "petal")
+                               || ContainsIgnoreCase(t.name, "mast")
+                               || ContainsIgnoreCase(t.name, "_fold")
+                               || ContainsIgnoreCase(t.name, "_pitch");
                     axis = useHinge ? Vector3.right : Vector3.up;
                     amplitude = useHinge ? DefaultApertureHingeDeg : DefaultApertureOffsetY;
                     speed = DefaultApertureLerpSpeed;
@@ -219,6 +274,20 @@ namespace GameLogic.View.Presentation.Building
                     if (r != null && ContainsAnyIgnoreCase(r.gameObject.name, EmissiveTokens))
                     {
                         ScratchRenderers.Add(r);
+                    }
+                }
+                // 正式建筑 Prefab 若无独立发光子节点，自动绑定带 _EmissionMap 或 _EMISSION 的正式 PBR 渲染器
+                if (ScratchRenderers.Count == 0)
+                {
+                    for (int i = 0; i < ScratchAllRenderers.Count; i++)
+                    {
+                        Renderer r = ScratchAllRenderers[i];
+                        Material mat = r != null ? r.sharedMaterial : null;
+                        if (mat != null && (mat.IsKeywordEnabled("_EMISSION")
+                            || (mat.HasProperty(EmissionMapId) && mat.GetTexture(EmissionMapId) != null)))
+                        {
+                            ScratchRenderers.Add(r);
+                        }
                     }
                 }
                 emissiveRenderers = ScratchRenderers.Count > 0 ? ScratchRenderers.ToArray() : Array.Empty<Renderer>();
@@ -508,9 +577,15 @@ namespace GameLogic.View.Presentation.Building
                 {
                     continue;
                 }
+                Material sm = r.sharedMaterial;
+                bool hasAlbedoMap = sm != null && sm.HasProperty(BaseMapId) && sm.GetTexture(BaseMapId) != null;
                 r.GetPropertyBlock(_sharedMpb);
                 _sharedMpb.SetColor(EmissionColorId, emission);
-                _sharedMpb.SetColor(BaseColorId, baseTint);
+                // 仅对无贴图纯色指示球改 _BaseColor，绝不覆写正式 2K PBR 建筑材质的 _BaseColor（保持装甲原色）
+                if (!hasAlbedoMap)
+                {
+                    _sharedMpb.SetColor(BaseColorId, baseTint);
+                }
                 r.SetPropertyBlock(_sharedMpb);
                 TotalWriteCount++;
             }

@@ -298,7 +298,10 @@ namespace GameLogic.EditorTools
                 tex = new Texture2D(Width, Height, TextureFormat.RGBA32, false);
                 cam.targetTexture = rt;
                 cam.aspect = (float)Width / Height;
-                cam.Render();
+                for (int w = 0; w < 3; w++)
+                {
+                    cam.Render();
+                }
 
                 RenderTexture prev = RenderTexture.active;
                 RenderTexture.active = rt;

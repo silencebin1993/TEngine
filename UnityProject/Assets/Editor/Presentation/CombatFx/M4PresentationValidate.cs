@@ -653,6 +653,31 @@ namespace GameLogic.EditorTools
                 Expect(distinctEmissive && allSameSharedMat && matCountAfter == matCountBefore && coreRend.HasPropertyBlock(),
                     $"五档状态 MPB 切换无克隆材质：颜色区分={distinctEmissive}、同 sharedMaterial={allSameSharedMat}、材质实例增量={matCountAfter - matCountBefore}（=0）");
 
+                // 正式 3D 建筑 Prefab 真实关节覆盖（旋转皇冠 / 冲压往复 / 护盾花瓣开合）
+                var formalChecks = new (string Path, BuildingAnimPartKind Kind)[]
+                {
+                    ("Assets/GameRes/Raw/Actor/Building/bld_player_reclamation_core_base/bld_player_reclamation_core_base.prefab", BuildingAnimPartKind.Rotate),
+                    ("Assets/GameRes/Raw/Actor/Building/bld_player_parts_workshop_base/bld_player_parts_workshop_base.prefab", BuildingAnimPartKind.Reciprocate),
+                    ("Assets/GameRes/Raw/Actor/Building/bld_player_shield_generator_base/bld_player_shield_generator_base.prefab", BuildingAnimPartKind.Aperture),
+                };
+                int formalMatched = 0;
+                for (int i = 0; i < formalChecks.Length; i++)
+                {
+                    GameObject pf = AssetDatabase.LoadAssetAtPath<GameObject>(formalChecks[i].Path);
+                    if (pf == null) continue;
+                    GameObject inst = Object.Instantiate(pf);
+                    created.Add(inst);
+                    string k = $"formal_bld_{i}";
+                    BuildingWorkAnimSystem.Register(k, inst.transform, BuildingWorkState.Running);
+                    if (BuildingWorkAnimSystem.PartCountOf(k, formalChecks[i].Kind) >= 1)
+                    {
+                        formalMatched++;
+                    }
+                    BuildingWorkAnimSystem.Unregister(k);
+                }
+                Expect(formalMatched == formalChecks.Length,
+                    $"正式 3D 建筑 Prefab 关节自动识别（皇冠旋转/冲压往复/花瓣开合）：{formalMatched}/{formalChecks.Length}");
+
                 // pl.bldanim 关时零写入
                 PresentationFeatureRegistry.Set(PresentationFeatureRegistry.BldAnimId, false);
                 PresentationHost.Reconcile();
@@ -803,7 +828,9 @@ namespace GameLogic.EditorTools
                 RenderSettings.ambientLight = new Color(0.5f, 0.5f, 0.5f);
                 CreateSunLight(created);
 
-                GameObject host = CreateMorphHost(created, out Transform[] groups);
+                GameObject host = CreateFormalMorphHost(created, out Transform[] groups);
+                // Warmup GPU 3 frames before reading silhouette pixels
+                for (int w = 0; w < 3; w++) cam.Render();
                 Color32[] pxBefore = RenderAndRead(cam, rt, texA);
 
                 float peakScale = GameLogic.View.Presentation.Morph.MorphShowcase.EvaluateExpandScale(0.80f);
@@ -816,6 +843,7 @@ namespace GameLogic.EditorTools
                         groups[i].localScale = new Vector3(squash.x * peakScale, squash.y * peakScale, squash.z * peakScale);
                     }
                 }
+                cam.Render();
                 Color32[] pxAfter = RenderAndRead(cam, rt, texB);
 
                 if (!string.IsNullOrEmpty(saveBeforePath))
@@ -859,9 +887,11 @@ namespace GameLogic.EditorTools
             {
                 EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
                 SetupStageLightingAndGround(new Color(0.24f, 0.27f, 0.30f), created);
-                Camera cam = CreateCaptureCamera(new Color(0.11f, 0.13f, 0.17f), 3.6f, 38f, new Vector3(0f, 0.8f, 0f), created);
+                Camera cam = CreateCaptureCamera(new Color(0.11f, 0.13f, 0.17f), 2.4f, 38f, new Vector3(0f, 0.85f, 0f), created);
+                cam.transform.rotation = Quaternion.Euler(36f, -32f, 0f);
+                cam.transform.position = new Vector3(0f, 0.85f, 0f) - cam.transform.forward * 14f;
 
-                GameObject host = CreateMorphHost(created, out Transform[] groups);
+                GameObject host = CreateFormalMorphHost(created, out Transform[] groups);
                 if (expandedPeak)
                 {
                     float peakScale = GameLogic.View.Presentation.Morph.MorphShowcase.EvaluateExpandScale(0.80f);
@@ -874,9 +904,21 @@ namespace GameLogic.EditorTools
                             groups[i].localScale = new Vector3(squash.x * peakScale, squash.y * peakScale, squash.z * peakScale);
                         }
                     }
-                    GameLogic.View.Presentation.Morph.MorphShowcase.Clear();
-                    GameLogic.View.Presentation.Morph.MorphShowcase.EmitLockSparks(9001, new Vector3(0f, 0.8f, 0f), 14);
-                    GameLogic.View.Presentation.Morph.MorphShowcase.Tick(0.05f);
+
+                    GameObject uplinkVfx = LoadEffectPrefab("vfx_signal_uplink");
+                    if (uplinkVfx != null)
+                    {
+                        GameObject vfxGo = Object.Instantiate(uplinkVfx, new Vector3(0f, 0.5f, 0f), Quaternion.identity);
+                        created.Add(vfxGo);
+                        SimulateParticles(vfxGo, 0.28f);
+                    }
+                    GameObject sparkVfx = LoadEffectPrefab("vfx_attack_hit");
+                    if (sparkVfx != null)
+                    {
+                        GameObject sGo = Object.Instantiate(sparkVfx, new Vector3(0f, 1.25f, 0f), Quaternion.identity);
+                        created.Add(sGo);
+                        SimulateParticles(sGo, 0.10f);
+                    }
                 }
 
                 RenderShotAndCheck(cam, Path.Combine(EvidenceDir, fileName), shot);
@@ -904,26 +946,76 @@ namespace GameLogic.EditorTools
             {
                 EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
                 SetupStageLightingAndGround(new Color(0.25f, 0.25f, 0.27f), created);
-                Camera cam = CreateCaptureCamera(new Color(0.11f, 0.13f, 0.16f), 2.8f, 34f, new Vector3(0f, 0.9f, 0.2f), created);
-                cam.transform.rotation = Quaternion.Euler(34f, -35f, 0f);
-                cam.transform.position = new Vector3(0f, 0.9f, 0.2f) - cam.transform.forward * 14f;
+                Camera cam = CreateCaptureCamera(new Color(0.11f, 0.13f, 0.16f), 2.8f, 34f, new Vector3(0f, 1.0f, 0f), created);
+                cam.transform.rotation = Quaternion.Euler(34f, -38f, 0f);
+                cam.transform.position = new Vector3(0f, 1.0f, 0f) - cam.transform.forward * 14f;
 
                 PresentationFeatureRegistry.Set(PresentationFeatureRegistry.HostId, true);
                 PresentationFeatureRegistry.Set(PresentationFeatureRegistry.TurretRigId, true);
                 PresentationHost.Reconcile();
                 TurretRigSystem.Clear();
-
-                GameObject turret = BuildStandardTurret("turret_capture", out _, out _, out _, out _, out _);
-                created.Add(turret);
-                TurretRigSystem.Register(8001, turret.transform, TurretFireArc.Indirect, 0, VehicleArchetype.Fixed);
                 PresentationHost.Register(turretMod);
 
-                TurretRigSystem.SetInput(8001, 1, 0f, 20f, 720f, TurretFireArc.Indirect, 0f);
+                // 左侧：正式固定重型炮塔底座 + 正式重炮武器组件（挂载在 skt_weapon）
+                GameObject heavyBase = InstantiateFormalPrefab(
+                    "Assets/GameRes/Raw/Actor/Machine/tur_player_heavy_base/tur_player_heavy_base.prefab",
+                    new Vector3(-1.9f, 0f, 0f), Quaternion.Euler(0f, -90f, 0f), created);
+                GameObject heavyCannon = InstantiateFormalPrefab(
+                    "Assets/GameRes/Raw/Actor/Machine/Components/mch_player_heavy_cannon_base/mch_player_heavy_cannon_base.prefab",
+                    new Vector3(-1.9f, 0.85f, 0f), Quaternion.Euler(0f, -90f, 0f), created);
+                if (heavyBase != null && heavyCannon != null)
+                {
+                    Transform skt = FindDeep(heavyBase.transform, "skt_weapon");
+                    if (skt != null)
+                    {
+                        heavyCannon.transform.SetParent(skt, false);
+                        heavyCannon.transform.localPosition = Vector3.zero;
+                        heavyCannon.transform.localRotation = Quaternion.identity;
+                    }
+                    else
+                    {
+                        heavyCannon.transform.SetParent(heavyBase.transform, true);
+                    }
+                }
+
+                // 右侧：正式双管炮台 bos_whitetide_homecoming_battery（带 j_turret_yaw / j_turret_pitch / p_barrels / skt_muzzle_l,r）
+                GameObject dualBattery = InstantiateFormalPrefab(
+                    "Assets/GameRes/Raw/Actor/Enemy/Boss/bos_whitetide_homecoming_battery/bos_whitetide_homecoming_battery.prefab",
+                    new Vector3(1.9f, 0f, 0f), Quaternion.Euler(0f, -90f, 0f), created);
+
+                if (heavyCannon != null)
+                {
+                    TurretRigSystem.Register(8001, heavyCannon.transform, TurretFireArc.Indirect, 0, VehicleArchetype.Fixed);
+                    TurretRigSystem.SetInput(8001, 1, 0f, 22f, 720f, TurretFireArc.Indirect, 0f);
+                }
+                if (dualBattery != null)
+                {
+                    TurretRigSystem.Register(8002, dualBattery.transform, TurretFireArc.Direct, 0, VehicleArchetype.Fixed);
+                    TurretRigSystem.SetInput(8002, 1, 0f, -18f, 720f, TurretFireArc.Direct, 0f);
+                }
+
                 TickHost(turretMod, 0.05f, 1.0, 1);
-                TurretRigSystem.SetInput(8001, 2, 1f, 20f, 720f, TurretFireArc.Indirect, 0f);
+                if (heavyCannon != null) TurretRigSystem.SetInput(8001, 2, 1f, 22f, 720f, TurretFireArc.Indirect, 0f);
+                if (dualBattery != null) TurretRigSystem.SetInput(8002, 2, 1f, -18f, 720f, TurretFireArc.Direct, 0f);
                 TickHost(turretMod, 0.05f, 1.05, 2);
-                TurretRigSystem.TriggerHit(8001, false);
-                TickHost(turretMod, 0.015f, 1.065, 3);
+
+                // 在真实炮口挂点激发现有正式枪口火光特效
+                GameObject muzzleVfx = LoadEffectPrefab("vfx_attack_muzzle");
+                if (muzzleVfx != null)
+                {
+                    if (TurretRigSystem.TryGetMuzzleWorld(8001, 0, out Vector3 mPos1))
+                    {
+                        GameObject v1 = Object.Instantiate(muzzleVfx, mPos1, Quaternion.identity);
+                        created.Add(v1);
+                        SimulateParticles(v1, 0.07f);
+                    }
+                    if (TurretRigSystem.TryGetMuzzleWorld(8002, 0, out Vector3 mPos2))
+                    {
+                        GameObject v2 = Object.Instantiate(muzzleVfx, mPos2, Quaternion.identity);
+                        created.Add(v2);
+                        SimulateParticles(v2, 0.07f);
+                    }
+                }
 
                 RenderShotAndCheck(cam, Path.Combine(EvidenceDir, fileName), shot);
             }
@@ -950,7 +1042,7 @@ namespace GameLogic.EditorTools
             {
                 EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
                 SetupStageLightingAndGround(new Color(0.22f, 0.24f, 0.26f), created);
-                Camera cam = CreateCaptureCamera(new Color(0.09f, 0.11f, 0.14f), 4.6f, 40f, new Vector3(0f, 0.9f, 0f), created);
+                Camera cam = CreateCaptureCamera(new Color(0.09f, 0.11f, 0.14f), 7.6f, 44f, new Vector3(0f, 1.0f, 0f), created);
 
                 PresentationFeatureRegistry.Set(PresentationFeatureRegistry.HostId, true);
                 PresentationFeatureRegistry.Set(PresentationFeatureRegistry.BldAnimId, true);
@@ -958,21 +1050,22 @@ namespace GameLogic.EditorTools
                 BuildingWorkAnimSystem.Clear();
                 PresentationHost.Register(bldMod);
 
-                var states = new[]
+                var specs = new (string Path, BuildingWorkState State)[]
                 {
-                    BuildingWorkState.Running,
-                    BuildingWorkState.Powered,
-                    BuildingWorkState.Brownout,
-                    BuildingWorkState.Unpowered,
-                    BuildingWorkState.Damaged,
+                    ("Assets/GameRes/Raw/Actor/Building/bld_player_reclamation_core_base/bld_player_reclamation_core_base.prefab", BuildingWorkState.Running),
+                    ("Assets/GameRes/Raw/Actor/Building/bld_player_basic_generator_base/bld_player_basic_generator_base.prefab", BuildingWorkState.Powered),
+                    ("Assets/GameRes/Raw/Actor/Building/bld_player_fuel_generator_base/bld_player_fuel_generator_base.prefab", BuildingWorkState.Brownout),
+                    ("Assets/GameRes/Raw/Actor/Building/bld_player_parts_workshop_base/bld_player_parts_workshop_base.prefab", BuildingWorkState.Unpowered),
+                    ("Assets/GameRes/Raw/Actor/Building/bld_player_shield_generator_base/bld_player_shield_generator_base.prefab", BuildingWorkState.Damaged),
                 };
-                for (int i = 0; i < states.Length; i++)
+                for (int i = 0; i < specs.Length; i++)
                 {
-                    float x = (i - 2) * 3.1f;
-                    GameObject bld = BuildDemoBuilding($"bld_{states[i]}", out _, out _, out _, out _);
-                    bld.transform.position = new Vector3(x, 0f, 0f);
-                    created.Add(bld);
-                    BuildingWorkAnimSystem.Register($"cap_{i}", bld.transform, states[i]);
+                    float x = (i - 2) * 5.2f + 0.6f;
+                    GameObject bld = InstantiateFormalPrefab(specs[i].Path, new Vector3(x, 0f, 0f), Quaternion.Euler(0f, -90f, 0f), created);
+                    if (bld != null)
+                    {
+                        BuildingWorkAnimSystem.Register($"cap_{i}", bld.transform, specs[i].State);
+                    }
                 }
 
                 double simT = 1.0;
@@ -1006,41 +1099,34 @@ namespace GameLogic.EditorTools
             try
             {
                 EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-                SetupStageLightingAndGround(new Color(0.16f, 0.18f, 0.21f), created);
-                Camera cam = CreateCaptureCamera(new Color(0.06f, 0.08f, 0.11f), 5.5f, 42f, new Vector3(0f, 0.7f, 0f), created);
+                SetupStageLightingAndGround(new Color(0.18f, 0.20f, 0.23f), created);
+                Camera cam = CreateCaptureCamera(new Color(0.06f, 0.08f, 0.11f), 5.8f, 44f, new Vector3(0f, 0.8f, 0f), created);
 
-                var showcasePrefabs = new (string Name, Vector3 Pos, float SimTime)[]
+                // 每个正式 VFX 配对应正式 3D 载体上下文，清晰呈现战场实际观感
+                var showcasePrefabs = new (string VfxName, string ContextPrefab, Vector3 Pos, Vector3 VfxOffset, float VfxScale, float SimTime)[]
                 {
-                    ("vfx_attack_muzzle", new Vector3(-5.0f, 0.8f, 0f), 0.08f),
-                    ("vfx_attack_explosion", new Vector3(-2.4f, 0.5f, 0.4f), 0.22f),
-                    ("vfx_reaction_molten_overload", new Vector3(0.4f, 0.15f, -0.3f), 0.25f),
-                    ("vfx_warning_ground", new Vector3(3.0f, 0.08f, 0.5f), 0.35f),
-                    ("vfx_signal_uplink", new Vector3(5.6f, 0.12f, -0.2f), 0.35f),
+                    ("vfx_attack_muzzle", "Assets/GameRes/Raw/Actor/Machine/mch_player_wheeled_base/mch_player_wheeled_base.prefab", new Vector3(-6.4f, 0f, 0f), new Vector3(0f, 0.95f, 0.85f), 1.2f, 0.08f),
+                    ("vfx_attack_explosion", "Assets/GameRes/Raw/Actor/Enemy/enm_foundry_step_cannon_base/enm_foundry_step_cannon_base.prefab", new Vector3(-3.2f, 0f, 0.3f), new Vector3(0f, 0.85f, 0f), 1.3f, 0.20f),
+                    ("vfx_reaction_molten_overload", "Assets/GameRes/Raw/Actor/Machine/mch_player_tracked_base/mch_player_tracked_base.prefab", new Vector3(0f, 0f, -0.2f), new Vector3(0f, 0.8f, 0f), 1.3f, 0.24f),
+                    ("vfx_warning_ground", "Assets/GameRes/Raw/Actor/Building/bld_player_parts_workshop_base/bld_player_parts_workshop_base.prefab", new Vector3(3.6f, 0f, 0.2f), new Vector3(0f, 0.35f, -1.6f), 2.2f, 0.32f),
+                    ("vfx_signal_uplink", "Assets/GameRes/Raw/Actor/Machine/mch_player_hover_base/mch_player_hover_base.prefab", new Vector3(7.0f, 0f, -0.1f), new Vector3(0f, 1.35f, 0f), 1.8f, 0.25f),
                 };
 
                 for (int i = 0; i < showcasePrefabs.Length; i++)
                 {
                     var spec = showcasePrefabs[i];
-                    string[] guids = AssetDatabase.FindAssets($"{spec.Name} t:Prefab", new[] { EffectsDir });
-                    if (guids.Length == 0)
-                    {
-                        continue;
-                    }
-                    string path = AssetDatabase.GUIDToAssetPath(guids[0]);
-                    GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                    InstantiateFormalPrefab(spec.ContextPrefab, spec.Pos, Quaternion.Euler(0f, -90f, 0f), created);
+
+                    GameObject prefab = LoadEffectPrefab(spec.VfxName);
                     if (prefab == null)
                     {
                         continue;
                     }
-                    GameObject inst = Object.Instantiate(prefab, spec.Pos, Quaternion.identity);
+                    GameObject inst = Object.Instantiate(prefab, spec.Pos + spec.VfxOffset, Quaternion.identity);
+                    inst.transform.localScale = Vector3.one * spec.VfxScale;
                     created.Add(inst);
                     loadedCount++;
-
-                    ParticleSystem[] pss = inst.GetComponentsInChildren<ParticleSystem>(true);
-                    for (int p = 0; p < pss.Length; p++)
-                    {
-                        pss[p].Simulate(spec.SimTime, true, true, true);
-                    }
+                    SimulateParticles(inst, spec.SimTime);
                 }
 
                 RenderShotAndCheck(cam, Path.Combine(EvidenceDir, fileName), shot);
@@ -1055,6 +1141,124 @@ namespace GameLogic.EditorTools
                 DestroyAll(created);
             }
             return shot;
+        }
+
+        private static GameObject CreateFormalMorphHost(List<GameObject> created, out Transform[] groups)
+        {
+            // 采用正式轮式底盘 mch_player_wheeled_base，全部武器与模块严格 0 偏移贴合正式挂点（skt_weapon / skt_mod_l / skt_mod_r / skt_func_l / skt_func_r），绝不浮空脱节
+            GameObject host = InstantiateFormalPrefab(
+                "Assets/GameRes/Raw/Actor/Machine/mch_player_wheeled_base/mch_player_wheeled_base.prefab",
+                Vector3.zero, Quaternion.Euler(0f, -90f, 0f), created);
+            if (host == null)
+            {
+                return CreateMorphHost(created, out groups);
+            }
+
+            groups = new Transform[3];
+            var groupSockets = new (string GroupName, string[] Sockets, string[] Prefabs)[]
+            {
+                ("MorphGroup_Weapon",
+                    new[] { "skt_weapon" },
+                    new[] { "Assets/GameRes/Raw/Actor/Machine/Components/mch_player_heritage_howitzer_base/mch_player_heritage_howitzer_base.prefab" }),
+                ("MorphGroup_ArmorWings",
+                    new[] { "skt_mod_l", "skt_mod_r" },
+                    new[]
+                    {
+                        "Assets/GameRes/Raw/Actor/Machine/Modules/mch_player_module_cooling_fin_base/mch_player_module_cooling_fin_base.prefab",
+                        "Assets/GameRes/Raw/Actor/Machine/Modules/mch_player_module_cooling_fin_base/mch_player_module_cooling_fin_base.prefab",
+                    }),
+                ("MorphGroup_FuncAux",
+                    new[] { "skt_func_l", "skt_func_r" },
+                    new[]
+                    {
+                        "Assets/GameRes/Raw/Actor/Machine/Modules/mch_player_module_fin_crown_base/mch_player_module_fin_crown_base.prefab",
+                        "Assets/GameRes/Raw/Actor/Machine/Modules/mch_player_module_fin_crown_base/mch_player_module_fin_crown_base.prefab",
+                    }),
+            };
+
+            for (int g = 0; g < groupSockets.Length; g++)
+            {
+                var spec = groupSockets[g];
+                var gGo = new GameObject(spec.GroupName);
+                gGo.transform.SetParent(host.transform, false);
+                gGo.transform.localPosition = Vector3.zero;
+                gGo.transform.localRotation = Quaternion.identity;
+                gGo.transform.localScale = Vector3.one;
+                gGo.SetActive(false);
+
+                for (int s = 0; s < spec.Sockets.Length; s++)
+                {
+                    Transform socket = FindDeep(host.transform, spec.Sockets[s]);
+                    GameObject partPf = AssetDatabase.LoadAssetAtPath<GameObject>(spec.Prefabs[s]);
+                    if (partPf == null) continue;
+
+                    GameObject inst = Object.Instantiate(partPf, gGo.transform, false);
+                    if (socket != null)
+                    {
+                        inst.transform.position = socket.position;
+                        inst.transform.rotation = socket.rotation;
+                    }
+                    inst.transform.localScale = Vector3.one;
+                    StripColliders(inst);
+                }
+                groups[g] = gGo.transform;
+            }
+            return host;
+        }
+
+        private static GameObject InstantiateFormalPrefab(string assetPath, Vector3 pos, Quaternion rot, List<GameObject> created)
+        {
+            GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
+            if (prefab == null)
+            {
+                return null;
+            }
+            GameObject inst = Object.Instantiate(prefab, pos, rot);
+            StripColliders(inst);
+            created.Add(inst);
+            return inst;
+        }
+
+        private static GameObject LoadEffectPrefab(string vfxName)
+        {
+            string[] guids = AssetDatabase.FindAssets($"{vfxName} t:Prefab", new[] { EffectsDir });
+            if (guids.Length == 0)
+            {
+                return null;
+            }
+            string path = AssetDatabase.GUIDToAssetPath(guids[0]);
+            return AssetDatabase.LoadAssetAtPath<GameObject>(path);
+        }
+
+        private static void SimulateParticles(GameObject root, float simTime)
+        {
+            ParticleSystem[] pss = root.GetComponentsInChildren<ParticleSystem>(true);
+            for (int p = 0; p < pss.Length; p++)
+            {
+                pss[p].Simulate(simTime, true, true, true);
+            }
+        }
+
+        private static Transform FindDeep(Transform root, string exactName)
+        {
+            Transform[] all = root.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < all.Length; i++)
+            {
+                if (string.Equals(all[i].name, exactName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return all[i];
+                }
+            }
+            return null;
+        }
+
+        private static void StripColliders(GameObject root)
+        {
+            Collider[] cols = root.GetComponentsInChildren<Collider>(true);
+            for (int i = 0; i < cols.Length; i++)
+            {
+                if (cols[i] != null) Object.DestroyImmediate(cols[i]);
+            }
         }
 
         // ── Scene & Rig Builders ──
@@ -1248,6 +1452,11 @@ namespace GameLogic.EditorTools
             {
                 cam.targetTexture = rt;
                 cam.aspect = (float)ShotWidth / ShotHeight;
+                // GPU Warmup: 预渲染 3 帧确保 Unity 6 URP 材质 CBuffer 与 2K 贴图就绪
+                for (int w = 0; w < 3; w++)
+                {
+                    cam.Render();
+                }
                 Color32[] px = RenderAndRead(cam, rt, tex);
                 cam.targetTexture = null;
 

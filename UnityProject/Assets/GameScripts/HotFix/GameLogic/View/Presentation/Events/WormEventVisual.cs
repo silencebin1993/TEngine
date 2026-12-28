@@ -38,6 +38,8 @@ namespace GameLogic.View.Presentation.Events
             public Renderer RingRenderer;
             public GameObject DustGo;
             public Renderer DustRenderer;
+            public GameObject WormModelGo;
+            public Transform CutterSpinNode;
         }
 
         private readonly List<Entry> _entries = new List<Entry>(8);
@@ -104,6 +106,19 @@ namespace GameLogic.View.Presentation.Events
             dustGo.transform.position = ViewOrigin.ToView(pos);
             dustGo.transform.localScale = new Vector3(0.6f, 0.2f, 0.6f);
 
+            GameObject wormGo = WorldEventVisualBase.TryInstantiateFormalPrefab(
+                WorldEventVisualBase.WormHeadPrefabPath,
+                "WormBreachFormalModel");
+            Transform cutterSpin = null;
+            if (wormGo != null)
+            {
+                wormGo.transform.position = ViewOrigin.ToView(pos + Vector3.down * 1.4f);
+                wormGo.transform.localRotation = Quaternion.Euler(0f, -90f, 65f); // 钻头斜向上破土
+                wormGo.SetActive(false);
+                cutterSpin = WorldEventVisualBase.FindDeepChild(wormGo.transform, "j_cutter_spin");
+                ActiveObjectCount++;
+            }
+
             _entries.Add(new Entry
             {
                 IsBreach = true,
@@ -116,6 +131,8 @@ namespace GameLogic.View.Presentation.Events
                 RingRenderer = ringGo.GetComponent<Renderer>(),
                 DustGo = dustGo,
                 DustRenderer = dustGo.GetComponent<Renderer>(),
+                WormModelGo = wormGo,
+                CutterSpinNode = cutterSpin,
             });
             ActiveObjectCount += 2;
         }
@@ -275,6 +292,16 @@ namespace GameLogic.View.Presentation.Events
                     float dAlpha = WorldEventVisualBase.ApplyFlashAlpha(DustColor.a * fade, flashReduced);
                     WorldEventVisualBase.ApplyColor(e.DustRenderer, new Color(DustColor.r, DustColor.g, DustColor.b, dAlpha));
                 }
+                if (e.WormModelGo != null)
+                {
+                    if (!e.WormModelGo.activeSelf) e.WormModelGo.SetActive(true);
+                    float emergeY = Mathf.Lerp(-0.6f, 0.9f, Mathf.Sin(b * Mathf.PI));
+                    e.WormModelGo.transform.position = viewPos + Vector3.up * emergeY;
+                    if (e.CutterSpinNode != null)
+                    {
+                        e.CutterSpinNode.localRotation = Quaternion.Euler(elapsed * 540f, 0f, 0f);
+                    }
+                }
             }
         }
 
@@ -315,6 +342,13 @@ namespace GameLogic.View.Presentation.Events
                 WorldEventVisualBase.DestroyObjectSafe(e.DustGo);
                 e.DustGo = null;
                 e.DustRenderer = null;
+                ActiveObjectCount = Mathf.Max(0, ActiveObjectCount - 1);
+            }
+            if (e.WormModelGo != null)
+            {
+                WorldEventVisualBase.DestroyObjectSafe(e.WormModelGo);
+                e.WormModelGo = null;
+                e.CutterSpinNode = null;
                 ActiveObjectCount = Mathf.Max(0, ActiveObjectCount - 1);
             }
         }

@@ -71,6 +71,12 @@ namespace GameLogic.View.Presentation.Art
         public static ArtContentMap ContentMap => _contentMap;
         public static IReadOnlyList<DiagnosticRecord> Records => RecordList;
 
+        /// <summary>正式美术装配完成后通知运行期表现驱动桥接（建筑动效、炮塔骨骼、载具行走机构与贴地悬挂）。</summary>
+        public static event Action<GameObject, string, string, ArtInstanceHandle> OnArtDressed;
+
+        /// <summary>正式美术卸除前通知运行期表现驱动桥接成对注销，杜绝悬空引用或残留变换。</summary>
+        public static event Action<GameObject> OnArtUndressed;
+
         public static IArtAssetSource ActiveSource
         {
             get
@@ -277,6 +283,10 @@ namespace GameLogic.View.Presentation.Art
                 ArtInstanceHandle h = handleSnapshot[i];
                 if (h != null)
                 {
+                    if (h.TargetHitbox != null)
+                    {
+                        OnArtUndressed?.Invoke(h.TargetHitbox);
+                    }
                     h.RestoreFallbackVisuals();
                     h.ReleaseAssets();
                     toDestroy.Add(h.gameObject);
@@ -353,6 +363,7 @@ namespace GameLogic.View.Presentation.Art
                 return;
             }
 
+            OnArtUndressed?.Invoke(hitbox);
             int id = hitbox.GetInstanceID();
             EntityTokens[id] = _nextToken++;
 
@@ -611,6 +622,8 @@ namespace GameLogic.View.Presentation.Art
                 MeshFilterCount = meshFilterCount,
                 PartIndex = handle.PartIndex,
             });
+
+            OnArtDressed?.Invoke(hitbox, kind ?? string.Empty, contentId ?? string.Empty, handle);
 
             return handle;
         }

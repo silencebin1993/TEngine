@@ -271,13 +271,24 @@ namespace GameLogic.EditorTools
                 GameObject trackedPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(TrackedPrefabPath);
                 GameObject hoverPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(HoverPrefabPath);
                 Mesh leggedVatMesh = AssetDatabase.LoadAssetAtPath<Mesh>(LeggedVatDriver.MergedMeshAssetPath);
-                Material leggedVatMat = AssetDatabase.LoadAssetAtPath<Material>(LeggedVatDriver.VatMaterialAssetPath);
+                var leggedVatMats = new Material[LeggedVatDriver.VatMaterialAssetPaths.Length];
+                for (int m = 0; m < leggedVatMats.Length; m++)
+                {
+                    leggedVatMats[m] = AssetDatabase.LoadAssetAtPath<Material>(LeggedVatDriver.VatMaterialAssetPaths[m]);
+                    if (leggedVatMats[m] == null)
+                    {
+                        throw new InvalidOperationException("Missing VAT material: " + LeggedVatDriver.VatMaterialAssetPaths[m]);
+                    }
+                }
 
                 if (wheeledPrefab == null) throw new InvalidOperationException("Missing prefab: " + WheeledPrefabPath);
                 if (trackedPrefab == null) throw new InvalidOperationException("Missing prefab: " + TrackedPrefabPath);
                 if (hoverPrefab == null) throw new InvalidOperationException("Missing prefab: " + HoverPrefabPath);
                 if (leggedVatMesh == null) throw new InvalidOperationException("Missing VAT mesh: " + LeggedVatDriver.MergedMeshAssetPath);
-                if (leggedVatMat == null) throw new InvalidOperationException("Missing VAT material: " + LeggedVatDriver.VatMaterialAssetPath);
+                if (leggedVatMesh.subMeshCount != leggedVatMats.Length)
+                {
+                    throw new InvalidOperationException($"Expected {leggedVatMats.Length} submeshes in VAT mesh, got {leggedVatMesh.subMeshCount}");
+                }
 
                 List<GameObject> buildingPrefabs = LoadFormalBuildingPrefabs();
                 if (buildingPrefabs.Count == 0)
@@ -348,7 +359,7 @@ namespace GameLogic.EditorTools
                 // Place 120 mechs along the central avenue (4 rows x 30 cols).
                 var mechsRoot = new GameObject("Mechs_120");
                 createdObjects.Add(mechsRoot);
-                PlaceMechs(mechsRoot.transform, wheeledPrefab, trackedPrefab, hoverPrefab, leggedVatMesh, leggedVatMat,
+                PlaceMechs(mechsRoot.transform, wheeledPrefab, trackedPrefab, hoverPrefab, leggedVatMesh, leggedVatMats,
                     actorRoots, vatRenderers, vatMeta, report);
 
                 // Place 800 buildings in two flanking 40 x 10 bands (North + South).
@@ -522,7 +533,7 @@ namespace GameLogic.EditorTools
             GameObject trackedPrefab,
             GameObject hoverPrefab,
             Mesh leggedVatMesh,
-            Material leggedVatMat,
+            Material[] leggedVatMats,
             List<GameObject> actorRoots,
             HashSet<Renderer> vatRenderers,
             Dictionary<Renderer, Vector2> vatMeta,
@@ -579,7 +590,7 @@ namespace GameLogic.EditorTools
                 var mr = go.AddComponent<MeshRenderer>();
                 float phase = LeggedVatDriver.DeterministicPhase(1000 + i);
                 float speed = 0.8f + (i % 5) * 0.25f;
-                if (!LeggedVatDriver.TryApplyMergedVatSetup(mf, mr, leggedVatMesh, leggedVatMat, phase, speed))
+                if (!LeggedVatDriver.TryApplyMergedVatSetup(mf, mr, leggedVatMesh, leggedVatMats, phase, speed))
                 {
                     throw new InvalidOperationException($"LeggedVatDriver.TryApplyMergedVatSetup failed for index {i}");
                 }

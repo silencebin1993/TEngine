@@ -76,6 +76,7 @@ namespace GameLogic.View.Presentation.Events
 
         private GameObject _hullGo;
         private Renderer _hullRenderer;
+        private bool _usingFormalFlagship;
         private GameObject _leftWingGo;
         private Renderer _leftWingRenderer;
         private GameObject _rightWingGo;
@@ -455,6 +456,28 @@ namespace GameLogic.View.Presentation.Events
                 return;
             }
 
+            // 优先加载正式 3D 旗舰模型 bos_whitetide_homecoming_hull.prefab（仅在无资源环境回退剪影块）
+            GameObject formalHull = WorldEventVisualBase.TryInstantiateFormalPrefab(
+                WorldEventVisualBase.FlagshipHullPrefabPath,
+                "FlagshipFormalHull");
+            if (formalHull != null)
+            {
+                _usingFormalFlagship = true;
+                _hullGo = formalHull;
+                _hullRenderer = null;
+
+                _shadowGo = WorldEventVisualBase.CreateVisualObject(
+                    "FlagshipGroundShadow",
+                    WorldEventVisualBase.GetDiscMesh(),
+                    WorldEventVisualBase.SharedTransparentMaterial,
+                    ShadowColor);
+                _shadowRenderer = _shadowGo.GetComponent<Renderer>();
+
+                ActiveObjectCount += 2;
+                return;
+            }
+
+            _usingFormalFlagship = false;
             _hullGo = WorldEventVisualBase.CreateVisualObject(
                 "FlagshipHullSilhouette",
                 WorldEventVisualBase.GetBoxMesh(),
@@ -501,28 +524,38 @@ namespace GameLogic.View.Presentation.Events
             if (_hullGo != null)
             {
                 _hullGo.transform.position = ViewOrigin.ToView(center);
-                _hullGo.transform.localScale = new Vector3(4.2f, 1.3f, 9.6f);
-            }
-            if (_leftWingGo != null)
-            {
-                _leftWingGo.transform.position = ViewOrigin.ToView(center + new Vector3(-4.2f, -0.15f, -0.8f));
-                _leftWingGo.transform.localScale = new Vector3(4.4f, 0.55f, 5.2f);
-            }
-            if (_rightWingGo != null)
-            {
-                _rightWingGo.transform.position = ViewOrigin.ToView(center + new Vector3(4.2f, -0.15f, -0.8f));
-                _rightWingGo.transform.localScale = new Vector3(4.4f, 0.55f, 5.2f);
-            }
-            if (_coreGo != null)
-            {
-                _coreGo.transform.position = ViewOrigin.ToView(center + new Vector3(0f, -0.55f, 0.8f));
-                float pulse = WorldEventVisualBase.EvaluatePulse01(nowSeconds, 1.5f, flashReduced);
-                _coreGo.transform.localScale = Vector3.one * (1.8f + 0.3f * pulse);
-                if (_coreRenderer != null)
+                if (_usingFormalFlagship)
                 {
-                    Color cc = CoreColor;
-                    cc.a = WorldEventVisualBase.ApplyFlashAlpha(0.70f + 0.25f * pulse, flashReduced);
-                    WorldEventVisualBase.ApplyColor(_coreRenderer, cc, cc * 1.4f);
+                    _hullGo.transform.localScale = Vector3.one;
+                }
+                else
+                {
+                    _hullGo.transform.localScale = new Vector3(4.2f, 1.3f, 9.6f);
+                }
+            }
+            if (!_usingFormalFlagship)
+            {
+                if (_leftWingGo != null)
+                {
+                    _leftWingGo.transform.position = ViewOrigin.ToView(center + new Vector3(-4.2f, -0.15f, -0.8f));
+                    _leftWingGo.transform.localScale = new Vector3(4.4f, 0.55f, 5.2f);
+                }
+                if (_rightWingGo != null)
+                {
+                    _rightWingGo.transform.position = ViewOrigin.ToView(center + new Vector3(4.2f, -0.15f, -0.8f));
+                    _rightWingGo.transform.localScale = new Vector3(4.4f, 0.55f, 5.2f);
+                }
+                if (_coreGo != null)
+                {
+                    _coreGo.transform.position = ViewOrigin.ToView(center + new Vector3(0f, -0.55f, 0.8f));
+                    float pulse = WorldEventVisualBase.EvaluatePulse01(nowSeconds, 1.5f, flashReduced);
+                    _coreGo.transform.localScale = Vector3.one * (1.8f + 0.3f * pulse);
+                    if (_coreRenderer != null)
+                    {
+                        Color cc = CoreColor;
+                        cc.a = WorldEventVisualBase.ApplyFlashAlpha(0.70f + 0.25f * pulse, flashReduced);
+                        WorldEventVisualBase.ApplyColor(_coreRenderer, cc, cc * 1.4f);
+                    }
                 }
             }
             if (_shadowGo != null)
@@ -544,9 +577,9 @@ namespace GameLogic.View.Presentation.Events
         {
             if (_hullGo != null)
             {
-                _hullGo.transform.localScale = new Vector3(4.2f, 1.3f, 9.6f) * shrink;
+                _hullGo.transform.localScale = (_usingFormalFlagship ? Vector3.one : new Vector3(4.2f, 1.3f, 9.6f)) * shrink;
             }
-            if (_hullRenderer != null)
+            if (!_usingFormalFlagship && _hullRenderer != null)
             {
                 Color c = HullColor;
                 c.a = fade;
@@ -640,6 +673,7 @@ namespace GameLogic.View.Presentation.Events
             DestroyTracked(ref _rightWingGo);
             DestroyTracked(ref _coreGo);
             DestroyTracked(ref _shadowGo);
+            _usingFormalFlagship = false;
             _hullRenderer = null;
             _leftWingRenderer = null;
             _rightWingRenderer = null;

@@ -1,11 +1,14 @@
 // M3 / PL-VEH-03a / PL-VEH-08 独立车辆动力学与六足 VAT 测试跑道沙盒（仅编辑器，不进构建）。
 // 程序生成与 MicroReliefSurfaceSampler.CreateCompositeLab() 毫米级对齐的四车道测试跑道、
-// 120 台同屏贴地悬挂压测区以及 100 台六足 VAT 错峰齐步走展区；所有生成物带 HideFlags.DontSave。
+// 全量接入正式 3D 美术资产的四车道演示车、120 台正式载具同屏贴地悬挂压测区以及
+// 100 台 4-Submesh PBR 六足 VAT 错峰齐步走展区（附 1 台静态原模近景对照机）；所有生成物带 HideFlags.DontSave。
+using System;
 using System.Collections.Generic;
 using BinGames.Presentation;
 using Unity.Mathematics;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
 
 namespace BinGames.PresentationLab
@@ -17,23 +20,46 @@ namespace BinGames.PresentationLab
         StepCloseUp = 2,
         VatLegion = 3,
         Stress120 = 4,
+        VatCloseUp = 5,
     }
 
     /// <summary>
-    /// M3 车辆动力学测试跑道台子：场景中只保存本组件，所有跑道网格、车辆占位、灯光与相机均在运行时/编辑态程序生成并标记 DontSave。
+    /// M3 车辆动力学测试跑道台子：场景中只保存本组件，所有跑道网格、正式 3D 载具实例、灯光与相机均在运行时/编辑态生成并标记 DontSave。
     /// </summary>
     [ExecuteAlways]
     public sealed class VehicleDynamicsLabRig : MonoBehaviour
     {
         public const string VatMergedMeshAssetPath = "Assets/GameRes/Raw/Actor/Machine/mch_player_legged_base/mch_player_legged_vat_merged.asset";
         public const string VatMaterialAssetPath = "Assets/GameRes/Raw/Materials/Machine/mch_player_legged_vat_material.mat";
+        public const string VatLegUpperMaterialAssetPath = "Assets/GameRes/Raw/Materials/Machine/mch_player_legged_vat_leg_upper.mat";
+        public const string VatLegLowerMaterialAssetPath = "Assets/GameRes/Raw/Materials/Machine/mch_player_legged_vat_leg_lower.mat";
+        public const string VatLegFootMaterialAssetPath = "Assets/GameRes/Raw/Materials/Machine/mch_player_legged_vat_leg_foot.mat";
+
+        public const string WheeledPrefabPath = "Assets/GameRes/Raw/Actor/Machine/mch_player_wheeled_base/mch_player_wheeled_base.prefab";
+        public const string TrackedPrefabPath = "Assets/GameRes/Raw/Actor/Machine/mch_player_tracked_base/mch_player_tracked_base.prefab";
+        public const string HoverPrefabPath = "Assets/GameRes/Raw/Actor/Machine/mch_player_hover_base/mch_player_hover_base.prefab";
+        public const string BurrowPrefabPath = "Assets/GameRes/Raw/Actor/Machine/mch_player_burrow_base/mch_player_burrow_base.prefab";
+        public const string LeggedPrefabPath = "Assets/GameRes/Raw/Actor/Machine/mch_player_legged_base/mch_player_legged_base.prefab";
+        public const string DemoWeaponPrefabPath = "Assets/GameRes/Raw/Actor/Machine/Components/mch_player_heavy_cannon_base/mch_player_heavy_cannon_base.prefab";
+
+        public static readonly string[] VatMaterialAssetPaths =
+        {
+            VatMaterialAssetPath,
+            VatLegUpperMaterialAssetPath,
+            VatLegLowerMaterialAssetPath,
+            VatLegFootMaterialAssetPath,
+        };
+
         public const int StressUnitTargetCount = 120;
         public const int VatUnitTargetCount = 100;
         private const int LaneDemoKeyBase = 50000;
         private const int StressKeyBase = 60000;
+        private const float WheelRadius = 0.25f;
+        private const float MaxSteerDeg = 28f;
 
         private static readonly int VatPhasePropId = Shader.PropertyToID("_VatPhase");
         private static readonly int VatSpeedPropId = Shader.PropertyToID("_VatSpeed");
+        private static readonly Quaternion ModelForwardToPlusZ = Quaternion.Euler(0f, -90f, 0f);
 
         [Header("Simulation Controls")]
         public bool Paused;
@@ -45,15 +71,18 @@ namespace BinGames.PresentationLab
         public int StressUnitCount { get; private set; }
         public int VatUnitCount { get; private set; }
         public bool VatUsingMergedAsset { get; private set; }
+        public bool LaneDemosUsingFormalAssets { get; private set; }
+        public bool StressZoneUsingFormalAssets { get; private set; }
         public Material SharedVatMaterial { get; private set; }
-        public Renderer[] VatRenderers { get; private set; } = new Renderer[0];
+        public Material[] SharedVatMaterials { get; private set; } = Array.Empty<Material>();
+        public Renderer[] VatRenderers { get; private set; } = Array.Empty<Renderer>();
         public VehicleGroundModule GroundModule { get; private set; }
 
         private Transform _content;
         private readonly List<Mesh> _ownedMeshes = new List<Mesh>(16);
         private readonly List<DemoVehicle> _laneDemos = new List<DemoVehicle>(8);
         private readonly List<DemoVehicle> _stressVehicles = new List<DemoVehicle>(StressUnitTargetCount);
-        private float[] _vatPhases = new float[0];
+        private float[] _vatPhases = Array.Empty<float>();
         private MaterialPropertyBlock _mpb;
         private double _simSeconds;
         private long _simTicks;
@@ -62,19 +91,39 @@ namespace BinGames.PresentationLab
         private LabCameraPreset _appliedPreset = (LabCameraPreset)(-1);
         private string _hudText = string.Empty;
 
+        private struct WheelPart
+        {
+            public Transform Node;
+            public Quaternion BaseRot;
+            public bool IsFront;
+        }
+
+        private struct SpinnerPart
+        {
+            public Transform Node;
+            public Quaternion BaseRot;
+        }
+
         private sealed class DemoVehicle
         {
             public int Key;
             public Transform Root;
-            public Transform Body;
-            public Transform[] Wheels;
+            public Transform BodyPivot;
+            public Transform ModelNode;
+            public WheelPart[] Wheels;
+            public SpinnerPart[] Spinners;
+            public Transform[] Thrusters;
+            public Quaternion[] ThrusterBaseRots;
             public VehicleArchetype Archetype;
+            public bool IsHover;
             public float LaneX;
             public float ZMin;
             public float ZMax;
             public float Speed;
             public float Phase;
+            public float PrevZ;
             public float WheelAngleDeg;
+            public float SpinAngleDeg;
         }
 
         private void OnEnable()
@@ -115,7 +164,7 @@ namespace BinGames.PresentationLab
             StepSimulation(Time.unscaledDeltaTime);
         }
 
-        /// <summary>幂等构建全部跑道、演示车辆、120 台压测阵列与 100 台六足 VAT 展区。</summary>
+        /// <summary>幂等构建全部跑道、正式 3D 演示车辆、120 台正式载具压测阵列与 100 台 4 材质六足 VAT 展区。</summary>
         public void Build()
         {
             Clear();
@@ -153,10 +202,13 @@ namespace BinGames.PresentationLab
             _ownedMeshes.Clear();
             _laneDemos.Clear();
             _stressVehicles.Clear();
-            VatRenderers = new Renderer[0];
-            _vatPhases = new float[0];
+            VatRenderers = Array.Empty<Renderer>();
+            _vatPhases = Array.Empty<float>();
             SharedVatMaterial = null;
+            SharedVatMaterials = Array.Empty<Material>();
             VatUsingMergedAsset = false;
+            LaneDemosUsingFormalAssets = false;
+            StressZoneUsingFormalAssets = false;
             StressUnitCount = 0;
             VatUnitCount = 0;
             LabCamera = null;
@@ -170,7 +222,7 @@ namespace BinGames.PresentationLab
             float clampedReal = Mathf.Clamp(realDt, 0f, 0.1f);
             float gameDt = Paused ? 0f : clampedReal * Mathf.Clamp(SlowMotion, 0.05f, 1f);
             _simSeconds += gameDt;
-            _simTicks = (long)System.Math.Floor(_simSeconds * 60.0);
+            _simTicks = (long)Math.Floor(_simSeconds * 60.0);
             float alpha = (float)(_simSeconds * 60.0 - _simTicks);
 
             UpdateLaneDemos(gameDt);
@@ -184,10 +236,10 @@ namespace BinGames.PresentationLab
                 GroundModule.Tick(frame);
             }
 
-            _hudText = $"M3 Vehicle Dynamics Lab\n" +
+            _hudText = $"M3 Vehicle Dynamics Lab (Formal 3D Assets)\n" +
                        $"Paused={Paused}  SlowMo={SlowMotion:F2}  Preset={CameraPreset}\n" +
-                       $"SimTime={_simSeconds:F2}s  GroundJobs={GroundModule?.LastJobCount ?? 0}  Stress={StressUnitCount}\n" +
-                       $"VAT Units={VatUnitCount}  MergedAsset={VatUsingMergedAsset}  Keys: 1-5 Camera, P Pause, H HUD";
+                       $"SimTime={_simSeconds:F2}s  GroundJobs={GroundModule?.LastJobCount ?? 0}  Stress={StressUnitCount} (Formal={StressZoneUsingFormalAssets})\n" +
+                       $"VAT Units={VatUnitCount} (4-Submesh PBR={VatUsingMergedAsset})  Keys: 1-6 Camera, P Pause, H HUD";
         }
 
         /// <summary>切换预设机位。</summary>
@@ -205,32 +257,38 @@ namespace BinGames.PresentationLab
                 case LabCameraPreset.Overview:
                     LabCamera.orthographic = false;
                     LabCamera.fieldOfView = 42f;
-                    LabCamera.transform.position = new Vector3(14f, 34f, -38f);
-                    LabCamera.transform.LookAt(new Vector3(12f, 0.5f, 4f));
+                    LabCamera.transform.position = new Vector3(16f, 44f, -52f);
+                    LabCamera.transform.LookAt(new Vector3(14f, 0.5f, 0f));
                     break;
                 case LabCameraPreset.CompositeTrack:
                     LabCamera.orthographic = false;
                     LabCamera.fieldOfView = 40f;
-                    LabCamera.transform.position = new Vector3(-2f, 18f, -18f);
-                    LabCamera.transform.LookAt(new Vector3(0f, 0.5f, 8f));
+                    LabCamera.transform.position = new Vector3(0f, 18f, -18f);
+                    LabCamera.transform.LookAt(new Vector3(0f, 0.6f, 8.5f));
                     break;
                 case LabCameraPreset.StepCloseUp:
                     LabCamera.orthographic = false;
-                    LabCamera.fieldOfView = 35f;
-                    LabCamera.transform.position = new Vector3(9.5f, 2.2f, 0.5f);
-                    LabCamera.transform.LookAt(new Vector3(5.0f, 0.25f, 6.2f));
+                    LabCamera.fieldOfView = 34f;
+                    LabCamera.transform.position = new Vector3(10.2f, 3.2f, 2.5f);
+                    LabCamera.transform.LookAt(new Vector3(4.5f, 0.6f, 8.2f));
                     break;
                 case LabCameraPreset.VatLegion:
                     LabCamera.orthographic = false;
                     LabCamera.fieldOfView = 38f;
-                    LabCamera.transform.position = new Vector3(38f, 14f, -22f);
-                    LabCamera.transform.LookAt(new Vector3(38f, 0.6f, 2f));
+                    LabCamera.transform.position = new Vector3(44f, 20f, -34f);
+                    LabCamera.transform.LookAt(new Vector3(44f, 0.6f, 0f));
                     break;
                 case LabCameraPreset.Stress120:
                     LabCamera.orthographic = false;
                     LabCamera.fieldOfView = 42f;
-                    LabCamera.transform.position = new Vector3(0f, 22f, -38f);
-                    LabCamera.transform.LookAt(new Vector3(0f, 0.2f, -14f));
+                    LabCamera.transform.position = new Vector3(0f, 30f, -56f);
+                    LabCamera.transform.LookAt(new Vector3(0f, 0.4f, -20f));
+                    break;
+                case LabCameraPreset.VatCloseUp:
+                    LabCamera.orthographic = false;
+                    LabCamera.fieldOfView = 32f;
+                    LabCamera.transform.position = new Vector3(26.2f, 2.65f, -21.2f);
+                    LabCamera.transform.LookAt(new Vector3(26.2f, 0.55f, -15.5f));
                     break;
             }
         }
@@ -251,13 +309,14 @@ namespace BinGames.PresentationLab
                     case KeyCode.Alpha3: ApplyCameraPreset(LabCameraPreset.StepCloseUp); break;
                     case KeyCode.Alpha4: ApplyCameraPreset(LabCameraPreset.VatLegion); break;
                     case KeyCode.Alpha5: ApplyCameraPreset(LabCameraPreset.Stress120); break;
+                    case KeyCode.Alpha6: ApplyCameraPreset(LabCameraPreset.VatCloseUp); break;
                     case KeyCode.P: Paused = !Paused; break;
                     case KeyCode.H: ShowHud = !ShowHud; break;
                 }
             }
 
-            GUI.Box(new Rect(10f, 10f, 440f, 92f), GUIContent.none);
-            GUI.Label(new Rect(20f, 16f, 420f, 80f), _hudText);
+            GUI.Box(new Rect(10f, 10f, 520f, 92f), GUIContent.none);
+            GUI.Label(new Rect(20f, 16f, 500f, 80f), _hudText);
         }
 
         private void EnsureGroundModule(MicroReliefSurfaceSampler sampler)
@@ -306,20 +365,24 @@ namespace BinGames.PresentationLab
             LabCamera.nearClipPlane = 0.1f;
             LabCamera.farClipPlane = 260f;
             LabCamera.clearFlags = CameraClearFlags.SolidColor;
-            LabCamera.backgroundColor = new Color(0.14f, 0.16f, 0.19f);
+            LabCamera.backgroundColor = new Color(0.13f, 0.15f, 0.18f);
 
             GameObject sunGo = CreateDontSaveObject("LabSun", _content);
             Light sun = sunGo.AddComponent<Light>();
             sun.type = LightType.Directional;
-            sun.intensity = 1.2f;
+            sun.intensity = 1.65f;
             sun.color = new Color(1.0f, 0.96f, 0.90f);
+            sun.shadows = LightShadows.Soft;
             sunGo.transform.rotation = Quaternion.Euler(48f, -35f, 0f);
+
+            RenderSettings.ambientMode = AmbientMode.Flat;
+            RenderSettings.ambientLight = new Color(0.36f, 0.40f, 0.46f);
         }
 
         private void BuildReferenceGrid()
         {
             const int halfX = 60;
-            const int halfZ = 32;
+            const int halfZ = 34;
             int lineCount = (halfX * 2 + 1) + (halfZ * 2 + 1);
             var verts = new Vector3[lineCount * 2];
             var indices = new int[lineCount * 2];
@@ -357,15 +420,15 @@ namespace BinGames.PresentationLab
             MicroReliefSurfaceSampler sampler = MicroReliefSurfaceSampler.CreateCompositeLab();
             // Four lanes matching MicroReliefSurfaceSampler.CreateCompositeLab():
             // [-20, -10) Flat, [-10, 0) Slope, [0, 10) Step015, [10, 20) Wave
-            BuildLaneMesh("Lane_Flat", sampler, -20f, -10f, -2f, 20f, 10, 44, new Color(0.42f, 0.45f, 0.48f));
-            BuildLaneMesh("Lane_Slope", sampler, -10f, 0f, -2f, 20f, 10, 64, new Color(0.46f, 0.50f, 0.43f));
-            BuildLaneMesh("Lane_Step015", sampler, 0f, 10f, -2f, 20f, 10, 120, new Color(0.55f, 0.46f, 0.38f));
-            BuildLaneMesh("Lane_Wave", sampler, 10f, 20f, -2f, 20f, 10, 120, new Color(0.40f, 0.49f, 0.56f));
+            BuildLaneMesh("Lane_Flat", sampler, -20f, -10f, -2f, 20f, 10, 44, new Color(0.36f, 0.39f, 0.42f));
+            BuildLaneMesh("Lane_Slope", sampler, -10f, 0f, -2f, 20f, 10, 64, new Color(0.38f, 0.42f, 0.36f));
+            BuildLaneMesh("Lane_Step015", sampler, 0f, 10f, -2f, 20f, 10, 120, new Color(0.45f, 0.39f, 0.34f));
+            BuildLaneMesh("Lane_Wave", sampler, 10f, 20f, -2f, 20f, 10, 120, new Color(0.34f, 0.41f, 0.47f));
 
-            // Stress 120 flat floor
-            BuildFlatSlab("Stress120_Pad", new Vector3(0f, -0.05f, -14f), new Vector3(44f, 0.1f, 22f), new Color(0.27f, 0.29f, 0.32f));
-            // VAT 100 flat floor
-            BuildFlatSlab("Vat100_Pad", new Vector3(38f, -0.05f, 2f), new Vector3(30f, 0.1f, 30f), new Color(0.25f, 0.28f, 0.33f));
+            // Stress 120 flat floor (3.8m x 3.4m spacing -> zero overlap across all 4 formal chassis classes)
+            BuildFlatSlab("Stress120_Pad", new Vector3(0f, -0.05f, -21f), new Vector3(50f, 0.1f, 38f), new Color(0.25f, 0.27f, 0.30f));
+            // VAT 100 flat floor (3.6m spacing -> zero leg interpenetration + side-by-side static reference)
+            BuildFlatSlab("Vat100_Pad", new Vector3(44f, -0.05f, 0f), new Vector3(42f, 0.1f, 44f), new Color(0.24f, 0.27f, 0.31f));
         }
 
         private void BuildLaneMesh(string name, MicroReliefSurfaceSampler sampler, float xMin, float xMax, float zMin, float zMax, int segX, int segZ, Color color)
@@ -422,46 +485,95 @@ namespace BinGames.PresentationLab
 
         private void BuildFlatSlab(string name, Vector3 pos, Vector3 scale, Color color)
         {
-            GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            go.name = name;
-            go.transform.SetParent(_content, false);
-            go.transform.localPosition = pos;
-            go.transform.localScale = scale;
-            go.hideFlags = HideFlags.DontSave;
-            go.GetComponent<MeshRenderer>().sharedMaterial =
+            var mesh = new Mesh { name = name + "_Mesh", hideFlags = HideFlags.DontSave };
+            float hx = scale.x * 0.5f;
+            float hz = scale.z * 0.5f;
+            mesh.vertices = new[]
+            {
+                new Vector3(-hx, 0f, -hz),
+                new Vector3(hx, 0f, -hz),
+                new Vector3(-hx, 0f, hz),
+                new Vector3(hx, 0f, hz),
+            };
+            mesh.normals = new[] { Vector3.up, Vector3.up, Vector3.up, Vector3.up };
+            mesh.triangles = new[] { 0, 2, 1, 1, 2, 3 };
+            mesh.RecalculateBounds();
+            _ownedMeshes.Add(mesh);
+
+            GameObject go = CreateDontSaveObject(name, _content);
+            go.transform.localPosition = new Vector3(pos.x, pos.y + scale.y * 0.5f, pos.z);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            go.AddComponent<MeshRenderer>().sharedMaterial =
                 PresentationMaterials.Get(PresentationMaterialUse.Lit, color);
-            RemoveCollider(go);
         }
 
         private void BuildLaneDemoVehicles()
         {
             Transform group = CreateDontSaveObject("TrackDemos", _content).transform;
-            var specs = new (string Name, float X, VehicleArchetype Arch, Color Col, float Speed, float Phase)[]
+            GameObject wheeledPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(WheeledPrefabPath);
+            GameObject trackedPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(TrackedPrefabPath);
+            GameObject burrowPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(BurrowPrefabPath);
+            GameObject hoverPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(HoverPrefabPath);
+            GameObject weaponPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(DemoWeaponPrefabPath);
+
+            var specs = new (string Name, float X, VehicleArchetype Arch, GameObject Prefab, bool IsHover, float Speed, float Phase, bool MountWeapon)[]
             {
-                ("Demo_Flat_Wheel", -15f, VehicleArchetype.Wheel, new Color(0.28f, 0.65f, 0.85f), 2.4f, 0.0f),
-                ("Demo_Slope_Track", -5f, VehicleArchetype.Track, new Color(0.75f, 0.56f, 0.24f), 1.8f, 0.4f),
-                ("Demo_Step_Track", 5f, VehicleArchetype.Track, new Color(0.82f, 0.36f, 0.28f), 1.6f, 0.8f),
-                ("Demo_Wave_Hover", 15f, VehicleArchetype.Hover, new Color(0.36f, 0.78f, 0.58f), 2.1f, 1.2f),
+                ("Demo_Flat_Wheeled", -15f, VehicleArchetype.Wheel, wheeledPrefab, false, 2.4f, 0.0f, true),
+                ("Demo_Slope_Tracked", -5f, VehicleArchetype.Track, trackedPrefab, false, 1.8f, 0.35f, true),
+                ("Demo_Step_Burrow", 5f, VehicleArchetype.Track, burrowPrefab, false, 1.6f, 0.52f, false),
+                ("Demo_Wave_Hover", 15f, VehicleArchetype.Hover, hoverPrefab, true, 2.1f, 0.85f, true),
             };
 
+            bool allFormal = true;
             for (int i = 0; i < specs.Length; i++)
             {
                 var sp = specs[i];
-                DemoVehicle v = CreateProxyVehicle(group, sp.Name, LaneDemoKeyBase + i, sp.Arch, sp.Col, true);
+                if (sp.Prefab == null)
+                {
+                    allFormal = false;
+                }
+                DemoVehicle v = CreateFormalVehicle(group, sp.Name, LaneDemoKeyBase + i, sp.Arch, sp.Prefab, sp.MountWeapon ? weaponPrefab : null, sp.IsHover);
                 v.LaneX = sp.X;
                 v.ZMin = 1f;
                 v.ZMax = 16.5f;
                 v.Speed = sp.Speed;
                 v.Phase = sp.Phase;
-                v.Root.localPosition = new Vector3(sp.X, 0f, Mathf.Lerp(v.ZMin, v.ZMax, 0.5f));
-                VehicleGroundSystem.Register(v.Key, this, 0.9f, 0.6f, v.Archetype, v.Body, v.Root);
+                float initZ = Mathf.Lerp(v.ZMin, v.ZMax, 0.45f);
+                v.PrevZ = initZ;
+                v.Root.localPosition = new Vector3(sp.X, 0f, initZ);
+                VehicleGroundSystem.Register(v.Key, this, 0.9f, 0.6f, v.Archetype, v.BodyPivot, v.Root);
                 _laneDemos.Add(v);
             }
+            LaneDemosUsingFormalAssets = allFormal;
         }
 
         private void BuildStress120Zone()
         {
             Transform group = CreateDontSaveObject("Stress120Zone", _content).transform;
+            GameObject[] formalPrefabs =
+            {
+                AssetDatabase.LoadAssetAtPath<GameObject>(WheeledPrefabPath),
+                AssetDatabase.LoadAssetAtPath<GameObject>(TrackedPrefabPath),
+                AssetDatabase.LoadAssetAtPath<GameObject>(HoverPrefabPath),
+                AssetDatabase.LoadAssetAtPath<GameObject>(BurrowPrefabPath),
+            };
+            VehicleArchetype[] archetypes =
+            {
+                VehicleArchetype.Wheel,
+                VehicleArchetype.Track,
+                VehicleArchetype.Hover,
+                VehicleArchetype.Track,
+            };
+
+            bool allFormal = true;
+            for (int p = 0; p < formalPrefabs.Length; p++)
+            {
+                if (formalPrefabs[p] == null)
+                {
+                    allFormal = false;
+                }
+            }
+
             const int cols = 12;
             const int rows = 10;
             int idx = 0;
@@ -473,37 +585,62 @@ namespace BinGames.PresentationLab
                     {
                         break;
                     }
-                    var arch = (VehicleArchetype)(idx % 3);
-                    Color col = arch == VehicleArchetype.Track
-                        ? new Color(0.68f, 0.52f, 0.28f)
-                        : arch == VehicleArchetype.Wheel
-                            ? new Color(0.34f, 0.60f, 0.78f)
-                            : new Color(0.40f, 0.72f, 0.58f);
+                    int slot = idx % formalPrefabs.Length;
+                    VehicleArchetype arch = archetypes[slot];
+                    GameObject prefab = formalPrefabs[slot];
+                    bool isHover = slot == 2;
 
-                    DemoVehicle v = CreateProxyVehicle(group, $"Stress_{idx:D3}", StressKeyBase + idx, arch, col, false);
-                    float x = -18.5f + c * 3.3f;
-                    float z = -22.5f + r * 2.0f;
+                    DemoVehicle v = CreateFormalVehicle(group, $"Stress_{idx:D3}", StressKeyBase + idx, arch, prefab, null, isHover);
+                    float x = -20.9f + c * 3.8f;
+                    float z = -36.3f + r * 3.4f;
                     v.LaneX = x;
                     v.ZMin = z;
                     v.ZMax = z;
+                    v.PrevZ = z;
                     v.Root.localPosition = new Vector3(x, 0f, z);
-                    VehicleGroundSystem.Register(v.Key, this, 0.7f, 0.5f, arch, v.Body, v.Root);
+                    VehicleGroundSystem.Register(v.Key, this, 0.7f, 0.5f, arch, v.BodyPivot, v.Root);
                     _stressVehicles.Add(v);
                     idx++;
                 }
             }
             StressUnitCount = _stressVehicles.Count;
+            StressZoneUsingFormalAssets = allFormal && StressUnitCount == StressUnitTargetCount;
         }
 
         private void BuildVat100Showcase()
         {
             Transform group = CreateDontSaveObject("Vat100Legion", _content).transform;
             Mesh mergedMesh = AssetDatabase.LoadAssetAtPath<Mesh>(VatMergedMeshAssetPath);
-            Material vatMat = AssetDatabase.LoadAssetAtPath<Material>(VatMaterialAssetPath);
-            VatUsingMergedAsset = mergedMesh != null && vatMat != null;
+            var mats = new Material[VatMaterialAssetPaths.Length];
+            bool allMatsLoaded = true;
+            for (int m = 0; m < VatMaterialAssetPaths.Length; m++)
+            {
+                mats[m] = AssetDatabase.LoadAssetAtPath<Material>(VatMaterialAssetPaths[m]);
+                if (mats[m] == null)
+                {
+                    allMatsLoaded = false;
+                }
+            }
+
+            VatUsingMergedAsset = mergedMesh != null
+                && mergedMesh.subMeshCount == mats.Length
+                && allMatsLoaded;
+            SharedVatMaterials = VatUsingMergedAsset ? mats : Array.Empty<Material>();
             SharedVatMaterial = VatUsingMergedAsset
-                ? vatMat
+                ? mats[0]
                 : PresentationMaterials.Get(PresentationMaterialUse.Lit, new Color(0.48f, 0.66f, 0.80f));
+
+            // 前排正前方并排放置 1 台原版 19 部件静态正式六足 Prefab，方便零距离对比 4 材质 PBR VAT 贴图一致性
+            GameObject leggedRefPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(LeggedPrefabPath);
+            if (leggedRefPrefab != null)
+            {
+                GameObject refGo = Instantiate(leggedRefPrefab, group, false);
+                refGo.name = "LeggedStaticReference_Compare";
+                refGo.transform.localPosition = new Vector3(24.2f, 0f, -15.5f);
+                refGo.transform.localRotation = ModelForwardToPlusZ;
+                refGo.transform.localScale = Vector3.one;
+                StripCollidersAndMarkDontSave(refGo);
+            }
 
             const int cols = 10;
             var renderers = new Renderer[VatUnitTargetCount];
@@ -513,8 +650,8 @@ namespace BinGames.PresentationLab
             {
                 int r = i / cols;
                 int c = i % cols;
-                float x = 26.5f + c * 2.5f;
-                float z = -9.5f + r * 2.5f;
+                float x = 27.8f + c * 3.6f;
+                float z = -15.5f + r * 3.6f;
 
                 GameObject go;
                 if (VatUsingMergedAsset)
@@ -522,24 +659,24 @@ namespace BinGames.PresentationLab
                     go = CreateDontSaveObject($"LeggedVat_{i:D3}", group);
                     go.AddComponent<MeshFilter>().sharedMesh = mergedMesh;
                     var mr = go.AddComponent<MeshRenderer>();
-                    mr.sharedMaterial = SharedVatMaterial;
+                    mr.sharedMaterials = SharedVatMaterials;
                     renderers[i] = mr;
+                }
+                else if (leggedRefPrefab != null)
+                {
+                    go = Instantiate(leggedRefPrefab, group, false);
+                    go.name = $"LeggedStaticFallback_{i:D3}";
+                    StripCollidersAndMarkDontSave(go);
+                    renderers[i] = go.GetComponentInChildren<MeshRenderer>();
                 }
                 else
                 {
-                    go = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-                    go.name = $"LeggedVatFallback_{i:D3}";
-                    go.transform.SetParent(group, false);
-                    go.transform.localScale = new Vector3(0.8f, 0.6f, 0.8f);
-                    go.hideFlags = HideFlags.DontSave;
-                    RemoveCollider(go);
-                    var mr = go.GetComponent<MeshRenderer>();
-                    mr.sharedMaterial = SharedVatMaterial;
-                    renderers[i] = mr;
+                    go = CreateDontSaveObject($"LeggedMissing_{i:D3}", group);
+                    renderers[i] = null;
                 }
 
-                go.transform.localPosition = new Vector3(x, VatUsingMergedAsset ? 0f : 0.6f, z);
-                go.transform.localRotation = Quaternion.Euler(0f, -90f, 0f); // Align +X forward to +Z lane
+                go.transform.localPosition = new Vector3(x, 0f, z);
+                go.transform.localRotation = ModelForwardToPlusZ; // Align +X forward to +Z lane
                 _vatPhases[i] = (i * 0.137f) % 1f;
             }
 
@@ -547,53 +684,94 @@ namespace BinGames.PresentationLab
             VatUnitCount = renderers.Length;
         }
 
-        private DemoVehicle CreateProxyVehicle(Transform parent, string name, int key, VehicleArchetype arch, Color bodyColor, bool addWheels)
+        private DemoVehicle CreateFormalVehicle(
+            Transform parent,
+            string name,
+            int key,
+            VehicleArchetype arch,
+            GameObject chassisPrefab,
+            GameObject weaponPrefab,
+            bool isHover)
         {
             GameObject root = CreateDontSaveObject(name, parent);
-            GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            body.name = "p_hull";
-            body.transform.SetParent(root.transform, false);
-            body.transform.localPosition = new Vector3(0f, 0.45f, 0f);
-            body.transform.localScale = new Vector3(1.1f, 0.48f, 1.75f);
-            body.hideFlags = HideFlags.DontSave;
-            RemoveCollider(body);
-            body.GetComponent<MeshRenderer>().sharedMaterial =
-                PresentationMaterials.Get(PresentationMaterialUse.Lit, bodyColor);
+            GameObject bodyPivot = CreateDontSaveObject("BodyPivot", root.transform);
+            Transform modelNode = bodyPivot.transform;
 
-            Transform[] wheels = System.Array.Empty<Transform>();
-            if (addWheels)
+            var wheels = new List<WheelPart>(6);
+            var spinners = new List<SpinnerPart>(4);
+            var thrusters = new List<Transform>(4);
+
+            if (chassisPrefab != null)
             {
-                Material dark = PresentationMaterials.Get(PresentationMaterialUse.Lit, new Color(0.18f, 0.19f, 0.21f));
-                var offsets = new[]
+                GameObject instance = Instantiate(chassisPrefab, bodyPivot.transform, false);
+                instance.name = chassisPrefab.name;
+                instance.transform.localPosition = Vector3.zero;
+                instance.transform.localRotation = ModelForwardToPlusZ;
+                instance.transform.localScale = Vector3.one;
+                StripCollidersAndMarkDontSave(instance);
+                modelNode = instance.transform;
+
+                if (weaponPrefab != null)
                 {
-                    new Vector3(-0.62f, 0.22f, 0.58f),
-                    new Vector3(0.62f, 0.22f, 0.58f),
-                    new Vector3(-0.62f, 0.22f, -0.58f),
-                    new Vector3(0.62f, 0.22f, -0.58f),
-                };
-                wheels = new Transform[offsets.Length];
-                for (int i = 0; i < offsets.Length; i++)
-                {
-                    GameObject w = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                    w.name = $"p_wheel_{i}";
-                    w.transform.SetParent(body.transform, false);
-                    w.transform.localPosition = new Vector3(offsets[i].x / 1.1f, -0.45f, offsets[i].z / 1.75f);
-                    w.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
-                    w.transform.localScale = new Vector3(0.40f, 0.14f, 0.40f);
-                    w.hideFlags = HideFlags.DontSave;
-                    RemoveCollider(w);
-                    w.GetComponent<MeshRenderer>().sharedMaterial = dark;
-                    wheels[i] = w.transform;
+                    Transform weaponSocket = FindDeep(instance.transform, "skt_weapon");
+                    if (weaponSocket != null)
+                    {
+                        GameObject weaponGo = Instantiate(weaponPrefab, weaponSocket, false);
+                        weaponGo.name = weaponPrefab.name;
+                        weaponGo.transform.localPosition = Vector3.zero;
+                        weaponGo.transform.localRotation = Quaternion.identity;
+                        weaponGo.transform.localScale = Vector3.one;
+                        StripCollidersAndMarkDontSave(weaponGo);
+                    }
                 }
+
+                Transform[] all = instance.GetComponentsInChildren<Transform>(true);
+                for (int i = 0; i < all.Length; i++)
+                {
+                    Transform t = all[i];
+                    if (t == null || t == instance.transform)
+                    {
+                        continue;
+                    }
+                    string lower = t.name.ToLowerInvariant();
+                    if (lower.StartsWith("skt_", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+                    if (lower.Contains("wheel") && !lower.Contains("fender"))
+                    {
+                        bool isFront = lower.Contains("_fl") || lower.Contains("_fr") || lower.Contains("front");
+                        wheels.Add(new WheelPart { Node = t, BaseRot = t.localRotation, IsFront = isFront });
+                    }
+                    else if (lower.Contains("j_drill") || lower.Contains("j_cutter") || lower.Contains("rotary_cutter"))
+                    {
+                        spinners.Add(new SpinnerPart { Node = t, BaseRot = t.localRotation });
+                    }
+                    else if (lower.Contains("j_thruster"))
+                    {
+                        thrusters.Add(t);
+                    }
+                }
+            }
+
+            var thrusterBaseRots = new Quaternion[thrusters.Count];
+            for (int i = 0; i < thrusters.Count; i++)
+            {
+                thrusterBaseRots[i] = thrusters[i].localRotation;
             }
 
             return new DemoVehicle
             {
                 Key = key,
                 Root = root.transform,
-                Body = body.transform,
-                Wheels = wheels,
+                BodyPivot = bodyPivot.transform,
+                ModelNode = modelNode,
+                Wheels = wheels.ToArray(),
+                Spinners = spinners.ToArray(),
+                Thrusters = thrusters.ToArray(),
+                ThrusterBaseRots = thrusterBaseRots,
                 Archetype = arch,
+                IsHover = isHover,
             };
         }
 
@@ -605,16 +783,11 @@ namespace BinGames.PresentationLab
                 float range = Mathf.Max(0.1f, v.ZMax - v.ZMin);
                 float ping = Mathf.PingPong((float)_simSeconds * v.Speed + v.Phase * range, range);
                 float z = v.ZMin + ping;
+                float signedSpeed = gameDt > 1e-5f ? (z - v.PrevZ) / gameDt : v.Speed;
+                v.PrevZ = z;
                 v.Root.localPosition = new Vector3(v.LaneX, 0f, z);
-                if (gameDt > 0f && v.Wheels.Length > 0)
-                {
-                    v.WheelAngleDeg += v.Speed * gameDt * 180f;
-                    Quaternion spin = Quaternion.Euler(v.WheelAngleDeg, 0f, 90f);
-                    for (int w = 0; w < v.Wheels.Length; w++)
-                    {
-                        v.Wheels[w].localRotation = spin;
-                    }
-                }
+
+                DriveVehicleParts(v, gameDt, signedSpeed, Mathf.Sin((float)_simSeconds * 1.4f + i) * MaxSteerDeg * 0.45f, i);
             }
         }
 
@@ -627,8 +800,60 @@ namespace BinGames.PresentationLab
             for (int i = 0; i < _stressVehicles.Count; i++)
             {
                 DemoVehicle v = _stressVehicles[i];
-                float sway = Mathf.Sin((float)_simSeconds * 0.8f + i * 0.23f) * 0.2f;
-                v.Root.localPosition = new Vector3(v.LaneX, 0f, v.ZMin + sway);
+                float z = v.ZMin + Mathf.Sin((float)_simSeconds * 0.8f + i * 0.23f) * 0.2f;
+                float signedSpeed = (z - v.PrevZ) / gameDt;
+                v.PrevZ = z;
+                v.Root.localPosition = new Vector3(v.LaneX, 0f, z);
+                DriveVehicleParts(v, gameDt, signedSpeed, 0f, i);
+            }
+        }
+
+        private void DriveVehicleParts(DemoVehicle v, float gameDt, float signedSpeed, float steerDeg, int index)
+        {
+            if (gameDt > 0f && v.Wheels.Length > 0)
+            {
+                // 正式 Prefab 遵循 +X 车头、+Z 左轴：前进对应绕 +Z 负角滚动
+                float deltaDeg = (signedSpeed * gameDt / WheelRadius) * Mathf.Rad2Deg;
+                v.WheelAngleDeg = Mathf.Repeat(v.WheelAngleDeg - deltaDeg, 360f);
+                Quaternion spin = Quaternion.AngleAxis(v.WheelAngleDeg, Vector3.forward);
+                Quaternion frontCombined = Quaternion.AngleAxis(Mathf.Clamp(steerDeg, -MaxSteerDeg, MaxSteerDeg), Vector3.up) * spin;
+
+                for (int w = 0; w < v.Wheels.Length; w++)
+                {
+                    WheelPart wp = v.Wheels[w];
+                    if (wp.Node != null)
+                    {
+                        wp.Node.localRotation = (wp.IsFront ? frontCombined : spin) * wp.BaseRot;
+                    }
+                }
+            }
+
+            if (gameDt > 0f && v.Spinners.Length > 0)
+            {
+                float spinRate = 180f + Mathf.Abs(signedSpeed) * 200f;
+                v.SpinAngleDeg = Mathf.Repeat(v.SpinAngleDeg + spinRate * gameDt, 360f);
+                Quaternion rot = Quaternion.AngleAxis(v.SpinAngleDeg, Vector3.right);
+                for (int s = 0; s < v.Spinners.Length; s++)
+                {
+                    if (v.Spinners[s].Node != null)
+                    {
+                        v.Spinners[s].Node.localRotation = rot * v.Spinners[s].BaseRot;
+                    }
+                }
+            }
+
+            if (v.IsHover && v.ModelNode != null && v.ModelNode != v.BodyPivot)
+            {
+                float bob = Mathf.Sin((float)_simSeconds * 4.1f + index * 0.7f) * 0.06f;
+                v.ModelNode.localPosition = new Vector3(0f, bob, 0f);
+                for (int t = 0; t < v.Thrusters.Length; t++)
+                {
+                    if (v.Thrusters[t] != null)
+                    {
+                        float tilt = Mathf.Clamp(signedSpeed * 3.5f, -14f, 14f);
+                        v.Thrusters[t].localRotation = Quaternion.AngleAxis(tilt, Vector3.forward) * v.ThrusterBaseRots[t];
+                    }
+                }
             }
         }
 
@@ -653,21 +878,42 @@ namespace BinGames.PresentationLab
             }
         }
 
+        private static Transform FindDeep(Transform root, string exactName)
+        {
+            Transform[] all = root.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < all.Length; i++)
+            {
+                if (string.Equals(all[i].name, exactName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return all[i];
+                }
+            }
+            return null;
+        }
+
+        private static void StripCollidersAndMarkDontSave(GameObject root)
+        {
+            Collider[] cols = root.GetComponentsInChildren<Collider>(true);
+            for (int i = 0; i < cols.Length; i++)
+            {
+                if (cols[i] != null)
+                {
+                    Kill(cols[i]);
+                }
+            }
+            Transform[] all = root.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < all.Length; i++)
+            {
+                all[i].gameObject.hideFlags = HideFlags.DontSave;
+            }
+        }
+
         private static GameObject CreateDontSaveObject(string name, Transform parent)
         {
             var go = new GameObject(name);
             go.hideFlags = HideFlags.DontSave;
             go.transform.SetParent(parent, false);
             return go;
-        }
-
-        private static void RemoveCollider(GameObject go)
-        {
-            Collider col = go.GetComponent<Collider>();
-            if (col != null)
-            {
-                Kill(col);
-            }
         }
 
         private static void Kill(Object o)

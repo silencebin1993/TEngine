@@ -42,6 +42,7 @@ namespace GameLogic.View.Presentation.Events
             public Renderer RingRenderer;
             public GameObject MeteorGo;
             public Renderer MeteorRenderer;
+            public bool UsingFormalPod;
             public GameObject TrailGo;
             public Renderer TrailRenderer;
         }
@@ -107,13 +108,19 @@ namespace GameLogic.View.Presentation.Events
             ringGo.transform.position = ViewOrigin.ToView(impactPos + Vector3.up * RingGroundY);
             ringGo.transform.localScale = new Vector3(3.4f, 1f, 3.4f);
 
-            GameObject meteorGo = WorldEventVisualBase.CreateVisualObject(
-                "OrbitalMeteorShell",
-                WorldEventVisualBase.GetSphereShellMesh(),
-                WorldEventVisualBase.SharedGlowMaterial,
-                MeteorColor);
+            GameObject formalPod = WorldEventVisualBase.TryInstantiateFormalPrefab(
+                WorldEventVisualBase.DropPodPrefabPath,
+                "OrbitalDropPodFormal");
+            bool usingFormalPod = formalPod != null;
+            GameObject meteorGo = usingFormalPod
+                ? formalPod
+                : WorldEventVisualBase.CreateVisualObject(
+                    "OrbitalMeteorShell",
+                    WorldEventVisualBase.GetSphereShellMesh(),
+                    WorldEventVisualBase.SharedGlowMaterial,
+                    MeteorColor);
             meteorGo.transform.position = ViewOrigin.ToView(impactPos + Vector3.up * SpawnAltitude);
-            meteorGo.transform.localScale = Vector3.one * 1.1f;
+            meteorGo.transform.localScale = usingFormalPod ? Vector3.one * 1.15f : Vector3.one * 1.1f;
             meteorGo.SetActive(false);
 
             GameObject trailGo = WorldEventVisualBase.CreateVisualObject(
@@ -136,7 +143,8 @@ namespace GameLogic.View.Presentation.Events
                 RingGo = ringGo,
                 RingRenderer = ringGo.GetComponent<Renderer>(),
                 MeteorGo = meteorGo,
-                MeteorRenderer = meteorGo.GetComponent<Renderer>(),
+                MeteorRenderer = usingFormalPod ? null : meteorGo.GetComponent<Renderer>(),
+                UsingFormalPod = usingFormalPod,
                 TrailGo = trailGo,
                 TrailRenderer = trailGo.GetComponent<Renderer>(),
             });
@@ -197,9 +205,16 @@ namespace GameLogic.View.Presentation.Events
                     {
                         if (!e.MeteorGo.activeSelf) e.MeteorGo.SetActive(true);
                         e.MeteorGo.transform.position = meteorView;
-                        e.MeteorGo.transform.localScale = Vector3.one * Mathf.Lerp(0.9f, 1.35f, d);
-                        float mAlpha = WorldEventVisualBase.ApplyFlashAlpha(MeteorColor.a, flashReduced);
-                        WorldEventVisualBase.ApplyColor(e.MeteorRenderer, new Color(MeteorColor.r, MeteorColor.g, MeteorColor.b, mAlpha));
+                        if (e.UsingFormalPod)
+                        {
+                            e.MeteorGo.transform.localScale = Vector3.one * Mathf.Lerp(1.05f, 1.25f, d);
+                        }
+                        else
+                        {
+                            e.MeteorGo.transform.localScale = Vector3.one * Mathf.Lerp(0.9f, 1.35f, d);
+                            float mAlpha = WorldEventVisualBase.ApplyFlashAlpha(MeteorColor.a, flashReduced);
+                            WorldEventVisualBase.ApplyColor(e.MeteorRenderer, new Color(MeteorColor.r, MeteorColor.g, MeteorColor.b, mAlpha));
+                        }
                     }
                     if (e.TrailGo != null)
                     {

@@ -26,7 +26,14 @@ namespace GameLogic.View.Presentation.Vehicle
             public Vector3 LocalSpinAxis;
         }
 
+        private struct ThrusterSlot
+        {
+            public Transform Node;
+            public Quaternion BaseLocalRotation;
+        }
+
         private readonly List<SpinnerSlot> _spinners = new List<SpinnerSlot>(4);
+        private readonly List<ThrusterSlot> _thrusters = new List<ThrusterSlot>(4);
         private Transform _bodyNode;
         private Vector3 _baseBodyLocalPos;
         private Quaternion _baseBodyLocalRot;
@@ -42,6 +49,7 @@ namespace GameLogic.View.Presentation.Vehicle
         private float _spinDegPerMeter = DefaultSpinDegPerMeter;
 
         public int SpinnerCount => _spinners.Count;
+        public int ThrusterCount => _thrusters.Count;
         public bool HoverMotionEnabled => _enableHoverMotion;
         public float CurrentBobOffsetY => _lastBobOffsetY;
         public float CurrentPitchDeg => _smoothedPitchDeg;
@@ -58,6 +66,7 @@ namespace GameLogic.View.Presentation.Vehicle
             float spinDegPerMeter = DefaultSpinDegPerMeter)
         {
             _spinners.Clear();
+            _thrusters.Clear();
             _bodyNode = bodyNode != null ? bodyNode : root;
             _baseBodyLocalPos = _bodyNode != null ? _bodyNode.localPosition : Vector3.zero;
             _baseBodyLocalRot = _bodyNode != null ? _bodyNode.localRotation : Quaternion.identity;
@@ -97,6 +106,14 @@ namespace GameLogic.View.Presentation.Vehicle
                 {
                     candidates.Add(t);
                 }
+                else if (lower.Contains("j_thruster"))
+                {
+                    _thrusters.Add(new ThrusterSlot
+                    {
+                        Node = t,
+                        BaseLocalRotation = t.localRotation,
+                    });
+                }
             }
 
             // 若存在 j_drill_spin -> p_drill 等父子嵌套，只旋父关节，避免双倍自旋
@@ -125,8 +142,8 @@ namespace GameLogic.View.Presentation.Vehicle
                 {
                     Node = t,
                     BaseLocalRotation = t.localRotation,
-                    // Prefab 约定 +X 为车头前向，掘进钻头/刀盘绕 +X 自旋
-                    LocalSpinAxis = Vector3.right,
+                    // 钻头/刀盘绕前向轴 +X 自旋；旋翼 j_rotor_* 绕竖轴 +Y 自旋
+                    LocalSpinAxis = t.name.ToLowerInvariant().Contains("rotor") ? Vector3.up : Vector3.right,
                 });
             }
         }
@@ -154,6 +171,20 @@ namespace GameLogic.View.Presentation.Vehicle
                     _bodyNode.localPosition = _baseBodyLocalPos + new Vector3(0f, _lastBobOffsetY, 0f);
                     // 绕左轴 +Z 倾斜俯仰（车头 +X 抬头/低头）
                     _bodyNode.localRotation = Quaternion.AngleAxis(_smoothedPitchDeg, Vector3.forward) * _baseBodyLocalRot;
+
+                    if (_thrusters.Count > 0)
+                    {
+                        float thrusterTilt = Mathf.Clamp(moveSpeed * 3.2f, -15f, 15f);
+                        Quaternion tRot = Quaternion.AngleAxis(thrusterTilt, Vector3.forward);
+                        for (int i = 0; i < _thrusters.Count; i++)
+                        {
+                            ThrusterSlot ts = _thrusters[i];
+                            if (ts.Node != null)
+                            {
+                                ts.Node.localRotation = tRot * ts.BaseLocalRotation;
+                            }
+                        }
+                    }
                 }
 
                 if (_spinners.Count > 0)
@@ -165,7 +196,16 @@ namespace GameLogic.View.Presentation.Vehicle
 
             if (_spinners.Count > 0)
             {
-                for (int i = 0; i < _spinners.Count; i++)
+                for (int i = 0; i < _thrusters.Count; i++)
+            {
+                ThrusterSlot ts = _thrusters[i];
+                if (ts.Node != null)
+                {
+                    ts.Node.localRotation = ts.BaseLocalRotation;
+                }
+            }
+
+            for (int i = 0; i < _spinners.Count; i++)
                 {
                     SpinnerSlot slot = _spinners[i];
                     if (slot.Node != null)
@@ -189,6 +229,15 @@ namespace GameLogic.View.Presentation.Vehicle
                 _bodyNode.localRotation = _baseBodyLocalRot;
             }
 
+            for (int i = 0; i < _thrusters.Count; i++)
+            {
+                ThrusterSlot ts = _thrusters[i];
+                if (ts.Node != null)
+                {
+                    ts.Node.localRotation = ts.BaseLocalRotation;
+                }
+            }
+
             for (int i = 0; i < _spinners.Count; i++)
             {
                 SpinnerSlot slot = _spinners[i];
@@ -204,7 +253,8 @@ namespace GameLogic.View.Presentation.Vehicle
             return lowerName.Contains("cutter")
                    || lowerName.Contains("drill")
                    || lowerName.Contains("auger")
-                   || lowerName.Contains("rotary_cutter_head");
+                   || lowerName.Contains("rotary_cutter_head")
+                   || lowerName.Contains("j_rotor");
         }
     }
 }

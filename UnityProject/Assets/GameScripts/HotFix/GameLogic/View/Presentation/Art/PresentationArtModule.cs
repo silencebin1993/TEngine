@@ -19,13 +19,15 @@ namespace GameLogic.View.Presentation.Art
         {
             _seenScarRevision = -1;
             _seenTexVersion = -1;
+            FormalArtRuntimeBridge.Install();
         }
 
         public void OnDisable()
         {
             _seenScarRevision = -1;
             _seenTexVersion = -1;
-            ArtViewFactory.BumpWorldGeneration();
+            FormalArtRuntimeBridge.Uninstall();
+            ArtViewFactory.ClearAll();
             GroundScarVisuals.Clear();
             PresentationArt.ReleaseGroundScarTextures();
             ArtMeshParts.ClearCache();
@@ -37,6 +39,7 @@ namespace GameLogic.View.Presentation.Art
             {
                 _seenScarRevision = -1;
                 _seenTexVersion = -1;
+                FormalArtRuntimeBridge.ClearAllBindings();
                 ArtViewFactory.BumpWorldGeneration();
                 GroundScarVisuals.Clear();
                 PresentationArt.ReleaseGroundScarTextures();

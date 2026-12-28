@@ -49,6 +49,7 @@ namespace GameLogic.View.Presentation.Events
             public Renderer BeamRenderer;
             public GameObject RingGo;
             public Renderer RingRenderer;
+            public GameObject PodModelGo;
         }
 
         private readonly List<FleetDot> _fleetDots = new List<FleetDot>(MaxFleetDots);
@@ -140,6 +141,15 @@ namespace GameLogic.View.Presentation.Events
                 beamGo.transform.position = ViewOrigin.ToView(impactPos + Vector3.up * GroundY);
                 beamGo.transform.localScale = new Vector3(0.42f, BeamHeight, 0.42f);
 
+                GameObject podGo = WorldEventVisualBase.TryInstantiateFormalPrefab(
+                    WorldEventVisualBase.WhiteTideLandingPodPrefabPath,
+                    "WhiteTideLandingPodFormal");
+                if (podGo != null)
+                {
+                    podGo.transform.position = ViewOrigin.ToView(impactPos + Vector3.up * (BeamHeight * 0.75f));
+                    ActiveObjectCount++;
+                }
+
                 _columns.Add(new DropColumn
                 {
                     ImpactWorldPos = impactPos,
@@ -151,6 +161,7 @@ namespace GameLogic.View.Presentation.Events
                     BeamRenderer = beamGo.GetComponent<Renderer>(),
                     RingGo = ringGo,
                     RingRenderer = ringGo.GetComponent<Renderer>(),
+                    PodModelGo = podGo,
                 });
                 ActiveObjectCount += 2;
             }
@@ -235,6 +246,11 @@ namespace GameLogic.View.Presentation.Events
                         bc.a = WorldEventVisualBase.ApplyFlashAlpha(0.26f + 0.48f * progress, flashReduced);
                         WorldEventVisualBase.ApplyColor(col.BeamRenderer, bc, bc * 1.25f);
                     }
+                    if (col.PodModelGo != null)
+                    {
+                        float podY = Mathf.Lerp(BeamHeight * 0.65f, 0.35f, progress * progress);
+                        col.PodModelGo.transform.position = ViewOrigin.ToView(col.ImpactWorldPos + Vector3.up * podY);
+                    }
                 }
                 else
                 {
@@ -249,6 +265,10 @@ namespace GameLogic.View.Presentation.Events
                             3.2f,
                             ImpactShockwaveSeconds,
                             ProceduralVfxRecipe.Ring);
+                    }
+                    if (col.PodModelGo != null)
+                    {
+                        col.PodModelGo.transform.position = ViewOrigin.ToView(col.ImpactWorldPos);
                     }
 
                     float t = Mathf.Clamp01((float)((elapsed - col.TelegraphSeconds) / ImpactShockwaveSeconds));
@@ -362,6 +382,11 @@ namespace GameLogic.View.Presentation.Events
             if (col.RingGo != null)
             {
                 WorldEventVisualBase.DestroyObjectSafe(col.RingGo);
+                ActiveObjectCount = Mathf.Max(0, ActiveObjectCount - 1);
+            }
+            if (col.PodModelGo != null)
+            {
+                WorldEventVisualBase.DestroyObjectSafe(col.PodModelGo);
                 ActiveObjectCount = Mathf.Max(0, ActiveObjectCount - 1);
             }
         }

@@ -38,6 +38,7 @@ namespace GameLogic.View.Presentation.Events
             public Renderer Dust1Renderer;
             public GameObject Dust2Go;
             public Renderer Dust2Renderer;
+            public GameObject CaravanModelGo;
         }
 
         private readonly List<Entry> _entries = new List<Entry>(4);
@@ -136,6 +137,11 @@ namespace GameLogic.View.Presentation.Events
                 UpdateDustDisc(e.Dust0Go, e.Dust0Renderer, in e, travelT, 0.00f, dustFade, flashReduced);
                 UpdateDustDisc(e.Dust1Go, e.Dust1Renderer, in e, travelT, 0.12f, dustFade * 0.80f, flashReduced);
                 UpdateDustDisc(e.Dust2Go, e.Dust2Renderer, in e, travelT, 0.24f, dustFade * 0.60f, flashReduced);
+                if (e.CaravanModelGo != null)
+                {
+                    Vector3 curPos = Vector3.Lerp(e.StartWorldPos, e.EndWorldPos, travelT);
+                    e.CaravanModelGo.transform.position = ViewOrigin.ToView(curPos);
+                }
 
                 _entries[i] = e;
             }
@@ -180,6 +186,15 @@ namespace GameLogic.View.Presentation.Events
             d1.transform.position = startView;
             d2.transform.position = startView;
 
+            GameObject caravanGo = WorldEventVisualBase.TryInstantiateFormalPrefab(
+                WorldEventVisualBase.CaravanPrefabPath,
+                "CaravanFormalModel");
+            if (caravanGo != null)
+            {
+                caravanGo.transform.position = ViewOrigin.ToView(startPos);
+                ActiveObjectCount++;
+            }
+
             _entries.Add(new Entry
             {
                 IsArrive = isArrive,
@@ -197,6 +212,7 @@ namespace GameLogic.View.Presentation.Events
                 Dust1Renderer = d1.GetComponent<Renderer>(),
                 Dust2Go = d2,
                 Dust2Renderer = d2.GetComponent<Renderer>(),
+                CaravanModelGo = caravanGo,
             });
             ActiveObjectCount += 4;
         }
@@ -222,6 +238,12 @@ namespace GameLogic.View.Presentation.Events
             DestroySingle(ref e.Dust0Go, ref e.Dust0Renderer);
             DestroySingle(ref e.Dust1Go, ref e.Dust1Renderer);
             DestroySingle(ref e.Dust2Go, ref e.Dust2Renderer);
+            if (e.CaravanModelGo != null)
+            {
+                WorldEventVisualBase.DestroyObjectSafe(e.CaravanModelGo);
+                e.CaravanModelGo = null;
+                ActiveObjectCount = Mathf.Max(0, ActiveObjectCount - 1);
+            }
         }
 
         private void DestroySingle(ref GameObject go, ref Renderer r)

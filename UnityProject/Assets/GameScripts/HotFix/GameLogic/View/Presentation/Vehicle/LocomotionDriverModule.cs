@@ -37,6 +37,8 @@ namespace GameLogic.View.Presentation.Vehicle
         private readonly Dictionary<int, int> _indexOfKey = new Dictionary<int, int>(32);
         private double _lastTime = double.NaN;
 
+        public static LocomotionDriverModule ActiveInstance { get; private set; }
+
         public string Id => PresentationFeatureRegistry.VehGroundId;
         public int Count => _entries.Count;
 
@@ -196,6 +198,7 @@ namespace GameLogic.View.Presentation.Vehicle
         public void OnEnable()
         {
             _lastTime = double.NaN;
+            ActiveInstance = this;
         }
 
         public void OnDisable()
@@ -206,6 +209,10 @@ namespace GameLogic.View.Presentation.Vehicle
             }
 
             _lastTime = double.NaN;
+            if (ReferenceEquals(ActiveInstance, this))
+            {
+                ActiveInstance = null;
+            }
         }
 
         public void Rebuild(RebuildReason reason)

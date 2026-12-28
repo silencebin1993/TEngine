@@ -634,7 +634,7 @@ namespace GameLogic.EditorTools
                 PresentationHost.Register(mod);
 
                 SetupStageLightingAndGround(new Color(0.20f, 0.23f, 0.28f), 60f, created);
-                Camera cam = CreateCaptureCamera(new Color(0.06f, 0.09f, 0.14f), 11.5f, CameraPitchDeg, new Vector3(0f, 5.5f, 0f), created);
+                Camera cam = CreateCaptureCamera(new Color(0.06f, 0.09f, 0.14f), 14.5f, CameraPitchDeg, new Vector3(0f, 5.5f, 0f), created);
 
                 double t = 30.0;
                 int frame = 1;
@@ -643,13 +643,13 @@ namespace GameLogic.EditorTools
 
                 whiteTide.TriggerInvasion(new[]
                 {
-                    new Vector3(-7.5f, 0f, -1.5f),
-                    new Vector3(-4.0f, 0f, 2.5f),
-                    new Vector3(6.8f, 0f, 1.5f),
+                    new Vector3(-9.5f, 0f, -2.0f),
+                    new Vector3(-5.5f, 0f, 4.5f),
+                    new Vector3(9.2f, 0f, 1.5f),
                 }, t, true, 1.4f);
 
-                flagship.SetPhase(1, new Vector3(1.0f, 0f, -0.5f), t);
-                flagship.TriggerBombardment(new Vector3(2.8f, 0f, -4.5f), t, 1.4f);
+                flagship.SetPhase(1, new Vector3(0.5f, 0f, 1.5f), t);
+                flagship.TriggerBombardment(new Vector3(2.8f, 0f, -6.5f), t, 1.4f);
 
                 t = AdvanceFrames(t, ref frame, 0.70f);
                 shot.eventObjectCount = WorldEventsPresentationModule.TotalActiveObjectCount;
@@ -684,15 +684,15 @@ namespace GameLogic.EditorTools
                 PresentationHost.Reconcile();
                 PresentationHost.Register(mod);
 
-                SetupStageLightingAndGround(new Color(0.22f, 0.21f, 0.25f), 55f, created);
-                Camera cam = CreateCaptureCamera(new Color(0.07f, 0.08f, 0.13f), 11.5f, CameraPitchDeg, new Vector3(0f, 3.5f, 0f), created);
+                SetupStageLightingAndGround(new Color(0.22f, 0.21f, 0.25f), 65f, created);
+                Camera cam = CreateCaptureCamera(new Color(0.07f, 0.08f, 0.13f), 13.8f, CameraPitchDeg, new Vector3(0f, 3.0f, 0f), created);
 
                 double t = 40.0;
                 int frame = 1;
                 var bossMega = mod.FindVisual<BossMegaEventVisual>();
-                bossMega.SetMegastructureStage(5, new Vector3(4.5f, 0f, 0.5f), t);
-                bossMega.TriggerBossPhaseShift("boss_foundry_cap", "foundry", new Vector3(-5.5f, 0f, -0.5f), 2, t, 0.9f);
-                bossMega.TriggerBossPhaseShift("boss_silent_cap", "silent", new Vector3(-2.5f, 0f, 4.0f), 3, t, 1.3f);
+                bossMega.SetMegastructureStage(5, new Vector3(7.5f, 0f, 0.5f), t);
+                bossMega.TriggerBossPhaseShift("boss_foundry_cap", "foundry", new Vector3(-8.2f, 0f, -2.5f), 2, t, 0.9f);
+                bossMega.TriggerBossPhaseShift("boss_silent_cap", "silent", new Vector3(-2.5f, 0f, 4.8f), 3, t, 1.3f);
 
                 // Advance so foundry boss shows expanding shockwave + flying armor chunks while silent boss shows telegraph ring
                 t = AdvanceFrames(t, ref frame, 1.05f);
@@ -775,7 +775,11 @@ namespace GameLogic.EditorTools
             {
                 cam.targetTexture = rt;
                 cam.aspect = (float)ShotWidth / ShotHeight;
-                cam.Render();
+                // GPU Warmup: 预渲染 4 帧确保 Unity 6 URP 2K PBR 纹理与材质 CBuffer 完整上传，彻底杜绝首帧花屏
+                for (int w = 0; w < 4; w++)
+                {
+                    cam.Render();
+                }
 
                 RenderTexture prev = RenderTexture.active;
                 RenderTexture.active = rt;

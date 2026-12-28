@@ -36,6 +36,7 @@ namespace GameLogic.View.Presentation.Events
             public Renderer CoreRenderer;
             public GameObject RingGo;
             public Renderer RingRenderer;
+            public GameObject TerminalModelGo;
         }
 
         private struct AmbushEntry
@@ -115,6 +116,15 @@ namespace GameLogic.View.Presentation.Events
             ringGo.transform.position = ViewOrigin.ToView(pos + Vector3.up * GroundY);
             ringGo.transform.localScale = new Vector3(1.1f, 1f, 1.1f);
 
+            GameObject termGo = WorldEventVisualBase.TryInstantiateFormalPrefab(
+                WorldEventVisualBase.DecoyTerminalPrefabPath,
+                "DecoyTerminalFormalModel");
+            if (termGo != null)
+            {
+                termGo.transform.position = ViewOrigin.ToView(pos);
+                ActiveObjectCount++;
+            }
+
             _decoys.Add(new DecoyEntry
             {
                 WorldPos = pos,
@@ -124,6 +134,7 @@ namespace GameLogic.View.Presentation.Events
                 CoreRenderer = coreGo.GetComponent<Renderer>(),
                 RingGo = ringGo,
                 RingRenderer = ringGo.GetComponent<Renderer>(),
+                TerminalModelGo = termGo,
             });
             ActiveObjectCount += 2;
         }
@@ -346,6 +357,11 @@ namespace GameLogic.View.Presentation.Events
             if (entry.RingGo != null)
             {
                 WorldEventVisualBase.DestroyObjectSafe(entry.RingGo);
+                ActiveObjectCount = Mathf.Max(0, ActiveObjectCount - 1);
+            }
+            if (entry.TerminalModelGo != null)
+            {
+                WorldEventVisualBase.DestroyObjectSafe(entry.TerminalModelGo);
                 ActiveObjectCount = Mathf.Max(0, ActiveObjectCount - 1);
             }
         }

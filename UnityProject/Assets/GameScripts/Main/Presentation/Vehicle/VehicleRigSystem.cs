@@ -38,8 +38,10 @@ namespace BinGames.Presentation
             public VehicleArchetype Archetype;
             public Transform A;
             public Transform B;
+            public Transform C;
             public Vector3 BaseA;
             public Vector3 BaseB;
+            public Vector3 BaseC;
             public long SeenSteps;
         }
 
@@ -82,8 +84,8 @@ namespace BinGames.Presentation
             int i = Count++;
             Entries[i] = new Entry
             {
-                Key = key, Owner = owner, Kernel = kernel, UnitId = unitId, Archetype = archetype, A = a, B = b,
-                BaseA = a != null ? a.localPosition : Vector3.zero, BaseB = b != null ? b.localPosition : Vector3.zero, SeenSteps = -1,
+                Key = key, Owner = owner, Kernel = kernel, UnitId = unitId, Archetype = archetype, A = a, B = b, C = null,
+                BaseA = a != null ? a.localPosition : Vector3.zero, BaseB = b != null ? b.localPosition : Vector3.zero, BaseC = Vector3.zero, SeenSteps = -1,
             };
             Inputs[i] = new RigInput { Archetype = (byte)archetype, Phase = Phase(key) };
             States[i] = LastYaw.TryGetValue(key, out float yaw) ? new RigState { SeedYaw = yaw, HasSeedYaw = 1 } : default;
@@ -102,7 +104,7 @@ namespace BinGames.Presentation
             }
         }
 
-        /// <summary>某个节点被主线重建了（MorphRig 随装配变更重建）：换成新节点，O(1)。<paramref name="slot"/> 0 = A、1 = B。</summary>
+        /// <summary>某个节点被主线重建或挂载了正式美术节点：<paramref name="slot"/> 0 = A（Silhouette）、1 = B（MorphRig）、2 = C（正式 ArtAnchor）。</summary>
         public static void ReplaceNode(int key, int slot, Transform t)
         {
             if (!IndexOfKey.TryGetValue(key, out int i))
@@ -110,7 +112,8 @@ namespace BinGames.Presentation
                 return;
             }
             ref Entry e = ref Entries[i];
-            if (slot == 0 ? e.A == t : e.B == t)
+            Transform cur = slot == 0 ? e.A : (slot == 1 ? e.B : e.C);
+            if (cur == t)
             {
                 return;
             }
@@ -120,16 +123,21 @@ namespace BinGames.Presentation
                 e.A = t;
                 e.BaseA = basePos;
             }
-            else
+            else if (slot == 1)
             {
                 e.B = t;
                 e.BaseB = basePos;
+            }
+            else
+            {
+                e.C = t;
+                e.BaseC = basePos;
             }
             Version++;
         }
 
         public static Transform NodeOf(int key, int slot) =>
-            IndexOfKey.TryGetValue(key, out int i) ? (slot == 0 ? Entries[i].A : Entries[i].B) : null;
+            IndexOfKey.TryGetValue(key, out int i) ? (slot == 0 ? Entries[i].A : (slot == 1 ? Entries[i].B : Entries[i].C)) : null;
 
         /// <summary>读一台机器本帧的驱动信号（没登记 / 功能关时为 0）。</summary>
         public static bool TryGetSignals(int key, out VehicleRigSignals s)
@@ -189,7 +197,7 @@ namespace BinGames.Presentation
             for (int i = Count - 1; i >= 0; i--)
             {
                 Entry e = Entries[i];
-                if ((e.A == null && e.B == null) || (e.Kernel != null && e.Kernel.IsDisposed))
+                if ((e.A == null && e.B == null && e.C == null) || (e.Kernel != null && e.Kernel.IsDisposed))
                 {
                     RemoveAt(i);
                     removed++;
@@ -245,6 +253,11 @@ namespace BinGames.Presentation
             {
                 e.B.localRotation = Quaternion.identity;
                 e.B.localPosition = e.BaseB;
+            }
+            if (e.C != null)
+            {
+                e.C.localRotation = Quaternion.identity;
+                e.C.localPosition = e.BaseC;
             }
         }
 
@@ -482,7 +495,7 @@ namespace BinGames.Presentation
 
         public void Execute(int index, TransformAccess t)
         {
-            RigPose p = Poses[index >> 1];
+            RigPose p = Poses[index / 3];
             if (p.Valid == 0 || !t.isValid)
             {
                 return;
@@ -654,19 +667,21 @@ namespace BinGames.Presentation
                 _states = new NativeArray<RigState>(cap, Allocator.Persistent);
                 _poses = new NativeArray<RigPose>(cap, Allocator.Persistent);
                 _signals = new NativeArray<VehicleRigSignals>(cap, Allocator.Persistent);
-                _bases = new NativeArray<float3>(cap * 2, Allocator.Persistent);
+                _bases = new NativeArray<float3>(cap * 3, Allocator.Persistent);
             }
-            if (_nodeList.Length != count * 2)
+            if (_nodeList.Length != count * 3)
             {
-                _nodeList = new Transform[count * 2];
+                _nodeList = new Transform[count * 3];
             }
             for (int i = 0; i < count; i++)
             {
                 VehicleRigSystem.Entry e = VehicleRigSystem.Entries[i];
-                _nodeList[2 * i] = e.A;
-                _nodeList[2 * i + 1] = e.B;
-                _bases[2 * i] = e.BaseA;
-                _bases[2 * i + 1] = e.BaseB;
+                _nodeList[3 * i] = e.A;
+                _nodeList[3 * i + 1] = e.B;
+                _nodeList[3 * i + 2] = e.C;
+                _bases[3 * i] = e.BaseA;
+                _bases[3 * i + 1] = e.BaseB;
+                _bases[3 * i + 2] = e.BaseC;
             }
             if (!_nodes.isCreated)
             {

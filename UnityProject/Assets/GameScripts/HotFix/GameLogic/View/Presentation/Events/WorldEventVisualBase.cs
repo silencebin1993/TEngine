@@ -185,6 +185,117 @@ namespace GameLogic.View.Presentation.Events
         private static Mesh _boxMesh;
         private static Mesh _sphereShellMesh;
         private static readonly Dictionary<int, Mesh> CustomRingMeshes = new Dictionary<int, Mesh>(4);
+        private static readonly Dictionary<string, GameObject> FormalPrefabCache = new Dictionary<string, GameObject>(16, StringComparer.Ordinal);
+
+        /// <summary>Optional runtime prefab resolver hook (e.g. YooAsset cache); Editor automatically resolves AssetDatabase paths.</summary>
+        public static Func<string, GameObject> FormalPrefabResolver;
+
+        /// <summary>Formal 3D asset paths used by M5 world event visuals.</summary>
+        public const string WormHeadPrefabPath = "Assets/GameRes/Raw/Actor/Enemy/enm_neutral_boring_worm_base/enm_neutral_boring_worm_base.prefab";
+        public const string DropPodPrefabPath = "Assets/GameRes/Raw/Actor/Machine/mch_player_drop_pod_base/mch_player_drop_pod_base.prefab";
+        public const string CaravanPrefabPath = "Assets/GameRes/Raw/Actor/Enemy/enm_neutral_caravan_base/enm_neutral_caravan_base.prefab";
+        public const string DecoyTerminalPrefabPath = "Assets/GameRes/Raw/Actor/Enemy/enm_neutral_decoy_terminal_base/enm_neutral_decoy_terminal_base.prefab";
+        public const string WhiteTideLandingPodPrefabPath = "Assets/GameRes/Raw/Actor/Enemy/enm_whitetide_landing_pod_base/enm_whitetide_landing_pod_base.prefab";
+        public const string FlagshipHullPrefabPath = "Assets/GameRes/Raw/Actor/Enemy/Boss/bos_whitetide_homecoming_hull/bos_whitetide_homecoming_hull.prefab";
+
+        public static readonly string[] MegastructureStagePrefabPaths =
+        {
+            "Assets/GameRes/Raw/Actor/Building/bld_player_megastructure_foundation/bld_player_megastructure_foundation.prefab",
+            "Assets/GameRes/Raw/Actor/Building/bld_player_megastructure_energy/bld_player_megastructure_energy.prefab",
+            "Assets/GameRes/Raw/Actor/Building/bld_player_megastructure_antenna/bld_player_megastructure_antenna.prefab",
+            "Assets/GameRes/Raw/Actor/Building/bld_player_megastructure_calibration/bld_player_megastructure_calibration.prefab",
+            "Assets/GameRes/Raw/Actor/Building/bld_player_megastructure_ignition/bld_player_megastructure_ignition.prefab",
+        };
+
+        public static string BossPrefabPathForFaction(string faction)
+        {
+            if (string.IsNullOrEmpty(faction))
+            {
+                return "Assets/GameRes/Raw/Actor/Enemy/Boss/bos_foundry_core_body/bos_foundry_core_body.prefab";
+            }
+            string lower = faction.ToLowerInvariant();
+            if (lower.Contains("silent"))
+                return "Assets/GameRes/Raw/Actor/Enemy/Boss/bos_silent_overmind_body/bos_silent_overmind_body.prefab";
+            if (lower.Contains("clarity") || lower.Contains("chemical"))
+                return "Assets/GameRes/Raw/Actor/Enemy/Boss/bos_pristine_baptistery_body/bos_pristine_baptistery_body.prefab";
+            if (lower.Contains("overclock"))
+                return "Assets/GameRes/Raw/Actor/Enemy/Boss/bos_overclocked_mainframe_body/bos_overclocked_mainframe_body.prefab";
+            if (lower.Contains("fleet") || lower.Contains("whitetide") || lower.Contains("baptism"))
+                return FlagshipHullPrefabPath;
+            return "Assets/GameRes/Raw/Actor/Enemy/Boss/bos_foundry_core_body/bos_foundry_core_body.prefab";
+        }
+
+        /// <summary>
+        /// Instantiates a formal 3D prefab under EventsRoot (stripped of colliders, zero cloned materials, DontSave in edit mode).
+        /// Returns null when the asset is unavailable so callers can cleanly fall back to procedural meshes.
+        /// </summary>
+        public static GameObject TryInstantiateFormalPrefab(string assetPath, string instanceName, Transform parent = null)
+        {
+            if (string.IsNullOrEmpty(assetPath))
+            {
+                return null;
+            }
+            if (!FormalPrefabCache.TryGetValue(assetPath, out GameObject prefab) || prefab == null)
+            {
+                if (FormalPrefabResolver != null)
+                {
+                    prefab = FormalPrefabResolver(assetPath);
+                }
+#if UNITY_EDITOR
+                if (prefab == null)
+                {
+                    prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
+                }
+#endif
+                FormalPrefabCache[assetPath] = prefab;
+            }
+            if (prefab == null)
+            {
+                return null;
+            }
+
+            Transform targetParent = parent != null ? parent : EventsRoot;
+            GameObject inst = Object.Instantiate(prefab, targetParent, false);
+            inst.name = string.IsNullOrEmpty(instanceName) ? prefab.name : instanceName;
+            inst.transform.localPosition = Vector3.zero;
+            inst.transform.localRotation = Quaternion.Euler(0f, -90f, 0f);
+            inst.transform.localScale = Vector3.one;
+
+            Collider[] cols = inst.GetComponentsInChildren<Collider>(true);
+            for (int i = 0; i < cols.Length; i++)
+            {
+                if (cols[i] != null)
+                {
+                    DestroyObjectSafe(cols[i]);
+                }
+            }
+            if (!Application.isPlaying)
+            {
+                Transform[] all = inst.GetComponentsInChildren<Transform>(true);
+                for (int i = 0; i < all.Length; i++)
+                {
+                    all[i].gameObject.hideFlags = HideFlags.DontSave;
+                }
+            }
+            return inst;
+        }
+
+        public static Transform FindDeepChild(Transform root, string exactName)
+        {
+            if (root == null || string.IsNullOrEmpty(exactName))
+            {
+                return null;
+            }
+            Transform[] all = root.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < all.Length; i++)
+            {
+                if (string.Equals(all[i].name, exactName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return all[i];
+                }
+            }
+            return null;
+        }
 
         public static bool EventsRootExists => _eventsRoot != null;
         public static int EventsRootChildCount => _eventsRoot != null ? _eventsRoot.transform.childCount : 0;
@@ -489,6 +600,7 @@ namespace GameLogic.View.Presentation.Events
                 DestroyObjectSafe(m);
             }
             CustomRingMeshes.Clear();
+            FormalPrefabCache.Clear();
         }
 
         private static Material CreateSharedMaterial(PresentationMaterialUse use, string matName, int renderQueue)
