@@ -97,6 +97,12 @@ namespace GameLogic.EditorTools
             ("ArtGold", Group2BValidate.ArtGold),
             ("AssetValidatorGolden", Group2BValidate.AssetValidatorGolden),
             ("AssetValidatorNegative", Group2BValidate.AssetValidatorNegative),
+            // Group 3A
+            ("SamplerTile", Group3AValidate.SamplerTile),
+            ("GroundScars", Group3AValidate.GroundScars),
+            ("FogSoftEdge", Group3AValidate.FogSoftEdge),
+            ("Scatter", Group3AValidate.Scatter),
+            ("PatchFusion", Group3AValidate.PatchFusion),
         };
 
         private static StringBuilder _report;
