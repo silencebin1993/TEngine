@@ -75,6 +75,12 @@ namespace BinGames.Presentation
         public const string AudioId = "pl.audio";
         /// <summary>PL-CMB-01 内核实例化单位与弹体立体化（CombatFormModule）：正式游戏登记，PL 分支开、合主线关。</summary>
         public const string CmbFormsId = "pl.cmbforms";
+        /// <summary>PL-LOG-01b 管线流体叠加层（PipeFlowOverlay）。</summary>
+        public const string PipeFlowId = "pl.pipeflow";
+        /// <summary>PL-LOG-01a 传送带近景弧形带面与货块起伏（BeltDetailOverlay）。</summary>
+        public const string BeltDetailId = "pl.beltdetail";
+        /// <summary>PL-MAT-03 选中圈、命令涟漪与网点体积幽灵（SelectionDecalRenderer / BuildGhostView）。</summary>
+        public const string IndicatorsId = "pl.indicators";
 
         private static readonly PresentationFeature[] Table =
         {
@@ -93,6 +99,9 @@ namespace BinGames.Presentation
             new PresentationFeature(AccessId, "PresentationAccess", true, false, "-"),
             new PresentationFeature(AudioId, "PresentationAudio", true, false, "-"),
             new PresentationFeature(CmbFormsId, "CombatFormModule", true, false, "-", PresentationAccessUse.Flash),
+            new PresentationFeature(PipeFlowId, "PipeFlowOverlay", true, false, "-"),
+            new PresentationFeature(BeltDetailId, "BeltDetailOverlay", true, false, "-"),
+            new PresentationFeature(IndicatorsId, "SelectionIndicators", true, false, "-", PresentationAccessUse.Colorblind),
         };
 
         private static readonly Dictionary<string, bool> State = new Dictionary<string, bool>(StringComparer.Ordinal);

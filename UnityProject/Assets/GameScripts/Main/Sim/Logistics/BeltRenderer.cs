@@ -84,6 +84,8 @@ namespace BinGames.Sim.Logistics
         public int OverlayMode { get; set; }
         /// <summary>GPU 不可用的原因（null = 可用）。</summary>
         public string GpuUnavailableReason { get; private set; }
+        /// <summary>S-35 PL-LOG-01a：由 PL 近景物品叠层接管时置 true，跳过原物品绘制（默认 false）。</summary>
+        public bool SkipItems;
 
         public BeltRenderer()
         {
@@ -173,7 +175,7 @@ namespace BinGames.Sim.Logistics
             Graphics.RenderMeshPrimitives(rpCells, _quad, 0, cellCount);
             LastDrawCalls++;
 
-            if (!far && itemCount > 0)
+            if (!far && !SkipItems && itemCount > 0) // S-35 PL-LOG-01a
             {
                 _itemProps.SetBuffer(InstancesId, _itemBuf);
                 _itemProps.SetFloat(KindId, 1f);

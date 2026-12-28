@@ -2231,8 +2231,11 @@ namespace GameLogic.Campaign.Regions
             e.transform.localScale = scale;
         }
 
+        /// <summary>S-37 PL-MAT-03：PL 体积网点幽灵接管时置 true，跳过默认扁方块/红叉绘制（默认 false）。</summary>
+        public static bool PresentationOverride;
         private void PlaceTile(int index, GridCell cell, Material material, float height)
         {
+            if (PresentationOverride) return; // S-37 PL-MAT-03
             while (_tiles.Count <= index)
             {
                 GameObject t = NewPrimitive(PrimitiveType.Cube, "GhostTile" + _tiles.Count, _root.transform, _okMaterial);

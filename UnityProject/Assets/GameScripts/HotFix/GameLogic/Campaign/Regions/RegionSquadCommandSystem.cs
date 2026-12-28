@@ -1109,8 +1109,14 @@ namespace GameLogic.Campaign.Regions
 
         // ── 视觉：选中环 + 目的地/路径 ──────────────────────────────────
 
+        /// <summary>S-36 PL-MAT-03：PL 接管选中圈/路线/框选时置 true，跳过默认基本体绘制（默认 false）。</summary>
+        public static bool PresentationOverride;
+        /// <summary>S-36 PL-MAT-03：只读暴露当前选中单位集合。</summary>
+        public IReadOnlyCollection<int> SelectionIds => _selection;
+
         private void SyncSelectionVisuals()
         {
+            if (PresentationOverride) { ClearSelectionRings(); return; } // S-36 PL-MAT-03
             if (_ctx?.VisualRoot == null)
             {
                 return;

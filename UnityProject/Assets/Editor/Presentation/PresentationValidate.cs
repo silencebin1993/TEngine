@@ -109,6 +109,10 @@ namespace GameLogic.EditorTools
             ("VfxWorldEvent", Group3BValidate.VfxWorldEvent),
             ("VfxMatter", Group3BValidate.VfxMatter),
             ("EnemyRig", Group3BValidate.EnemyRig),
+            // Group 3C
+            ("LogPipeFlow", Group3CValidate.LogPipeFlow),
+            ("LogBeltDetail", Group3CValidate.LogBeltDetail),
+            ("MatIndicators", Group3CValidate.MatIndicators),
         };
 
         private static StringBuilder _report;
