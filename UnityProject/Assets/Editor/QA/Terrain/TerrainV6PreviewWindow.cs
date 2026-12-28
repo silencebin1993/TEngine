@@ -1,7 +1,10 @@
 using BinGames.Sim.TerrainGenV6;
+using BinGames.TerrainVisual.GenV6;
 using GameLogic.Terrain;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace BinGames.Editor.QA.Terrain
 {
@@ -27,6 +30,7 @@ namespace BinGames.Editor.QA.Terrain
         private int _centerChunkY;
         private int _sceneRadiusChunks = 3;
         private float _timeOfDay01 = 0.35f;
+        private bool _useFormalArtPack = true;
         private bool _activateWhiteTide;
         private PreviewLayer _layer = PreviewLayer.Terrain;
         private Texture2D _previewTex;
@@ -34,6 +38,7 @@ namespace BinGames.Editor.QA.Terrain
 
         private GameObject _scenePreviewRoot;
         private TerrainV6WorldPresenter _scenePresenter;
+        private bool _hookedRender;
 
         [MenuItem("QA/Terrain/GenV6 语义热力图预览窗", false, 311)]
         public static void Open()
@@ -68,6 +73,7 @@ namespace BinGames.Editor.QA.Terrain
 
             EditorGUILayout.Space(8);
             EditorGUILayout.LabelField("3D URP 实时场景预览 (PlanetGroundV6 + PlanetWaterV6 + 3-LOD)", EditorStyles.boldLabel);
+            _useFormalArtPack = EditorGUILayout.Toggle("使用正式高清美术总包 (earth)", _useFormalArtPack);
             _sceneRadiusChunks = EditorGUILayout.IntSlider("Scene Radius (Chunks)", _sceneRadiusChunks, 1, 6);
             _timeOfDay01 = EditorGUILayout.Slider("Time Of Day (0..1)", _timeOfDay01, 0f, 1f);
 
@@ -79,6 +85,24 @@ namespace BinGames.Editor.QA.Terrain
             if (GUILayout.Button("清理 3D 预览"))
             {
                 ClearScenePreview();
+            }
+            EditorGUILayout.EndHorizontal();
+
+            EditorGUILayout.BeginHorizontal();
+            if (GUILayout.Button("打开 TerrainLab 自由验收场景"))
+            {
+                if (EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+                {
+                    EditorSceneManager.OpenScene("Assets/GameRes/Raw/TerrainLab/Scenes/TerrainLab.unity", OpenSceneMode.Single);
+                }
+            }
+            if (GUILayout.Button("定位荒漠废墟镇"))
+            {
+                FocusTownInPreview(0);
+            }
+            if (GUILayout.Button("定位丛林废墟镇"))
+            {
+                FocusTownInPreview(1);
             }
             EditorGUILayout.EndHorizontal();
 
@@ -103,15 +127,85 @@ namespace BinGames.Editor.QA.Terrain
             {
                 ctx.ActivateWhiteTideBeachhead();
             }
+
+            if (_useFormalArtPack && string.Equals(_planetId, "earth", System.StringComparison.OrdinalIgnoreCase))
+            {
+                PlanetArtPack pack = AssetDatabase.LoadAssetAtPath<PlanetArtPack>(
+                    BinGames.Editor.TerrainVisual.TerrainEarthArtPackBuilder.ArtPackPath);
+                if (pack != null)
+                {
+                    ctx.BindVisualTheme(new TerrainVisualThemeResolver(_planetId, pack, TerrainVisualMode.Formal));
+                }
+                else
+                {
+                    ctx.BindVisualTheme(new TerrainVisualThemeResolver(_planetId, null, TerrainVisualMode.Whitebox));
+                }
+            }
+            else
+            {
+                ctx.BindVisualTheme(new TerrainVisualThemeResolver(_planetId, null, TerrainVisualMode.Whitebox));
+            }
+
             _scenePresenter = new TerrainV6WorldPresenter(ctx, _scenePreviewRoot.transform, 256);
             Vector3 focusPos = new Vector3(_centerChunkX * 32f + 16f, 0f, _centerChunkY * 32f + 16f);
             _scenePresenter.SyncWindow(focusPos, _sceneRadiusChunks, _timeOfDay01, 0.016f, buildAllImmediate: true);
+            if (!_hookedRender)
+            {
+                RenderPipelineManager.beginCameraRendering += OnBeginCameraRendering;
+                _hookedRender = true;
+            }
             SceneView.RepaintAll();
-            _summaryLine = $"3D Scene Preview Active: Planet={_planetId}, Chunks={_scenePresenter.Renderer.ActiveChunkCount}, Shader={_scenePresenter.Renderer.ActiveGroundMaterial?.shader?.name}";
+            _summaryLine = $"3D Scene Preview Active: Planet={_planetId}, Mode={(_useFormalArtPack && _planetId == "earth" ? "Formal" : "Whitebox")}, Chunks={_scenePresenter.Renderer.ActiveChunkCount}, Buckets={_scenePresenter.Renderer.ActiveBucketCount}, Shader={_scenePresenter.Renderer.ActiveGroundMaterial?.shader?.name}";
+        }
+
+        private void FocusTownInPreview(int townId)
+        {
+            if (_scenePresenter == null)
+            {
+                RebuildScenePreview();
+            }
+            if (_scenePresenter == null) return;
+
+            Vector3 targetPos = townId == 0 ? new Vector3(68f, 0f, 12f) : new Vector3(-24f, 0f, 76f);
+            var lms = _scenePresenter.Context.Source.Plan.Landmarks;
+            if (lms.IsCreated)
+            {
+                for (int i = 0; i < lms.Length; i++)
+                {
+                    if (lms[i].Category == LandmarkCategoryV6.RuinTownCenter && lms[i].ParentTownId == townId)
+                    {
+                        targetPos = new Vector3(lms[i].OriginX, 0f, lms[i].OriginY);
+                        break;
+                    }
+                }
+            }
+
+            _centerChunkX = TerrainV6Math.FloorDiv(Mathf.FloorToInt(targetPos.x), TerrainV6Const.ChunkSize);
+            _centerChunkY = TerrainV6Math.FloorDiv(Mathf.FloorToInt(targetPos.z), TerrainV6Const.ChunkSize);
+            _scenePresenter.SyncWindow(targetPos, _sceneRadiusChunks, _timeOfDay01, 0.016f, buildAllImmediate: true);
+            if (SceneView.lastActiveSceneView != null)
+            {
+                SceneView.lastActiveSceneView.LookAt(targetPos, Quaternion.Euler(38f, 42f, 0f), 48f);
+                SceneView.lastActiveSceneView.Repaint();
+            }
+            SceneView.RepaintAll();
+        }
+
+        private void OnBeginCameraRendering(ScriptableRenderContext context, Camera cam)
+        {
+            if (_scenePresenter != null)
+            {
+                _scenePresenter.Renderer.SubmitAllIndirectBuckets(cam);
+            }
         }
 
         private void ClearScenePreview()
         {
+            if (_hookedRender)
+            {
+                RenderPipelineManager.beginCameraRendering -= OnBeginCameraRendering;
+                _hookedRender = false;
+            }
             _scenePresenter?.Dispose();
             _scenePresenter = null;
             if (_scenePreviewRoot != null)
