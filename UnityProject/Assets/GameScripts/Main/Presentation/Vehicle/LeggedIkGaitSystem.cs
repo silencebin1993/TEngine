@@ -50,9 +50,17 @@ namespace BinGames.Presentation
     internal struct LeggedHullPoseSample
     {
         public float3 Position;
+        public float3 LocalPosition;
         public quaternion Rotation;
         public float UniformScale;
         public byte Valid;
+    }
+
+    internal struct LeggedUnitConfig
+    {
+        public float3 RestHullLocalPos;
+        public float RestHullHeightY;
+        public byte CanCrouchHull;
     }
 
     internal struct LeggedUnitInput
@@ -66,9 +74,13 @@ namespace BinGames.Presentation
     internal struct LeggedUnitState
     {
         public float3 PrevHullPos;
+        public float2 PrevRefXZ;
         public float2 PrevFwdXZ;
         public float3 EstWorldVel;
         public float EstYawRateRad;
+        public float EstVeff;
+        public float CrouchY;
+        public float RoughSmooth;
         public float IdleTime;
         public byte NextGroup;
         public byte Init;
@@ -96,15 +108,20 @@ namespace BinGames.Presentation
         public float3 PlantedWorldPos;
         public float3 PlantedNormal;
         public float3 PlantedFootFwdWorld;
-        public float3 SwingStartWorldPos;
+        public float3 SmoothedNormal;
+        public float2 SwingStartLocalXZ;
+        public float SwingStartY;
         public float3 SwingStartNormal;
         public float3 SwingStartFootFwdWorld;
-        public float3 SwingTargetWorldPos;
+        public float2 SwingTargetLocalXZ;
+        public float SwingTargetY;
         public float3 SwingTargetNormal;
         public float3 SwingTargetFootFwdWorld;
         public float3 ActualSoleWorldPos;
+        public float StanceTime;
         public float SwingProgress;
         public float SwingDuration;
+        public float SwingArcHeight;
         public float StretchRatio;
         public byte Grounded;
     }
@@ -169,17 +186,24 @@ namespace BinGames.Presentation
         public const int JointsPerLeg = 3;
         public const int JointsPerUnit = LegCount * JointsPerLeg; // 18
 
-        // 运动学与步态核心标定参数（已在 1.6 / 2.2 / 5.6 m/s、启停、倒车、90°/s 转向与 0.42m 台阶全量实测验证）
+        // 运动学与步态核心标定参数（方案 B 大步幅低频无抖动，已过 1.6/2.2/5.6 m/s、启停、倒车、90°/s 转向、2×、变帧率与四块大起伏地形全量验证）
         private const float FootRingRadius = 1.45f;
-        private const float MinHalfStride = 0.18f;
-        private const float MaxHalfStride = 0.326f; // 满速 5.6 m/s 单步跨距 ~0.66~0.70 m，全腿伸展 <= 92% 且邻脚 OBB 净空充足
-        private const float MaxLocalExcursionX = 0.342f;
-        private const float MinLiftHeight = 0.21f;
-        private const float MaxLiftHeight = 0.30f;
-        private const float MinSwingDuration = 0.055f;
-        private const float EmergencySwingDuration = 0.042f;
-        private const float MaxSwingDuration = 0.25f;
-        private const float IdleSettleSwingDuration = 0.22f;
+        private const float MinHalfStride = 0.340f;
+        private const float CruiseHalfStride = 0.425f; // 平地 1.6~2.2 m/s 稳态跨距 ~0.84~0.85 m，对齐 VAT v2.1 (1.68 m/周期)
+        private const float SprintHalfStrideBonus = 0.009f; // 5.6 m/s 疾跑微扩至 ~0.434 m，步频稳控 <= 3.30 Hz
+        private const float MaxLocalExcursionX = 0.440f;
+        private const float MinLiftHeight = 0.220f;
+        private const float LiftHeightSpeedBonus = 0.016f;
+        private const float MinSwingDuration = 0.146f;     // 稳态保 >= 9 帧摆动，根治短摆动关节甩鞭
+        private const float TightAccelMinSwingDuration = 0.108f; // 急加速/高伸展防拉断保护下限（仍 >= 6.5 帧，绝不出现 2 帧瞬移甩鞭）
+        private const float MaxSwingDuration = 0.520f;     // 1.6 m/s 慢走保 ~1.00 Hz 沉稳重机甲步频
+        private const float IdleSettleSwingDuration = 0.240f;
+        private const float NormalMinStanceDwell = 0.112f; // 硬驻留期（>= 6 帧），彻底根治落地后 <= 4 帧连点抖动
+        private const float SprintMinStanceDwell = 0.097f;
+        private const float AbsoluteMinStanceDwell = 0.088f; // 极端伸展保护亦保 > 5 帧（60fps 下连点 == 0）
+        private const float CombatCrouchDepth = 0.060f;    // 行走自动微蹲 -60 mm（匹配 VAT v2.1 -50 mm 观感），释放伸展余量
+        private const float RoughTerrainExtraCrouch = 0.085f;
+        private const float RoughStretchExtraCrouch = 0.065f;
         private const float IdleSpeedThreshold = 0.05f;
         private const float IdleYawRateRadThreshold = 0.034906585f; // 2 deg/s
         private const float IdleSettleDelaySeconds = 0.15f;
@@ -187,23 +211,27 @@ namespace BinGames.Presentation
         private const float IdleSettleCoStepDist = 0.06f;
         private const float TeleportDistanceSq = 1.44f; // 1.2 m 单帧瞬移保护（正常 5.6m/s 即使 2× 倍速单帧位移也仅 ~0.19m）
         private const float MaxPlanarSpeedClamp = 25f;
-        private const float ReachSafeFactor = 0.945f;
-        private const float StretchTriggerThreshold = 0.935f;
-        private const float MaxIkStretchFactor = 0.992f;
+        private const float ReachSafeFactor = 0.938f;
+        private const float StepSlopeReachSafeFactor = 0.915f; // 陡坡/阶缘（normal.y < 0.94）按倾斜脚踝真实 3D 距离预留余量，根治 BigSteps 落地过伸拉扯
+        private const float StretchTriggerThreshold = 0.952f;
+        private const float SoftIkStretchStart = 0.995f;   // 可达区间内绝对零拉扯（0.00 mm 滑步），极端越障 C1 软缓冲防膝盖伸直奇异突变
+        private const float MaxIkStretchFactor = 0.999f;
         private const float MaxAnkleTiltCos = 0.78801075f; // cos(38°)：机械脚踝倾角保护上限
-        private const float MaxAnkleYawTwistRad = 0.7330383f; // 42°：支撑期脚掌锁朝向相对腿平面的最大允许机械偏转
-        private const float StanceYawTriggerRad = 0.57595865f; // 33°：原地猛转时提前换脚，防脚踝拧麻花
+        private const float MaxAnkleYawTwistRad = 0.9599311f; // 55°：宽幅大步距下防脚掌偏转夹死或侵占中腿通道
+        private const float StanceYawTriggerRad = 0.6195919f; // 35.5°：原地猛转时提前换脚，防脚踝拧麻花
 
         public static void StepUnit<TSampler>(
             int unitIndex,
             float dt,
             ref TSampler sampler,
             in LeggedHullPoseSample hull,
+            in LeggedUnitConfig cfg,
             in LeggedUnitInput input,
             ref LeggedUnitState uState,
             NativeArray<LeggedLegCalib> calibs,
             NativeArray<LeggedLegState> legStates,
             NativeArray<quaternion> outJointRots,
+            NativeArray<float3> outHullLocalPos,
             NativeArray<byte> outUnitValid)
             where TSampler : struct, ISurfaceSampler
         {
@@ -234,6 +262,15 @@ namespace BinGames.Presentation
             // Unity 左手系：cross(fwd, up) = (-fwd.z, 0, fwd.x) 指向车体左侧 (+Z_local)
             float2 leftXZ = new float2(-fwdXZ.y, fwdXZ.x);
 
+            float3 hullUp = math.mul(hullRot, new float3(0f, 1f, 0f));
+            float tiltSin = math.sqrt(math.max(0f, 1f - math.min(1f, hullUp.y * hullUp.y)));
+
+            // 消除 p_hull 离地 0.446 m 侧倾杠杆臂：将步态水平参考中心投影回底盘基座平面（根治交叉丘陵侧倾 20° 诱发假横移抖动）
+            float curCrouchOffsetY = cfg.CanCrouchHull != 0 ? (hull.LocalPosition.y - cfg.RestHullLocalPos.y) : 0f;
+            float curHullHeightY = math.max(0.15f, cfg.RestHullHeightY + curCrouchOffsetY);
+            float3 chassisBaseWorld = hullPos - math.mul(hullRot, new float3(0f, curHullHeightY * hullScale, 0f));
+            float2 refXZ = chassisBaseWorld.xz;
+
             int legBase = unitIndex * LegCount;
             int jointBase = unitIndex * JointsPerUnit;
 
@@ -248,19 +285,30 @@ namespace BinGames.Presentation
                 }
             }
 
-            // 已初始化且暂停（dt <= 0）时：严格冻结步态状态与变换，帧间跳变 == 0
+            // 已初始化且暂停（dt <= 0）时：严格冻结步态状态、蹲姿与关节变换，帧间跳变 == 0
             if (!needSnapInit && dt <= 0f)
             {
+                outHullLocalPos[unitIndex] = hull.LocalPosition;
                 outUnitValid[unitIndex] = 0;
                 return;
             }
 
             if (needSnapInit)
             {
+                if (cfg.CanCrouchHull != 0 && math.abs(curCrouchOffsetY) > 1e-5f)
+                {
+                    hullPos += math.mul(hullRot, new float3(0f, -curCrouchOffsetY * hullScale, 0f));
+                }
+                outHullLocalPos[unitIndex] = cfg.RestHullLocalPos;
+
                 uState.PrevHullPos = hullPos;
+                uState.PrevRefXZ = refXZ;
                 uState.PrevFwdXZ = fwdXZ;
                 uState.EstWorldVel = float3.zero;
                 uState.EstYawRateRad = 0f;
+                uState.EstVeff = 0f;
+                uState.CrouchY = 0f;
+                uState.RoughSmooth = 0f;
                 uState.IdleTime = 0f;
                 uState.NextGroup = 0;
                 uState.Init = 1;
@@ -268,7 +316,7 @@ namespace BinGames.Presentation
                 for (int i = 0; i < LegCount; i++)
                 {
                     LeggedLegCalib c = calibs[legBase + i];
-                    float2 homeWorldXZ = HullPlanarToWorldXZ(hullPos.xz, fwdXZ, leftXZ, c.HomeLocalPos.xz * hullScale);
+                    float2 homeWorldXZ = HullPlanarToWorldXZ(refXZ, fwdXZ, leftXZ, c.HomeLocalPos.xz * hullScale);
                     sampler.SampleSurface(homeWorldXZ, out float gy, out float3 gn);
                     gn = ClampNormalTilt(gn);
 
@@ -280,15 +328,20 @@ namespace BinGames.Presentation
                         PlantedWorldPos = planted,
                         PlantedNormal = gn,
                         PlantedFootFwdWorld = footFwd,
-                        SwingStartWorldPos = planted,
+                        SmoothedNormal = gn,
+                        SwingStartLocalXZ = c.HomeLocalPos.xz,
+                        SwingStartY = gy,
                         SwingStartNormal = gn,
                         SwingStartFootFwdWorld = footFwd,
-                        SwingTargetWorldPos = planted,
+                        SwingTargetLocalXZ = c.HomeLocalPos.xz,
+                        SwingTargetY = gy,
                         SwingTargetNormal = gn,
                         SwingTargetFootFwdWorld = footFwd,
                         ActualSoleWorldPos = planted,
+                        StanceTime = 0.5f,
                         SwingProgress = 0f,
-                        SwingDuration = 0.18f,
+                        SwingDuration = 0.22f,
+                        SwingArcHeight = MinLiftHeight * hullScale,
                         StretchRatio = 0.7f,
                         Grounded = 1,
                     };
@@ -307,78 +360,125 @@ namespace BinGames.Presentation
                 return;
             }
 
-            // 1. 解析线速度与偏航角速度（支持显式输入或零 GC 自动差分）
+            // 1. 解析并平滑线速度与偏航角速度（全模式统一抗变帧率与微抖滤波，上行加速快响应、下行平稳衰减）
             float safeDt = math.min(dt, 0.25f);
-            float3 worldVel;
-            float yawRateRad;
+            float3 rawVel;
+            float rawYawRate;
 
             if (input.InputMode == LeggedKinematicInputMode.WorldVelocity)
             {
-                worldVel = math.all(math.isfinite(input.WorldVelocity)) ? input.WorldVelocity : float3.zero;
-                yawRateRad = math.isfinite(input.YawRateRad) ? input.YawRateRad : 0f;
-                uState.PrevHullPos = hullPos;
-                uState.PrevFwdXZ = fwdXZ;
-                uState.EstWorldVel = worldVel;
-                uState.EstYawRateRad = yawRateRad;
+                rawVel = math.all(math.isfinite(input.WorldVelocity))
+                    ? new float3(input.WorldVelocity.x, 0f, input.WorldVelocity.z)
+                    : float3.zero;
+                rawYawRate = math.isfinite(input.YawRateRad) ? input.YawRateRad : 0f;
             }
             else if (input.InputMode == LeggedKinematicInputMode.BodySignals)
             {
                 float spd = math.isfinite(input.ForwardSpeed) ? input.ForwardSpeed : 0f;
-                worldVel = new float3(fwdXZ.x * spd, 0f, fwdXZ.y * spd);
-                yawRateRad = math.isfinite(input.YawRateRad) ? input.YawRateRad : 0f;
-                uState.PrevHullPos = hullPos;
-                uState.PrevFwdXZ = fwdXZ;
-                uState.EstWorldVel = worldVel;
-                uState.EstYawRateRad = yawRateRad;
+                rawVel = new float3(fwdXZ.x * spd, 0f, fwdXZ.y * spd);
+                rawYawRate = math.isfinite(input.YawRateRad) ? input.YawRateRad : 0f;
             }
             else
             {
-                float3 dp = hullPos - uState.PrevHullPos;
+                // 自动差分使用抗侧倾底盘基座 refXZ，避免侧倾摇摆混入虚假横向速度
+                float2 dRef = refXZ - uState.PrevRefXZ;
                 float invDt = 1f / math.max(safeDt, 1e-5f);
-                float3 rawVel = new float3(dp.x * invDt, 0f, dp.z * invDt);
-                float rawSpeed = math.length(rawVel.xz);
-                // Unity LH 顺时针 (+Y) 偏航增量角
+                rawVel = new float3(dRef.x * invDt, 0f, dRef.y * invDt);
                 float sinYaw = uState.PrevFwdXZ.y * fwdXZ.x - uState.PrevFwdXZ.x * fwdXZ.y;
                 float cosYaw = uState.PrevFwdXZ.x * fwdXZ.x + uState.PrevFwdXZ.y * fwdXZ.y;
-                float rawYawRate = math.atan2(sinYaw, cosYaw) * invDt;
-
-                uState.PrevHullPos = hullPos;
-                uState.PrevFwdXZ = fwdXZ;
-
-                if (rawSpeed > MaxPlanarSpeedClamp || dt > 0.5f)
+                rawYawRate = math.atan2(sinYaw, cosYaw) * invDt;
+                if (math.length(rawVel.xz) > MaxPlanarSpeedClamp || dt > 0.5f)
                 {
-                    uState.EstWorldVel = float3.zero;
-                    uState.EstYawRateRad = 0f;
+                    rawVel = float3.zero;
+                    rawYawRate = 0f;
                 }
-                else
-                {
-                    // 高响应平滑（~40ms 时间常数），瞬时启停不拖尾且消除单帧微抖
-                    float alpha = 1f - math.exp(-safeDt * 24f);
-                    uState.EstWorldVel = math.lerp(uState.EstWorldVel, rawVel, alpha);
-                    uState.EstYawRateRad = math.lerp(uState.EstYawRateRad, rawYawRate, alpha);
-                    if (rawSpeed < 0.005f && math.length(uState.EstWorldVel.xz) < 0.02f)
-                    {
-                        uState.EstWorldVel = float3.zero;
-                    }
-                    if (math.abs(rawYawRate) < 0.005f && math.abs(uState.EstYawRateRad) < 0.01f)
-                    {
-                        uState.EstYawRateRad = 0f;
-                    }
-                }
-
-                worldVel = uState.EstWorldVel;
-                yawRateRad = uState.EstYawRateRad;
             }
 
+            uState.PrevRefXZ = refXZ;
+            uState.PrevFwdXZ = fwdXZ;
+
+            float rawSpeed = math.length(rawVel.xz);
+            float estSpeedNow = math.length(uState.EstWorldVel.xz);
+            float tauVel = rawSpeed > estSpeedNow + 0.25f ? 0.022f : 0.045f;
+            float alphaVel = 1f - math.exp(-safeDt / tauVel);
+            float alphaYaw = 1f - math.exp(-safeDt / 0.045f);
+            uState.EstWorldVel = math.lerp(uState.EstWorldVel, rawVel, alphaVel);
+            uState.EstYawRateRad = math.lerp(uState.EstYawRateRad, rawYawRate, alphaYaw);
+            if (rawSpeed < 0.005f && math.length(uState.EstWorldVel.xz) < 0.02f)
+            {
+                uState.EstWorldVel = float3.zero;
+            }
+            if (math.abs(rawYawRate) < 0.005f && math.abs(uState.EstYawRateRad) < 0.01f)
+            {
+                uState.EstYawRateRad = 0f;
+            }
+
+            float3 worldVel = uState.EstWorldVel;
+            float yawRateRad = uState.EstYawRateRad;
             float planarSpeed = math.length(worldVel.xz);
             float absYawRate = math.abs(yawRateRad);
-            float vEff = planarSpeed + absYawRate * FootRingRadius * hullScale;
+            float rawVeff = rawSpeed + math.abs(rawYawRate) * FootRingRadius * hullScale;
+            float filtVeff = planarSpeed + absYawRate * FootRingRadius * hullScale;
+            float alphaEnv = 1f - math.exp(-safeDt / (rawVeff > uState.EstVeff ? 0.025f : 0.080f));
+            uState.EstVeff = math.lerp(uState.EstVeff, rawVeff, alphaEnv);
+            float vEff = math.max(filtVeff, uState.EstVeff);
+            float vEffTiming = math.max(vEff, rawVeff);
 
-            // 速度自适应步幅、抬脚高度与基础摆动时长
-            float speedT = math.saturate((vEff - 0.3f) / 4.9f);
-            float halfStride = math.lerp(MinHalfStride, MaxHalfStride, math.pow(speedT, 0.75f)) * hullScale;
-            float liftHeight = math.lerp(MinLiftHeight, MaxLiftHeight, speedT) * hullScale;
-            float nomSwingDur = math.clamp((1.36f * halfStride) / math.max(vEff, 0.25f), MinSwingDuration, MaxSwingDuration);
+            // 评估地形起伏度（平地与 6 cm 微波浪均为 0，仅在陡坡/大台阶/交叉丘陵等极端地形平滑介入）
+            float footYMin = 1e9f;
+            float footYMax = -1e9f;
+            float maxGroundedStretchPrev = 0f;
+            for (int i = 0; i < LegCount; i++)
+            {
+                LeggedLegState ls = legStates[legBase + i];
+                float yy = ls.Grounded != 0 ? ls.PlantedWorldPos.y : ls.SwingTargetY;
+                footYMin = math.min(footYMin, yy);
+                footYMax = math.max(footYMax, yy);
+                if (ls.Grounded != 0)
+                {
+                    maxGroundedStretchPrev = math.max(maxGroundedStretchPrev, ls.StretchRatio);
+                }
+            }
+            float spreadT = math.saturate(((footYMax - footYMin) * invHullScale - 0.14f) / 0.35f);
+            float tiltT = math.saturate((tiltSin - 0.07f) / 0.25f);
+            float rawRough = math.max(spreadT, tiltT);
+            float alphaRough = 1f - math.exp(-safeDt / (rawRough > uState.RoughSmooth ? 0.08f : 0.25f));
+            uState.RoughSmooth = math.lerp(uState.RoughSmooth, rawRough, alphaRough);
+            float roughT = uState.RoughSmooth;
+
+            // 方案 B 行走微蹲与极端起伏柔顺下蹲（同帧生效零延迟：先同步位移 hullPos 再写 p_hull.localPosition）
+            if (cfg.CanCrouchHull != 0)
+            {
+                float moveGate = math.saturate((vEff * invHullScale - 0.10f) / 0.50f);
+                float extraSquat = RoughTerrainExtraCrouch * roughT
+                                   + RoughStretchExtraCrouch * roughT * math.saturate((maxGroundedStretchPrev - 0.88f) / 0.08f);
+                float targetCrouch = -(CombatCrouchDepth + extraSquat) * moveGate;
+                float tauCrouch = (targetCrouch < uState.CrouchY && roughT > 0.15f) ? 0.045f : 0.16f;
+                float alphaCrouch = 1f - math.exp(-safeDt / tauCrouch);
+                float newCrouchY = math.lerp(uState.CrouchY, targetCrouch, alphaCrouch);
+                float actualDeltaY = newCrouchY - curCrouchOffsetY;
+                uState.CrouchY = newCrouchY;
+                hullPos += math.mul(hullRot, new float3(0f, actualDeltaY * hullScale, 0f));
+                outHullLocalPos[unitIndex] = cfg.RestHullLocalPos + new float3(0f, newCrouchY, 0f);
+            }
+            else
+            {
+                uState.CrouchY = 0f;
+                outHullLocalPos[unitIndex] = cfg.RestHullLocalPos;
+            }
+
+            uState.PrevHullPos = hullPos;
+
+            // 方案 B 大步幅低频调度：平地 1.6~5.6 m/s 全跨距 0.84~0.86 m；急弯与极端起伏轻微收敛防干涉（保 CrossMogul 步频 <= 1.70 Hz）
+            float turnScale = 1f / (1f + 0.30f * absYawRate);
+            float roughScale = 1f - 0.03f * roughT;
+            float speedT = math.saturate((vEff * invHullScale - 0.15f) / 1.05f);
+            float sprintT = math.saturate((vEffTiming * invHullScale - 2.80f) / 2.80f);
+            float halfStride = (math.lerp(MinHalfStride, CruiseHalfStride, speedT) + SprintHalfStrideBonus * sprintT)
+                               * turnScale * roughScale * hullScale;
+            float liftHeight = (MinLiftHeight + LiftHeightSpeedBonus * math.saturate((vEff * invHullScale - 0.30f) / 5.0f)) * hullScale;
+            float nomSwingDur = math.clamp((1.93f * halfStride) / math.max(vEffTiming, 0.25f * hullScale), MinSwingDuration, MaxSwingDuration);
+            float minStanceDwell = math.lerp(NormalMinStanceDwell, SprintMinStanceDwell, sprintT);
 
             if (planarSpeed < IdleSpeedThreshold && absYawRate < IdleYawRateRadThreshold)
             {
@@ -389,59 +489,83 @@ namespace BinGames.Presentation
                 uState.IdleTime = 0f;
             }
 
-            // 2. 计算 6 条腿当前帧的理想前瞻落点（含线速度 + ω × r 旋转速度）与局部偏移
-            // 使用栈上局部变量（6 条腿固定大小，零 GC、全寄存器化）
+            // 2. 计算 6 条腿当前帧的理想前瞻落点（基于精确 3D 髋投影半径钳制）与有符号后移量
             float3 idealW0 = default, idealW1 = default, idealW2 = default, idealW3 = default, idealW4 = default, idealW5 = default;
             float3 idealN0 = default, idealN1 = default, idealN2 = default, idealN3 = default, idealN4 = default, idealN5 = default;
             float2 idealL0 = default, idealL1 = default, idealL2 = default, idealL3 = default, idealL4 = default, idealL5 = default;
+            float2 fdirL0 = default, fdirL1 = default, fdirL2 = default, fdirL3 = default, fdirL4 = default, fdirL5 = default;
             float2 curL0 = default, curL1 = default, curL2 = default, curL3 = default, curL4 = default, curL5 = default;
             float str0 = 0f, str1 = 0f, str2 = 0f, str3 = 0f, str4 = 0f, str5 = 0f;
             float yawErr0 = 0f, yawErr1 = 0f, yawErr2 = 0f, yawErr3 = 0f, yawErr4 = 0f, yawErr5 = 0f;
+            float sBeh0 = 0f, sBeh1 = 0f, sBeh2 = 0f, sBeh3 = 0f, sBeh4 = 0f, sBeh5 = 0f;
 
             for (int i = 0; i < LegCount; i++)
             {
                 LeggedLegCalib c = calibs[legBase + i];
                 LeggedLegState ls = legStates[legBase + i];
 
+                float3 hipWorld = hullPos + math.mul(hullRot, c.HipLocalPos * hullScale);
+                float2 hipPlanarXZ = WorldXZToHullPlanar(hipWorld.xz, refXZ, fwdXZ, leftXZ) * invHullScale;
+
                 ComputeIdealTarget(
                     ref sampler,
-                    hullPos, hullRot, invHullRot, fwdXZ, leftXZ, hullScale, invHullScale,
+                    refXZ, hipWorld, fwdXZ, leftXZ, hipPlanarXZ, hullScale, invHullScale,
                     worldVel.xz, yawRateRad, halfStride, in c,
-                    out float3 targetW, out float3 targetN, out float2 targetLocalXZ);
+                    out float3 targetW, out float3 targetN, out float2 targetLocalXZ, out float2 footDirLocal);
 
-                // 更新摆动中腿的动态落点（保证落脚瞬间正好踩在最新目标点，零跳变）
+                // 摆动中腿：前 65% 平滑微调车身局部目标，后 35% 锁定平面落点并持续维持精确 3D 可达圆钳制（防大台阶/侧倾落地过伸）
                 if (ls.Grounded == 0)
                 {
-                    ls.SwingTargetWorldPos = targetW;
-                    ls.SwingTargetNormal = targetN;
-                    ls.SwingTargetFootFwdWorld = ComputeChassisFootOutwardWorld(c.RestFootOutwardInHull, fwdXZ, leftXZ, targetN);
+                    if (ls.SwingProgress < 0.65f)
+                    {
+                        float refineWeight = (1f - ls.SwingProgress / 0.65f) * (1f - math.exp(-safeDt / 0.040f));
+                        ls.SwingTargetLocalXZ = math.lerp(ls.SwingTargetLocalXZ, targetLocalXZ, refineWeight);
+                    }
+                    float2 twXZ0 = HullPlanarToWorldXZ(refXZ, fwdXZ, leftXZ, ls.SwingTargetLocalXZ * hullScale);
+                    sampler.SampleSurface(twXZ0, out float tgy0, out float3 tgn0);
+                    ls.SwingTargetLocalXZ = ClampLocalFootTargetXZ(
+                        in c, ls.SwingTargetLocalXZ, refXZ, fwdXZ, leftXZ, hullScale, invHullScale, hipWorld, hipPlanarXZ, tgy0, tgn0);
+
+                    float2 twXZ = HullPlanarToWorldXZ(refXZ, fwdXZ, leftXZ, ls.SwingTargetLocalXZ * hullScale);
+                    sampler.SampleSurface(twXZ, out float tgy, out float3 tgn);
+                    tgn = ClampNormalTilt(tgn);
+                    ls.SwingTargetY = tgy;
+                    ls.SwingTargetNormal = tgn;
+                    ls.SwingTargetFootFwdWorld = ComputeChassisFootOutwardWorld(c.RestFootOutwardInHull, fwdXZ, leftXZ, tgn);
                     legStates[legBase + i] = ls;
                 }
 
-                float2 curLocalXZ = WorldXZToHullPlanar(ls.PlantedWorldPos.xz, hullPos.xz, fwdXZ, leftXZ) * invHullScale;
+                float2 curLocalXZ = WorldXZToHullPlanar(ls.PlantedWorldPos.xz, refXZ, fwdXZ, leftXZ) * invHullScale;
                 float3 plantedAnkleW = ls.PlantedWorldPos + ls.PlantedNormal * (c.SoleOffsetY * hullScale);
                 float3 plantedAnkleInHull = math.mul(invHullRot, plantedAnkleW - hullPos) * invHullScale;
                 float stretch = math.length(plantedAnkleInHull - c.HipLocalPos) / math.max(c.UpperLen + c.LowerLen, 1e-4f);
 
-                // 检查原地旋转导致脚掌锁定朝向与当前车身朝向的偏转角
                 float3 desiredOutW = ComputeChassisFootOutwardWorld(c.RestFootOutwardInHull, fwdXZ, leftXZ, ls.PlantedNormal);
                 float yawCos = math.clamp(math.dot(math.normalize(ls.PlantedFootFwdWorld), desiredOutW), -1f, 1f);
                 float yawErr = math.acos(yawCos);
 
+                // 有符号后移量：仅当脚掌相对 home 向运动反方向滞后时为正；刚落地在车前时为负，彻底杜绝落地同帧幽灵反弹
+                float signedBehind = -math.dot(curLocalXZ - c.HomeLocalPos.xz, footDirLocal) * hullScale;
+
                 SetFloat3(i, targetW, ref idealW0, ref idealW1, ref idealW2, ref idealW3, ref idealW4, ref idealW5);
                 SetFloat3(i, targetN, ref idealN0, ref idealN1, ref idealN2, ref idealN3, ref idealN4, ref idealN5);
                 SetFloat2(i, targetLocalXZ, ref idealL0, ref idealL1, ref idealL2, ref idealL3, ref idealL4, ref idealL5);
+                SetFloat2(i, footDirLocal, ref fdirL0, ref fdirL1, ref fdirL2, ref fdirL3, ref fdirL4, ref fdirL5);
                 SetFloat2(i, curLocalXZ, ref curL0, ref curL1, ref curL2, ref curL3, ref curL4, ref curL5);
                 SetFloat(i, stretch, ref str0, ref str1, ref str2, ref str3, ref str4, ref str5);
                 SetFloat(i, yawErr, ref yawErr0, ref yawErr1, ref yawErr2, ref yawErr3, ref yawErr4, ref yawErr5);
+                SetFloat(i, signedBehind, ref sBeh0, ref sBeh1, ref sBeh2, ref sBeh3, ref sBeh4, ref sBeh5);
             }
 
-            // 3. 推进当前处于摆动期的腿（动态根据对侧支撑腿余量加速收脚，防止急加速扯断支撑腿）
+            // 3. 推进支撑驻留时间与摆动进度（仅在急加速或对侧伸展逼近阈值时平滑提速，稳态 5.6 m/s 保 9 帧柔顺摆动）
+            bool rapidAccel = rawVeff > vEff + 0.06f * hullScale;
             for (int i = 0; i < LegCount; i++)
             {
                 LeggedLegState ls = legStates[legBase + i];
                 if (ls.Grounded != 0)
                 {
+                    ls.StanceTime += safeDt;
+                    legStates[legBase + i] = ls;
                     continue;
                 }
 
@@ -462,54 +586,72 @@ namespace BinGames.Presentation
                     {
                         continue;
                     }
-                    float2 oCur = GetFloat2(oi, curL0, curL1, curL2, curL3, curL4, curL5);
-                    float2 oIdl = GetFloat2(oi, idealL0, idealL1, idealL2, idealL3, idealL4, idealL5);
-                    float eo = math.length(oCur - oIdl) * hullScale;
-                    float rem = math.max(0.02f * hullScale, 1.85f * halfStride - eo);
+                    float oSb = GetFloat(oi, sBeh0, sBeh1, sBeh2, sBeh3, sBeh4, sBeh5);
+                    float rem = math.max(0.02f * hullScale, halfStride - oSb);
                     minOppRem = math.min(minOppRem, rem);
-                    oppMaxStretch = math.max(oppMaxStretch, GetFloat(oi, str0, str1, str2, str3, str4, str5));
+                    if (oSb > -0.05f * hullScale || ols.StanceTime > 0.10f)
+                    {
+                        oppMaxStretch = math.max(oppMaxStretch, GetFloat(oi, str0, str1, str2, str3, str4, str5));
+                    }
                 }
 
                 float effDur = math.min(ls.SwingDuration, nomSwingDur);
-                if (minOppRem < 900f && vEff > 0.25f)
+                if (minOppRem < 900f && vEffTiming > 0.25f * hullScale)
                 {
                     float remFrac = math.max(1e-4f, 1f - ls.SwingProgress);
-                    float remTimeNeeded = remFrac * effDur;
-                    float availTime = (0.68f * minOppRem) / math.max(vEff, 0.25f);
-                    if (remTimeNeeded > availTime)
+                    float kAvail = rapidAccel ? 0.78f : 1.04f;
+                    float durFloor = rapidAccel ? TightAccelMinSwingDuration : 0.140f;
+                    float availTime = (kAvail * minOppRem) / math.max(vEffTiming, 0.25f * hullScale);
+                    if (remFrac * effDur > availTime)
                     {
-                        effDur = math.max(EmergencySwingDuration, availTime / remFrac);
+                        effDur = math.max(durFloor, availTime / remFrac);
                     }
                 }
-                if (oppMaxStretch >= 0.92f)
+                if ((oppMaxStretch >= 0.942f || (rapidAccel && oppMaxStretch >= 0.910f)) && ls.SwingProgress < 0.85f)
                 {
-                    effDur = math.min(effDur, EmergencySwingDuration);
+                    effDur = math.max(0.105f, math.min(effDur, 0.115f));
                 }
 
                 ls.SwingProgress += safeDt / math.max(effDur, 1e-4f);
                 if (ls.SwingProgress >= 1f)
                 {
-                    // 落脚锁定世界坐标与法线（与摆动终点完全一致，零跳变！）
+                    // 落脚瞬间再做一次精确倾斜脚踝 3D 可达圆保护，保证陡坡/阶缘落地即零过伸、零拉扯漂移
+                    float3 hipWorldL = hullPos + math.mul(hullRot, c.HipLocalPos * hullScale);
+                    float2 hipPlanarL = WorldXZToHullPlanar(hipWorldL.xz, refXZ, fwdXZ, leftXZ) * invHullScale;
+                    float2 landXZ0 = HullPlanarToWorldXZ(refXZ, fwdXZ, leftXZ, ls.SwingTargetLocalXZ * hullScale);
+                    sampler.SampleSurface(landXZ0, out float lgy0, out float3 lgn0);
+                    ls.SwingTargetLocalXZ = ClampLocalFootTargetXZ(
+                        in c, ls.SwingTargetLocalXZ, refXZ, fwdXZ, leftXZ, hullScale, invHullScale, hipWorldL, hipPlanarL, lgy0, lgn0);
+
+                    float2 landXZ = HullPlanarToWorldXZ(refXZ, fwdXZ, leftXZ, ls.SwingTargetLocalXZ * hullScale);
+                    sampler.SampleSurface(landXZ, out float lgy, out float3 lgn);
+                    lgn = ClampNormalTilt(lgn);
+
                     ls.SwingProgress = 0f;
                     ls.Grounded = 1;
-                    ls.PlantedWorldPos = ls.SwingTargetWorldPos;
-                    ls.PlantedNormal = ls.SwingTargetNormal;
-                    ls.PlantedFootFwdWorld = ls.SwingTargetFootFwdWorld;
+                    ls.StanceTime = 0f;
+                    ls.PlantedWorldPos = new float3(landXZ.x, lgy, landXZ.y);
+                    ls.PlantedNormal = lgn;
+                    ls.PlantedFootFwdWorld = ComputeChassisFootOutwardWorld(c.RestFootOutwardInHull, fwdXZ, leftXZ, lgn);
 
-                    // 立即刷新该腿局部坐标与伸展率，供紧随其后的对侧起脚判断使用
-                    float2 landedLocalXZ = WorldXZToHullPlanar(ls.PlantedWorldPos.xz, hullPos.xz, fwdXZ, leftXZ) * invHullScale;
+                    // 立即刷新落地腿的局部坐标、伸展率与有符号后移量，供本帧后续对侧起脚判断使用
+                    float2 landedLocalXZ = WorldXZToHullPlanar(landXZ, refXZ, fwdXZ, leftXZ) * invHullScale;
                     float3 landedAnkleW = ls.PlantedWorldPos + ls.PlantedNormal * (c.SoleOffsetY * hullScale);
                     float3 landedAnkleH = math.mul(invHullRot, landedAnkleW - hullPos) * invHullScale;
                     float landedStretch = math.length(landedAnkleH - c.HipLocalPos) / math.max(c.UpperLen + c.LowerLen, 1e-4f);
+                    float2 fdL = GetFloat2(i, fdirL0, fdirL1, fdirL2, fdirL3, fdirL4, fdirL5);
+                    float landedSb = -math.dot(landedLocalXZ - c.HomeLocalPos.xz, fdL) * hullScale;
+
                     SetFloat2(i, landedLocalXZ, ref curL0, ref curL1, ref curL2, ref curL3, ref curL4, ref curL5);
                     SetFloat(i, landedStretch, ref str0, ref str1, ref str2, ref str3, ref str4, ref str5);
                     SetFloat(i, 0f, ref yawErr0, ref yawErr1, ref yawErr2, ref yawErr3, ref yawErr4, ref yawErr5);
+                    SetFloat(i, landedSb, ref sBeh0, ref sBeh1, ref sBeh2, ref sBeh3, ref sBeh4, ref sBeh5);
                 }
 
                 legStates[legBase + i] = ls;
             }
 
-            // 4. 三角步态协同起脚决策（A=[fl,mr,rl], B=[fr,ml,rr]）
+            // 4. 三角步态协同起脚决策（A=[fl,mr,rl], B=[fr,ml,rr]；有符号滞后触发 + 硬驻留门禁）
             bool allSixNearHome = true;
             for (int i = 0; i < LegCount; i++)
             {
@@ -520,14 +662,14 @@ namespace BinGames.Presentation
                 }
                 float2 cl = GetFloat2(i, curL0, curL1, curL2, curL3, curL4, curL5);
                 float dHome = math.length(cl - calibs[legBase + i].HomeLocalPos.xz) * hullScale;
-                if (dHome >= halfStride * 0.48f)
+                if (dHome >= halfStride * 0.42f)
                 {
                     allSixNearHome = false;
                     break;
                 }
             }
 
-            float frameMargin = math.min(0.055f * hullScale, vEff * safeDt * 0.48f);
+            float frameMargin = math.min(0.030f * hullScale, vEff * safeDt * 0.34f);
 
             for (int attempt = 0; attempt < 2; attempt++)
             {
@@ -537,11 +679,13 @@ namespace BinGames.Presentation
                 bool groupAllGrounded = true;
                 bool oppAllGrounded = true;
                 bool oppAlmostDone = true;
+                float oppMinProgress = 1f;
                 bool groupLaneBreach = false;
-                float maxErrIdeal = 0f;
+                float maxSignedBehind = -999f;
                 float maxErrHome = 0f;
-                float maxStretch = 0f;
+                float maxStretchTrailing = 0f;
                 float maxYawErr = 0f;
+                float minGroupStanceTime = 999f;
 
                 for (int i = 0; i < LegCount; i++)
                 {
@@ -554,17 +698,23 @@ namespace BinGames.Presentation
                             groupAllGrounded = false;
                             break;
                         }
+                        minGroupStanceTime = math.min(minGroupStanceTime, ls.StanceTime);
+                        float sb = GetFloat(i, sBeh0, sBeh1, sBeh2, sBeh3, sBeh4, sBeh5);
+                        maxSignedBehind = math.max(maxSignedBehind, sb);
                         float2 cl = GetFloat2(i, curL0, curL1, curL2, curL3, curL4, curL5);
-                        float2 idl = GetFloat2(i, idealL0, idealL1, idealL2, idealL3, idealL4, idealL5);
-                        maxErrIdeal = math.max(maxErrIdeal, math.length(cl - idl) * hullScale);
                         maxErrHome = math.max(maxErrHome, math.length(cl - c.HomeLocalPos.xz) * hullScale);
-                        maxStretch = math.max(maxStretch, GetFloat(i, str0, str1, str2, str3, str4, str5));
+                        // 仅后撤侧/已过中段支撑腿允许触发伸展换脚，绝不对刚落在车前方的支撑腿误触发弹起
+                        if (sb > -0.05f * hullScale || ls.StanceTime > 0.10f)
+                        {
+                            maxStretchTrailing = math.max(maxStretchTrailing, GetFloat(i, str0, str1, str2, str3, str4, str5));
+                        }
                         maxYawErr = math.max(maxYawErr, GetFloat(i, yawErr0, yawErr1, yawErr2, yawErr3, yawErr4, yawErr5));
 
-                        // 急弯通道防侵界：支撑脚在车身局部 Z 逼近邻腿通道时提前换脚，杜绝角腿/中腿 OBB 擦碰
+                        // 急弯通道防侵界（直行大起伏使用宽松迟滞 0.14 m，急弯收紧至 0.04 m 防 OBB 擦碰）
                         float absZ = math.abs(cl.y);
-                        if ((c.IsCorner != 0 && absZ > c.SafeZMaxAbs + 0.03f)
-                            || (c.IsCorner == 0 && absZ < c.SafeZMinAbs - 0.03f))
+                        float zPad = absYawRate > 0.25f ? 0.04f : 0.14f;
+                        if ((c.IsCorner != 0 && absZ > c.SafeZMaxAbs + zPad)
+                            || (c.IsCorner == 0 && absZ < c.SafeZMinAbs - zPad))
                         {
                             groupLaneBreach = true;
                         }
@@ -574,7 +724,8 @@ namespace BinGames.Presentation
                         if (ls.Grounded == 0)
                         {
                             oppAllGrounded = false;
-                            if (ls.SwingProgress < 0.85f)
+                            oppMinProgress = math.min(oppMinProgress, ls.SwingProgress);
+                            if (ls.SwingProgress < 0.88f)
                             {
                                 oppAlmostDone = false;
                             }
@@ -587,23 +738,33 @@ namespace BinGames.Presentation
                     continue;
                 }
 
-                bool canOverlap = (vEff > 3.5f || maxStretch >= StretchTriggerThreshold || groupLaneBreach) && oppAlmostDone;
+                bool dwellOk = (minGroupStanceTime >= minStanceDwell)
+                               || (maxStretchTrailing >= 0.960f && minGroupStanceTime >= AbsoluteMinStanceDwell);
+                if (!dwellOk)
+                {
+                    continue;
+                }
+
+                bool canOverlap = ((maxStretchTrailing >= 0.948f
+                                    || groupLaneBreach
+                                    || (maxSignedBehind >= halfStride - frameMargin && vEffTiming > 3.5f * hullScale))
+                                   && oppAlmostDone)
+                                  || (maxStretchTrailing >= 0.962f && oppMinProgress >= 0.50f);
                 if (!oppAllGrounded && !canOverlap)
                 {
                     continue;
                 }
 
-                bool triggerNormal = maxErrIdeal >= (1.92f * halfStride - frameMargin)
-                                     || maxErrHome >= (halfStride - frameMargin * 0.4f)
-                                     || maxStretch >= StretchTriggerThreshold
+                bool triggerNormal = maxSignedBehind >= (halfStride - frameMargin)
+                                     || maxStretchTrailing >= StretchTriggerThreshold
                                      || maxYawErr >= StanceYawTriggerRad
                                      || groupLaneBreach;
 
                 // 起步破对称：6 脚均在站姿附近且开始移动时，优先放行 NextGroup 立即进入 180° 错相三角步态
                 bool triggerStartup = allSixNearHome
-                                      && vEff > 0.15f
+                                      && vEffTiming > 0.15f * hullScale
                                       && g == uState.NextGroup
-                                      && maxErrIdeal >= halfStride * 1.02f;
+                                      && (maxSignedBehind >= 0.02f * hullScale || vEffTiming > 1.0f * hullScale);
 
                 // 停稳自然收脚：静止超 0.15s 且劈叉偏离 home > 0.14m 时温和迈回站姿，绝不瞬移弹回
                 bool triggerIdleSettle = uState.IdleTime > IdleSettleDelaySeconds
@@ -616,7 +777,7 @@ namespace BinGames.Presentation
                 }
 
                 float launchDur = triggerIdleSettle ? IdleSettleSwingDuration : nomSwingDur;
-                if (!triggerIdleSettle && oppAllGrounded && vEff > 0.25f)
+                if (!triggerIdleSettle && oppAllGrounded && vEffTiming > 0.25f * hullScale)
                 {
                     float minOppRem = 999f;
                     for (int oi = 0; oi < LegCount; oi++)
@@ -625,15 +786,23 @@ namespace BinGames.Presentation
                         {
                             continue;
                         }
-                        float2 oCur = GetFloat2(oi, curL0, curL1, curL2, curL3, curL4, curL5);
-                        float2 oIdl = GetFloat2(oi, idealL0, idealL1, idealL2, idealL3, idealL4, idealL5);
-                        float rem = math.max(0.04f * hullScale, 1.85f * halfStride - math.length(oCur - oIdl) * hullScale);
-                        minOppRem = math.min(minOppRem, rem);
+                        float oSb = GetFloat(oi, sBeh0, sBeh1, sBeh2, sBeh3, sBeh4, sBeh5);
+                        minOppRem = math.min(minOppRem, math.max(0.04f * hullScale, halfStride - oSb));
                     }
-                    float safeDur = (0.74f * minOppRem) / math.max(vEff, 0.25f);
-                    launchDur = math.clamp(math.min(nomSwingDur, safeDur), MinSwingDuration, MaxSwingDuration);
+                    if (rapidAccel || minOppRem < halfStride * 0.75f)
+                    {
+                        float safeDur = (0.78f * minOppRem) / math.max(vEffTiming, 0.25f * hullScale);
+                        launchDur = math.clamp(math.min(nomSwingDur, safeDur), 0.112f, MaxSwingDuration);
+                    }
+                    else
+                    {
+                        float safeDur = (1.04f * minOppRem) / math.max(vEffTiming, 0.25f * hullScale);
+                        launchDur = math.clamp(math.min(nomSwingDur, safeDur), MinSwingDuration, MaxSwingDuration);
+                    }
                 }
 
+                // 起脚当帧预推 0.5 帧摆动相位，消除 launch 帧停滞原地与次帧二阶加速度尖峰
+                float initProgress = math.min(0.10f, 0.5f * safeDt / math.max(launchDur, 1e-4f));
                 bool anyLaunched = false;
                 for (int i = 0; i < LegCount; i++)
                 {
@@ -650,24 +819,19 @@ namespace BinGames.Presentation
                         continue;
                     }
 
-                    // 协同起脚：本组中已存在偏移（或非静止迈步）的腿整齐同抬
-                    float2 idl = GetFloat2(i, idealL0, idealL1, idealL2, idealL3, idealL4, idealL5);
-                    float dIdl = math.length(cl - idl) * hullScale;
-                    if (!triggerStartup && !triggerIdleSettle && dIdl < 0.04f * hullScale && dHome < 0.04f * hullScale)
-                    {
-                        continue;
-                    }
-
                     LeggedLegState ls = legStates[legBase + i];
                     ls.Grounded = 0;
-                    ls.SwingProgress = 0f;
+                    ls.SwingProgress = initProgress;
                     ls.SwingDuration = launchDur;
-                    ls.SwingStartWorldPos = ls.PlantedWorldPos;
+                    ls.SwingStartLocalXZ = cl;
+                    ls.SwingStartY = ls.PlantedWorldPos.y;
                     ls.SwingStartNormal = ls.PlantedNormal;
                     ls.SwingStartFootFwdWorld = ls.PlantedFootFwdWorld;
-                    ls.SwingTargetWorldPos = GetFloat3(i, idealW0, idealW1, idealW2, idealW3, idealW4, idealW5);
+                    ls.SwingTargetLocalXZ = GetFloat2(i, idealL0, idealL1, idealL2, idealL3, idealL4, idealL5);
+                    ls.SwingTargetY = GetFloat3(i, idealW0, idealW1, idealW2, idealW3, idealW4, idealW5).y;
                     ls.SwingTargetNormal = GetFloat3(i, idealN0, idealN1, idealN2, idealN3, idealN4, idealN5);
                     ls.SwingTargetFootFwdWorld = ComputeChassisFootOutwardWorld(c.RestFootOutwardInHull, fwdXZ, leftXZ, ls.SwingTargetNormal);
+                    ls.SwingArcHeight = liftHeight;
                     legStates[legBase + i] = ls;
                     anyLaunched = true;
                 }
@@ -679,7 +843,8 @@ namespace BinGames.Presentation
                 }
             }
 
-            // 5. 生成每只脚当前帧的脚底世界坐标（支撑期绝对锁死 plantedWorldPos，摆动期平滑抬脚拱线 + 防刮地）并解算 2-Link 解析 IK
+            // 5. 生成每只脚当前帧的脚底世界坐标（支撑期绝对锁死 plantedWorldPos；摆动期车身局部平滑插值 + 相对地表严格单峰拱线）并解算 2-Link 解析 IK
+            float alphaNormal = 1f - math.exp(-safeDt / 0.040f);
             for (int i = 0; i < LegCount; i++)
             {
                 LeggedLegCalib c = calibs[legBase + i];
@@ -698,33 +863,46 @@ namespace BinGames.Presentation
                 else
                 {
                     float u = math.saturate(ls.SwingProgress);
-                    float su = u * u * (3f - 2f * u); // 平滑启停，零速度尖峰
-                    float2 xz = math.lerp(ls.SwingStartWorldPos.xz, ls.SwingTargetWorldPos.xz, su);
-                    float baseY = math.lerp(ls.SwingStartWorldPos.y, ls.SwingTargetWorldPos.y, u);
+                    float su = u * u * (3f - 2f * u);
+                    float2 swingLocalXZ = math.lerp(ls.SwingStartLocalXZ, ls.SwingTargetLocalXZ, su);
                     float sinArc = math.sin(math.PI * u);
-                    float arcY = liftHeight * sinArc;
 
-                    // 中途地形防刮地清除采样
-                    sampler.SampleSurface(xz, out float midGroundY, out _);
-                    float clearanceY = midGroundY + 0.045f * hullScale * sinArc;
-                    float soleY = math.max(baseY + arcY, clearanceY);
+                    // 角腿奇异点温和外避：避免摆动经过髋关节正侧时水平半径过小诱发 hip yaw 猛甩
+                    if (c.IsCorner != 0)
+                    {
+                        float rr = math.length(swingLocalXZ - c.HipLocalPos.xz);
+                        if (rr < 0.25f)
+                        {
+                            swingLocalXZ.y += c.SideSignZ * (0.25f - rr) * sinArc;
+                            swingLocalXZ.y = c.SideSignZ > 0f
+                                ? math.min(swingLocalXZ.y, c.SafeZMaxAbs)
+                                : math.max(swingLocalXZ.y, -c.SafeZMaxAbs);
+                        }
+                    }
 
+                    float2 xz = HullPlanarToWorldXZ(refXZ, fwdXZ, leftXZ, swingLocalXZ * hullScale);
+                    // 相对当前足下真实地表的严格单峰抬脚拱线：h(u) = sole.y - ground(xz) === arc * sin(pi * u)，全地形零刮地、零二次弹跳
+                    sampler.SampleSurface(xz, out float groundUnderY, out _);
+                    float soleY = groundUnderY + ls.SwingArcHeight * sinArc;
                     soleWorldTarget = new float3(xz.x, soleY, xz.y);
 
-                    // 摆动期法线平滑：起脚法线 -> 空中微水平 -> 落脚地形法线
                     float3 upWorld = new float3(0f, 1f, 0f);
                     float3 nMid = math.normalize(math.lerp(ls.SwingStartNormal, ls.SwingTargetNormal, su));
-                    footNormalTarget = math.normalize(math.lerp(nMid, upWorld, 0.45f * sinArc));
+                    footNormalTarget = math.normalize(math.lerp(nMid, upWorld, 0.40f * sinArc));
 
                     float3 fwdBlend = math.lerp(ls.SwingStartFootFwdWorld, ls.SwingTargetFootFwdWorld, su);
                     float fwdBLenSq = math.lengthsq(fwdBlend);
                     footFwdTarget = fwdBLenSq > 1e-6f ? fwdBlend * math.rsqrt(fwdBLenSq) : ls.SwingTargetFootFwdWorld;
                 }
 
+                // 脚踝贴地法线一阶平滑，消除地形微凸/阶缘切向跳变引起的脚踝高频抖动
+                float3 prevSmoothedN = math.lengthsq(ls.SmoothedNormal) > 1e-6f ? ls.SmoothedNormal : footNormalTarget;
+                ls.SmoothedNormal = math.normalize(math.lerp(prevSmoothedN, footNormalTarget, alphaNormal));
+
                 SolveLegAndWrite(
                     jointBase + i * JointsPerLeg,
                     hullPos, hullRot, invHullRot, hullScale, invHullScale,
-                    in c, soleWorldTarget, footNormalTarget, footFwdTarget,
+                    in c, soleWorldTarget, ls.SmoothedNormal, footFwdTarget,
                     out ls.ActualSoleWorldPos, out ls.StretchRatio,
                     outJointRots);
 
@@ -736,11 +914,11 @@ namespace BinGames.Presentation
 
         private static void ComputeIdealTarget<TSampler>(
             ref TSampler sampler,
-            float3 hullPos,
-            quaternion hullRot,
-            quaternion invHullRot,
+            float2 refXZ,
+            float3 hipWorld,
             float2 fwdXZ,
             float2 leftXZ,
+            float2 hipPlanarXZ,
             float hullScale,
             float invHullScale,
             float2 velXZ,
@@ -749,11 +927,12 @@ namespace BinGames.Presentation
             in LeggedLegCalib c,
             out float3 targetWorld,
             out float3 targetNormal,
-            out float2 clampedLocalXZ)
+            out float2 clampedLocalXZ,
+            out float2 footDirLocal)
             where TSampler : struct, ISurfaceSampler
         {
-            float2 homeWorldXZ = HullPlanarToWorldXZ(hullPos.xz, fwdXZ, leftXZ, c.HomeLocalPos.xz * hullScale);
-            float2 rWorld = homeWorldXZ - hullPos.xz;
+            float2 homeWorldXZ = HullPlanarToWorldXZ(refXZ, fwdXZ, leftXZ, c.HomeLocalPos.xz * hullScale);
+            float2 rWorld = homeWorldXZ - refXZ;
 
             // Unity 左手系 RotateY(+yawRateRad)：v_rot = (+yawRate * r.z, -yawRate * r.x)
             float2 footVelXZ = velXZ + new float2(yawRateRad * rWorld.y, -yawRateRad * rWorld.x);
@@ -762,33 +941,45 @@ namespace BinGames.Presentation
             float2 rawTargetWorldXZ;
             if (footSpeed > 0.05f)
             {
-                float speedScale = footSpeed > 0.25f ? 1f : (footSpeed / 0.25f);
+                float2 footDirWorld = footVelXZ / footSpeed;
+                float speedScale = footSpeed > 0.20f ? 1f : (footSpeed / 0.20f);
                 float leadDist = halfStride * speedScale;
-                rawTargetWorldXZ = homeWorldXZ + (footVelXZ / footSpeed) * leadDist;
+                rawTargetWorldXZ = homeWorldXZ + footDirWorld * leadDist;
+                footDirLocal = new float2(math.dot(footDirWorld, fwdXZ), math.dot(footDirWorld, leftXZ));
             }
             else
             {
                 rawTargetWorldXZ = homeWorldXZ;
+                footDirLocal = new float2(1f, 0f);
             }
 
-            // 预采样高度估算 3D 垂直差，防止大台阶/深沟出现不可达落点
-            sampler.SampleSurface(rawTargetWorldXZ, out float estGroundY, out _);
-            float3 hipWorld = hullPos + math.mul(hullRot, c.HipLocalPos * hullScale);
-            float dyAnkle = ((estGroundY + c.SoleOffsetY * hullScale) - hipWorld.y) * invHullScale;
+            // 预采样高度与法线估算精确倾斜脚踝 3D 距离，基于真实 hipWorld 投影点钳制可达圆（大倾角/大台阶绝不超伸）
+            sampler.SampleSurface(rawTargetWorldXZ, out float estGroundY, out float3 estNormal);
+            float2 rawLocalXZ = WorldXZToHullPlanar(rawTargetWorldXZ, refXZ, fwdXZ, leftXZ) * invHullScale;
+            clampedLocalXZ = ClampLocalFootTargetXZ(
+                in c, rawLocalXZ, refXZ, fwdXZ, leftXZ, hullScale, invHullScale, hipWorld, hipPlanarXZ, estGroundY, estNormal);
 
-            float2 rawLocalXZ = WorldXZToHullPlanar(rawTargetWorldXZ, hullPos.xz, fwdXZ, leftXZ) * invHullScale;
-            clampedLocalXZ = ClampLocalFootTargetXZ(in c, rawLocalXZ, dyAnkle);
-
-            float2 finalWorldXZ = HullPlanarToWorldXZ(hullPos.xz, fwdXZ, leftXZ, clampedLocalXZ * hullScale);
+            float2 finalWorldXZ = HullPlanarToWorldXZ(refXZ, fwdXZ, leftXZ, clampedLocalXZ * hullScale);
             sampler.SampleSurface(finalWorldXZ, out float finalGroundY, out float3 finalNormal);
             targetNormal = ClampNormalTilt(finalNormal);
             targetWorld = new float3(finalWorldXZ.x, finalGroundY, finalWorldXZ.y);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static float2 ClampLocalFootTargetXZ(in LeggedLegCalib c, float2 localXZ, float dyAnkleInHull)
+        private static float2 ClampLocalFootTargetXZ(
+            in LeggedLegCalib c,
+            float2 localXZ,
+            float2 refXZ,
+            float2 fwdXZ,
+            float2 leftXZ,
+            float hullScale,
+            float invHullScale,
+            float3 hipWorld,
+            float2 hipPlanarXZ,
+            float groundY,
+            float3 groundNormal)
         {
-            // 1. 纵向安全钳制：确保前/中/后腿永远保留充足邻脚安全隙（>= 0.14m 3D 净空），绝不穿模
+            // 1. 纵向安全钳制：确保前/中/后腿永远保留充足邻脚 OBB 与 3D 腿杆安全隙，绝不剪刀穿模
             float tx = math.clamp(localXZ.x, c.HomeLocalPos.x - MaxLocalExcursionX, c.HomeLocalPos.x + MaxLocalExcursionX);
 
             // 2. 横向通道隔离：角腿与中腿分道而行，且远离机身外装甲
@@ -802,19 +993,45 @@ namespace BinGames.Presentation
                 tz = math.clamp(localXZ.y, -c.SafeZMaxAbs, -c.SafeZMinAbs);
             }
 
-            // 3. 94.5% 球面可达圆钳制（结合实际地形高度差 dyAnkle）
+            // 3. 精确 3D 球面可达圆钳制：陡坡/阶缘（normal.y < 0.94）按倾斜后的真实脚踝 3D 欧氏距离收紧至 91.5%，
+            //    消除 BigSteps 38° 阶缘上脚踝沿法线外偏 9 cm 导致的落地过伸拉扯；平地保持精确 93.8% 零变化。
             float lTot = c.UpperLen + c.LowerLen;
-            float max3D = lTot * ReachSafeFactor;
-            float clampedDy = math.min(math.abs(dyAnkleInHull), max3D * 0.88f);
-            float maxHorizR = math.sqrt(math.max(0.04f, max3D * max3D - clampedDy * clampedDy));
+            float3 safeNormal = ClampNormalTilt(groundNormal);
+            if (safeNormal.y < 0.94f)
+            {
+                float max3DStep = lTot * StepSlopeReachSafeFactor;
+                float2 wxz = HullPlanarToWorldXZ(refXZ, fwdXZ, leftXZ, new float2(tx, tz) * hullScale);
+                float3 ankleW = new float3(wxz.x, groundY, wxz.y) + safeNormal * (c.SoleOffsetY * hullScale);
+                float3 d3InHull = (ankleW - hipWorld) * invHullScale;
+                if (math.length(d3InHull) > max3DStep)
+                {
+                    float clampedDyStep = math.min(math.abs(d3InHull.y), max3DStep * 0.94f);
+                    float maxHorizRStep = math.sqrt(math.max(0.01f, max3DStep * max3DStep - clampedDyStep * clampedDyStep));
+                    float2 anklePl = WorldXZToHullPlanar(ankleW.xz, refXZ, fwdXZ, leftXZ) * invHullScale;
+                    float2 fromHipStep = anklePl - hipPlanarXZ;
+                    float rStep = math.length(fromHipStep);
+                    if (rStep > maxHorizRStep && rStep > 1e-5f)
+                    {
+                        float2 shrink = fromHipStep * (1f - maxHorizRStep / rStep);
+                        tx -= shrink.x;
+                        tz -= shrink.y;
+                    }
+                }
+                return new float2(tx, tz);
+            }
 
-            float2 fromHip = new float2(tx - c.HipLocalPos.x, tz - c.HipLocalPos.z);
+            float dyAnkleInHull = ((groundY + c.SoleOffsetY * hullScale) - hipWorld.y) * invHullScale;
+            float max3D = lTot * ReachSafeFactor;
+            float clampedDy = math.min(math.abs(dyAnkleInHull), max3D * 0.90f);
+            float maxHorizR = math.sqrt(math.max(0.02f, max3D * max3D - clampedDy * clampedDy));
+
+            float2 fromHip = new float2(tx - hipPlanarXZ.x, tz - hipPlanarXZ.y);
             float r = math.length(fromHip);
             if (r > maxHorizR && r > 1e-5f)
             {
                 fromHip *= maxHorizR / r;
-                tx = c.HipLocalPos.x + fromHip.x;
-                tz = c.HipLocalPos.z + fromHip.y;
+                tx = hipPlanarXZ.x + fromHip.x;
+                tz = hipPlanarXZ.y + fromHip.y;
             }
 
             return new float2(tx, tz);
@@ -869,8 +1086,24 @@ namespace BinGames.Presentation
             stretchRatio = dist / lTot;
 
             float dMin = math.max(math.abs(l1 - l2) + 0.02f, 0.12f);
+            float dSoft = lTot * SoftIkStretchStart;
             float dMax = lTot * MaxIkStretchFactor;
-            float dEff = math.clamp(dist, dMin, dMax);
+            float dEff;
+            if (dist < dMin)
+            {
+                dEff = dMin;
+            }
+            else if (dist > dSoft)
+            {
+                // C1 双曲软上限：常规行走 dist <= 0.985*lTot 完全恒等（零漂移），极端地形柔和吸收膝盖伸直奇异点
+                float excess = dist - dSoft;
+                float span = math.max(dMax - dSoft, 1e-4f);
+                dEff = dSoft + span * (excess / (excess + span));
+            }
+            else
+            {
+                dEff = dist;
+            }
             float scale = dist > 1e-5f ? (dEff / dist) : 1f;
             float rEff = r * scale;
             float yEff = d.y * scale;
@@ -1114,9 +1347,11 @@ namespace BinGames.Presentation
             float4x4 l2w = t.localToWorldMatrix;
             float scale = math.length(l2w.c0.xyz);
             Quaternion r = t.rotation;
+            Vector3 lp = t.localPosition;
             HullPoses[index] = new LeggedHullPoseSample
             {
                 Position = l2w.c3.xyz,
+                LocalPosition = new float3(lp.x, lp.y, lp.z),
                 Rotation = new quaternion(r.x, r.y, r.z, r.w),
                 UniformScale = scale > 1e-4f ? scale : 1f,
                 Valid = 1,
@@ -1128,11 +1363,13 @@ namespace BinGames.Presentation
     internal struct LeggedIkSolveJob : IJobFor
     {
         [ReadOnly] public NativeArray<LeggedHullPoseSample> HullPoses;
+        [ReadOnly] public NativeArray<LeggedUnitConfig> UnitConfigs;
         [ReadOnly] public NativeArray<LeggedUnitInput> UnitInputs;
         [ReadOnly] public NativeArray<LeggedLegCalib> LegCalibs;
         public NativeArray<LeggedUnitState> UnitStates;
         [NativeDisableParallelForRestriction] public NativeArray<LeggedLegState> LegStates;
         [WriteOnly, NativeDisableParallelForRestriction] public NativeArray<quaternion> JointRots;
+        [WriteOnly] public NativeArray<float3> HullLocalPos;
         [WriteOnly] public NativeArray<byte> UnitValid;
         public MicroReliefSurfaceSampler Sampler;
         public float Dt;
@@ -1145,13 +1382,34 @@ namespace BinGames.Presentation
                 Dt,
                 ref Sampler,
                 HullPoses[u],
+                UnitConfigs[u],
                 UnitInputs[u],
                 ref uState,
                 LegCalibs,
                 LegStates,
                 JointRots,
+                HullLocalPos,
                 UnitValid);
             UnitStates[u] = uState;
+        }
+    }
+
+    [BurstCompile(CompileSynchronously = true)]
+    internal struct LeggedIkWriteHullCrouchJob : IJobParallelForTransform
+    {
+        [ReadOnly] public NativeArray<LeggedUnitConfig> UnitConfigs;
+        [ReadOnly] public NativeArray<float3> HullLocalPos;
+        [ReadOnly] public NativeArray<byte> UnitValid;
+
+        public void Execute(int index, TransformAccess t)
+        {
+            if (!t.isValid || UnitValid[index] == 0 || UnitConfigs[index].CanCrouchHull == 0)
+            {
+                return;
+            }
+
+            float3 p = HullLocalPos[index];
+            t.localPosition = new Vector3(p.x, p.y, p.z);
         }
     }
 
@@ -1206,12 +1464,15 @@ namespace BinGames.Presentation
             public Transform RootNode;
             public Transform BodyNode;
             public Transform HipParent;
+            public Vector3 RestHullLocalPos;
+            public byte CanCrouchHull;
             public Transform[] Joints; // 18: per leg [hip, knee, ankle]
             public Transform[] Feet;   // 6: optional p_leg_foot_*
             public Quaternion[] RestJointLocalRots; // 18
         }
 
         private static ManagedEntry[] s_entries = new ManagedEntry[16];
+        private static LeggedUnitConfig[] s_unitConfigs = new LeggedUnitConfig[16];
         private static LeggedUnitInput[] s_unitInputs = new LeggedUnitInput[16];
         private static LeggedUnitState[] s_unitStates = new LeggedUnitState[16];
         private static LeggedLegCalib[] s_legCalibs = new LeggedLegCalib[16 * LegCount];
@@ -1225,11 +1486,13 @@ namespace BinGames.Presentation
         private static TransformAccessArray s_hullAccess;
         private static TransformAccessArray s_jointAccess;
         private static NativeArray<LeggedHullPoseSample> s_nativeHullPoses;
+        private static NativeArray<LeggedUnitConfig> s_nativeUnitConfigs;
         private static NativeArray<LeggedUnitInput> s_nativeUnitInputs;
         private static NativeArray<LeggedUnitState> s_nativeUnitStates;
         private static NativeArray<LeggedLegCalib> s_nativeLegCalibs;
         private static NativeArray<LeggedLegState> s_nativeLegStates;
         private static NativeArray<quaternion> s_nativeJointRots;
+        private static NativeArray<float3> s_nativeHullLocalPos;
         private static NativeArray<byte> s_nativeUnitValid;
         private static Transform[] s_hullTransformCache = Array.Empty<Transform>();
         private static Transform[] s_jointTransformCache = Array.Empty<Transform>();
@@ -1369,16 +1632,31 @@ namespace BinGames.Presentation
                 s_legStates[legBase + i] = default;
             }
 
+            Vector3 restHullLocalPos = hipParent.localPosition;
+            Transform effectiveRoot = rootNode != null ? rootNode : hipParent;
+            byte canCrouchHull = (!ReferenceEquals(hipParent, effectiveRoot) && hipParent.parent != null)
+                ? (byte)1
+                : (byte)0;
+            float restHullHeightY = math.clamp(restHullLocalPos.y, 0.20f, 0.80f);
+
             s_entries[idx] = new ManagedEntry
             {
                 Key = key,
                 Owner = owner,
-                RootNode = rootNode != null ? rootNode : hipParent,
+                RootNode = effectiveRoot,
                 BodyNode = bodyNode != null ? bodyNode : hipParent,
                 HipParent = hipParent,
+                RestHullLocalPos = restHullLocalPos,
+                CanCrouchHull = canCrouchHull,
                 Joints = joints,
                 Feet = feet,
                 RestJointLocalRots = restRots,
+            };
+            s_unitConfigs[idx] = new LeggedUnitConfig
+            {
+                RestHullLocalPos = new float3(restHullLocalPos.x, restHullLocalPos.y, restHullLocalPos.z),
+                RestHullHeightY = restHullHeightY,
+                CanCrouchHull = canCrouchHull,
             };
             s_unitInputs[idx] = default;
             s_unitStates[idx] = default;
@@ -1568,11 +1846,13 @@ namespace BinGames.Presentation
             var solveJob = new LeggedIkSolveJob
             {
                 HullPoses = s_nativeHullPoses,
+                UnitConfigs = s_nativeUnitConfigs,
                 UnitInputs = s_nativeUnitInputs,
                 LegCalibs = s_nativeLegCalibs,
                 UnitStates = s_nativeUnitStates,
                 LegStates = s_nativeLegStates,
                 JointRots = s_nativeJointRots,
+                HullLocalPos = s_nativeHullLocalPos,
                 UnitValid = s_nativeUnitValid,
                 Sampler = sampler,
                 Dt = safeDt,
@@ -1580,6 +1860,13 @@ namespace BinGames.Presentation
             h = count >= 16
                 ? solveJob.ScheduleParallel(count, 4, h)
                 : solveJob.Schedule(count, h);
+
+            h = new LeggedIkWriteHullCrouchJob
+            {
+                UnitConfigs = s_nativeUnitConfigs,
+                HullLocalPos = s_nativeHullLocalPos,
+                UnitValid = s_nativeUnitValid,
+            }.Schedule(s_hullAccess, h);
 
             h = new LeggedIkWriteJointsJob
             {
@@ -1748,6 +2035,7 @@ namespace BinGames.Presentation
             {
                 RestoreJoints(i);
                 s_entries[i] = default;
+                s_unitConfigs[i] = default;
                 s_unitInputs[i] = default;
                 s_unitStates[i] = default;
             }
@@ -1781,9 +2069,11 @@ namespace BinGames.Presentation
                     Matrix4x4 l2w = e.HipParent.localToWorldMatrix;
                     float scale = new Vector3(l2w.m00, l2w.m10, l2w.m20).magnitude;
                     Quaternion r = e.HipParent.rotation;
+                    Vector3 lp = e.HipParent.localPosition;
                     hull = new LeggedHullPoseSample
                     {
                         Position = new float3(l2w.m03, l2w.m13, l2w.m23),
+                        LocalPosition = new float3(lp.x, lp.y, lp.z),
                         Rotation = new quaternion(r.x, r.y, r.z, r.w),
                         UniformScale = scale > 1e-4f ? scale : 1f,
                         Valid = 1,
@@ -1796,16 +2086,23 @@ namespace BinGames.Presentation
                     safeDt,
                     ref delegateSampler,
                     hull,
+                    s_nativeUnitConfigs[u],
                     s_nativeUnitInputs[u],
                     ref uState,
                     s_nativeLegCalibs,
                     s_nativeLegStates,
                     s_nativeJointRots,
+                    s_nativeHullLocalPos,
                     s_nativeUnitValid);
                 s_nativeUnitStates[u] = uState;
 
                 if (s_nativeUnitValid[u] != 0)
                 {
+                    if (e.CanCrouchHull != 0 && e.HipParent != null)
+                    {
+                        float3 hp = s_nativeHullLocalPos[u];
+                        e.HipParent.localPosition = new Vector3(hp.x, hp.y, hp.z);
+                    }
                     int jb = u * JointsPerUnit;
                     for (int j = 0; j < JointsPerUnit; j++)
                     {
@@ -1885,19 +2182,19 @@ namespace BinGames.Presentation
             float safeZMaxAbs;
             if (isCorner)
             {
-                // 角腿纵向略外展（后撤极限仍保持在髋关节前方，防腿平面越过 90° 导致脚掌偏转侵入中腿通道）
-                homeDx = rdx * 0.720f;
-                float rawDz = rdz * 0.460f;
-                homeDz = sideSignZ * math.max(0.19f, math.abs(rawDz));
-                safeZMinAbs = math.abs(hipPos.z) + 0.16f;
-                safeZMaxAbs = math.abs(hipPos.z) + 0.25f;
+                // 方案 B 角腿通道：纵向外展至 0.748*rdx 确保 0.84~0.86 m 大步距后撤仍位于髋前侧（防剪刀穿模），横向收敛避让中腿通道
+                homeDx = rdx * 0.748f;
+                float rawDz = rdz * 0.445f;
+                homeDz = sideSignZ * math.max(0.185f, math.abs(rawDz));
+                safeZMinAbs = math.abs(hipPos.z) + 0.15f;
+                safeZMaxAbs = math.abs(hipPos.z) + 0.24f;
             }
             else
             {
-                // 中腿维持外侧独立通道（与角腿 safeZMaxAbs 留出 0.43 m 横向隔离带，急弯/疾跑 OBB 零擦碰）
+                // 方案 B 中腿通道：维持外侧独立通道（与角腿 safeZMaxAbs 留出 0.45 m 横向隔离带，疾跑/急弯 OBB >= 0.06 m、3D 杆距 >= 0.18 m）
                 homeDx = rdx;
-                homeDz = rdz * 1.020f;
-                safeZMinAbs = math.abs(hipPos.z) + 0.68f;
+                homeDz = rdz * 1.035f;
+                safeZMinAbs = math.abs(hipPos.z) + 0.69f;
                 safeZMaxAbs = math.abs(hipPos.z) + 0.80f;
             }
 
@@ -2113,6 +2410,7 @@ namespace BinGames.Presentation
                 newCap *= 2;
             }
             Array.Resize(ref s_entries, newCap);
+            Array.Resize(ref s_unitConfigs, newCap);
             Array.Resize(ref s_unitInputs, newCap);
             Array.Resize(ref s_unitStates, newCap);
             Array.Resize(ref s_legCalibs, newCap * LegCount);
@@ -2128,14 +2426,17 @@ namespace BinGames.Presentation
                 int cap = math.max(16, math.ceilpow2(count));
                 DisposeNativeArraysOnly();
                 s_nativeHullPoses = new NativeArray<LeggedHullPoseSample>(cap, Allocator.Persistent);
+                s_nativeUnitConfigs = new NativeArray<LeggedUnitConfig>(cap, Allocator.Persistent);
                 s_nativeUnitInputs = new NativeArray<LeggedUnitInput>(cap, Allocator.Persistent);
                 s_nativeUnitStates = new NativeArray<LeggedUnitState>(cap, Allocator.Persistent);
                 s_nativeLegCalibs = new NativeArray<LeggedLegCalib>(cap * LegCount, Allocator.Persistent);
                 s_nativeLegStates = new NativeArray<LeggedLegState>(cap * LegCount, Allocator.Persistent);
                 s_nativeJointRots = new NativeArray<quaternion>(cap * JointsPerUnit, Allocator.Persistent);
+                s_nativeHullLocalPos = new NativeArray<float3>(cap, Allocator.Persistent);
                 s_nativeUnitValid = new NativeArray<byte>(cap, Allocator.Persistent);
             }
 
+            NativeArray<LeggedUnitConfig>.Copy(s_unitConfigs, 0, s_nativeUnitConfigs, 0, count);
             NativeArray<LeggedLegCalib>.Copy(s_legCalibs, 0, s_nativeLegCalibs, 0, count * LegCount);
             NativeArray<LeggedUnitInput>.Copy(s_unitInputs, 0, s_nativeUnitInputs, 0, count);
             NativeArray<LeggedUnitState>.Copy(s_unitStates, 0, s_nativeUnitStates, 0, count);
@@ -2187,6 +2488,10 @@ namespace BinGames.Presentation
         private static void RestoreJoints(int index)
         {
             ref ManagedEntry e = ref s_entries[index];
+            if (e.CanCrouchHull != 0 && e.HipParent != null)
+            {
+                e.HipParent.localPosition = e.RestHullLocalPos;
+            }
             if (e.Joints == null || e.RestJointLocalRots == null)
             {
                 return;
@@ -2215,6 +2520,7 @@ namespace BinGames.Presentation
             if (i != last)
             {
                 s_entries[i] = s_entries[last];
+                s_unitConfigs[i] = s_unitConfigs[last];
                 s_unitInputs[i] = s_unitInputs[last];
                 s_unitStates[i] = s_unitStates[last];
                 int dstBase = i * LegCount;
@@ -2228,6 +2534,7 @@ namespace BinGames.Presentation
             }
 
             s_entries[last] = default;
+            s_unitConfigs[last] = default;
             s_unitInputs[last] = default;
             s_unitStates[last] = default;
             int lastBase = last * LegCount;
@@ -2301,11 +2608,13 @@ namespace BinGames.Presentation
         private static void DisposeNativeArraysOnly()
         {
             Dispose(ref s_nativeHullPoses);
+            Dispose(ref s_nativeUnitConfigs);
             Dispose(ref s_nativeUnitInputs);
             Dispose(ref s_nativeUnitStates);
             Dispose(ref s_nativeLegCalibs);
             Dispose(ref s_nativeLegStates);
             Dispose(ref s_nativeJointRots);
+            Dispose(ref s_nativeHullLocalPos);
             Dispose(ref s_nativeUnitValid);
         }
 

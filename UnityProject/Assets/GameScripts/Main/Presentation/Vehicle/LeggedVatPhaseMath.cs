@@ -15,16 +15,16 @@ namespace BinGames.Presentation
     public static class LeggedVatPhaseMath
     {
         /// <summary>
-        /// 重烘大步幅匀速直线 VAT v2 的精确理论无滑步物理步距（米/完整步态周期 = 2 × 0.69 m 支撑期扫掠）。
+        /// 重烘大步幅匀速直线 VAT v2.1 的精确理论无滑步物理步距（米/完整步态周期 = 2 × 0.84 m 支撑期扫掠）。
         /// 与 <c>mch_player_legged_vat_meta.json</c> 的 <c>strideMetersPerCycle</c> 一致。
         /// </summary>
-        public static float DefaultStrideMetersPerCycle = 1.38f;
+        public static float DefaultStrideMetersPerCycle = 1.68f;
 
         /// <summary>单步支撑期脚底直线匀速扫掠距离（米）。</summary>
-        public const float DefaultStanceSweepMeters = 0.69f;
+        public const float DefaultStanceSweepMeters = 0.84f;
 
         /// <summary>摆动期拱形抬脚高度（米）。</summary>
-        public const float DefaultLiftHeightMeters = 0.28f;
+        public const float DefaultLiftHeightMeters = 0.25f;
 
         /// <summary>合法步距下限（米），防止除零与 NaN。</summary>
         public const float MinStrideMetersPerCycle = 0.05f;

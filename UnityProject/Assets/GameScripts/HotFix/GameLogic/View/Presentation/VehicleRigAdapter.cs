@@ -60,7 +60,7 @@ namespace GameLogic.View.Presentation
         public static VehicleArchetype ArchetypeOf(string chassisId)
         {
             string a = ChassisCatalog.ResolveArchetype(chassisId);
-            return a == ChassisCatalog.ChassisTrackId ? VehicleArchetype.Track
+            return (a == ChassisCatalog.ChassisTrackId || a == ChassisCatalog.ChassisLeggedId) ? VehicleArchetype.Track
                 : a == ChassisCatalog.ChassisHoverId ? VehicleArchetype.Hover
                 : a == ChassisCatalog.ChassisFixedId ? VehicleArchetype.Fixed
                 : VehicleArchetype.Wheel; // 解析不出（null）按轮式

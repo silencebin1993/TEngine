@@ -7,6 +7,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Text;
 using BinGames.Presentation;
+using BinGames.PresentationLab;
+using GameLogic.View.Presentation;
 using GameLogic.View.Presentation.Vehicle;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -24,13 +26,16 @@ namespace GameLogic.EditorTools
         public const string VatTexPath = "Assets/GameRes/Raw/Actor/Machine/Textures/mch_player_legged_vat_position.png";
         public const string VatMetaPath = "Assets/GameRes/Raw/Actor/Machine/Textures/mch_player_legged_vat_meta.json";
 
-        // 验收红线（coordinator #11）
+        // 验收红线（coordinator #11 & #38 抖动/大步幅/降频升级）
         public const float VatMaxDriftMm = 12f;
         public const float VatMaxSlipRatio = 0.03f;
-        public const float VatSweepMin = 0.65f;
-        public const float VatSweepMax = 0.74f;
+        public const float VatSweepMin = 0.80f;
+        public const float VatSweepMax = 0.90f;
         public const float VatSweepConsistency = 1.05f;
         public const float MinNeighborGapM = 0.06f;
+        public const float MinRodDistM = 0.18f;
+        public const float MaxFlatJointDeltaDeg = 30f;
+        public const float MaxFlatJointJerkDeg = 45f;
         private const float GroundedEpsM = 0.008f;   // 关键帧着地判定：比该腿最低点高不超过 8 mm（RGBA8 Y 量化 2.3 mm，摆动首帧已抬 ≥ 2 cm）
         private const float SoleBandM = 0.012f;       // 脚底控制点：比静止脚掌最低点高不超过 12 mm
         private const float FixedDt = 1f / 60f;
@@ -70,6 +75,14 @@ namespace GameLogic.EditorTools
             public float meanLocalSweep;
             public float maxLift;
             public float minNeighborGap;
+            public float minRodDist;
+            public float stepHz;
+            public int rapidReTriggers;
+            public int phantomBounces;
+            public float maxJointDeltaDeg;
+            public float maxJointJerkDeg;
+            public int stanceReversals;
+            public int swingReversals;
             public bool passed;
             public string note;
         }
@@ -607,8 +620,8 @@ namespace GameLogic.EditorTools
         public const string LeggedPrefabPath = "Assets/GameRes/Raw/Actor/Machine/mch_player_legged_base/mch_player_legged_base.prefab";
         public const float IkMaxDriftMm = 2f;
         public const float IkMaxSlipRatio = 0.01f;
-        public const float IkSweepMin = 0.62f;
-        public const float IkSweepMax = 0.74f;
+        public const float IkSweepMin = 0.78f;
+        public const float IkSweepMax = 0.90f;
         public const float IkMinLift = 0.20f;
         private const int IkKeyBase = 0x5A1E0000;
 
@@ -742,31 +755,92 @@ namespace GameLogic.EditorTools
             public Vector3 LastPlant;
             public float LocalXAtTouch;
             public float SwingPeak;
+            public bool SwingDescending;
+            public float SwingMinAfterDesc;
+            public int FramesSincePlant = 99;
             public float SegDrift;
+            public bool HasPlantTime;
+            public float LastPlantTime;
+        }
+
+        private static float SegmentDistance3D(Vector3 p1, Vector3 q1, Vector3 p2, Vector3 q2)
+        {
+            Vector3 d1 = q1 - p1, d2 = q2 - p2, r = p1 - p2;
+            float a = Vector3.Dot(d1, d1), e = Vector3.Dot(d2, d2), f = Vector3.Dot(d2, r);
+            float s, t;
+            if (a <= 1e-8f && e <= 1e-8f) return r.magnitude;
+            if (a <= 1e-8f) { s = 0f; t = Mathf.Clamp01(f / e); }
+            else
+            {
+                float c = Vector3.Dot(d1, r);
+                if (e <= 1e-8f) { t = 0f; s = Mathf.Clamp01(-c / a); }
+                else
+                {
+                    float b = Vector3.Dot(d1, d2);
+                    float denom = a * e - b * b;
+                    s = denom > 1e-8f ? Mathf.Clamp01((b * f - c * e) / denom) : 0f;
+                    t = (b * s + f) / e;
+                    if (t < 0f) { t = 0f; s = Mathf.Clamp01(-c / a); }
+                    else if (t > 1f) { t = 1f; s = Mathf.Clamp01((b - c) / a); }
+                }
+            }
+            return ((p1 + d1 * s) - (p2 + d2 * t)).magnitude;
+        }
+
+        private static float PairRodDistance(IkRig rig, int legA, int legB)
+        {
+            if (rig.Hips[legA] == null || rig.Knees[legA] == null || rig.Ankles[legA] == null
+                || rig.Hips[legB] == null || rig.Knees[legB] == null || rig.Ankles[legB] == null)
+                return float.MaxValue;
+            Vector3 hA = rig.Hips[legA].position, kA = rig.Knees[legA].position, aA = rig.Ankles[legA].position;
+            Vector3 hB = rig.Hips[legB].position, kB = rig.Knees[legB].position, aB = rig.Ankles[legB].position;
+            float d0 = SegmentDistance3D(hA, kA, hB, kB);
+            float d1 = SegmentDistance3D(hA, kA, kB, aB);
+            float d2 = SegmentDistance3D(kA, aA, hB, kB);
+            float d3 = SegmentDistance3D(kA, aA, kB, aB);
+            return Mathf.Min(Mathf.Min(d0, d1), Mathf.Min(d2, d3));
+        }
+
+        private static float MinRigRodDistance(IkRig rig)
+        {
+            // 同侧邻腿：0=fl, 4=ml, 2=rl；3=fr, 1=mr, 5=rr
+            return Mathf.Min(
+                Mathf.Min(PairRodDistance(rig, 0, 4), PairRodDistance(rig, 4, 2)),
+                Mathf.Min(PairRodDistance(rig, 3, 1), PairRodDistance(rig, 1, 5)));
         }
 
         /// <summary>
         /// 驱动一台实战六足：每帧按剖面移动/转向根节点、喂 SetBodySignals、StepAll(dt)，再用 TryGetFootWorldPositions（真实写入后的 ankle 变换）统计：
-        /// 支撑期水平漂移 / 打滑率 / 世界步长 / 车身局部扫掠 / 抬脚高度 / 邻脚间距 / 膝盖反折 / 暂停冻结。
+        /// 支撑期水平漂移 / 打滑率 / 步频 Hz / 世界步长 / 车身局部扫掠 / 抬脚高度 / OBB 邻脚间距 / 3D 腿杆防剪刀距 / 幽灵弹跳与关节抖动 / 膝盖反折 / 暂停冻结。
         /// </summary>
-        public static ScenarioStat ProbeIk(IkRig rig, string name, int frames, IkProfile profile, MicroReliefSurfaceSampler sampler, bool followTerrain, int warmFrames = 30)
+        public static ScenarioStat ProbeIk(IkRig rig, string name, int frames, IkProfile profile, MicroReliefSurfaceSampler sampler, bool followTerrain, int warmFrames = 45)
         {
-            var stat = new ScenarioStat { chain = "IK", name = name, frames = frames, minNeighborGap = float.MaxValue };
+            var stat = new ScenarioStat { chain = "IK", name = name, frames = frames, minNeighborGap = float.MaxValue, minRodDist = float.MaxValue };
             var soles = new float3[6];
             var grounded = new byte[6];
             var tracks = new IkLegTrack[6];
             for (int i = 0; i < 6; i++) tracks[i] = new IkLegTrack();
             var jointSnap = new Quaternion[18];
+            var prevJointRot = new Quaternion[18];
+            var prevJointAng = new Vector3[18];
+            bool hasPrevJoint = false, hasPrevAng = false;
             double sumSq = 0; int samples = 0;
             float sumStep = 0f; int nStep = 0; float sumSweep = 0f; int nSweep = 0;
+            double sumPeriod = 0; int nPeriod = 0;
             float minLift = float.MaxValue; int swings = 0;
+            float totalActiveTime = 0f;
             bool kneeOk = true, finite = true;
             Transform root = rig.Root.transform;
 
             for (int f = -warmFrames; f < frames; f++)
             {
                 float v, yaw, dt;
-                if (f < 0) { v = 0f; yaw = 0f; dt = FixedDt; }
+                if (f < 0)
+                {
+                    // 前 15 帧静止初始化，后 30 帧按工况初速预热进入稳态步态
+                    if (f < -warmFrames + 15) { v = 0f; yaw = 0f; dt = FixedDt; }
+                    else v = profile(0, out dt, out yaw);
+                }
                 else v = profile(f, out dt, out yaw);
                 bool paused = dt <= 0f;
                 if (paused) SnapshotJoints(rig, jointSnap);
@@ -792,8 +866,23 @@ namespace GameLogic.EditorTools
                 {
                     stat.pauseMaxMoveMm = Mathf.Max(stat.pauseMaxMoveMm, JointDeltaDeg(rig, jointSnap));
                 }
-                if (f < 0) continue;
+                if (f < 0)
+                {
+                    // 预热末尾同步上一帧关节与着地状态，防止跨 f=0 计入伪跳变
+                    if (f == -1)
+                    {
+                        SnapshotJoints(rig, prevJointRot);
+                        hasPrevJoint = true;
+                        for (int leg = 0; leg < 6; leg++)
+                        {
+                            tracks[leg].Grounded = grounded[leg] != 0;
+                            tracks[leg].FramesSincePlant = 99;
+                        }
+                    }
+                    continue;
+                }
 
+                totalActiveTime += Mathf.Max(0f, dt);
                 Vector3 body = root.position;
                 for (int leg = 0; leg < 6; leg++)
                 {
@@ -801,6 +890,7 @@ namespace GameLogic.EditorTools
                     finite &= float.IsFinite(sole.x) && float.IsFinite(sole.y) && float.IsFinite(sole.z);
                     IkLegTrack t = tracks[leg];
                     bool g = grounded[leg] != 0;
+                    bool samePhase = g == t.Grounded;
                     if (g)
                     {
                         if (!t.Grounded)
@@ -811,33 +901,99 @@ namespace GameLogic.EditorTools
                                 nStep++;
                                 if (t.SwingPeak > 0f) { minLift = Mathf.Min(minLift, t.SwingPeak); swings++; }
                             }
+                            if (t.HasPlantTime && totalActiveTime > t.LastPlantTime + 1e-4f)
+                            {
+                                sumPeriod += (totalActiveTime - t.LastPlantTime);
+                                nPeriod++;
+                            }
+                            t.LastPlantTime = totalActiveTime;
+                            t.HasPlantTime = true;
                             t.Touch = sole;
                             t.BodyAtTouch = body;
                             t.SegDrift = 0f;
                             t.LocalXAtTouch = rig.Model.InverseTransformPoint(sole).x;
                             t.HasPlant = true;
                             t.LastPlant = sole;
+                            t.FramesSincePlant = 0;
                             stat.stanceSegments++;
                         }
-                        float d = new Vector2(sole.x - t.Touch.x, sole.z - t.Touch.z).magnitude;
-                        stat.maxDriftMm = Mathf.Max(stat.maxDriftMm, d * 1000f);
-                        sumSq += d * (double)d; samples++;
-                        t.SegDrift = Mathf.Max(t.SegDrift, d);
-                        t.LastBody = body;
+                        else
+                        {
+                            t.FramesSincePlant++;
+                        }
+                        if (t.HasPlant)
+                        {
+                            float d = new Vector2(sole.x - t.Touch.x, sole.z - t.Touch.z).magnitude;
+                            stat.maxDriftMm = Mathf.Max(stat.maxDriftMm, d * 1000f);
+                            sumSq += d * (double)d; samples++;
+                            t.SegDrift = Mathf.Max(t.SegDrift, d);
+                            t.LastBody = body;
+                        }
                     }
                     else
                     {
-                        if (t.Grounded && t.HasPlant)
+                        if (t.Grounded)
                         {
-                            float segMove = new Vector2(t.LastBody.x - t.BodyAtTouch.x, t.LastBody.z - t.BodyAtTouch.z).magnitude;
-                            if (segMove >= 0.2f) stat.maxSlipRatio = Mathf.Max(stat.maxSlipRatio, t.SegDrift / segMove);
-                            // 车身系扫掠 = 离地时脚在车身系的 X 与落地时之差（世界点不动、车身前移）
-                            sumSweep += Mathf.Abs(rig.Model.InverseTransformPoint(t.Touch).x - t.LocalXAtTouch);
-                            nSweep++;
+                            if (t.HasPlant)
+                            {
+                                if (t.FramesSincePlant <= 4) stat.rapidReTriggers++;
+                                float segMove = new Vector2(t.LastBody.x - t.BodyAtTouch.x, t.LastBody.z - t.BodyAtTouch.z).magnitude;
+                                if (segMove >= 0.2f) stat.maxSlipRatio = Mathf.Max(stat.maxSlipRatio, t.SegDrift / segMove);
+                                sumSweep += Mathf.Abs(rig.Model.InverseTransformPoint(t.Touch).x - t.LocalXAtTouch);
+                                nSweep++;
+                            }
                             t.SwingPeak = 0f;
+                            t.SwingDescending = false;
+                            t.SwingMinAfterDesc = float.MaxValue;
                         }
                         sampler.SampleSurface(new float2(sole.x, sole.z), out float gh, out _);
-                        t.SwingPeak = Mathf.Max(t.SwingPeak, sole.y - gh);
+                        float h = sole.y - gh;
+                        if (!t.SwingDescending)
+                        {
+                            if (h > t.SwingPeak) t.SwingPeak = h;
+                            else if (t.SwingPeak - h > 0.015f)
+                            {
+                                t.SwingDescending = true;
+                                t.SwingMinAfterDesc = h;
+                            }
+                        }
+                        else
+                        {
+                            if (h < t.SwingMinAfterDesc) t.SwingMinAfterDesc = h;
+                            else if (h - t.SwingMinAfterDesc > 0.020f)
+                            {
+                                // 摆动过峰下落后再弹起 > 2 cm = 幽灵二次弹跳
+                                stat.phantomBounces++;
+                                t.SwingDescending = false;
+                                t.SwingPeak = h;
+                            }
+                        }
+                    }
+
+                    // 关节逐帧角度与二阶抖动统计（跳过 dt=0 暂停帧与首帧）
+                    if (hasPrevJoint && !paused)
+                    {
+                        for (int jt = 0; jt < 3; jt++)
+                        {
+                            int jIdx = leg * 3 + jt;
+                            Transform jTf = jt == 0 ? rig.Hips[leg] : (jt == 1 ? rig.Knees[leg] : rig.Ankles[leg]);
+                            Quaternion curQ = jTf != null ? jTf.localRotation : Quaternion.identity;
+                            Vector3 ang = SignedRotDeltaDeg(prevJointRot[jIdx], curQ);
+                            float mag = ang.magnitude;
+                            stat.maxJointDeltaDeg = Mathf.Max(stat.maxJointDeltaDeg, mag);
+                            if (hasPrevAng)
+                            {
+                                float d2 = (ang - prevJointAng[jIdx]).magnitude;
+                                stat.maxJointJerkDeg = Mathf.Max(stat.maxJointJerkDeg, d2);
+                                if (samePhase && Vector3.Dot(ang, prevJointAng[jIdx]) < 0f && mag > 0.3f && prevJointAng[jIdx].magnitude > 0.3f)
+                                {
+                                    if (g) stat.stanceReversals++;
+                                    else stat.swingReversals++;
+                                }
+                            }
+                            prevJointRot[jIdx] = curQ;
+                            prevJointAng[jIdx] = ang;
+                        }
                     }
                     t.Grounded = g;
 
@@ -847,9 +1003,15 @@ namespace GameLogic.EditorTools
                         if (Vector3.Dot(bend.normalized, rig.RestBendLocal[leg].normalized) < 0.2f) kneeOk = false;
                     }
                 }
+                if (!paused)
+                {
+                    if (hasPrevJoint) hasPrevAng = true;
+                    else { SnapshotJoints(rig, prevJointRot); hasPrevJoint = true; }
+                }
                 stat.minNeighborGap = Mathf.Min(stat.minNeighborGap,
                     Mathf.Min(Mathf.Min(FootGap(rig.FootRenderers[0], rig.FootRenderers[4]), FootGap(rig.FootRenderers[4], rig.FootRenderers[2])),
                               Mathf.Min(FootGap(rig.FootRenderers[3], rig.FootRenderers[1]), FootGap(rig.FootRenderers[1], rig.FootRenderers[5]))));
+                stat.minRodDist = Mathf.Min(stat.minRodDist, MinRigRodDistance(rig));
             }
             for (int leg = 0; leg < 6; leg++)
             {
@@ -863,6 +1025,8 @@ namespace GameLogic.EditorTools
             stat.meanStepLength = nStep > 0 ? sumStep / nStep : 0f;
             stat.meanLocalSweep = nSweep > 0 ? sumSweep / nSweep : 0f;
             stat.maxLift = swings > 0 ? minLift : 0f; // 记录「最低的一次摆动峰值」
+            // 无偏稳态步频 = 相邻同脚落地平均周期的倒数（消除有限窗口整数取整误差）
+            stat.stepHz = nPeriod > 0 ? (float)(nPeriod / sumPeriod) : (totalActiveTime > 1e-4f ? (stat.stanceSegments / 6f) / totalActiveTime : 0f);
             bool noClone = true;
             for (int i = 0; i < rig.AllRenderers.Length; i++)
             {
@@ -872,9 +1036,14 @@ namespace GameLogic.EditorTools
             if (!kneeOk) stat.note += "膝盖弯曲方向与 Rest 相反（反折）；";
             if (!finite) stat.note += "脚底坐标出现 NaN/Inf；";
             if (!noClone) stat.note += "共享材质被克隆；";
+            if (stat.rapidReTriggers > 0) stat.note += $"落地≤4帧重触发={stat.rapidReTriggers}；";
+            if (stat.phantomBounces > 0) stat.note += $"空中幽灵弹跳={stat.phantomBounces}；";
             stat.passed = kneeOk && finite && noClone && stat.stanceSegments > 0
                           && stat.maxDriftMm <= IkMaxDriftMm && stat.maxSlipRatio <= IkMaxSlipRatio
-                          && stat.pauseMaxMoveMm <= 1e-4f && stat.minNeighborGap >= MinNeighborGapM;
+                          && stat.pauseMaxMoveMm <= 1e-4f
+                          && stat.minNeighborGap >= MinNeighborGapM
+                          && stat.minRodDist >= MinRodDistM
+                          && stat.rapidReTriggers == 0 && stat.phantomBounces == 0;
             return stat;
         }
 
@@ -909,18 +1078,18 @@ namespace GameLogic.EditorTools
             var owner = new object();
             MicroReliefSurfaceSampler flat = MicroReliefSurfaceSampler.Flat;
             MicroReliefSurfaceSampler wave = MicroReliefSurfaceSampler.CreateWave(0.06f, 3.2f);
-            var scenarios = new (string Name, int Frames, IkProfile P, bool Terrain, bool CheckSweep, bool CheckLift)[]
+            var scenarios = new (string Name, int Frames, IkProfile P, bool Terrain, bool CheckSweep, bool CheckLift, float MaxHz, bool CheckSmooth60)[]
             {
-                ("直行 1.6 m/s", 300, (int f, out float dt, out float y) => { dt = FixedDt; y = 0f; return 1.6f; }, false, false, true),
-                ("直行 2.2 m/s", 300, (int f, out float dt, out float y) => { dt = FixedDt; y = 0f; return 2.2f; }, false, false, true),
-                ("直行 5.6 m/s", 300, (int f, out float dt, out float y) => { dt = FixedDt; y = 0f; return 5.6f; }, false, true, true),
-                ("启停 0→5.6→0", 360, (int f, out float dt, out float y) => { dt = FixedDt; y = 0f; return f < 120 ? 5.6f * f / 120f : f < 240 ? 5.6f : Mathf.Max(0f, 5.6f * (330 - f) / 90f); }, false, false, false),
-                ("倒车 -2.0 m/s", 300, (int f, out float dt, out float y) => { dt = FixedDt; y = 0f; return -2.0f; }, false, false, false),
-                ("原地转向 90°/s", 300, (int f, out float dt, out float y) => { dt = FixedDt; y = 90f; return 0f; }, false, false, false),
-                ("行进转向 2.2 m/s + 90°/s", 300, (int f, out float dt, out float y) => { dt = FixedDt; y = 90f; return 2.2f; }, false, false, false),
-                ("暂停冻结（2.2 m/s 中途 dt=0 × 30 帧）", 180, (int f, out float dt, out float y) => { dt = f >= 90 && f < 120 ? 0f : FixedDt; y = 0f; return 2.2f; }, false, false, false),
-                ("2× 倍速（dt=1/30，2.2 m/s）", 150, (int f, out float dt, out float y) => { dt = 2f * FixedDt; y = 0f; return 2.2f; }, false, false, false),
-                ("起伏地形（波浪 ±0.06 m，2.2 m/s）", 300, (int f, out float dt, out float y) => { dt = FixedDt; y = 0f; return 2.2f; }, true, false, false),
+                ("直行 1.6 m/s", 300, (int f, out float dt, out float y) => { dt = FixedDt; y = 0f; return 1.6f; }, false, true, true, 1.10f, true),
+                ("直行 2.2 m/s", 300, (int f, out float dt, out float y) => { dt = FixedDt; y = 0f; return 2.2f; }, false, true, true, 1.45f, true),
+                ("直行 5.6 m/s", 300, (int f, out float dt, out float y) => { dt = FixedDt; y = 0f; return 5.6f; }, false, true, true, 3.35f, true),
+                ("启停 0→5.6→0", 360, (int f, out float dt, out float y) => { dt = FixedDt; y = 0f; return f < 120 ? 5.6f * f / 120f : f < 240 ? 5.6f : Mathf.Max(0f, 5.6f * (330 - f) / 90f); }, false, false, false, 0f, false),
+                ("倒车 -2.0 m/s", 300, (int f, out float dt, out float y) => { dt = FixedDt; y = 0f; return -2.0f; }, false, false, false, 1.45f, false),
+                ("原地转向 90°/s", 300, (int f, out float dt, out float y) => { dt = FixedDt; y = 90f; return 0f; }, false, false, false, 0f, false),
+                ("行进转向 2.2 m/s + 90°/s", 300, (int f, out float dt, out float y) => { dt = FixedDt; y = 90f; return 2.2f; }, false, false, false, 0f, false),
+                ("暂停冻结（2.2 m/s 中途 dt=0 × 30 帧）", 180, (int f, out float dt, out float y) => { dt = f >= 90 && f < 120 ? 0f : FixedDt; y = 0f; return 2.2f; }, false, false, false, 0f, false),
+                ("2× 倍速（dt=1/30，2.2 m/s）", 150, (int f, out float dt, out float y) => { dt = 2f * FixedDt; y = 0f; return 2.2f; }, false, false, false, 1.45f, false),
+                ("起伏地形（波浪 ±0.06 m，2.2 m/s）", 300, (int f, out float dt, out float y) => { dt = FixedDt; y = 0f; return 2.2f; }, true, false, false, 1.60f, false),
             };
             int k = 0;
             foreach (var s in scenarios)
@@ -939,12 +1108,17 @@ namespace GameLogic.EditorTools
                     ScenarioStat st = ProbeIk(rig, s.Name, s.Frames, s.P, smp, s.Terrain);
                     bool sweepOk = !s.CheckSweep || (st.meanLocalSweep >= IkSweepMin && st.meanLocalSweep <= IkSweepMax);
                     bool liftOk = !s.CheckLift || st.maxLift >= IkMinLift;
-                    st.passed &= sweepOk && liftOk;
+                    bool hzOk = s.MaxHz <= 0f || st.stepHz <= s.MaxHz;
+                    bool smoothOk = !s.CheckSmooth60 || (st.maxJointDeltaDeg <= MaxFlatJointDeltaDeg && st.maxJointJerkDeg <= MaxFlatJointJerkDeg);
+                    if (!hzOk) st.note += $"步频超限({st.stepHz:F2}>{s.MaxHz:F2}Hz)；";
+                    if (!smoothOk) st.note += $"平地60fps关节超限(Δ={st.maxJointDeltaDeg:F1}°/Δ²={st.maxJointJerkDeg:F1}°）；";
+                    st.passed &= sweepOk && liftOk && hzOk && smoothOk;
                     rep.scenarios.Add(st);
                     check(st.passed,
-                        $"IK 锁脚「{st.name}」：落脚 {st.stanceSegments} 次、支撑期最大漂移 {st.maxDriftMm:F3} mm（≤ {IkMaxDriftMm}）、RMS {st.rmsDriftMm:F3} mm、打滑率 {st.maxSlipRatio:P2}（≤ {IkMaxSlipRatio:P0}）、" +
-                        $"世界步长 {st.meanStepLength:F3} m、车身系扫掠 {st.meanLocalSweep:F3} m{(s.CheckSweep ? $"（限 {IkSweepMin}~{IkSweepMax}）" : string.Empty)}、" +
-                        $"最低摆动抬脚 {st.maxLift:F3} m{(s.CheckLift ? $"（≥ {IkMinLift}）" : string.Empty)}、邻脚最小间距 {st.minNeighborGap:F3} m（≥ {MinNeighborGapM}）、暂停关节变化 {st.pauseMaxMoveMm:F4}°" +
+                        $"IK 锁脚「{st.name}」：步频 {st.stepHz:F2} Hz{(s.MaxHz > 0f ? $"（≤{s.MaxHz:F2}）" : string.Empty)}、落脚 {st.stanceSegments}、漂移 {st.maxDriftMm:F3} mm（≤{IkMaxDriftMm}）、打滑 {st.maxSlipRatio:P2}、" +
+                        $"扫掠 {st.meanLocalSweep:F3} m{(s.CheckSweep ? $"（{IkSweepMin}~{IkSweepMax}）" : string.Empty)}、抬脚 {st.maxLift:F3} m、" +
+                        $"OBB隙 {st.minNeighborGap:F3} m（≥{MinNeighborGapM}）、杆距 {st.minRodDist:F3} m（≥{MinRodDistM}）、" +
+                        $"连点 {st.rapidReTriggers}、弹跳 {st.phantomBounces}、maxΔ {st.maxJointDeltaDeg:F1}°/Δ² {st.maxJointJerkDeg:F1}° rev[st={st.stanceReversals},sw={st.swingReversals}]" +
                         (string.IsNullOrEmpty(st.note) ? string.Empty : "；" + st.note));
                 }
                 finally
@@ -957,6 +1131,9 @@ namespace GameLogic.EditorTools
                     LeggedIkGaitSystem.ClearSurfaceSamplerOverride();
                 }
             }
+
+            // 4 块沙盒大起伏地形实景抖动与步频硬门禁（SteepSlope / BigSteps / BigWave / CrossMogul）
+            RunSandboxTerrainSmoothnessGate(rep, check);
 
             // 120 台全六足：60 帧零 GC + CPU p50
             var rigs = new List<IkRig>(120);
@@ -1017,6 +1194,133 @@ namespace GameLogic.EditorTools
             }
         }
 
+        /// <summary>沙盒 4 条大起伏地形（SteepSlope / BigSteps / BigWave / CrossMogul）实景步频/抖动/滑步硬门禁。</summary>
+        private static void RunSandboxTerrainSmoothnessGate(GaitReport rep, Action<bool, string> check)
+        {
+            var host = new GameObject("LabSmoothnessGateHost") { hideFlags = HideFlags.DontSave };
+            VehicleDynamicsLabRig rig = host.AddComponent<VehicleDynamicsLabRig>();
+            try
+            {
+                rig.Build();
+                rig.Paused = false;
+                rig.SlowMotion = 1f;
+                for (int w = 0; w < 45; w++) rig.StepSimulation(FixedDt);
+
+                var accs = new List<JitterAccumulator>(4);
+                var swingDesc = new List<bool[]>(4);
+                var swingPeak = new List<float[]>(4);
+                var swingMinAfter = new List<float[]>(4);
+                var bounces = new List<int>(4);
+                var terrainNames = new List<string>(4);
+                MicroReliefSurfaceSampler sampler = MicroReliefSurfaceSampler.CreateCompositeLab();
+
+                IReadOnlyList<DemoChassisInfo> summary = rig.DemoChassisSummary;
+                for (int i = 0; i < summary.Count; i++)
+                {
+                    DemoChassisInfo info = summary[i];
+                    if (info.ChassisId != "mch_player_legged_base") continue;
+                    var ankles = new Transform[6];
+                    var feet = new Transform[6];
+                    if (!LeggedIkGaitSystem.TryGetFootTransforms(info.Key, ankles, feet) || ankles[0] == null) continue;
+                    Transform knee = ankles[0].parent;
+                    Transform hip = knee != null ? knee.parent : null;
+                    Transform hull = hip != null ? hip.parent : null;
+                    Transform modelRoot = hull != null && hull.parent != null ? hull.parent : hull;
+                    accs.Add(new JitterAccumulator("Lab_" + info.TerrainName, info.Key, hull, CollectIkJoints(modelRoot)));
+                    swingDesc.Add(new bool[6]);
+                    swingPeak.Add(new float[6]);
+                    swingMinAfter.Add(new float[6]);
+                    bounces.Add(0);
+                    terrainNames.Add(info.TerrainName);
+                }
+
+                var states = new LeggedIkFootState[6];
+                for (int f = 0; f < 180; f++)
+                {
+                    rig.StepSimulation(FixedDt);
+                    for (int a = 0; a < accs.Count; a++)
+                    {
+                        Transform modelRoot = accs[a].Hull != null && accs[a].Hull.parent != null ? accs[a].Hull.parent : accs[a].Hull;
+                        bool hadPrev = accs[a].HasPrev;
+                        var prevG = new byte[6];
+                        if (hadPrev) Array.Copy(accs[a].PrevGrounded, prevG, 6);
+                        accs[a].Sample(f, FixedDt, modelRoot, false);
+                        if (hadPrev && LeggedIkGaitSystem.TryGetFootStates(accs[a].Key, states))
+                        {
+                            for (int leg = 0; leg < 6; leg++)
+                            {
+                                if (states[leg].Grounded == 0)
+                                {
+                                    if (prevG[leg] != 0)
+                                    {
+                                        swingPeak[a][leg] = 0f;
+                                        swingDesc[a][leg] = false;
+                                        swingMinAfter[a][leg] = float.MaxValue;
+                                    }
+                                    sampler.SampleSurface(new float2(states[leg].SoleWorldPos.x, states[leg].SoleWorldPos.z), out float gh, out _);
+                                    float h = states[leg].SoleWorldPos.y - gh;
+                                    if (!swingDesc[a][leg])
+                                    {
+                                        if (h > swingPeak[a][leg]) swingPeak[a][leg] = h;
+                                        else if (swingPeak[a][leg] - h > 0.015f)
+                                        {
+                                            swingDesc[a][leg] = true;
+                                            swingMinAfter[a][leg] = h;
+                                        }
+                                    }
+                                    else
+                                    {
+                                        if (h < swingMinAfter[a][leg]) swingMinAfter[a][leg] = h;
+                                        else if (h - swingMinAfter[a][leg] > 0.020f)
+                                        {
+                                            bounces[a]++;
+                                            swingDesc[a][leg] = false;
+                                            swingPeak[a][leg] = h;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                check(accs.Count == 4, $"沙盒 4 块大起伏地形六足探针绑定：{accs.Count}/4");
+                for (int a = 0; a < accs.Count; a++)
+                {
+                    JitterAccumulator ac = accs[a];
+                    float hz = ac.StepHzPerLeg;
+                    float sweep = ac.SweepCount > 0 ? ac.SumSweep / ac.SweepCount : 0f;
+                    bool ok = ac.RapidReTriggers == 0 && bounces[a] == 0 && hz <= 1.80f && ac.MaxSoleDriftMm <= 3.0f;
+                    rep.scenarios.Add(new ScenarioStat
+                    {
+                        chain = "LabIK",
+                        name = "Lab_" + terrainNames[a],
+                        frames = ac.Frames,
+                        stanceSegments = ac.TotalPlants,
+                        maxDriftMm = ac.MaxSoleDriftMm,
+                        meanLocalSweep = sweep,
+                        stepHz = hz,
+                        rapidReTriggers = ac.RapidReTriggers,
+                        phantomBounces = bounces[a],
+                        maxJointDeltaDeg = Mathf.Max(ac.MaxDTheta[0], Mathf.Max(ac.MaxDTheta[1], ac.MaxDTheta[2])),
+                        maxJointJerkDeg = Mathf.Max(ac.MaxD2Theta[0], Mathf.Max(ac.MaxD2Theta[1], ac.MaxD2Theta[2])),
+                        stanceReversals = ac.RevStance[0] + ac.RevStance[1] + ac.RevStance[2],
+                        swingReversals = ac.RevSwing[0] + ac.RevSwing[1] + ac.RevSwing[2],
+                        passed = ok,
+                    });
+                    check(ok,
+                        $"沙盒实景「{terrainNames[a]}」：步频 {hz:F2} Hz（≤1.80）、扫掠 {sweep:F3} m、漂移 {ac.MaxSoleDriftMm:F3} mm（≤3.0）、" +
+                        $"连点 {ac.RapidReTriggers}（=0）、弹跳 {bounces[a]}（=0）、maxΔ {Mathf.Max(ac.MaxDTheta[0], Mathf.Max(ac.MaxDTheta[1], ac.MaxDTheta[2])):F1}°、" +
+                        $"rev[st={ac.RevStance[0] + ac.RevStance[1] + ac.RevStance[2]},sw={ac.RevSwing[0] + ac.RevSwing[1] + ac.RevSwing[2]}]");
+                }
+            }
+            finally
+            {
+                rig.Clear();
+                Object.DestroyImmediate(host);
+            }
+        }
+
         /// <summary>IK 连拍：直行 2.2 m/s 8 相位（正侧 + 45°）与行进转向 2.2 m/s + 60°/s 8 相位（高俯 + 45°），标桩 = 每次落地的世界钉地点。</summary>
         public static void CaptureIkStrips(GaitReport rep, Action<bool, string> check)
         {
@@ -1068,7 +1372,7 @@ namespace GameLogic.EditorTools
                     float worstMag = 0f, worstBlack = 0f;
                     for (int k = 0; k < 8; k++)
                     {
-                        for (int f = 0; f < 5; f++) Step(true);
+                        for (int f = 0; f < 7; f++) Step(true);
                         Vector3 camA = turning ? c + new Vector3(0.01f, 6.5f, -1.2f) : c + new Vector3(0f, 0.25f, -5.6f);
                         Vector3 camB = c + new Vector3(3.4f, 3.6f, -3.4f);
                         rowA.Add(RenderTile(s, camA, c, out float m0, out float b0));
@@ -1355,6 +1659,465 @@ namespace GameLogic.EditorTools
             {
                 s.Dispose();
             }
+        }
+
+        // ───────────────────────── 抖动与步频逐帧波形诊断（只读诊断入口，无 [MenuItem]） ─────────────────────────
+
+        private sealed class JitterAccumulator
+        {
+            public readonly string Label;
+            public readonly Transform Hull;
+            public readonly Transform[] Joints; // 18: leg*3 + {0:hip, 1:knee, 2:ankle}
+            public readonly int Key;
+            public Vector3 PrevHullPos;
+            public Quaternion PrevHullRot;
+            public Vector3 PrevHullVel;
+            public Vector3 PrevHullAng;
+            public readonly Quaternion[] PrevJointRot = new Quaternion[18];
+            public readonly Vector3[] PrevJointAng = new Vector3[18];
+            public readonly byte[] PrevGrounded = new byte[6];
+            public readonly Vector3[] PlantPos = new Vector3[6];
+            public readonly float[] LocalXTouch = new float[6];
+            public bool HasPrev;
+            public bool HasPrevDelta;
+
+            public int Frames;
+            public float TotalTime;
+            public float MaxHullPosMm;
+            public float MaxHullJerkMm;
+            public float MaxHullRotDeg;
+            public float MaxHullAngJerkDeg;
+            public int HullRotReversals;
+
+            // 按关节类型分：0=hip, 1=knee, 2=ankle
+            public readonly float[] MaxDTheta = new float[3];
+            public readonly float[] MaxD2Theta = new float[3];
+            public readonly int[] RevStance = new int[3];
+            public readonly int[] RevSwing = new int[3];
+            public readonly int[] RevTrans = new int[3]; // 着地↔摆动切换那 1 帧的转向
+            public readonly float[] MaxDThetaStance = new float[3];
+            public readonly float[] MaxD2ThetaStance = new float[3];
+            public int TotalPlants;
+            public int RapidReTriggers; // 落地后 <= 4 帧内立刻又起脚
+            public readonly int[] FramesSincePlant = new int[6];
+            public readonly bool[] HasPlantTime = new bool[6];
+            public readonly float[] LastPlantTime = new float[6];
+            public double SumStepPeriod;
+            public int StepPeriodCount;
+            public float SumSweep;
+            public int SweepCount;
+            public float MaxSoleDriftMm;
+            public readonly List<string> Trace = new List<string>(40);
+
+            public float StepHzPerLeg => StepPeriodCount > 0 ? (float)(StepPeriodCount / SumStepPeriod) : (TotalTime > 1e-4f ? (TotalPlants / 6f) / TotalTime : 0f);
+
+            public JitterAccumulator(string label, int key, Transform hull, Transform[] joints)
+            {
+                Label = label;
+                Key = key;
+                Hull = hull;
+                Joints = joints;
+            }
+
+            public void Sample(int frameIdx, float dt, Transform modelSpace, bool captureTrace)
+            {
+                var states = new LeggedIkFootState[6];
+                bool hasState = LeggedIkGaitSystem.TryGetFootStates(Key, states);
+                Vector3 hp = Hull != null ? Hull.position : Vector3.zero;
+                Quaternion hr = Hull != null ? Hull.rotation : Quaternion.identity;
+
+                if (!HasPrev)
+                {
+                    PrevHullPos = hp;
+                    PrevHullRot = hr;
+                    for (int j = 0; j < 18; j++) PrevJointRot[j] = Joints[j] != null ? Joints[j].localRotation : Quaternion.identity;
+                    if (hasState)
+                    {
+                        for (int l = 0; l < 6; l++)
+                        {
+                            PrevGrounded[l] = states[l].Grounded;
+                            PlantPos[l] = new Vector3(states[l].SoleWorldPos.x, states[l].SoleWorldPos.y, states[l].SoleWorldPos.z);
+                            LocalXTouch[l] = modelSpace != null ? modelSpace.InverseTransformPoint(PlantPos[l]).x : 0f;
+                            FramesSincePlant[l] = 99;
+                        }
+                    }
+                    HasPrev = true;
+                    return;
+                }
+
+                Frames++;
+                TotalTime += Mathf.Max(0f, dt);
+
+                Vector3 dp = hp - PrevHullPos;
+                Vector3 dHullAng = SignedRotDeltaDeg(PrevHullRot, hr);
+                float hullRotDeg = dHullAng.magnitude;
+                MaxHullPosMm = Mathf.Max(MaxHullPosMm, dp.magnitude * 1000f);
+                MaxHullRotDeg = Mathf.Max(MaxHullRotDeg, hullRotDeg);
+
+                if (HasPrevDelta)
+                {
+                    MaxHullJerkMm = Mathf.Max(MaxHullJerkMm, (dp - PrevHullVel).magnitude * 1000f);
+                    MaxHullAngJerkDeg = Mathf.Max(MaxHullAngJerkDeg, (dHullAng - PrevHullAng).magnitude);
+                    if (Vector3.Dot(dHullAng, PrevHullAng) < 0f && hullRotDeg > 0.3f && PrevHullAng.magnitude > 0.3f)
+                    {
+                        HullRotReversals++;
+                    }
+                }
+
+                float traceHipD = 0f, traceKneeD = 0f, traceAnkD = 0f;
+                int traceHipR = 0, traceKneeR = 0, traceAnkR = 0;
+                float traceDrift = 0f;
+                for (int leg = 0; leg < 6; leg++)
+                {
+                    byte g = hasState ? states[leg].Grounded : (byte)1;
+                    bool samePhase = hasState && g == PrevGrounded[leg];
+                    if (hasState)
+                    {
+                        var sole = new Vector3(states[leg].SoleWorldPos.x, states[leg].SoleWorldPos.y, states[leg].SoleWorldPos.z);
+                        if (g != 0)
+                        {
+                            if (PrevGrounded[leg] == 0)
+                            {
+                                TotalPlants++;
+                                if (HasPlantTime[leg] && TotalTime > LastPlantTime[leg] + 1e-4f)
+                                {
+                                    SumStepPeriod += (TotalTime - LastPlantTime[leg]);
+                                    StepPeriodCount++;
+                                }
+                                LastPlantTime[leg] = TotalTime;
+                                HasPlantTime[leg] = true;
+                                PlantPos[leg] = sole;
+                                LocalXTouch[leg] = modelSpace != null ? modelSpace.InverseTransformPoint(sole).x : 0f;
+                                FramesSincePlant[leg] = 0;
+                            }
+                            else
+                            {
+                                FramesSincePlant[leg]++;
+                                float dr = new Vector2(sole.x - PlantPos[leg].x, sole.z - PlantPos[leg].z).magnitude * 1000f;
+                                MaxSoleDriftMm = Mathf.Max(MaxSoleDriftMm, dr);
+                                if (leg == 0) traceDrift = dr;
+                            }
+                        }
+                        else if (PrevGrounded[leg] != 0)
+                        {
+                            if (FramesSincePlant[leg] <= 4) RapidReTriggers++;
+                            if (modelSpace != null)
+                            {
+                                SumSweep += Mathf.Abs(modelSpace.InverseTransformPoint(PlantPos[leg]).x - LocalXTouch[leg]);
+                                SweepCount++;
+                            }
+                        }
+                    }
+
+                    for (int jt = 0; jt < 3; jt++)
+                    {
+                        int idx = leg * 3 + jt;
+                        Quaternion curQ = Joints[idx] != null ? Joints[idx].localRotation : Quaternion.identity;
+                        Vector3 ang = SignedRotDeltaDeg(PrevJointRot[idx], curQ);
+                        float mag = ang.magnitude;
+                        MaxDTheta[jt] = Mathf.Max(MaxDTheta[jt], mag);
+                        if (samePhase && g != 0) MaxDThetaStance[jt] = Mathf.Max(MaxDThetaStance[jt], mag);
+
+                        int rev = 0;
+                        if (HasPrevDelta)
+                        {
+                            float d2 = (ang - PrevJointAng[idx]).magnitude;
+                            MaxD2Theta[jt] = Mathf.Max(MaxD2Theta[jt], d2);
+                            if (samePhase && g != 0) MaxD2ThetaStance[jt] = Mathf.Max(MaxD2ThetaStance[jt], d2);
+                            if (Vector3.Dot(ang, PrevJointAng[idx]) < 0f && mag > 0.3f && PrevJointAng[idx].magnitude > 0.3f)
+                            {
+                                rev = 1;
+                                if (!samePhase) RevTrans[jt]++;
+                                else if (g != 0) RevStance[jt]++;
+                                else RevSwing[jt]++;
+                            }
+                        }
+                        if (leg == 0)
+                        {
+                            if (jt == 0) { traceHipD = mag; traceHipR = rev; }
+                            else if (jt == 1) { traceKneeD = mag; traceKneeR = rev; }
+                            else { traceAnkD = mag; traceAnkR = rev; }
+                        }
+                        PrevJointRot[idx] = curQ;
+                        PrevJointAng[idx] = ang;
+                    }
+                    if (hasState) PrevGrounded[leg] = g;
+                }
+
+                if (captureTrace && Trace.Count < 36)
+                {
+                    float st0 = hasState ? states[0].StretchRatio : 0f;
+                    byte g0 = hasState ? states[0].Grounded : (byte)0;
+                    float sy0 = hasState ? states[0].SoleWorldPos.y : 0f;
+                    Trace.Add($"  f{frameIdx:D3} dt={dt * 1000f:F1}ms g0={g0} hullΔy={dp.y * 1000f:+0.0;-0.0}mm hullΔr={hullRotDeg:F2}° | FL hipΔ={traceHipD:F2}°(r{traceHipR}) kneeΔ={traceKneeD:F2}°(r{traceKneeR}) ankΔ={traceAnkD:F2}°(r{traceAnkR}) str={st0:F3} y={sy0:F3} dr={traceDrift:F2}mm");
+                }
+
+                PrevHullPos = hp;
+                PrevHullRot = hr;
+                PrevHullVel = dp;
+                PrevHullAng = dHullAng;
+                HasPrevDelta = true;
+            }
+
+            public string FormatSummary()
+            {
+                float hzPerLeg = StepHzPerLeg;
+                float sweep = SweepCount > 0 ? SumSweep / SweepCount : 0f;
+                return $"[{Label}] frames={Frames} t={TotalTime:F2}s | stepHz={hzPerLeg:F2}Hz/leg (plants={TotalPlants}, rapid<=4f={RapidReTriggers}) sweep={sweep:F3}m soleDrift={MaxSoleDriftMm:F3}mm\n" +
+                       $"  hull: maxΔpos={MaxHullPosMm:F1}mm maxΔ²pos={MaxHullJerkMm:F1}mm maxΔrot={MaxHullRotDeg:F2}° maxΔ²rot={MaxHullAngJerkDeg:F2}° rotRev={HullRotReversals}\n" +
+                       $"  hip  : maxΔ={MaxDTheta[0]:F2}°(st:{MaxDThetaStance[0]:F2}°) maxΔ²={MaxD2Theta[0]:F2}°(st:{MaxD2ThetaStance[0]:F2}°) rev[st={RevStance[0]}, sw={RevSwing[0]}, tr={RevTrans[0]}]\n" +
+                       $"  knee : maxΔ={MaxDTheta[1]:F2}°(st:{MaxDThetaStance[1]:F2}°) maxΔ²={MaxD2Theta[1]:F2}°(st:{MaxD2ThetaStance[1]:F2}°) rev[st={RevStance[1]}, sw={RevSwing[1]}, tr={RevTrans[1]}]\n" +
+                       $"  ankle: maxΔ={MaxDTheta[2]:F2}°(st:{MaxDThetaStance[2]:F2}°) maxΔ²={MaxD2Theta[2]:F2}°(st:{MaxD2ThetaStance[2]:F2}°) rev[st={RevStance[2]}, sw={RevSwing[2]}, tr={RevTrans[2]}]";
+            }
+        }
+
+        private static Vector3 SignedRotDeltaDeg(Quaternion a, Quaternion b)
+        {
+            Quaternion dq = Quaternion.Inverse(a) * b;
+            if (dq.w < 0f) dq = new Quaternion(-dq.x, -dq.y, -dq.z, -dq.w);
+            dq.ToAngleAxis(out float angleDeg, out Vector3 axis);
+            if (!float.IsFinite(angleDeg) || angleDeg < 1e-5f || axis.sqrMagnitude < 1e-6f) return Vector3.zero;
+            return axis.normalized * angleDeg;
+        }
+
+        private static Transform[] CollectIkJoints(Transform searchRoot)
+        {
+            var joints = new Transform[18];
+            Transform[] all = searchRoot.GetComponentsInChildren<Transform>(true);
+            for (int leg = 0; leg < 6; leg++)
+            {
+                string n = LeggedIkGaitSystem.GetLegName(leg);
+                foreach (Transform t in all)
+                {
+                    if (t.name == "j_leg_" + n + "_hip") joints[leg * 3] = t;
+                    else if (t.name == "j_leg_" + n + "_knee") joints[leg * 3 + 1] = t;
+                    else if (t.name == "j_leg_" + n + "_ankle") joints[leg * 3 + 2] = t;
+                }
+            }
+            return joints;
+        }
+
+        /// <summary>只读抖动与步频诊断（-nographics 可跑，输出 production/qa/evidence/legged_gait_qa/jitter_diag.txt）。</summary>
+        public static void DiagnoseJitterFromCommandLine()
+        {
+            Directory.CreateDirectory(EvidenceDir);
+            var sb = new StringBuilder();
+            sb.AppendLine("=== LEGGED IK JITTER & FREQUENCY DIAGNOSTIC ===");
+            GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(LeggedPrefabPath);
+            if (prefab == null)
+            {
+                Debug.LogError("[JitterDiag] Missing legged prefab");
+                if (Application.isBatchMode) EditorApplication.Exit(1);
+                return;
+            }
+
+            try
+            {
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+
+                // 1. 纯 IK 基准（平地恒定 60fps：1.6 / 2.2 / 5.6 m/s + 波浪 2.2 m/s + 变帧率 dt 抖动）
+                sb.AppendLine("\n--- SECTION 1: PURE IK BASELINE ---");
+                var pureCases = new (string Label, float Speed, float Yaw, bool Wave, bool VarDt)[]
+                {
+                    ("PureIK_Flat_1.6_60fps", 1.6f, 0f, false, false),
+                    ("PureIK_Flat_2.2_60fps", 2.2f, 0f, false, false),
+                    ("PureIK_Flat_5.6_60fps", 5.6f, 0f, false, false),
+                    ("PureIK_Wave06_2.2_60fps", 2.2f, 0f, true, false),
+                    ("PureIK_Flat_5.6_VarDt(8-22ms)", 5.6f, 0f, false, true),
+                    ("PureIK_Turn_2.2+60deg_60fps", 2.2f, 60f, false, false),
+                };
+                var owner = new object();
+                for (int c = 0; c < pureCases.Length; c++)
+                {
+                    var cs = pureCases[c];
+                    MicroReliefSurfaceSampler smp = cs.Wave ? MicroReliefSurfaceSampler.CreateWave(0.06f, 3.2f) : MicroReliefSurfaceSampler.Flat;
+                    LeggedIkGaitSystem.SetSurfaceSampler(smp);
+                    IkRig rig = CreateIkRig(IkKeyBase + 9000 + c, prefab, Vector3.zero, owner);
+                    try
+                    {
+                        Transform hull = rig.Hips[0] != null ? rig.Hips[0].parent : rig.Model;
+                        var acc = new JitterAccumulator(cs.Label, rig.Key, hull, CollectIkJoints(rig.Model));
+                        for (int f = -40; f < 180; f++)
+                        {
+                            float dt = cs.VarDt ? (0.008f + ((f * 37) & 15) * (0.014f / 15f)) : FixedDt;
+                            if (f >= 0)
+                            {
+                                rig.Root.transform.rotation = Quaternion.Euler(0f, cs.Yaw * dt, 0f) * rig.Root.transform.rotation;
+                                Vector3 p = rig.Root.transform.position + rig.Root.transform.right * (cs.Speed * dt);
+                                if (cs.Wave) { smp.SampleSurface(new float2(p.x, p.z), out float h, out _); p.y = h; }
+                                rig.Root.transform.position = p;
+                                LeggedIkGaitSystem.SetBodySignals(rig.Key, cs.Speed, cs.Yaw);
+                            }
+                            else
+                            {
+                                LeggedIkGaitSystem.SetBodySignals(rig.Key, 0f, 0f);
+                            }
+                            LeggedIkGaitSystem.StepAll(dt);
+                            if (f >= 0) acc.Sample(f, dt, rig.Model, cs.Label.Contains("5.6_60fps") && f >= 60 && f < 96);
+                        }
+                        sb.AppendLine(acc.FormatSummary());
+                        foreach (string line in acc.Trace) sb.AppendLine(line);
+                    }
+                    finally
+                    {
+                        if (rig != null) { LeggedIkGaitSystem.Unregister(rig.Key); Object.DestroyImmediate(rig.Root); }
+                        LeggedIkGaitSystem.ClearSurfaceSamplerOverride();
+                    }
+                }
+
+                // 2. 战斗真实链（VehicleRigModule[Wheel vs Track] + LocomotionDriverModule，对比：1帧 FrameRender 错位 + 90fps/60Hz 交错 vs 同步）
+                sb.AppendLine("\n--- SECTION 2: BATTLE CHAIN (VehicleRigModule + LocomotionDriverModule) ---");
+                var battleCases = new (string Label, VehicleArchetype Arch, bool OneFrameLag, bool Interleave90Hz, float Speed)[]
+                {
+                    ("Battle_Wheel_1FrameLag_90fps_5.6ms", VehicleArchetype.Wheel, true, true, 5.6f),
+                    ("Battle_Wheel_1FrameLag_60fps_5.6ms", VehicleArchetype.Wheel, true, false, 5.6f),
+                    ("Battle_Wheel_Synced_90fps_5.6ms", VehicleArchetype.Wheel, false, true, 5.6f),
+                    ("Battle_Track_Synced_90fps_5.6ms", VehicleArchetype.Track, false, true, 5.6f),
+                    ("Battle_Wheel_1FrameLag_90fps_AccelStop", VehicleArchetype.Wheel, true, true, -1f),
+                };
+                for (int c = 0; c < battleCases.Length; c++)
+                {
+                    var bc = battleCases[c];
+                    PresentationFeatureRegistry.Set(PresentationFeatureRegistry.HostId, true);
+                    PresentationFeatureRegistry.Set(PresentationFeatureRegistry.VehRigId, true);
+                    PresentationFeatureRegistry.Set(PresentationFeatureRegistry.VehGroundId, true);
+                    VehicleRigSystem.Clear();
+                    LeggedIkGaitSystem.Clear();
+                    var rigMod = new VehicleRigModule();
+                    var locoMod = new LocomotionDriverModule();
+                    var root = new GameObject("battle_diag_" + c) { hideFlags = HideFlags.DontSave };
+                    var sil = new GameObject("Silhouette") { hideFlags = HideFlags.DontSave };
+                    sil.transform.SetParent(root.transform, false);
+                    var anchor = new GameObject("ArtAnchor") { hideFlags = HideFlags.DontSave };
+                    anchor.transform.SetParent(root.transform, false);
+                    GameObject model = Object.Instantiate(prefab, anchor.transform, false);
+                    model.transform.localRotation = Quaternion.Euler(0f, -90f, 0f); // 同正式战斗 ArtViewFactory (+X 车头映到 +Z)
+                    try
+                    {
+                        PresentationHost.Register(rigMod);
+                        PresentationHost.Register(locoMod);
+                        const int key = 88001;
+                        VehicleRigSystem.Register(key, root, null, -1, bc.Arch, sil.transform, null);
+                        VehicleRigSystem.ReplaceNode(key, 2, anchor.transform);
+                        locoMod.RegisterLeggedIk(key, anchor.transform, model.transform);
+                        Transform[] joints = CollectIkJoints(model.transform);
+                        Transform hull = joints[0] != null ? joints[0].parent : model.transform;
+                        var acc = new JitterAccumulator(bc.Label, key, hull, joints);
+
+                        double simSec = 0.0;
+                        double simZ = 0.0, prevSimZ = 0.0;
+                        double accum = 0.0;
+                        float renderDt = bc.Interleave90Hz ? (1f / 90f) : FixedDt;
+                        Vector3 laggedPos = Vector3.zero;
+                        int totalFrames = bc.Interleave90Hz ? 270 : 180;
+                        for (int f = -40; f < totalFrames; f++)
+                        {
+                            float spd = bc.Speed > 0f ? bc.Speed : (f < 40 ? 0f : f < 100 ? 5.6f : f < 160 ? 2.0f : 5.6f);
+                            // 模拟 GameRoot: 先用旧 StepAlpha 写 root.position（若 OneFrameLag）
+                            if (bc.OneFrameLag) root.transform.position = laggedPos;
+
+                            // WorldSimulation.Frame 按 60Hz 推进 0/1/2 步
+                            if (f >= 0)
+                            {
+                                accum += renderDt;
+                                while (accum >= FixedDt)
+                                {
+                                    accum -= FixedDt;
+                                    prevSimZ = simZ;
+                                    simZ += spd * FixedDt;
+                                }
+                            }
+                            float alpha = (float)(accum / FixedDt);
+                            double interpZ = prevSimZ + (simZ - prevSimZ) * alpha;
+                            Vector3 currentPos = new Vector3(0f, 0f, (float)interpZ);
+                            if (!bc.OneFrameLag) root.transform.position = currentPos;
+                            laggedPos = currentPos;
+
+                            VehicleRigSystem.SetSyntheticInput(key, new double2(0.0, prevSimZ), new double2(0.0, simZ), new float2(0f, 1f), false);
+                            simSec += renderDt;
+                            PresentationHost.Tick(new PresentationFrame(renderDt, renderDt, simSec, (long)(simSec * 60.0), alpha, false, true, "diag", null, 1f, 1f, simSec));
+
+                            if (f >= 0) acc.Sample(f, renderDt, model.transform, c == 0 && f >= 80 && f < 116);
+                        }
+                        sb.AppendLine(acc.FormatSummary());
+                        foreach (string line in acc.Trace) sb.AppendLine(line);
+                    }
+                    finally
+                    {
+                        PresentationHost.Unregister(locoMod);
+                        PresentationHost.Unregister(rigMod);
+                        locoMod.Clear();
+                        LeggedIkGaitSystem.Clear();
+                        VehicleRigSystem.Clear();
+                        PresentationFeatureRegistry.ResetToDefaults();
+                        Object.DestroyImmediate(root);
+                    }
+                }
+
+                // 3. 真实沙盒 VehicleDynamicsLabRig（4 条地形跑道 × Demo_Legged，含真实 VehicleGroundModule 贴地弹簧）
+                sb.AppendLine("\n--- SECTION 3: SANDBOX VehicleDynamicsLabRig (4 TERRAINS, 60fps & VarDt) ---");
+                for (int varMode = 0; varMode < 2; varMode++)
+                {
+                    bool varDt = varMode == 1;
+                    var host = new GameObject("LabJitterHost") { hideFlags = HideFlags.DontSave };
+                    VehicleDynamicsLabRig rig = host.AddComponent<VehicleDynamicsLabRig>();
+                    try
+                    {
+                        rig.Build();
+                        rig.Paused = false;
+                        rig.SlowMotion = 1f;
+                        // 先预热 40 帧
+                        for (int w = 0; w < 40; w++) rig.StepSimulation(FixedDt);
+
+                        var accs = new List<JitterAccumulator>(4);
+                        IReadOnlyList<DemoChassisInfo> summary = rig.DemoChassisSummary;
+                        for (int i = 0; i < summary.Count; i++)
+                        {
+                            DemoChassisInfo info = summary[i];
+                            if (info.ChassisId != "mch_player_legged_base") continue;
+                            var ankles = new Transform[6];
+                            var feet = new Transform[6];
+                            if (!LeggedIkGaitSystem.TryGetFootTransforms(info.Key, ankles, feet) || ankles[0] == null) continue;
+                            // 从 ankle 往上找 Model 节点（hipParent 即 p_hull）
+                            Transform knee = ankles[0].parent;
+                            Transform hip = knee != null ? knee.parent : null;
+                            Transform hull = hip != null ? hip.parent : null;
+                            Transform modelRoot = hull != null && hull.parent != null ? hull.parent : hull;
+                            accs.Add(new JitterAccumulator($"Lab_{info.TerrainName}_{(varDt ? "VarDt" : "60fps")}", info.Key, hull, CollectIkJoints(modelRoot)));
+                        }
+
+                        for (int f = 0; f < 180; f++)
+                        {
+                            float dt = varDt ? (0.008f + ((f * 37) & 15) * (0.014f / 15f)) : FixedDt;
+                            rig.StepSimulation(dt);
+                            for (int a = 0; a < accs.Count; a++)
+                            {
+                                Transform modelRoot = accs[a].Hull != null && accs[a].Hull.parent != null ? accs[a].Hull.parent : accs[a].Hull;
+                                accs[a].Sample(f, dt, modelRoot, !varDt && a == 1 && f >= 40 && f < 76); // BigSteps 逐帧波形
+                            }
+                        }
+                        for (int a = 0; a < accs.Count; a++)
+                        {
+                            sb.AppendLine(accs[a].FormatSummary());
+                            foreach (string line in accs[a].Trace) sb.AppendLine(line);
+                        }
+                    }
+                    finally
+                    {
+                        rig.Clear();
+                        Object.DestroyImmediate(host);
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                sb.AppendLine("EXCEPTION: " + e);
+            }
+
+            string outPath = Path.Combine(EvidenceDir, "jitter_diag.txt");
+            File.WriteAllText(outPath, sb.ToString());
+            Debug.Log(sb.ToString());
+            if (Application.isBatchMode) EditorApplication.Exit(0);
         }
     }
 }

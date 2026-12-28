@@ -513,9 +513,9 @@ namespace GameLogic.Stage
             }
 
             float dt = Time.deltaTime;
-            _director.Update(dt);
-            // FG0-ARCH-01：整个世界（家园 + 远征地点 + 行进中的队伍）按统一时钟的固定步同时推进；镜头只决定玩家看哪里。
+            // FG0-ARCH-01：先推进世界模拟并更新当前帧 (Ticks, StepAlpha)，再驱动视图/FrameRender 与 PL 表现，消除 1 帧位置-信号错位导致的 IK/Rig 抖动。
             WorldSimulation.Frame(Time.unscaledDeltaTime);
+            _director.Update(dt);
             // FG7-ENV-01（FGR-ENV-003）：昼夜光照（只改场景光照，不碰界面；O(1)，亮度不变的帧不写）。不在世界里时恢复场景原光照。
             View.DayNightLighting.Tick(AnyRegionActive && Campaign.CampaignSession.Current != null);
             // FG7-ENV-03：天气画面（雨 / 沙 / 雪粒子、沙暴雾）与顶棚（建造视图半透明、可隐藏）。纯表现，每帧 O(1)，顶棚网格只在变化时重建。
