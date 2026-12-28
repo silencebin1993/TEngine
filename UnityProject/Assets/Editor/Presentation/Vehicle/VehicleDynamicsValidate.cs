@@ -80,6 +80,7 @@ namespace GameLogic.EditorTools
             CheckPerfAndZeroAlloc120();
             CheckSimHashOnOff();
             CheckBigReliefMultiChassisLab();
+            CheckChassisDeformationAndObstacles();
         }
 
         // ── 0. 登记一致性检查 ──
@@ -548,6 +549,7 @@ namespace GameLogic.EditorTools
                 bool shaderOk = true;
                 bool instancingOk = true;
                 bool repeatWrapOk = true;
+                bool splineOk = true;
 
                 Transform[] all = inst.GetComponentsInChildren<Transform>(true);
                 for (int i = 0; i < all.Length; i++)
@@ -565,6 +567,9 @@ namespace GameLogic.EditorTools
                         var copy = new Material[origMats.Length];
                         Array.Copy(origMats, copy, origMats.Length);
                         beltOriginalMats.Add(copy);
+
+                        MeshFilter beltMf = t.GetComponent<MeshFilter>();
+                        Mesh beltMesh = beltMf != null ? beltMf.sharedMesh : null;
 
                         for (int m = 0; m < origMats.Length; m++)
                         {
@@ -586,6 +591,25 @@ namespace GameLogic.EditorTools
                                     if (tex != null && tex.wrapMode != TextureWrapMode.Repeat)
                                     {
                                         repeatWrapOk = false;
+                                    }
+                                }
+
+                                // 若启用 Mode 1（3D 刚体履带块 GPU 样条循环），硬验闭环参数、TileLen 与 UV1/UV2 通道
+                                if (mat.HasProperty("_TrackMotionMode") && mat.GetFloat("_TrackMotionMode") >= 0.5f)
+                                {
+                                    Vector4 s1 = mat.GetVector("_TrackLoopS1");
+                                    Vector4 c0 = mat.GetVector("_TrackLoopC0");
+                                    Vector4 c1 = mat.GetVector("_TrackLoopC1");
+                                    Vector4 c2 = mat.GetVector("_TrackLoopC2");
+                                    Vector4 c3 = mat.GetVector("_TrackLoopC3");
+                                    float tileLen = mat.GetFloat(PresentationMaterials.TrackTileLengthPropId);
+                                    bool radiiOk = c0.z > 0.02f && c1.z > 0.02f && c2.z > 0.02f && c3.z > 0.02f;
+                                    bool uvOk = beltMesh != null
+                                                && beltMesh.uv2 != null && beltMesh.uv2.Length == beltMesh.vertexCount
+                                                && beltMesh.uv3 != null && beltMesh.uv3.Length == beltMesh.vertexCount;
+                                    if (s1.w <= 0.5f || tileLen < 0.25f || !radiiOk || !uvOk)
+                                    {
+                                        splineOk = false;
                                     }
                                 }
                             }
@@ -658,7 +682,7 @@ namespace GameLogic.EditorTools
                 }
 
                 bool modelOk = driver.BeltCount >= 2 && driver.RollerCount >= 8
-                               && shaderOk && instancingOk && repeatWrapOk
+                               && shaderOk && instancingOk && repeatWrapOk && splineOk
                                && beltsScrolled && diffScrollOk && rotatedWheels >= 8
                                && zeroClone && resetZeroOk;
                 if (modelOk)
@@ -667,7 +691,7 @@ namespace GameLogic.EditorTools
                 }
                 else
                 {
-                    failures.Add($"{modelName}(belts={driver.BeltCount},rollers={driver.RollerCount},rotWheels={rotatedWheels},sh={shaderOk},inst={instancingOk},rep={repeatWrapOk},sc={beltsScrolled},diff={diffScrollOk},noClone={zeroClone},rst={resetZeroOk})");
+                    failures.Add($"{modelName}(belts={driver.BeltCount},rollers={driver.RollerCount},rotWheels={rotatedWheels},sh={shaderOk},inst={instancingOk},rep={repeatWrapOk},spl={splineOk},sc={beltsScrolled},diff={diffScrollOk},noClone={zeroClone},rst={resetZeroOk})");
                 }
             }
 
@@ -1016,6 +1040,446 @@ namespace GameLogic.EditorTools
             }
         }
 
+        // ── 7. 独立底盘悬挂柔顺形变与微地形障碍解耦验证（轮式/履带/巨像/悬浮/六足 VAT/大起伏180帧/零GC） ──
+
+        private static void CheckChassisDeformationAndObstacles()
+        {
+            var prevHost = PresentationFeatureRegistry.IsOn(PresentationFeatureRegistry.HostId);
+            var prevGround = PresentationFeatureRegistry.IsOn(PresentationFeatureRegistry.VehGroundId);
+            PresentationFeatureRegistry.Set(PresentationFeatureRegistry.HostId, true);
+            PresentationFeatureRegistry.Set(PresentationFeatureRegistry.VehGroundId, true);
+            VehicleGroundSystem.Clear();
+            var groundMod = new VehicleGroundModule();
+            var cleanup = new List<GameObject>(8);
+            var disposables = new List<ChassisDeformationRig>(8);
+            var mpbCheck = new MaterialPropertyBlock();
+
+            try
+            {
+                PresentationHost.Register(groundMod);
+                double simT = 100.0;
+                Quaternion forwardToPlusZ = Quaternion.Euler(0f, -90f, 0f);
+
+                // 7a. 轮式单轮压小石头 (+0.095m) 与小沟 (-0.095m) 车身解耦 + 挡泥板同步随动 + Reset 归零
+                GameObject wheeledPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(VehicleDynamicsLabRig.WheeledPrefabPath);
+                Expect(wheeledPrefab != null, "底盘形变测试：正式轮式 Prefab 加载成功");
+                if (wheeledPrefab != null)
+                {
+                    var wRoot = new GameObject("deform_wheeled_root");
+                    cleanup.Add(wRoot);
+                    var wPivot = new GameObject("BodyPivot").transform;
+                    wPivot.SetParent(wRoot.transform, false);
+                    GameObject wModel = Object.Instantiate(wheeledPrefab, wPivot, false);
+                    wModel.transform.localPosition = Vector3.zero;
+                    wModel.transform.localRotation = forwardToPlusZ;
+                    wModel.transform.localScale = Vector3.one;
+
+                    Transform wheelFL = FindDeepByName(wModel.transform, "p_wheel_fl");
+                    Transform fenderFL = FindDeepByName(wModel.transform, "p_fender_fl");
+                    Vector3 wheelFLRest = wheelFL != null ? wheelFL.localPosition : Vector3.zero;
+                    Vector3 fenderFLRest = fenderFL != null ? fenderFL.localPosition : Vector3.zero;
+                    float2 flXZ = wheelFL != null ? new float2(wheelFL.position.x, wheelFL.position.z) : float2.zero;
+
+                    const int wKey = 7101;
+                    VehicleGroundSystem.Register(wKey, null, 0.90f, 0.755f, VehicleArchetype.Wheel, wPivot, wRoot.transform);
+                    VehicleGroundSystem.SetChassisCompliance(wKey, 0.10f, 0.12f, 0.10f);
+                    var wRig = new ChassisDeformationRig();
+                    disposables.Add(wRig);
+                    wRig.Bind(wModel.transform, ChassisDeformKind.Wheeled, createWheeledAxleLinks: true, null, 0.90f, 0.755f);
+
+                    // 小石头 (+0.095m)
+                    MicroReliefSurfaceSampler stoneSampler = MicroReliefSurfaceSampler.CreateObstacleTest(
+                        stonePos: flXZ,
+                        stoneRadii: new float2(0.40f, 0.38f),
+                        stoneHeight: 0.095f,
+                        ditchPos: new float2(99f, 99f),
+                        ditchDepth: 0f);
+                    groundMod.SetActiveSampler(stoneSampler);
+                    for (int f = 0; f < 45; f++)
+                    {
+                        simT += FixedDt;
+                        PresentationHost.Tick(new PresentationFrame(FixedDt, FixedDt, simT, f + 1, 0f, false, true, "def_w_stone", null, 1f, 1f, simT));
+                        wRig.Update(FixedDt, in stoneSampler);
+                    }
+                    VehicleGroundSystem.TryGetGroundPose(wKey, out VehicleGroundPose stonePose);
+                    ChassisDeformTelemetry stoneTel = wRig.Telemetry;
+                    float wheelDeltaY = wheelFL != null ? wheelFL.localPosition.y - wheelFLRest.y : 0f;
+                    float fenderDeltaY = fenderFL != null ? fenderFL.localPosition.y - fenderFLRest.y : 0f;
+                    float fenderWheelDiff = Mathf.Abs(fenderDeltaY - wheelDeltaY);
+                    bool stoneOk = wheelFL != null && fenderFL != null
+                                   && wheelDeltaY >= 0.055f
+                                   && stoneTel.MaxAxleAngleDeg >= 4f
+                                   && Mathf.Abs(stonePose.GroundY) < 0.035f
+                                   && fenderWheelDiff < 1e-3f;
+                    Expect(stoneOk,
+                        $"轮式单轮压小石头(+0.095m)解耦：轮压缩={wheelDeltaY:F4}m(≥0.055)、摆臂={stoneTel.MaxAxleAngleDeg:F2}°(≥4°)、车身抬升={stonePose.GroundY:F4}m(<0.035)、挡泥板-轮差={fenderWheelDiff:E2}m(<1e-3)");
+
+                    // 小沟 (-0.095m)
+                    wRig.Reset();
+                    VehicleGroundSystem.Unregister(wKey);
+                    wPivot.localPosition = Vector3.zero;
+                    wPivot.localRotation = Quaternion.identity;
+                    VehicleGroundSystem.Register(wKey, null, 0.90f, 0.755f, VehicleArchetype.Wheel, wPivot, wRoot.transform);
+                    VehicleGroundSystem.SetChassisCompliance(wKey, 0.10f, 0.12f, 0.10f);
+
+                    MicroReliefSurfaceSampler ditchSampler = MicroReliefSurfaceSampler.CreateObstacleTest(
+                        stonePos: new float2(99f, 99f),
+                        stoneHeight: 0f,
+                        ditchPos: flXZ,
+                        ditchRadii: new float2(0.42f, 0.40f),
+                        ditchDepth: 0.095f);
+                    groundMod.SetActiveSampler(ditchSampler);
+                    for (int f = 0; f < 45; f++)
+                    {
+                        simT += FixedDt;
+                        PresentationHost.Tick(new PresentationFrame(FixedDt, FixedDt, simT, 100 + f, 0f, false, true, "def_w_ditch", null, 1f, 1f, simT));
+                        wRig.Update(FixedDt, in ditchSampler);
+                    }
+                    VehicleGroundSystem.TryGetGroundPose(wKey, out VehicleGroundPose ditchPose);
+                    float ditchWheelDeltaY = wheelFL != null ? wheelFL.localPosition.y - wheelFLRest.y : 0f;
+                    bool ditchOk = wheelFL != null
+                                   && -ditchWheelDeltaY >= 0.055f
+                                   && Mathf.Abs(ditchPose.GroundY) < 0.035f;
+                    Expect(ditchOk,
+                        $"轮式单轮压小沟(-0.095m)解耦：轮下探={-ditchWheelDeltaY:F4}m(≥0.055)、车身下沉={ditchPose.GroundY:F4}m(|·|<0.035)");
+
+                    wRig.Reset();
+                    float rstWheelErr = wheelFL != null ? Vector3.Distance(wheelFL.localPosition, wheelFLRest) : 1f;
+                    float rstFenderErr = fenderFL != null ? Vector3.Distance(fenderFL.localPosition, fenderFLRest) : 1f;
+                    Expect(rstWheelErr < 1e-4f && rstFenderErr < 1e-4f && wRig.Telemetry.MaxAxleAngleDeg < 1e-4f,
+                        $"轮式 Reset() 归零：轮误差={rstWheelErr:E2}、挡泥板误差={rstFenderErr:E2}、摆臂角={wRig.Telemetry.MaxAxleAngleDeg:E2}°");
+
+                    VehicleGroundSystem.Unregister(wKey);
+                }
+
+                // 7b. 履带 (mch_player_tracked_base) 与巨像 (mch_player_colossus_base) 过小石头负重轮与带面形变 + 零克隆
+                CheckSingleTrackedDeform("Tracked", VehicleDynamicsLabRig.TrackedPrefabPath, 7102, 0.975f, 0.761f, 0.095f, 0.075f, 0.07f, forwardToPlusZ, groundMod, mpbCheck, cleanup, disposables, ref simT);
+                CheckSingleTrackedDeform("Colossus", VehicleDynamicsLabRig.ColossusPrefabPath, 7103, 1.398f, 1.095f, 0.115f, 0.090f, 0.09f, forwardToPlusZ, groundMod, mpbCheck, cleanup, disposables, ref simT);
+
+                // 7c. 悬浮围裙与六足 VAT 接地形变 + 零克隆
+                GameObject hoverPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(VehicleDynamicsLabRig.HoverPrefabPath);
+                if (hoverPrefab != null)
+                {
+                    var hRoot = new GameObject("deform_hover_root");
+                    cleanup.Add(hRoot);
+                    var hPivot = new GameObject("BodyPivot").transform;
+                    hPivot.SetParent(hRoot.transform, false);
+                    GameObject hModel = Object.Instantiate(hoverPrefab, hPivot, false);
+                    hModel.transform.localPosition = new Vector3(0f, 0.08f, 0f);
+                    hModel.transform.localRotation = forwardToPlusZ;
+                    Transform skirt = FindDeepByName(hModel.transform, "p_hover_skirt");
+                    Vector3 skirtRestScale = skirt != null ? skirt.localScale : Vector3.one;
+                    Vector3 skirtRestPos = skirt != null ? skirt.localPosition : Vector3.zero;
+                    Quaternion skirtRestRot = skirt != null ? skirt.localRotation : Quaternion.identity;
+
+                    const int hKey = 7104;
+                    VehicleGroundSystem.Register(hKey, null, 1.575f, 1.24f, VehicleArchetype.Hover, hPivot, hRoot.transform);
+                    VehicleGroundSystem.SetChassisCompliance(hKey, 0.09f, 0.08f, 0.08f);
+                    var hRig = new ChassisDeformationRig();
+                    disposables.Add(hRig);
+                    hRig.Bind(hModel.transform, ChassisDeformKind.Hover, createWheeledAxleLinks: false, null, 1.575f, 1.24f);
+
+                    Vector3 fwdProbe = hModel.transform.TransformPoint(new Vector3(1.575f * 0.72f, 0f, 0f));
+                    MicroReliefSurfaceSampler hSampler = MicroReliefSurfaceSampler.CreateObstacleTest(
+                        stonePos: new float2(fwdProbe.x, fwdProbe.z),
+                        stoneRadii: new float2(0.55f, 0.55f),
+                        stoneHeight: 0.14f,
+                        ditchPos: new float2(99f, 99f),
+                        ditchDepth: 0f);
+                    groundMod.SetActiveSampler(hSampler);
+                    for (int f = 0; f < 45; f++)
+                    {
+                        simT += FixedDt;
+                        PresentationHost.Tick(new PresentationFrame(FixedDt, FixedDt, simT, 300 + f, 0f, false, true, "def_hover", null, 1f, 1f, simT));
+                        hRig.Update(FixedDt, in hSampler);
+                    }
+                    float hoverComp = hRig.Telemetry.MaxCompressionMeters;
+                    bool hoverActive = skirt != null
+                                       && hoverComp > 0.01f
+                                       && (Vector3.Distance(skirt.localScale, skirtRestScale) > 1e-3f
+                                           || QuaternionMaxCompDiff(skirt.localRotation, skirtRestRot) > 1e-3f);
+                    hRig.Reset();
+                    bool hoverResetOk = skirt != null
+                                        && Vector3.Distance(skirt.localScale, skirtRestScale) < 1e-4f
+                                        && Vector3.Distance(skirt.localPosition, skirtRestPos) < 1e-4f;
+                    Expect(hoverActive && hoverResetOk,
+                        $"悬浮围裙压缩/倾转与 Reset：active={hoverActive}、comp={hoverComp:F4}、reset={hoverResetOk}");
+                    VehicleGroundSystem.Unregister(hKey);
+                }
+
+                Mesh vatMerged = AssetDatabase.LoadAssetAtPath<Mesh>(VehicleDynamicsLabRig.VatMergedMeshAssetPath);
+                var vatMats = new Material[VehicleDynamicsLabRig.VatMaterialAssetPaths.Length];
+                bool allVatMats = true;
+                for (int m = 0; m < vatMats.Length; m++)
+                {
+                    vatMats[m] = AssetDatabase.LoadAssetAtPath<Material>(VehicleDynamicsLabRig.VatMaterialAssetPaths[m]);
+                    if (vatMats[m] == null) allVatMats = false;
+                }
+                if (vatMerged != null && allVatMats)
+                {
+                    var lRoot = new GameObject("deform_legged_root");
+                    cleanup.Add(lRoot);
+                    var lPivot = new GameObject("BodyPivot").transform;
+                    lPivot.SetParent(lRoot.transform, false);
+                    var lGo = new GameObject("mch_player_legged_vat");
+                    lGo.transform.SetParent(lPivot, false);
+                    lGo.transform.localRotation = forwardToPlusZ;
+                    lGo.AddComponent<MeshFilter>().sharedMesh = vatMerged;
+                    var lMr = lGo.AddComponent<MeshRenderer>();
+                    lMr.sharedMaterials = vatMats;
+
+                    const int lKey = 7105;
+                    VehicleGroundSystem.Register(lKey, null, 1.395f, 1.64f, VehicleArchetype.Track, lPivot, lRoot.transform);
+                    VehicleGroundSystem.SetChassisCompliance(lKey, 0.12f, 0.12f, 0.12f);
+                    var lRig = new ChassisDeformationRig();
+                    disposables.Add(lRig);
+                    lRig.Bind(lGo.transform, ChassisDeformKind.LeggedVat, false, lMr, 1.395f, 1.64f);
+
+                    Vector3 flFootWorld = lGo.transform.TransformPoint(new Vector3(1.395f * 0.72f, 0f, 1.64f * 0.72f));
+                    MicroReliefSurfaceSampler lSampler = MicroReliefSurfaceSampler.CreateObstacleTest(
+                        stonePos: new float2(flFootWorld.x, flFootWorld.z),
+                        stoneRadii: new float2(0.55f, 0.55f),
+                        stoneHeight: 0.10f,
+                        ditchPos: new float2(99f, 99f),
+                        ditchDepth: 0f);
+                    groundMod.SetActiveSampler(lSampler);
+                    for (int f = 0; f < 45; f++)
+                    {
+                        simT += FixedDt;
+                        PresentationHost.Tick(new PresentationFrame(FixedDt, FixedDt, simT, 400 + f, 0f, false, true, "def_legged", null, 1f, 1f, simT));
+                        lRig.Update(FixedDt, in lSampler);
+                    }
+                    lMr.GetPropertyBlock(mpbCheck);
+                    Vector4 conform = mpbCheck.GetVector(PresentationMaterials.FootConformHeightsPropId);
+                    float maxConform = Mathf.Max(Mathf.Max(Mathf.Abs(conform.x), Mathf.Abs(conform.y)), Mathf.Max(Mathf.Abs(conform.z), Mathf.Abs(conform.w)));
+                    bool sharedOk = true;
+                    Material[] afterMats = lMr.sharedMaterials;
+                    if (afterMats == null || afterMats.Length != vatMats.Length) sharedOk = false;
+                    else
+                    {
+                        for (int m = 0; m < vatMats.Length; m++)
+                        {
+                            if (!ReferenceEquals(afterMats[m], vatMats[m]) || afterMats[m].name.Contains("(Instance)")) sharedOk = false;
+                        }
+                    }
+                    lRig.Reset();
+                    lMr.GetPropertyBlock(mpbCheck);
+                    Vector4 resetConform = mpbCheck.GetVector(PresentationMaterials.FootConformHeightsPropId);
+                    bool resetZero = resetConform.sqrMagnitude < 1e-8f;
+                    Expect(maxConform >= 0.04f && sharedOk && resetZero,
+                        $"六足 VAT 接地形变 MPB 与零克隆：max|_FootConformHeights|={maxConform:F4}m(≥0.04)、4材质共享={sharedOk}、Reset归零={resetZero}");
+                    VehicleGroundSystem.Unregister(lKey);
+                }
+
+                // 7d. 大起伏实验室 180 帧全底盘形变覆盖 + ChassisDeformationRig 连续 60 帧零 GC
+                PresentationHost.Unregister(groundMod);
+                VehicleGroundSystem.Clear();
+                GameObject labHost = new GameObject("DeformLabValidateHost");
+                cleanup.Add(labHost);
+                VehicleDynamicsLabRig labRig = labHost.AddComponent<VehicleDynamicsLabRig>();
+                try
+                {
+                    labRig.Build();
+                    labRig.Paused = false;
+                    labRig.SlowMotion = 1f;
+                    float peakWComp = 0f, peakWExt = 0f, peakAxle = 0f, peakBelt = 0f;
+                    for (int f = 0; f < 180; f++)
+                    {
+                        labRig.StepSimulation(FixedDt);
+                        peakWComp = Mathf.Max(peakWComp, labRig.MaxDemoWheelCompression);
+                        peakWExt = Mathf.Max(peakWExt, labRig.MaxDemoWheelExtension);
+                        peakAxle = Mathf.Max(peakAxle, labRig.MaxDemoAxleAngleDeg);
+                        peakBelt = Mathf.Max(peakBelt, labRig.MaxDemoTrackBeltDeform);
+                    }
+                    Expect(peakWComp >= 0.04f && peakWExt >= 0.04f && peakAxle >= 4f && peakBelt >= 0.04f,
+                        $"大起伏实验室 180 帧形变覆盖：轮压缩={peakWComp:F3}m(≥0.04)、轮下探={peakWExt:F3}m(≥0.04)、摆臂={peakAxle:F2}°(≥4°)、履带形变={peakBelt:F3}m(≥0.04)");
+                }
+                finally
+                {
+                    labRig.Clear();
+                }
+
+                // 连续 60 帧 ChassisDeformationRig.Update 严格零 GC 验证
+                if (wheeledPrefab != null)
+                {
+                    var gcRoot = new GameObject("deform_gc_root");
+                    cleanup.Add(gcRoot);
+                    GameObject gcModel = Object.Instantiate(wheeledPrefab, gcRoot.transform, false);
+                    gcModel.transform.localRotation = forwardToPlusZ;
+                    var gcRig = new ChassisDeformationRig();
+                    disposables.Add(gcRig);
+                    gcRig.Bind(gcModel.transform, ChassisDeformKind.Wheeled, true, null, 0.90f, 0.755f);
+                    MicroReliefSurfaceSampler gcSampler = MicroReliefSurfaceSampler.CreateCompositeLab();
+                    gcRig.Update(FixedDt, in gcSampler); // warmup
+                    bool zeroGc = MeasureZeroAlloc(() =>
+                    {
+                        for (int f = 0; f < 60; f++)
+                        {
+                            gcRig.Update(FixedDt, in gcSampler);
+                        }
+                    }, out string gcDetail);
+                    Expect(zeroGc, $"ChassisDeformationRig 连续 60 帧 Update 严格零 GC：{gcDetail}");
+                }
+            }
+            finally
+            {
+                for (int i = 0; i < disposables.Count; i++)
+                {
+                    disposables[i]?.Dispose();
+                }
+                PresentationHost.Unregister(groundMod);
+                VehicleGroundSystem.Clear();
+                PresentationFeatureRegistry.Set(PresentationFeatureRegistry.HostId, prevHost);
+                PresentationFeatureRegistry.Set(PresentationFeatureRegistry.VehGroundId, prevGround);
+                for (int i = 0; i < cleanup.Count; i++)
+                {
+                    if (cleanup[i] != null) Object.DestroyImmediate(cleanup[i]);
+                }
+            }
+        }
+
+        private static void CheckSingleTrackedDeform(
+            string label,
+            string prefabPath,
+            int key,
+            float halfLength,
+            float halfWidth,
+            float jounce,
+            float droop,
+            float bellyClearance,
+            Quaternion forwardToPlusZ,
+            VehicleGroundModule groundMod,
+            MaterialPropertyBlock mpbCheck,
+            List<GameObject> cleanup,
+            List<ChassisDeformationRig> disposables,
+            ref double simT)
+        {
+            GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+            if (prefab == null)
+            {
+                Expect(false, $"履带形变 {label} Prefab 加载失败：{prefabPath}");
+                return;
+            }
+
+            var root = new GameObject($"deform_{label}_root");
+            cleanup.Add(root);
+            var pivot = new GameObject("BodyPivot").transform;
+            pivot.SetParent(root.transform, false);
+            GameObject model = Object.Instantiate(prefab, pivot, false);
+            model.transform.localPosition = Vector3.zero;
+            model.transform.localRotation = forwardToPlusZ;
+            model.transform.localScale = Vector3.one;
+
+            // 找到左侧负重轮与左侧履带带面
+            Transform midWheel = null;
+            Renderer beltL = null;
+            Material[] origMats = null;
+            var leftWheels = new List<Transform>(8);
+            var wheelRestYs = new List<float>(8);
+            Transform[] all = model.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < all.Length; i++)
+            {
+                Transform t = all[i];
+                if (t == null) continue;
+                string lower = t.name.ToLowerInvariant();
+                if (lower.Contains("p_track_belt_l"))
+                {
+                    beltL = t.GetComponent<Renderer>();
+                    if (beltL != null)
+                    {
+                        Material[] sm = beltL.sharedMaterials;
+                        origMats = new Material[sm.Length];
+                        Array.Copy(sm, origMats, sm.Length);
+                    }
+                }
+                else if (lower.StartsWith("p_wheel_", StringComparison.Ordinal) && lower.EndsWith("_l", StringComparison.Ordinal))
+                {
+                    leftWheels.Add(t);
+                    wheelRestYs.Add(t.localPosition.y);
+                }
+            }
+            if (leftWheels.Count > 0)
+            {
+                leftWheels.Sort((a, b) => a.position.z.CompareTo(b.position.z));
+                wheelRestYs.Clear();
+                for (int i = 0; i < leftWheels.Count; i++) wheelRestYs.Add(leftWheels[i].localPosition.y);
+                midWheel = leftWheels[leftWheels.Count / 2];
+            }
+
+            float2 stonePos = midWheel != null ? new float2(midWheel.position.x, midWheel.position.z) : float2.zero;
+            MicroReliefSurfaceSampler sampler = MicroReliefSurfaceSampler.CreateObstacleTest(
+                stonePos: stonePos,
+                stoneRadii: new float2(0.45f, 0.45f),
+                stoneHeight: 0.095f,
+                ditchPos: new float2(99f, 99f),
+                ditchDepth: 0f);
+            groundMod.SetActiveSampler(sampler);
+
+            VehicleGroundSystem.Register(key, null, halfLength, halfWidth, VehicleArchetype.Track, pivot, root.transform);
+            VehicleGroundSystem.SetChassisCompliance(key, jounce, droop, bellyClearance);
+            var rig = new ChassisDeformationRig();
+            disposables.Add(rig);
+            rig.Bind(model.transform, ChassisDeformKind.Tracked, false, null, halfLength, halfWidth);
+
+            for (int f = 0; f < 45; f++)
+            {
+                simT += FixedDt;
+                PresentationHost.Tick(new PresentationFrame(FixedDt, FixedDt, simT, 200 + f, 0f, false, true, "def_trk", null, 1f, 1f, simT));
+                rig.Update(FixedDt, in sampler);
+            }
+
+            float maxWheelDeltaY = 0f;
+            for (int i = 0; i < leftWheels.Count; i++)
+            {
+                maxWheelDeltaY = Mathf.Max(maxWheelDeltaY, Mathf.Abs(leftWheels[i].localPosition.y - wheelRestYs[i]));
+            }
+
+            float maxBeltOffset = 0f;
+            bool zeroClone = beltL != null && origMats != null;
+            if (beltL != null)
+            {
+                beltL.GetPropertyBlock(mpbCheck);
+                Vector4 defOff = mpbCheck.GetVector(PresentationMaterials.TrackDeformOffsetPropId);
+                maxBeltOffset = Mathf.Max(
+                    Mathf.Max(Mathf.Abs(defOff.x), Mathf.Abs(defOff.y)),
+                    Mathf.Max(Mathf.Abs(defOff.z), Mathf.Abs(defOff.w)));
+                Material[] after = beltL.sharedMaterials;
+                if (after == null || after.Length != origMats.Length) zeroClone = false;
+                else
+                {
+                    for (int m = 0; m < origMats.Length; m++)
+                    {
+                        if (!ReferenceEquals(after[m], origMats[m]) || after[m].name.Contains("(Instance)")) zeroClone = false;
+                    }
+                }
+            }
+
+            rig.Reset();
+            float resetBeltMag = 1f;
+            if (beltL != null)
+            {
+                beltL.GetPropertyBlock(mpbCheck);
+                resetBeltMag = mpbCheck.GetVector(PresentationMaterials.TrackDeformOffsetPropId).magnitude;
+            }
+            bool ok = maxWheelDeltaY >= 0.045f && maxBeltOffset >= 0.045f && zeroClone && resetBeltMag < 1e-4f;
+            Expect(ok,
+                $"履带 {label} 压小石头(+0.095m)形变：负重轮|ΔY|={maxWheelDeltaY:F4}m(≥0.045)、带面|_TrackDeformOffset|={maxBeltOffset:F4}m(≥0.045)、零克隆={zeroClone}、Reset={resetBeltMag:E2}");
+            VehicleGroundSystem.Unregister(key);
+        }
+
+        private static Transform FindDeepByName(Transform root, string exactName)
+        {
+            Transform[] all = root.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < all.Length; i++)
+            {
+                if (string.Equals(all[i].name, exactName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return all[i];
+                }
+            }
+            return null;
+        }
+
         // ── 构建独立场景 Assets/PresentationLab/Scenes/VehicleDynamicsLab.unity ──
 
         public static void BuildLabSceneFromCommandLine()
@@ -1169,6 +1633,81 @@ namespace GameLogic.EditorTools
                         else report.failed++;
                         report.shots.Add(shot);
                     }
+
+                    // 拍完前 10 张常规视角后再临时定位特定实车，拍摄 3 张底盘形变超近景（总计 13 张）
+                    var closeUpSpecs = new (LabCameraPreset Preset, string FileName, Action Setup)[]
+                    {
+                        (LabCameraPreset.WheelDeformCloseUp, "deform_wheel_closeup.png", () =>
+                        {
+                            // SteepSlope 左轮石头位于 z=15.6f；轮式轴距 1.32m，把 root 放 z=14.94f 使左前轮精确骑上山顶小石头
+                            rig.SnapDemoVehicleZ(0, 0, 14.94f, true);
+                        }),
+                        (LabCameraPreset.TrackDeformCloseUp, "deform_track_closeup.png", () =>
+                        {
+                            // SteepSlope 履带车 root 放 z=15.6f，让左侧中排负重轮精确压上山顶小石头 (+0.095m)
+                            rig.SnapDemoVehicleZ(0, 1, 15.6f, true);
+                        }),
+                        (LabCameraPreset.SlopeStepsCloseUp, "deform_slope_steps_closeup.png", () =>
+                        {
+                            // 错开布置 3 台车攀爬 SteepSlope 内嵌阶坎坡道（z=5.5 / 9.5），低斜侧视展示多车爬阶姿态
+                            rig.SnapDemoVehicleZ(0, 0, 6.2f, true);
+                            rig.SnapDemoVehicleZ(0, 1, 8.9f, true);
+                            rig.SnapDemoVehicleZ(0, 2, 10.7f, true);
+                        }),
+                    };
+
+                    foreach (var (preset, fileName, setup) in closeUpSpecs)
+                    {
+                        var shot = new ShotReport { preset = preset.ToString(), file = fileName };
+                        try
+                        {
+                            setup();
+                            for (int s = 0; s < 18; s++)
+                            {
+                                rig.StepSimulation(FixedDt);
+                            }
+                            rig.ApplyCameraPreset(preset);
+                            cam.Render();
+                            cam.Render();
+
+                            RenderTexture prev = RenderTexture.active;
+                            RenderTexture.active = rt;
+                            tex.ReadPixels(new Rect(0, 0, ShotWidth, ShotHeight), 0, 0);
+                            tex.Apply();
+                            RenderTexture.active = prev;
+
+                            Color32[] px = tex.GetPixels32();
+                            int magenta = 0;
+                            int black = 0;
+                            for (int p = 0; p < px.Length; p++)
+                            {
+                                Color32 c = px[p];
+                                if (c.r > 200 && c.b > 200 && c.g < 60) magenta++;
+                                if (c.r < 6 && c.g < 6 && c.b < 6) black++;
+                            }
+
+                            shot.magentaRatio = (float)magenta / px.Length;
+                            shot.blackRatio = (float)black / px.Length;
+                            shot.passed = shot.magentaRatio < MagentaMaxRatio && shot.blackRatio < 0.90f;
+
+                            string outPath = Path.Combine(EvidenceDir, fileName);
+                            File.WriteAllBytes(outPath, tex.EncodeToPNG());
+                        }
+                        catch (Exception ex)
+                        {
+                            shot.passed = false;
+                            shot.error = ex.ToString();
+                        }
+                        finally
+                        {
+                            rig.ClearDemoPositionOverrides();
+                        }
+
+                        if (shot.passed) report.passed++;
+                        else report.failed++;
+                        report.shots.Add(shot);
+                    }
+
                     cam.targetTexture = null;
                 }
                 finally
@@ -1197,6 +1736,349 @@ namespace GameLogic.EditorTools
             {
                 EditorApplication.Exit(report.failed == 0 ? 0 : 1);
             }
+        }
+
+        [Serializable]
+        private sealed class TrackedQaVehicleReport
+        {
+            public string canonical;
+            public int beltCount;
+            public int rollerCount;
+            public int motionMode;
+            public float tileLength;
+            public float perimeter;
+            public float leftScrollT1;
+            public float rightScrollT1;
+            public int magentaPixels;
+            public float diffRatioOver15;
+            public bool passed;
+            public string error;
+        }
+
+        [Serializable]
+        private sealed class TrackedQaProbeReport
+        {
+            public string device;
+            public string outDir;
+            public int width;
+            public int height;
+            public int passed;
+            public int failed;
+            public List<TrackedQaVehicleReport> vehicles = new List<TrackedQaVehicleReport>();
+        }
+
+        /// <summary>
+        /// 无 [MenuItem] 命令行 URP 实机履带 QA 拍图入口（影子工程无 -nographics 可直接调用）：
+        /// - BINGAMES_TRACK_QA_FILTER：逗号分隔 canonical，空则拍全 9 台；
+        /// - BINGAMES_TRACK_QA_OUT：输出目录，默认 f:/Project/BinGames/production/qa/evidence/track_v8_qa。
+        /// </summary>
+        public static void CaptureTrackedQaShotsFromCommandLine()
+        {
+            const int W = 960;
+            const int H = 720;
+            string outDir = Environment.GetEnvironmentVariable("BINGAMES_TRACK_QA_OUT");
+            if (string.IsNullOrWhiteSpace(outDir))
+            {
+                outDir = "f:/Project/BinGames/production/qa/evidence/track_v8_qa";
+            }
+
+            Directory.CreateDirectory(outDir);
+
+            string rawFilter = Environment.GetEnvironmentVariable("BINGAMES_TRACK_QA_FILTER") ?? string.Empty;
+            var filterSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string tok in rawFilter.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                filterSet.Add(tok.Trim());
+            }
+
+            var report = new TrackedQaProbeReport
+            {
+                device = SystemInfo.graphicsDeviceName,
+                outDir = outDir,
+                width = W,
+                height = H,
+            };
+
+            Scene tempScene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            AmbientMode prevAmbientMode = RenderSettings.ambientMode;
+            Color prevSky = RenderSettings.ambientSkyColor;
+            Color prevEquator = RenderSettings.ambientEquatorColor;
+            Color prevGround = RenderSettings.ambientGroundColor;
+            Material prevSkybox = RenderSettings.skybox;
+
+            Material groundMat = null;
+            Camera cam = null;
+            RenderTexture rt = null;
+            Texture2D texA = null;
+            Texture2D texB = null;
+            Texture2D texSide = null;
+            Texture2D texCmp = null;
+
+            try
+            {
+                RenderSettings.skybox = null;
+                RenderSettings.ambientMode = AmbientMode.Trilight;
+                RenderSettings.ambientSkyColor = new Color(0.58f, 0.62f, 0.68f, 1f);
+                RenderSettings.ambientEquatorColor = new Color(0.42f, 0.43f, 0.46f, 1f);
+                RenderSettings.ambientGroundColor = new Color(0.24f, 0.24f, 0.26f, 1f);
+
+                // ArtPreview 同款三灯照明：主光开柔和阴影以验证 3D 履带块动态阴影无滞留
+                CreateTrackedQaLight("QA_KeyLight", new Color(1.0f, 0.98f, 0.94f), 1.6f, LightShadows.Soft, Quaternion.Euler(48f, -38f, 0f));
+                CreateTrackedQaLight("QA_FillLight", new Color(0.74f, 0.85f, 1.0f), 0.55f, LightShadows.None, Quaternion.Euler(25f, 135f, 0f));
+                CreateTrackedQaLight("QA_RimLight", new Color(0.95f, 0.96f, 1.0f), 0.45f, LightShadows.None, Quaternion.Euler(20f, -155f, 0f));
+
+                GameObject ground = GameObject.CreatePrimitive(PrimitiveType.Plane);
+                ground.name = "QA_Ground";
+                ground.transform.position = Vector3.zero;
+                ground.transform.localScale = new Vector3(4f, 1f, 4f);
+                Shader litShader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+                groundMat = new Material(litShader) { name = "QA_NeutralGround" };
+                if (groundMat.HasProperty("_BaseColor")) groundMat.SetColor("_BaseColor", new Color(0.35f, 0.36f, 0.38f, 1f));
+                if (groundMat.HasProperty("_Color")) groundMat.SetColor("_Color", new Color(0.35f, 0.36f, 0.38f, 1f));
+                if (groundMat.HasProperty("_Metallic")) groundMat.SetFloat("_Metallic", 0f);
+                if (groundMat.HasProperty("_Smoothness")) groundMat.SetFloat("_Smoothness", 0.14f);
+                MeshRenderer groundMr = ground.GetComponent<MeshRenderer>();
+                if (groundMr != null)
+                {
+                    groundMr.sharedMaterial = groundMat;
+                    groundMr.receiveShadows = true;
+                    groundMr.shadowCastingMode = ShadowCastingMode.Off;
+                }
+
+                GameObject camGo = new GameObject("QA_Camera");
+                cam = camGo.AddComponent<Camera>();
+                cam.clearFlags = CameraClearFlags.SolidColor;
+                cam.backgroundColor = new Color(0.28f, 0.30f, 0.34f, 1f);
+                cam.fieldOfView = 34f;
+                cam.nearClipPlane = 0.05f;
+                cam.farClipPlane = 80f;
+                cam.allowHDR = false;
+                cam.allowMSAA = true;
+
+                rt = new RenderTexture(W, H, 24, RenderTextureFormat.ARGB32) { antiAliasing = 4 };
+                rt.Create();
+                texA = new Texture2D(W, H, TextureFormat.RGB24, false);
+                texB = new Texture2D(W, H, TextureFormat.RGB24, false);
+                texSide = new Texture2D(W, H, TextureFormat.RGB24, false);
+                texCmp = new Texture2D(W * 3, H, TextureFormat.RGB24, false);
+                cam.targetTexture = rt;
+                cam.aspect = (float)W / H;
+
+                foreach (string prefabPath in AllTrackedPrefabPaths)
+                {
+                    string canonical = Path.GetFileNameWithoutExtension(prefabPath);
+                    if (filterSet.Count > 0 && !filterSet.Contains(canonical))
+                    {
+                        continue;
+                    }
+
+                    var item = new TrackedQaVehicleReport { canonical = canonical };
+                    GameObject inst = null;
+                    try
+                    {
+                        GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+                        if (prefab == null)
+                        {
+                            throw new FileNotFoundException($"Prefab missing: {prefabPath}");
+                        }
+
+                        inst = Object.Instantiate(prefab, Vector3.zero, Quaternion.identity);
+                        inst.name = canonical;
+
+                        Bounds b = ComputeHierarchyBounds(inst);
+                        float radius = Mathf.Max(0.8f, b.extents.magnitude);
+                        Vector3 focus = b.center + new Vector3(0f, -b.extents.y * 0.12f, 0f);
+
+                        // 检查主履带带面材质属性
+                        foreach (Renderer r in inst.GetComponentsInChildren<Renderer>(true))
+                        {
+                            if (r == null || r.name.IndexOf("p_track_belt", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                            Material m = r.sharedMaterial;
+                            if (m != null)
+                            {
+                                item.motionMode = m.HasProperty("_TrackMotionMode") ? Mathf.RoundToInt(m.GetFloat("_TrackMotionMode")) : 0;
+                                item.tileLength = m.HasProperty(PresentationMaterials.TrackTileLengthPropId) ? m.GetFloat(PresentationMaterials.TrackTileLengthPropId) : 0.36f;
+                                item.perimeter = m.HasProperty("_TrackLoopS1") ? m.GetVector("_TrackLoopS1").w : 0f;
+                                break;
+                            }
+                        }
+
+                        var driver = new TrackedLocomotionDriver();
+                        driver.Bind(inst.transform);
+                        item.beltCount = driver.BeltCount;
+                        item.rollerCount = driver.RollerCount;
+
+                        // 45° 高俯视 3/4 前左视角（Unity 轴向：+X 车头前、+Y 上、+Z 左）
+                        Vector3 dir45 = new Vector3(0.62f, 0.72f, 0.62f).normalized;
+                        cam.transform.position = focus + dir45 * (radius * 2.55f);
+                        cam.transform.LookAt(focus, Vector3.up);
+
+                        // Warmup + 拍 t=0 静止图
+                        cam.Render();
+                        RenderCameraToTexture(cam, rt, texA);
+                        File.WriteAllBytes(Path.Combine(outDir, $"gpu_{canonical}_t0.png"), texA.EncodeToPNG());
+
+                        // 推进 t=0.5s（MoveSpeed=1.73, TurnRate=35 避开整数齿距重合）
+                        driver.Update(0.5f, new VehicleRigSignals { MoveSpeed = 1.73f, TurnRate = 35f });
+                        item.leftScrollT1 = driver.LeftBeltScroll;
+                        item.rightScrollT1 = driver.RightBeltScroll;
+
+                        RenderCameraToTexture(cam, rt, texB);
+                        File.WriteAllBytes(Path.Combine(outDir, $"gpu_{canonical}_t1.png"), texB.EncodeToPNG());
+
+                        // 低机位正侧近景（t=0 静止，方便核对摇臂/轮数/护板净空/3D 履带齿剪影）
+                        driver.Reset();
+                        Vector3 sideFocus = new Vector3(b.center.x, b.min.y + b.size.y * 0.44f, b.center.z);
+                        float sideDist = Mathf.Max(b.size.x * 1.12f, b.size.y * 2.0f) + b.extents.z;
+                        cam.transform.position = sideFocus + new Vector3(0.06f * radius, 0.14f * radius, -sideDist);
+                        cam.transform.LookAt(sideFocus, Vector3.up);
+                        RenderCameraToTexture(cam, rt, texSide);
+                        File.WriteAllBytes(Path.Combine(outDir, $"gpu_{canonical}_side.png"), texSide.EncodeToPNG());
+
+                        // 统计粉红错误像素与 t0/t1 差分，并拼装 t0 | t1 | 4x Diff 图
+                        Color32[] pxA = texA.GetPixels32();
+                        Color32[] pxB = texB.GetPixels32();
+                        Color32[] pxS = texSide.GetPixels32();
+                        int magenta = CountMagentaPixels(pxA) + CountMagentaPixels(pxB) + CountMagentaPixels(pxS);
+                        int diffOver15 = 0;
+
+                        Color32[] cmpPx = new Color32[W * 3 * H];
+                        for (int y = 0; y < H; y++)
+                        {
+                            int rowSrc = y * W;
+                            int rowDst = y * (W * 3);
+                            for (int x = 0; x < W; x++)
+                            {
+                                Color32 a = pxA[rowSrc + x];
+                                Color32 bPx = pxB[rowSrc + x];
+                                int dr = Mathf.Abs(bPx.r - a.r);
+                                int dg = Mathf.Abs(bPx.g - a.g);
+                                int db = Mathf.Abs(bPx.b - a.b);
+                                int dMax = Mathf.Max(dr, Mathf.Max(dg, db));
+                                if (dMax > 15) diffOver15++;
+
+                                byte hr = (byte)Mathf.Clamp(dMax * 4, 0, 255);
+                                byte hg = (byte)Mathf.Clamp(dMax * 2, 0, 255);
+                                byte hb = (byte)Mathf.Clamp(dMax / 2, 0, 255);
+
+                                cmpPx[rowDst + x] = a;
+                                cmpPx[rowDst + W + x] = bPx;
+                                cmpPx[rowDst + W * 2 + x] = new Color32(hr, hg, hb, 255);
+                            }
+                        }
+
+                        texCmp.SetPixels32(cmpPx);
+                        texCmp.Apply();
+                        File.WriteAllBytes(Path.Combine(outDir, $"gpu_{canonical}_compare.png"), texCmp.EncodeToPNG());
+
+                        item.magentaPixels = magenta;
+                        item.diffRatioOver15 = (float)diffOver15 / pxA.Length;
+                        item.passed = item.beltCount >= 2 && item.rollerCount >= 8 && item.magentaPixels == 0 && item.diffRatioOver15 > 0.001f;
+                    }
+                    catch (Exception ex)
+                    {
+                        item.passed = false;
+                        item.error = ex.ToString();
+                    }
+                    finally
+                    {
+                        if (inst != null) Object.DestroyImmediate(inst);
+                    }
+
+                    if (item.passed) report.passed++;
+                    else report.failed++;
+                    report.vehicles.Add(item);
+                }
+
+                string reportPath = Path.Combine(outDir, "gpu_probe_report.json");
+                File.WriteAllText(reportPath, JsonUtility.ToJson(report, true));
+                Debug.Log($"[VehicleDynamicsValidate] CaptureTrackedQaShotsFromCommandLine passed={report.passed} failed={report.failed} outDir={outDir} report={reportPath}");
+            }
+            finally
+            {
+                if (cam != null) cam.targetTexture = null;
+                if (rt != null)
+                {
+                    if (RenderTexture.active == rt) RenderTexture.active = null;
+                    rt.Release();
+                    Object.DestroyImmediate(rt);
+                }
+                if (texA != null) Object.DestroyImmediate(texA);
+                if (texB != null) Object.DestroyImmediate(texB);
+                if (texSide != null) Object.DestroyImmediate(texSide);
+                if (texCmp != null) Object.DestroyImmediate(texCmp);
+                if (groundMat != null) Object.DestroyImmediate(groundMat);
+
+                RenderSettings.ambientMode = prevAmbientMode;
+                RenderSettings.ambientSkyColor = prevSky;
+                RenderSettings.ambientEquatorColor = prevEquator;
+                RenderSettings.ambientGroundColor = prevGround;
+                RenderSettings.skybox = prevSkybox;
+                _ = tempScene;
+            }
+
+            if (Application.isBatchMode)
+            {
+                EditorApplication.Exit(report.failed == 0 ? 0 : 1);
+            }
+        }
+
+        private static Light CreateTrackedQaLight(string name, Color color, float intensity, LightShadows shadows, Quaternion rot)
+        {
+            var go = new GameObject(name);
+            go.transform.rotation = rot;
+            Light l = go.AddComponent<Light>();
+            l.type = LightType.Directional;
+            l.color = color;
+            l.intensity = intensity;
+            l.shadows = shadows;
+            l.shadowStrength = 0.78f;
+            return l;
+        }
+
+        private static Bounds ComputeHierarchyBounds(GameObject root)
+        {
+            Renderer[] rends = root.GetComponentsInChildren<Renderer>(true);
+            bool has = false;
+            Bounds bounds = new Bounds(root.transform.position, Vector3.one);
+            for (int i = 0; i < rends.Length; i++)
+            {
+                if (rends[i] == null) continue;
+                if (!has)
+                {
+                    bounds = rends[i].bounds;
+                    has = true;
+                }
+                else
+                {
+                    bounds.Encapsulate(rends[i].bounds);
+                }
+            }
+
+            return bounds;
+        }
+
+        private static void RenderCameraToTexture(Camera cam, RenderTexture rt, Texture2D dst)
+        {
+            cam.Render();
+            cam.Render();
+            RenderTexture prev = RenderTexture.active;
+            RenderTexture.active = rt;
+            dst.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0);
+            dst.Apply();
+            RenderTexture.active = prev;
+        }
+
+        private static int CountMagentaPixels(Color32[] px)
+        {
+            int count = 0;
+            for (int i = 0; i < px.Length; i++)
+            {
+                Color32 c = px[i];
+                if (c.r > 200 && c.b > 200 && c.g < 60) count++;
+            }
+
+            return count;
         }
 
         private static float QuaternionMaxCompDiff(Quaternion a, Quaternion b)

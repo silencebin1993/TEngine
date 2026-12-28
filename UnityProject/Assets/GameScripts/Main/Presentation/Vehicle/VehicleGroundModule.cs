@@ -26,6 +26,10 @@ namespace BinGames.Presentation
         public float SampledRR;
         public byte Active;
         public byte Valid;
+        public float SampledC;
+        public float MaxCompression;
+        public float MaxExtension;
+        public float HullClearance;
     }
 
     /// <summary>
@@ -50,6 +54,9 @@ namespace BinGames.Presentation
             public byte HasSynthetic;
             public float3 SyntheticPos;
             public float SyntheticYawRad;
+            public float JounceMax;
+            public float DroopMax;
+            public float BellyClearance;
         }
 
         internal static Entry[] Entries = new Entry[16];
@@ -142,6 +149,21 @@ namespace BinGames.Presentation
             e.HasSynthetic = 1;
             e.SyntheticPos = worldPos;
             e.SyntheticYawRad = yawRad;
+        }
+
+        /// <summary>
+        /// 配置单台车辆的柔顺悬挂压缩/回弹行程与车腹净空预算（默认全 0，未调用时 100% 沿用旧 5 点刚体逻辑）。
+        /// </summary>
+        public static void SetChassisCompliance(int key, float jounceMax, float droopMax, float bellyClearance = 0.08f)
+        {
+            if (!IndexOfKey.TryGetValue(key, out int i))
+            {
+                return;
+            }
+            ref Entry e = ref Entries[i];
+            e.JounceMax = math.max(0f, jounceMax);
+            e.DroopMax = math.max(0f, droopMax);
+            e.BellyClearance = math.max(0f, bellyClearance);
         }
 
         public static void ClearSyntheticPose(int key)
@@ -247,6 +269,9 @@ namespace BinGames.Presentation
         public byte HasSynthetic;
         public byte SameRootAsBody;
         public byte Valid;
+        public float JounceMax;
+        public float DroopMax;
+        public float BellyClearance;
     }
 
     internal struct GroundSpringState
@@ -355,45 +380,119 @@ namespace BinGames.Presentation
             float2 center = n.WorldPos.xz;
 
             float hFL, hFR, hRL, hRR, hC;
-            if (SamplerIsFlat != 0)
-            {
-                hFL = 0f;
-                hFR = 0f;
-                hRL = 0f;
-                hRR = 0f;
-                hC = 0f;
-            }
-            else
-            {
-                Sampler.SampleSurface(center + fwd * hl - right * hw, out hFL, out _);
-                Sampler.SampleSurface(center + fwd * hl + right * hw, out hFR, out _);
-                Sampler.SampleSurface(center - fwd * hl - right * hw, out hRL, out _);
-                Sampler.SampleSurface(center - fwd * hl + right * hw, out hRR, out _);
-                Sampler.SampleSurface(center, out hC, out _);
-            }
-
-            float hFront = 0.5f * (hFL + hFR);
-            float hRear = 0.5f * (hRL + hRR);
-            float hLeft = 0.5f * (hFL + hRL);
-            float hRight = 0.5f * (hFR + hRR);
-
-            // Unity 左手系约定（同 VehicleRigSystem）：Pitch > 0 车头下沉，Roll > 0 向左倾
+            bool compliant = n.JounceMax > 1e-4f || n.DroopMax > 1e-4f;
+            float targetPitch;
+            float targetRoll;
+            float targetY;
+            float angleSettle = AngleSettleSeconds;
+            float heightSettle = HeightSettleSeconds;
             float maxPitchDeg = MaxPitchDegOverride > 0f ? MaxPitchDegOverride : MaxPitchDeg;
             float maxRollDeg = MaxRollDegOverride > 0f ? MaxRollDegOverride : MaxRollDeg;
             float maxPitchRad = math.radians(maxPitchDeg);
             float maxRollRad = math.radians(maxRollDeg);
-            float targetPitch = math.clamp(math.atan((hRear - hFront) / (2f * hl)), -maxPitchRad, maxPitchRad);
-            float targetRoll = math.clamp(math.atan((hRight - hLeft) / (2f * hw)), -maxRollRad, maxRollRad);
+            float hFM = 0f, hML = 0f, hMR = 0f, hRM = 0f;
+            float jounce = 0f, midBudget = 0f;
 
-            // 与刚体旋转 RotateX(Pitch)*RotateZ(Roll) 及下方托底保护统一使用 sin，避免大坡度下 tan-sin 造成虚高悬空
-            float targetSinP = math.sin(targetPitch);
-            float targetSinR = math.sin(targetRoll);
-            float targetY = 0.25f * (hFL + hFR + hRL + hRR);
-            targetY = math.max(targetY, hC);
-            targetY = math.max(targetY, hFL - (-hw * targetSinR - hl * targetSinP));
-            targetY = math.max(targetY, hFR - (hw * targetSinR - hl * targetSinP));
-            targetY = math.max(targetY, hRL - (-hw * targetSinR + hl * targetSinP));
-            targetY = math.max(targetY, hRR - (hw * targetSinR + hl * targetSinP));
+            if (!compliant)
+            {
+                if (SamplerIsFlat != 0)
+                {
+                    hFL = 0f;
+                    hFR = 0f;
+                    hRL = 0f;
+                    hRR = 0f;
+                    hC = 0f;
+                }
+                else
+                {
+                    Sampler.SampleSurface(center + fwd * hl - right * hw, out hFL, out _);
+                    Sampler.SampleSurface(center + fwd * hl + right * hw, out hFR, out _);
+                    Sampler.SampleSurface(center - fwd * hl - right * hw, out hRL, out _);
+                    Sampler.SampleSurface(center - fwd * hl + right * hw, out hRR, out _);
+                    Sampler.SampleSurface(center, out hC, out _);
+                }
+
+                float hFront = 0.5f * (hFL + hFR);
+                float hRear = 0.5f * (hRL + hRR);
+                float hLeft = 0.5f * (hFL + hRL);
+                float hRight = 0.5f * (hFR + hRR);
+
+                // Unity 左手系约定（同 VehicleRigSystem）：Pitch > 0 车头下沉，Roll > 0 向左倾
+                targetPitch = math.clamp(math.atan((hRear - hFront) / (2f * hl)), -maxPitchRad, maxPitchRad);
+                targetRoll = math.clamp(math.atan((hRight - hLeft) / (2f * hw)), -maxRollRad, maxRollRad);
+
+                // 与刚体旋转 RotateX(Pitch)*RotateZ(Roll) 及下方托底保护统一使用 sin，避免大坡度下 tan-sin 造成虚高悬空
+                float targetSinP = math.sin(targetPitch);
+                float targetSinR = math.sin(targetRoll);
+                targetY = 0.25f * (hFL + hFR + hRL + hRR);
+                targetY = math.max(targetY, hC);
+                targetY = math.max(targetY, hFL - (-hw * targetSinR - hl * targetSinP));
+                targetY = math.max(targetY, hFR - (hw * targetSinR - hl * targetSinP));
+                targetY = math.max(targetY, hRL - (-hw * targetSinR + hl * targetSinP));
+                targetY = math.max(targetY, hRR - (hw * targetSinR + hl * targetSinP));
+            }
+            else
+            {
+                if (SamplerIsFlat != 0)
+                {
+                    hFL = 0f;
+                    hFM = 0f;
+                    hFR = 0f;
+                    hML = 0f;
+                    hC = 0f;
+                    hMR = 0f;
+                    hRL = 0f;
+                    hRM = 0f;
+                    hRR = 0f;
+                }
+                else
+                {
+                    Sampler.SampleSurface(center + fwd * hl - right * hw, out hFL, out _);
+                    Sampler.SampleSurface(center + fwd * hl, out hFM, out _);
+                    Sampler.SampleSurface(center + fwd * hl + right * hw, out hFR, out _);
+                    Sampler.SampleSurface(center - right * hw, out hML, out _);
+                    Sampler.SampleSurface(center, out hC, out _);
+                    Sampler.SampleSurface(center + right * hw, out hMR, out _);
+                    Sampler.SampleSurface(center - fwd * hl - right * hw, out hRL, out _);
+                    Sampler.SampleSurface(center - fwd * hl, out hRM, out _);
+                    Sampler.SampleSurface(center - fwd * hl + right * hw, out hRR, out _);
+                }
+
+                // 正交 9 点最小二乘宏观支撑平面拟合
+                float hFront3 = (hFL + hFM + hFR) / 3f;
+                float hMid3 = (hML + hC + hMR) / 3f;
+                float hRear3 = (hRL + hRM + hRR) / 3f;
+                float hLeft3 = (hFL + hML + hRL) / 3f;
+                float hRight3 = (hFR + hMR + hRR) / 3f;
+                float hMean9 = (hFL + hFM + hFR + hML + hC + hMR + hRL + hRM + hRR) / 9f;
+
+                targetPitch = math.clamp(math.atan((hRear3 - hFront3) / (2f * hl)), -maxPitchRad, maxPitchRad);
+                targetRoll = math.clamp(math.atan((hRight3 - hLeft3) / (2f * hw)), -maxRollRad, maxRollRad);
+
+                // 悬挂容差解耦 + 大坡台阶/跨棱防卡底
+                float targetSinP = math.sin(targetPitch);
+                float targetSinR = math.sin(targetRoll);
+                jounce = math.max(0f, n.JounceMax);
+                midBudget = math.min(jounce, math.max(n.BellyClearance, 0.04f));
+
+                targetY = hMean9;
+                targetY = math.max(targetY, (hFL - jounce) - (-hw * targetSinR - hl * targetSinP));
+                targetY = math.max(targetY, (hFM - jounce) - (-hl * targetSinP));
+                targetY = math.max(targetY, (hFR - jounce) - (hw * targetSinR - hl * targetSinP));
+                targetY = math.max(targetY, (hML - midBudget) - (-hw * targetSinR));
+                targetY = math.max(targetY, hC - midBudget);
+                targetY = math.max(targetY, (hMR - midBudget) - (hw * targetSinR));
+                targetY = math.max(targetY, (hRL - jounce) - (-hw * targetSinR + hl * targetSinP));
+                targetY = math.max(targetY, (hRM - jounce) - (hl * targetSinP));
+                targetY = math.max(targetY, (hRR - jounce) - (hw * targetSinR + hl * targetSinP));
+
+                // 大坡台阶阶跃加速阻尼：缩短跨阶回稳时间，减少滞空与猛砸
+                float stepDiff = math.abs(hFront3 - hRear3);
+                float crestBump = math.max(0f, hMid3 - 0.5f * (hFront3 + hRear3));
+                float stepUrgency = math.saturate(math.max((stepDiff - 0.16f) / 0.25f, (crestBump - 0.06f) / 0.14f));
+                angleSettle = math.lerp(AngleSettleSeconds, 0.135f, stepUrgency);
+                heightSettle = math.lerp(HeightSettleSeconds, 0.105f, stepUrgency);
+            }
 
             if (s.Init == 0)
             {
@@ -407,8 +506,8 @@ namespace BinGames.Presentation
             }
             else if (Dt > 0f)
             {
-                float omegaAngle = 4.74f / AngleSettleSeconds;
-                float omegaHeight = 4.74f / HeightSettleSeconds;
+                float omegaAngle = 4.74f / angleSettle;
+                float omegaHeight = 4.74f / heightSettle;
                 Spring(ref s.GroundPitch, ref s.GroundPitchVel, targetPitch, omegaAngle, Dt);
                 Spring(ref s.GroundRoll, ref s.GroundRollVel, targetRoll, omegaAngle, Dt);
                 Spring(ref s.GroundY, ref s.GroundYVel, targetY, omegaHeight, Dt);
@@ -417,33 +516,105 @@ namespace BinGames.Presentation
             s.GroundPitch = math.clamp(s.GroundPitch, -maxPitchRad, maxPitchRad);
             s.GroundRoll = math.clamp(s.GroundRoll, -maxRollRad, maxRollRad);
 
-            // 刚性托底保护：按当前弹簧俯仰/侧倾角校验 5 个车底采样点，确保始终 >= 地面 - 0.02 m
             float sinP = math.sin(s.GroundPitch);
             float sinR = math.sin(s.GroundRoll);
-            float reqMinY = hC;
-            reqMinY = math.max(reqMinY, hFL - (-hw * sinR - hl * sinP));
-            reqMinY = math.max(reqMinY, hFR - (hw * sinR - hl * sinP));
-            reqMinY = math.max(reqMinY, hRL - (-hw * sinR + hl * sinP));
-            reqMinY = math.max(reqMinY, hRR - (hw * sinR + hl * sinP));
-            float floorY = reqMinY - (MaxPenetration - 1e-4f);
-            if (s.GroundY < floorY)
-            {
-                s.GroundY = floorY;
-                if (s.GroundYVel < 0f)
-                {
-                    s.GroundYVel = 0f;
-                }
-            }
+            float minClearance;
+            float hullClr;
+            float maxComp = 0f;
+            float maxExt = 0f;
 
-            float minClearance = math.min(
-                s.GroundY - hC,
-                math.min(
+            if (!compliant)
+            {
+                // 刚性托底保护：按当前弹簧俯仰/侧倾角校验 5 个车底采样点，确保始终 >= 地面 - 0.02 m
+                float reqMinY = hC;
+                reqMinY = math.max(reqMinY, hFL - (-hw * sinR - hl * sinP));
+                reqMinY = math.max(reqMinY, hFR - (hw * sinR - hl * sinP));
+                reqMinY = math.max(reqMinY, hRL - (-hw * sinR + hl * sinP));
+                reqMinY = math.max(reqMinY, hRR - (hw * sinR + hl * sinP));
+                float floorY = reqMinY - (MaxPenetration - 1e-4f);
+                if (s.GroundY < floorY)
+                {
+                    s.GroundY = floorY;
+                    if (s.GroundYVel < 0f)
+                    {
+                        s.GroundYVel = 0f;
+                    }
+                }
+
+                minClearance = math.min(
+                    s.GroundY - hC,
                     math.min(
-                        (s.GroundY + (-hw * sinR - hl * sinP)) - hFL,
-                        (s.GroundY + (hw * sinR - hl * sinP)) - hFR),
-                    math.min(
-                        (s.GroundY + (-hw * sinR + hl * sinP)) - hRL,
-                        (s.GroundY + (hw * sinR + hl * sinP)) - hRR)));
+                        math.min(
+                            (s.GroundY + (-hw * sinR - hl * sinP)) - hFL,
+                            (s.GroundY + (hw * sinR - hl * sinP)) - hFR),
+                        math.min(
+                            (s.GroundY + (-hw * sinR + hl * sinP)) - hRL,
+                            (s.GroundY + (hw * sinR + hl * sinP)) - hRR)));
+                hullClr = minClearance;
+            }
+            else
+            {
+                // 硬限位托底保护（Bump-Stop）：按当前 sinP/sinR 校验 9 点不穿透允许压缩预算
+                float offFL = -hw * sinR - hl * sinP;
+                float offFM = -hl * sinP;
+                float offFR = hw * sinR - hl * sinP;
+                float offML = -hw * sinR;
+                float offMR = hw * sinR;
+                float offRL = -hw * sinR + hl * sinP;
+                float offRM = hl * sinP;
+                float offRR = hw * sinR + hl * sinP;
+
+                float reqMinY = hC - midBudget;
+                reqMinY = math.max(reqMinY, (hFL - jounce) - offFL);
+                reqMinY = math.max(reqMinY, (hFM - jounce) - offFM);
+                reqMinY = math.max(reqMinY, (hFR - jounce) - offFR);
+                reqMinY = math.max(reqMinY, (hML - midBudget) - offML);
+                reqMinY = math.max(reqMinY, (hMR - midBudget) - offMR);
+                reqMinY = math.max(reqMinY, (hRL - jounce) - offRL);
+                reqMinY = math.max(reqMinY, (hRM - jounce) - offRM);
+                reqMinY = math.max(reqMinY, (hRR - jounce) - offRR);
+
+                float floorY = reqMinY - (MaxPenetration - 1e-4f);
+                if (s.GroundY < floorY)
+                {
+                    s.GroundY = floorY;
+                    if (s.GroundYVel < 0f)
+                    {
+                        s.GroundYVel = 0f;
+                    }
+                }
+
+                float cFL = (s.GroundY + offFL) - hFL;
+                float cFM = (s.GroundY + offFM) - hFM;
+                float cFR = (s.GroundY + offFR) - hFR;
+                float cML = (s.GroundY + offML) - hML;
+                float cC = s.GroundY - hC;
+                float cMR = (s.GroundY + offMR) - hMR;
+                float cRL = (s.GroundY + offRL) - hRL;
+                float cRM = (s.GroundY + offRM) - hRM;
+                float cRR = (s.GroundY + offRR) - hRR;
+
+                AccumulateTravel(cFL, ref maxComp, ref maxExt);
+                AccumulateTravel(cFM, ref maxComp, ref maxExt);
+                AccumulateTravel(cFR, ref maxComp, ref maxExt);
+                AccumulateTravel(cML, ref maxComp, ref maxExt);
+                AccumulateTravel(cC, ref maxComp, ref maxExt);
+                AccumulateTravel(cMR, ref maxComp, ref maxExt);
+                AccumulateTravel(cRL, ref maxComp, ref maxExt);
+                AccumulateTravel(cRM, ref maxComp, ref maxExt);
+                AccumulateTravel(cRR, ref maxComp, ref maxExt);
+
+                hullClr = cC + midBudget;
+                hullClr = math.min(hullClr, cFL + jounce);
+                hullClr = math.min(hullClr, cFM + jounce);
+                hullClr = math.min(hullClr, cFR + jounce);
+                hullClr = math.min(hullClr, cML + midBudget);
+                hullClr = math.min(hullClr, cMR + midBudget);
+                hullClr = math.min(hullClr, cRL + jounce);
+                hullClr = math.min(hullClr, cRM + jounce);
+                hullClr = math.min(hullClr, cRR + jounce);
+                minClearance = hullClr;
+            }
 
             if (SamplerIsFlat != 0
                 && math.abs(s.GroundY) < SettleEpsilon
@@ -482,6 +653,10 @@ namespace BinGames.Presentation
                 SampledRR = hRR,
                 Active = s.Active,
                 Valid = 1,
+                SampledC = hC,
+                MaxCompression = maxComp,
+                MaxExtension = maxExt,
+                HullClearance = hullClr,
             };
 
             quaternion groundLocalRot = math.mul(quaternion.RotateX(s.GroundPitch), quaternion.RotateZ(s.GroundRoll));
@@ -515,6 +690,18 @@ namespace BinGames.Presentation
                     WriteB = 0,
                     Valid = 1,
                 };
+            }
+        }
+
+        private static void AccumulateTravel(float clearance, ref float maxComp, ref float maxExt)
+        {
+            if (clearance < 0f)
+            {
+                maxComp = math.max(maxComp, -clearance);
+            }
+            else
+            {
+                maxExt = math.max(maxExt, clearance);
             }
         }
 
@@ -827,6 +1014,9 @@ namespace BinGames.Presentation
                     HasSynthetic = e.HasSynthetic,
                     SameRootAsBody = e.SameRootAsBody,
                     Valid = e.BodyNode != null ? (byte)1 : (byte)0,
+                    JounceMax = e.JounceMax,
+                    DroopMax = e.DroopMax,
+                    BellyClearance = e.BellyClearance,
                 };
                 _states[i] = VehicleGroundSystem.States[i];
             }

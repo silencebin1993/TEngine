@@ -35,6 +35,10 @@ namespace BinGames.Presentation
         public const string TrackScrollShader = "BinGames/UrpTrackScrollLit";
         public static readonly int TrackScrollPropId = Shader.PropertyToID("_TrackScroll");
         public static readonly int TrackTileLengthPropId = Shader.PropertyToID("_TrackTileLength");
+        public static readonly int TrackDeformOffsetPropId = Shader.PropertyToID("_TrackDeformOffset");
+        public static readonly int TrackDeformParamsPropId = Shader.PropertyToID("_TrackDeformParams");
+        public static readonly int FootConformHeightsPropId = Shader.PropertyToID("_FootConformHeights");
+        public static readonly int FootConformParamsPropId = Shader.PropertyToID("_FootConformParams");
 
         public static bool IsBuiltIn => GraphicsSettings.currentRenderPipeline == null;
 

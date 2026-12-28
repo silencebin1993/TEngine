@@ -26,6 +26,9 @@ namespace BinGames.PresentationLab
         BigStepsView = 7,
         BigWaveView = 8,
         CrossMogulView = 9,
+        WheelDeformCloseUp = 10,
+        TrackDeformCloseUp = 11,
+        SlopeStepsCloseUp = 12,
     }
 
     /// <summary>单台地形演示车的只读检查快照（供验证器与 HUD 读取）。</summary>
@@ -48,6 +51,10 @@ namespace BinGames.PresentationLab
         public float GroundPitchDeg;
         public float GroundRollDeg;
         public float UnderbodyClearance;
+        public float MaxCompression;
+        public float MaxExtension;
+        public float MaxAxleAngleDeg;
+        public float MaxTrackBeltDeform;
     }
 
     /// <summary>
@@ -107,8 +114,8 @@ namespace BinGames.PresentationLab
         private const float LaneDriveZMax = 33.5f;
         private const float LaneVatPhaseSpeedScale = 0.45f;
 
-        private const int TerrainSegX = 48;
-        private const int TerrainSegZ = 144;
+        private const int TerrainSegX = 160;
+        private const int TerrainSegZ = 240;
 
         private static readonly int VatPhasePropId = Shader.PropertyToID("_VatPhase");
         private static readonly int VatSpeedPropId = Shader.PropertyToID("_VatSpeed");
@@ -196,17 +203,17 @@ namespace BinGames.PresentationLab
         private static readonly ChassisSpec[] ChassisSpecs =
         {
             // 轮式：长 1.80m × 宽 1.51m × 高 0.69m，轮距 1.30m、轴距 1.32m，minY = 0.0m
-            new ChassisSpec("mch_player_wheeled_base", "Wheeled", WheeledPrefabPath, VehicleArchetype.Wheel, -11.6f, 0.90f, 0.755f, 0f, false, false, true, 2.7f),
+            new ChassisSpec("mch_player_wheeled_base", "Wheeled", WheeledPrefabPath, VehicleArchetype.Wheel, MicroReliefSurfaceSampler.LabLaneOffset0, 0.90f, 0.755f, 0f, false, false, true, 2.7f),
             // 履带：长 1.95m × 宽 1.52m × 高 0.72m，minY = 0.0m
-            new ChassisSpec("mch_player_tracked_base", "Tracked", TrackedPrefabPath, VehicleArchetype.Track, -7.1f, 0.975f, 0.761f, 0f, false, false, true, 2.35f),
+            new ChassisSpec("mch_player_tracked_base", "Tracked", TrackedPrefabPath, VehicleArchetype.Track, MicroReliefSurfaceSampler.LabLaneOffset1, 0.975f, 0.761f, 0f, false, false, true, 2.35f),
             // 掘进：长 2.51m × 宽 1.54m × 高 0.75m，minY = 0.0m
-            new ChassisSpec("mch_player_burrow_base", "Burrow", BurrowPrefabPath, VehicleArchetype.Track, -2.6f, 1.253f, 0.769f, 0f, false, false, true, 2.05f),
+            new ChassisSpec("mch_player_burrow_base", "Burrow", BurrowPrefabPath, VehicleArchetype.Track, MicroReliefSurfaceSampler.LabLaneOffset2, 1.253f, 0.769f, 0f, false, false, true, 2.05f),
             // 悬浮：长 3.15m × 宽 2.48m × 高 0.74m，minY = 0.0m（基础抬升 0.08m，起伏振幅 0.035m <= 0.04m）
-            new ChassisSpec("mch_player_hover_base", "Hover", HoverPrefabPath, VehicleArchetype.Hover, 2.0f, 1.575f, 1.24f, 0f, true, false, true, 2.55f),
+            new ChassisSpec("mch_player_hover_base", "Hover", HoverPrefabPath, VehicleArchetype.Hover, MicroReliefSurfaceSampler.LabLaneOffset3, 1.575f, 1.24f, 0f, true, false, true, 2.55f),
             // 六足 VAT：长 2.79m × 宽 3.28m × 高 1.17m，m_LocalAABB minY = 0.0m（4-Submesh 共享材质零克隆）
-            new ChassisSpec("mch_player_legged_base", "Legged", LeggedPrefabPath, VehicleArchetype.Track, 6.9f, 1.395f, 1.64f, 0f, false, true, false, 2.2f),
+            new ChassisSpec("mch_player_legged_base", "Legged", LeggedPrefabPath, VehicleArchetype.Track, MicroReliefSurfaceSampler.LabLaneOffset4, 1.395f, 1.64f, 0f, false, true, false, 2.2f),
             // 巨像：长 2.80m × 宽 2.19m × 高 0.91m，minY = 0.0m
-            new ChassisSpec("mch_player_colossus_base", "Colossus", ColossusPrefabPath, VehicleArchetype.Track, 11.6f, 1.398f, 1.095f, 0f, false, false, true, 1.95f),
+            new ChassisSpec("mch_player_colossus_base", "Colossus", ColossusPrefabPath, VehicleArchetype.Track, MicroReliefSurfaceSampler.LabLaneOffset5, 1.398f, 1.095f, 0f, false, false, true, 1.95f),
         };
 
         // 4 块地形 × 6 底盘初始错峰相位：保证首帧、45 帧及任意时刻都能同时看到爬坡、平台、阶梯、波峰波谷与显著侧倾
@@ -246,6 +253,10 @@ namespace BinGames.PresentationLab
         public float MaxDemoAbsPitchDeg { get; private set; }
         public float MaxDemoAbsRollDeg { get; private set; }
         public float MinDemoUnderbodyClearance { get; private set; }
+        public float MaxDemoWheelCompression { get; private set; }
+        public float MaxDemoWheelExtension { get; private set; }
+        public float MaxDemoAxleAngleDeg { get; private set; }
+        public float MaxDemoTrackBeltDeform { get; private set; }
         public IReadOnlyList<DemoChassisInfo> DemoChassisSummary => _demoSummary;
 
         private Transform _content;
@@ -322,6 +333,9 @@ namespace BinGames.PresentationLab
             public float PrevZ;
             public float WheelAngleDeg;
             public float SpinAngleDeg;
+            public ChassisDeformationRig DeformRig;
+            public bool HasPositionOverride;
+            public float OverrideZ;
         }
 
         private void OnEnable()
@@ -388,6 +402,11 @@ namespace BinGames.PresentationLab
         public void Clear()
         {
             UnregisterLabVehicles();
+            for (int i = 0; i < _laneDemos.Count; i++)
+            {
+                _laneDemos[i].DeformRig?.Dispose();
+                _laneDemos[i].DeformRig = null;
+            }
             if (_content != null)
             {
                 Kill(_content.gameObject);
@@ -426,6 +445,10 @@ namespace BinGames.PresentationLab
             MaxDemoAbsPitchDeg = 0f;
             MaxDemoAbsRollDeg = 0f;
             MinDemoUnderbodyClearance = 0f;
+            MaxDemoWheelCompression = 0f;
+            MaxDemoWheelExtension = 0f;
+            MaxDemoAxleAngleDeg = 0f;
+            MaxDemoTrackBeltDeform = 0f;
             LabCamera = null;
             _content = null;
             _appliedPreset = (LabCameraPreset)(-1);
@@ -449,6 +472,12 @@ namespace BinGames.PresentationLab
                 var frame = new PresentationFrame(clampedReal, gameDt, _simTicks / 60.0, _simTicks, alpha,
                     Paused, true, "vehicle_lab", LabCamera, 1f, SlowMotion, _simSeconds);
                 GroundModule.Tick(frame);
+
+                MicroReliefSurfaceSampler activeSampler = GroundModule.ActiveSampler;
+                for (int i = 0; i < _laneDemos.Count; i++)
+                {
+                    _laneDemos[i].DeformRig?.Update(gameDt, in activeSampler);
+                }
             }
 
             RefreshDemoTelemetry();
@@ -456,7 +485,108 @@ namespace BinGames.PresentationLab
             _hudText = $"M3 Vehicle Dynamics Lab (4 Terrains x 6 Chassis = {LaneDemoVehicleCount})\n" +
                        $"Paused={Paused}  SlowMo={SlowMotion:F2}  Preset={CameraPreset}  SimTime={_simSeconds:F2}s\n" +
                        $"TiltLimit={LabTiltMaxPitchDeg:F0}/{LabTiltMaxRollDeg:F0} deg  Max|P|={MaxDemoAbsPitchDeg:F1}  Max|R|={MaxDemoAbsRollDeg:F1}  MinClr={MinDemoUnderbodyClearance:F3}m\n" +
+                       $"Deform: WComp={MaxDemoWheelCompression:F3}m WExt={MaxDemoWheelExtension:F3}m Axle={MaxDemoAxleAngleDeg:F1}deg Belt={MaxDemoTrackBeltDeform:F3}m\n" +
                        $"GroundJobs={GroundModule?.LastJobCount ?? 0}  Stress={StressUnitCount} (Formal={StressZoneUsingFormalAssets})  VAT={VatUnitCount} (Shared={VatAllInstancesShareMaterials})";
+        }
+
+        /// <summary>将指定地形×底盘的演示车临时定位到指定世界 Z（供离屏特写拍图稳定压石/阶梯，不污染正常 Play 循环）。</summary>
+        public bool SnapDemoVehicleZ(int terrainIndex, int chassisIndex, float zWorld, bool freezePosition = true)
+        {
+            for (int i = 0; i < _laneDemos.Count; i++)
+            {
+                DemoVehicle v = _laneDemos[i];
+                if (v.TerrainIndex == terrainIndex && v.ChassisIndex == chassisIndex)
+                {
+                    v.HasPositionOverride = freezePosition;
+                    v.OverrideZ = zWorld;
+                    v.PrevZ = zWorld;
+                    if (v.Root != null)
+                    {
+                        v.Root.localPosition = new Vector3(v.LaneX, 0f, zWorld);
+                    }
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>解除全部临时车辆定位覆盖，恢复正常往返行驶。</summary>
+        public void ClearDemoPositionOverrides()
+        {
+            for (int i = 0; i < _laneDemos.Count; i++)
+            {
+                _laneDemos[i].HasPositionOverride = false;
+            }
+        }
+
+        /// <summary>将相机贴地动态对准 3 个底盘形变特写机位之一；targetVehicleIndex &lt; 0 时自动匹配默认示范车。</summary>
+        public void SnapCameraToDeformPreset(LabCameraPreset preset, int targetVehicleIndex = -1)
+        {
+            CameraPreset = preset;
+            _appliedPreset = preset;
+            if (LabCamera == null)
+            {
+                return;
+            }
+
+            MicroReliefSurfaceSampler sampler = GroundModule != null ? GroundModule.ActiveSampler : MicroReliefSurfaceSampler.CreateCompositeLab();
+            switch (preset)
+            {
+                case LabCameraPreset.WheelDeformCloseUp:
+                {
+                    DemoVehicle v = FindDemoVehicle(targetVehicleIndex, 0, 0);
+                    Vector3 basePos = v != null && v.Root != null ? v.Root.position : new Vector3(-59.6f, 0f, 14.94f);
+                    // 对准左前轮外侧（模型 +X->+Z, +Z->-X，左前轮位于 root + (-0.65, y, +0.66)）
+                    Vector3 wheelXZ = new Vector3(basePos.x - 0.65f, 0f, basePos.z + 0.66f);
+                    sampler.SampleSurface(new float2(wheelXZ.x, wheelXZ.z), out float gy, out _);
+                    Vector3 target = new Vector3(wheelXZ.x + 0.12f, gy + 0.25f, wheelXZ.z - 0.12f);
+                    LabCamera.orthographic = false;
+                    LabCamera.fieldOfView = 32f;
+                    LabCamera.transform.position = new Vector3(wheelXZ.x - 2.05f, gy + 0.56f, wheelXZ.z + 1.32f);
+                    LabCamera.transform.LookAt(target, Vector3.up);
+                    break;
+                }
+                case LabCameraPreset.TrackDeformCloseUp:
+                {
+                    DemoVehicle v = FindDemoVehicle(targetVehicleIndex, 0, 1);
+                    Vector3 basePos = v != null && v.Root != null ? v.Root.position : new Vector3(-55.1f, 0f, 15.6f);
+                    // 对准左侧履带负重轮底面与石头拱弯接触区
+                    float trackSideX = basePos.x - 0.55f;
+                    sampler.SampleSurface(new float2(trackSideX, basePos.z), out float gy, out _);
+                    Vector3 target = new Vector3(trackSideX + 0.08f, gy + 0.24f, basePos.z);
+                    LabCamera.orthographic = false;
+                    LabCamera.fieldOfView = 32f;
+                    LabCamera.transform.position = new Vector3(trackSideX - 2.25f, gy + 0.50f, basePos.z + 1.05f);
+                    LabCamera.transform.LookAt(target, Vector3.up);
+                    break;
+                }
+                case LabCameraPreset.SlopeStepsCloseUp:
+                {
+                    float slopeCenterX = 0.5f * (MicroReliefSurfaceSampler.LabSlopeXMin + MicroReliefSurfaceSampler.LabSlopeXMax);
+                    sampler.SampleSurface(new float2(slopeCenterX, 9.5f), out float gyMid, out _);
+                    LabCamera.orthographic = false;
+                    LabCamera.fieldOfView = 38f;
+                    LabCamera.transform.position = new Vector3(slopeCenterX + 16.5f, gyMid + 4.8f, 3.8f);
+                    LabCamera.transform.LookAt(new Vector3(slopeCenterX - 3.0f, gyMid + 0.35f, 10.6f), Vector3.up);
+                    break;
+                }
+            }
+        }
+
+        private DemoVehicle FindDemoVehicle(int explicitIndex, int terrainIndex, int chassisIndex)
+        {
+            if (explicitIndex >= 0 && explicitIndex < _laneDemos.Count)
+            {
+                return _laneDemos[explicitIndex];
+            }
+            for (int i = 0; i < _laneDemos.Count; i++)
+            {
+                if (_laneDemos[i].TerrainIndex == terrainIndex && _laneDemos[i].ChassisIndex == chassisIndex)
+                {
+                    return _laneDemos[i];
+                }
+            }
+            return _laneDemos.Count > 0 ? _laneDemos[0] : null;
         }
 
         /// <summary>切换预设机位。</summary>
@@ -510,7 +640,7 @@ namespace BinGames.PresentationLab
                 case LabCameraPreset.SteepSlopeView:
                     LabCamera.orthographic = false;
                     LabCamera.fieldOfView = 40f;
-                    LabCamera.transform.position = new Vector3(-21.0f, 11.5f, -6.5f);
+                    LabCamera.transform.position = new Vector3(-20.0f, 14.5f, -5.0f);
                     LabCamera.transform.LookAt(new Vector3(-48.0f, 1.5f, 17.5f));
                     break;
                 case LabCameraPreset.BigStepsView:
@@ -530,6 +660,11 @@ namespace BinGames.PresentationLab
                     LabCamera.fieldOfView = 40f;
                     LabCamera.transform.position = new Vector3(73.0f, 10.0f, -4.0f);
                     LabCamera.transform.LookAt(new Vector3(48.0f, 0.8f, 16.5f));
+                    break;
+                case LabCameraPreset.WheelDeformCloseUp:
+                case LabCameraPreset.TrackDeformCloseUp:
+                case LabCameraPreset.SlopeStepsCloseUp:
+                    SnapCameraToDeformPreset(preset);
                     break;
             }
         }
@@ -555,6 +690,9 @@ namespace BinGames.PresentationLab
                     case KeyCode.Alpha8: ApplyCameraPreset(LabCameraPreset.BigStepsView); break;
                     case KeyCode.Alpha9: ApplyCameraPreset(LabCameraPreset.BigWaveView); break;
                     case KeyCode.Alpha0: ApplyCameraPreset(LabCameraPreset.CrossMogulView); break;
+                    case KeyCode.Minus: ApplyCameraPreset(LabCameraPreset.WheelDeformCloseUp); break;
+                    case KeyCode.Equals: ApplyCameraPreset(LabCameraPreset.TrackDeformCloseUp); break;
+                    case KeyCode.Backslash: ApplyCameraPreset(LabCameraPreset.SlopeStepsCloseUp); break;
                     case KeyCode.P: Paused = !Paused; break;
                     case KeyCode.H: ShowHud = !ShowHud; break;
                 }
@@ -563,18 +701,18 @@ namespace BinGames.PresentationLab
             const float panelX = 10f;
             const float panelY = 10f;
             const float panelW = 680f;
-            const float panelH = 152f;
+            const float panelH = 192f;
             GUI.Box(new Rect(panelX, panelY, panelW, panelH), GUIContent.none);
-            GUI.Label(new Rect(panelX + 10f, panelY + 6f, panelW - 20f, 76f), _hudText);
+            GUI.Label(new Rect(panelX + 10f, panelY + 6f, panelW - 20f, 88f), _hudText);
 
-            float btnY1 = panelY + 86f;
+            float btnY1 = panelY + 98f;
             DrawPresetButton(panelX + 10f, btnY1, 126f, "1 Overview", LabCameraPreset.Overview);
             DrawPresetButton(panelX + 142f, btnY1, 126f, "2 Track4", LabCameraPreset.CompositeTrack);
             DrawPresetButton(panelX + 274f, btnY1, 126f, "3 StepClose", LabCameraPreset.StepCloseUp);
             DrawPresetButton(panelX + 406f, btnY1, 126f, "4 Vat100", LabCameraPreset.VatLegion);
             DrawPresetButton(panelX + 538f, btnY1, 130f, "5 Stress120", LabCameraPreset.Stress120);
 
-            float btnY2 = panelY + 116f;
+            float btnY2 = panelY + 128f;
             DrawPresetButton(panelX + 10f, btnY2, 92f, "6 VatClose", LabCameraPreset.VatCloseUp);
             DrawPresetButton(panelX + 106f, btnY2, 86f, "7 Slope", LabCameraPreset.SteepSlopeView);
             DrawPresetButton(panelX + 196f, btnY2, 86f, "8 Steps", LabCameraPreset.BigStepsView);
@@ -597,6 +735,11 @@ namespace BinGames.PresentationLab
             {
                 SlowMotion = 1.0f;
             }
+
+            float btnY3 = panelY + 158f;
+            DrawPresetButton(panelX + 10f, btnY3, 148f, "- WheelDeform", LabCameraPreset.WheelDeformCloseUp);
+            DrawPresetButton(panelX + 164f, btnY3, 148f, "= TrackDeform", LabCameraPreset.TrackDeformCloseUp);
+            DrawPresetButton(panelX + 318f, btnY3, 148f, "\\ SlopeSteps", LabCameraPreset.SlopeStepsCloseUp);
         }
 
         private void DrawPresetButton(float x, float y, float w, string label, LabCameraPreset preset)
@@ -863,6 +1006,7 @@ namespace BinGames.PresentationLab
             }
 
             var mesh = new Mesh { name = name, hideFlags = HideFlags.DontSave };
+            mesh.indexFormat = IndexFormat.UInt32;
             mesh.vertices = verts;
             mesh.uv = uvs;
             mesh.normals = norms;
@@ -874,6 +1018,48 @@ namespace BinGames.PresentationLab
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             Material laneMat = CreateMetricTrackMaterial(name + "_Mat", color, isStepLane);
             go.AddComponent<MeshRenderer>().sharedMaterial = laneMat;
+
+            // 同源微观路障标识层（每地形合并为 1 个石头盖帽网格 + 1 个泥沟内衬网格，+3mm 微浮防闪烁，零 DrawCall 爆炸）
+            var stoneTris = new List<int>(256);
+            var ditchTris = new List<int>(256);
+            for (int r = 0; r < segZ; r++)
+            {
+                float z0 = Mathf.Lerp(zMin, zMax, (float)r / segZ);
+                float z1 = Mathf.Lerp(zMin, zMax, (float)(r + 1) / segZ);
+                float cz = 0.5f * (z0 + z1);
+                for (int c = 0; c < segX; c++)
+                {
+                    float x0 = Mathf.Lerp(xMin, xMax, (float)c / segX);
+                    float x1 = Mathf.Lerp(xMin, xMax, (float)(c + 1) / segX);
+                    float cx = 0.5f * (x0 + x1);
+                    float micro = MicroReliefSurfaceSampler.SampleCompositeLabMicroFeature(new float2(cx, cz));
+                    if (micro > 0.018f || micro < -0.018f)
+                    {
+                        int a = r * cols + c;
+                        int b = a + 1;
+                        int d = a + cols;
+                        int e = d + 1;
+                        List<int> dst = micro > 0.018f ? stoneTris : ditchTris;
+                        dst.Add(a);
+                        dst.Add(d);
+                        dst.Add(b);
+                        dst.Add(b);
+                        dst.Add(d);
+                        dst.Add(e);
+                    }
+                }
+            }
+
+            if (stoneTris.Count > 0)
+            {
+                Material stoneMat = PresentationMaterials.Get(PresentationMaterialUse.Lit, new Color(0.56f, 0.50f, 0.43f));
+                BuildMicroOverlayMesh(name + "_StoneCaps", verts, norms, stoneTris, 0.003f, stoneMat);
+            }
+            if (ditchTris.Count > 0)
+            {
+                Material ditchMat = PresentationMaterials.Get(PresentationMaterialUse.Lit, new Color(0.16f, 0.13f, 0.10f));
+                BuildMicroOverlayMesh(name + "_DitchLinings", verts, norms, ditchTris, 0.003f, ditchMat);
+            }
 
             // 多级大阶梯按采样器常量自动绘制 6 条明黄阶缘警示条，紧贴曲面避免穿插
             if (isStepLane)
@@ -1003,6 +1189,52 @@ namespace BinGames.PresentationLab
             go.AddComponent<MeshRenderer>().sharedMaterial = mat;
         }
 
+        private void BuildMicroOverlayMesh(
+            string overlayName,
+            Vector3[] baseVerts,
+            Vector3[] baseNorms,
+            List<int> sourceTris,
+            float liftY,
+            Material mat)
+        {
+            var remap = new int[baseVerts.Length];
+            for (int i = 0; i < remap.Length; i++)
+            {
+                remap[i] = -1;
+            }
+            var outVerts = new List<Vector3>(sourceTris.Count / 2);
+            var outNorms = new List<Vector3>(sourceTris.Count / 2);
+            var outTris = new int[sourceTris.Count];
+
+            for (int i = 0; i < sourceTris.Count; i++)
+            {
+                int srcIdx = sourceTris[i];
+                int dstIdx = remap[srcIdx];
+                if (dstIdx < 0)
+                {
+                    dstIdx = outVerts.Count;
+                    remap[srcIdx] = dstIdx;
+                    Vector3 v = baseVerts[srcIdx];
+                    v.y += liftY;
+                    outVerts.Add(v);
+                    outNorms.Add(baseNorms[srcIdx]);
+                }
+                outTris[i] = dstIdx;
+            }
+
+            var mesh = new Mesh { name = overlayName + "_Mesh", hideFlags = HideFlags.DontSave };
+            mesh.indexFormat = IndexFormat.UInt32;
+            mesh.SetVertices(outVerts);
+            mesh.SetNormals(outNorms);
+            mesh.triangles = outTris;
+            mesh.RecalculateBounds();
+            _ownedMeshes.Add(mesh);
+
+            GameObject go = CreateDontSaveObject(overlayName, _content);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            go.AddComponent<MeshRenderer>().sharedMaterial = mat;
+        }
+
         private void BuildFlatSlab(string name, Vector3 pos, Vector3 scale, Color color)
         {
             var mesh = new Mesh { name = name + "_Mesh", hideFlags = HideFlags.DontSave };
@@ -1092,6 +1324,20 @@ namespace BinGames.PresentationLab
                     v.Root.localPosition = new Vector3(laneX, 0f, initZ);
 
                     VehicleGroundSystem.Register(v.Key, this, chassis.HalfLength, chassis.HalfWidth, chassis.Archetype, v.BodyPivot, v.Root);
+                    GetChassisCompliance(chassis.Label, out float jounce, out float droop, out float bellyClearance);
+                    VehicleGroundSystem.SetChassisCompliance(v.Key, jounce, droop, bellyClearance);
+
+                    var deformRig = new ChassisDeformationRig();
+                    ChassisDeformKind deformKind = ResolveChassisDeformKind(chassis);
+                    deformRig.Bind(
+                        v.ModelNode,
+                        deformKind,
+                        createWheeledAxleLinks: true,
+                        leggedVatRenderer: chassis.IsLeggedVat ? v.VatRenderer : null,
+                        halfLength: chassis.HalfLength,
+                        halfWidth: chassis.HalfWidth);
+                    v.DeformRig = deformRig;
+
                     _laneDemos.Add(v);
                     _demoSummary.Add(new DemoChassisInfo
                     {
@@ -1440,16 +1686,56 @@ namespace BinGames.PresentationLab
             };
         }
 
+        private static void GetChassisCompliance(string label, out float jounce, out float droop, out float bellyClearance)
+        {
+            switch (label)
+            {
+                case "Wheeled":
+                    jounce = 0.10f; droop = 0.12f; bellyClearance = 0.10f;
+                    break;
+                case "Colossus":
+                    jounce = 0.115f; droop = 0.090f; bellyClearance = 0.09f;
+                    break;
+                case "Hover":
+                    jounce = 0.09f; droop = 0.08f; bellyClearance = 0.08f;
+                    break;
+                case "Legged":
+                    jounce = 0.12f; droop = 0.12f; bellyClearance = 0.12f;
+                    break;
+                default: // Tracked / Burrow
+                    jounce = 0.095f; droop = 0.075f; bellyClearance = 0.07f;
+                    break;
+            }
+        }
+
+        private static ChassisDeformKind ResolveChassisDeformKind(ChassisSpec spec)
+        {
+            if (spec.IsLeggedVat) return ChassisDeformKind.LeggedVat;
+            if (spec.IsHover) return ChassisDeformKind.Hover;
+            if (spec.Archetype == VehicleArchetype.Wheel) return ChassisDeformKind.Wheeled;
+            return ChassisDeformKind.Tracked;
+        }
+
         private void UpdateLaneDemos(float gameDt)
         {
             _mpb ??= new MaterialPropertyBlock();
             for (int i = 0; i < _laneDemos.Count; i++)
             {
                 DemoVehicle v = _laneDemos[i];
-                float range = Mathf.Max(0.1f, v.ZMax - v.ZMin);
-                float ping = Mathf.PingPong((float)_simSeconds * v.Speed + v.Phase * range, range);
-                float z = v.ZMin + ping;
-                float signedSpeed = gameDt > 1e-5f ? (z - v.PrevZ) / gameDt : v.Speed;
+                float z;
+                float signedSpeed;
+                if (v.HasPositionOverride)
+                {
+                    z = v.OverrideZ;
+                    signedSpeed = 0f;
+                }
+                else
+                {
+                    float range = Mathf.Max(0.1f, v.ZMax - v.ZMin);
+                    float ping = Mathf.PingPong((float)_simSeconds * v.Speed + v.Phase * range, range);
+                    z = v.ZMin + ping;
+                    signedSpeed = gameDt > 1e-5f ? (z - v.PrevZ) / gameDt : v.Speed;
+                }
                 v.PrevZ = z;
                 v.Root.localPosition = new Vector3(v.LaneX, 0f, z);
 
@@ -1458,7 +1744,7 @@ namespace BinGames.PresentationLab
                     if (v.VatRenderer != null && VatUsingMergedAsset)
                     {
                         float vatSpeed = Paused ? 0f : Mathf.Clamp(signedSpeed * LaneVatPhaseSpeedScale, -1.6f, 1.6f);
-                        _mpb.Clear();
+                        v.VatRenderer.GetPropertyBlock(_mpb);
                         _mpb.SetFloat(VatPhasePropId, v.VatPhase);
                         _mpb.SetFloat(VatSpeedPropId, vatSpeed);
                         v.VatRenderer.SetPropertyBlock(_mpb);
@@ -1466,7 +1752,7 @@ namespace BinGames.PresentationLab
                     continue;
                 }
 
-                DriveVehicleParts(v, gameDt, signedSpeed, Mathf.Sin((float)_simSeconds * 1.4f + i) * MaxSteerDeg * 0.45f, i);
+                DriveVehicleParts(v, gameDt, signedSpeed, v.HasPositionOverride ? 0f : Mathf.Sin((float)_simSeconds * 1.4f + i) * MaxSteerDeg * 0.45f, i);
             }
         }
 
@@ -1563,6 +1849,10 @@ namespace BinGames.PresentationLab
             float maxPitch = 0f;
             float maxRoll = 0f;
             float minClearance = _laneDemos.Count > 0 ? float.MaxValue : 0f;
+            float maxWheelComp = 0f;
+            float maxWheelExt = 0f;
+            float maxAxleAngle = 0f;
+            float maxBeltDeform = 0f;
 
             for (int i = 0; i < _laneDemos.Count; i++)
             {
@@ -1574,6 +1864,18 @@ namespace BinGames.PresentationLab
                 if (absR > maxRoll) maxRoll = absR;
                 if (pose.UnderbodyClearance < minClearance) minClearance = pose.UnderbodyClearance;
 
+                ChassisDeformTelemetry tel = v.DeformRig != null ? v.DeformRig.Telemetry : default;
+                if (tel.Kind == ChassisDeformKind.Wheeled)
+                {
+                    if (tel.MaxCompressionMeters > maxWheelComp) maxWheelComp = tel.MaxCompressionMeters;
+                    if (tel.MaxExtensionMeters > maxWheelExt) maxWheelExt = tel.MaxExtensionMeters;
+                    if (tel.MaxAxleAngleDeg > maxAxleAngle) maxAxleAngle = tel.MaxAxleAngleDeg;
+                }
+                else if (tel.Kind == ChassisDeformKind.Tracked)
+                {
+                    if (tel.MaxTrackBeltDeformMeters > maxBeltDeform) maxBeltDeform = tel.MaxTrackBeltDeformMeters;
+                }
+
                 Vector3 worldPos = v.Root != null ? v.Root.localPosition : new Vector3(v.LaneX, 0f, v.PrevZ);
                 if (i < _demoSummary.Count)
                 {
@@ -1584,6 +1886,10 @@ namespace BinGames.PresentationLab
                     info.GroundPitchDeg = pose.GroundPitchDeg;
                     info.GroundRollDeg = pose.GroundRollDeg;
                     info.UnderbodyClearance = pose.UnderbodyClearance;
+                    info.MaxCompression = tel.MaxCompressionMeters;
+                    info.MaxExtension = tel.MaxExtensionMeters;
+                    info.MaxAxleAngleDeg = tel.MaxAxleAngleDeg;
+                    info.MaxTrackBeltDeform = tel.MaxTrackBeltDeformMeters;
                     _demoSummary[i] = info;
                 }
             }
@@ -1591,6 +1897,10 @@ namespace BinGames.PresentationLab
             MaxDemoAbsPitchDeg = maxPitch;
             MaxDemoAbsRollDeg = maxRoll;
             MinDemoUnderbodyClearance = _laneDemos.Count > 0 ? minClearance : 0f;
+            MaxDemoWheelCompression = maxWheelComp;
+            MaxDemoWheelExtension = maxWheelExt;
+            MaxDemoAxleAngleDeg = maxAxleAngle;
+            MaxDemoTrackBeltDeform = maxBeltDeform;
         }
 
         private void RefreshVatPropertyBlocks(float speedFactor)
