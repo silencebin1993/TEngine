@@ -53,7 +53,6 @@ namespace GameLogic.EditorTools
         private static int _pass;
         private static int _fail;
         private static string _dir;
-        private static int _key = 40_000;
         private static readonly List<string> PerfLines = new List<string>();
 
         [MenuItem("QA/自检/FG 货舱与自动拾取")]

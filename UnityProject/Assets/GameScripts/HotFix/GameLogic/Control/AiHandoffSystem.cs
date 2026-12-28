@@ -470,7 +470,8 @@ namespace GameLogic.Control
                 return;
             }
 
-            if (!HoldGroundAfterHandoff)
+            bool holdGround = HoldGroundAfterHandoff;
+            if (!holdGround)
             {
                 if (_sim.ClearCommand(record.Unit))
                 {

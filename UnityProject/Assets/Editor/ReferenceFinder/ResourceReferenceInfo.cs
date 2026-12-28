@@ -14,7 +14,7 @@ namespace TEngine.Editor
         private static bool _initializedData;
 
         [SerializeField]
-        private TreeViewState _treeViewState;
+        private TreeViewState<int> _treeViewState;
 
         public bool needUpdateAssetTree;
         public bool needUpdateState = true;
@@ -148,7 +148,7 @@ namespace TEngine.Editor
                 if (mAssetTreeView == null)
                 {
                     if (_treeViewState == null)
-                        _treeViewState = new TreeViewState();
+                        _treeViewState = new TreeViewState<int>();
                     MultiColumnHeaderState headerState = AssetTreeView.CreateDefaultMultiColumnHeaderState(position.width, _isDepend);
                     ClickColumn multiColumnHeader = new ClickColumn(headerState);
                     mAssetTreeView = new AssetTreeView(_treeViewState, multiColumnHeader);

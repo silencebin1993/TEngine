@@ -430,10 +430,16 @@ namespace TEngine.Localization
 
 		public static IEnumerable<GameObject> SceneRoots()
 		{
-			var prop = new HierarchyProperty(HierarchyType.GameObjects);
-			var expanded = new int[0];
-			while (prop.Next(expanded)) {
-				yield return prop.pptrValue as GameObject;
+			int sceneCount = SceneManager.sceneCount;
+			for (int i = 0; i < sceneCount; i++)
+			{
+				Scene scene = SceneManager.GetSceneAt(i);
+				if (!scene.isLoaded)
+					continue;
+				foreach (GameObject root in scene.GetRootGameObjects())
+				{
+					yield return root;
+				}
 			}
 		}
 		

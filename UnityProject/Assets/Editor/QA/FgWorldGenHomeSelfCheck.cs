@@ -1154,7 +1154,7 @@ namespace GameLogic.EditorTools
         /// <summary>按短码格式伪造（种子, 版本, 设置序号）的短码（校验码正确），测试解码的语义检查。</summary>
         private static string ForgeCode(int seed, int version, int index)
         {
-            ulong payload = ((ulong)(uint)seed << 18) | ((ulong)(version & 0x3F) << 12) | (ulong)(index & 0xFFF);
+            ulong payload = ((ulong)(uint)seed << 18) | ((ulong)(uint)(version & 0x3F) << 12) | (ulong)(uint)(index & 0xFFF);
             MethodInfo checksum = typeof(WorldSettings).GetMethod("Checksum", BindingFlags.NonPublic | BindingFlags.Static);
             ulong code = (payload << 10) | (ulong)checksum.Invoke(null, new object[] { payload });
             const string alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";

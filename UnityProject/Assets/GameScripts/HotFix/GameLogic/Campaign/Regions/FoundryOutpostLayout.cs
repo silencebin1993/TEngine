@@ -351,7 +351,9 @@ namespace GameLogic.Campaign.Regions
                 violations.Add("出生点 EntryEvac 距敌方锚点过近，可能与敌射线重叠（\"不能在出生点无预告秒杀玩家\"）。"); // loc-ignore: 开发者自检 / 诊断文本
             }
 
-            if (CameraBoundsHalfExtentX <= 0f || CameraBoundsHalfExtentZ <= 0f)
+            float boundsHalfX = CameraBoundsHalfExtentX;
+            float boundsHalfZ = CameraBoundsHalfExtentZ;
+            if (boundsHalfX <= 0f || boundsHalfZ <= 0f)
             {
                 violations.Add("相机边界半宽/半高必须为正数（相机无锚点）。"); // loc-ignore: 开发者自检 / 诊断文本
             }

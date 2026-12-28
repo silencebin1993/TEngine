@@ -208,11 +208,14 @@ namespace GameLogic.MetabolicSlice.DebugTools
 
             // ── ④ 光环弹反：贴身圈也能弹弹幕，但覆盖面与回报都弱于近战主动格挡 ──
             {
-                if (MetabolicSliceBridge.AuraDeflectRadiusMul >= 1f)
+                float auraRadiusMul = MetabolicSliceBridge.AuraDeflectRadiusMul;
+                if (auraRadiusMul >= 1f)
                 {
                     return (false, "④ 光环弹反不该覆盖整圈——站桩全挡会让弹幕机制直接失效");
                 }
-                if (MetabolicSliceBridge.AuraDeflectDamageMul >= MetabolicSliceBridge.MeleeDeflectDamageMul)
+                float auraDamageMul = MetabolicSliceBridge.AuraDeflectDamageMul;
+                float meleeDamageMul = MetabolicSliceBridge.MeleeDeflectDamageMul;
+                if (auraDamageMul >= meleeDamageMul)
                 {
                     return (false, "④ 光环弹反（被动）的回报应低于近战格挡（主动挥出去的扇形）");
                 }

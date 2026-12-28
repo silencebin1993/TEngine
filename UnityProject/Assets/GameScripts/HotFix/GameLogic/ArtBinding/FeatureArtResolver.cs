@@ -14,12 +14,10 @@ namespace GameLogic.ArtBinding
 
         private static readonly Dictionary<string, FeatureArtSlot> _slots = new();
         private static TextAsset _catalogAsset;
-        private static bool _loaded;
 
         public static async UniTask LoadAsync(string packageName = "")
         {
             _slots.Clear();
-            _loaded = false;
 
             TextAsset asset;
             try
@@ -34,7 +32,6 @@ namespace GameLogic.ArtBinding
             if (asset == null)
             {
                 Log.Error("[FeatureArtResolver] 加载 feature-art-catalog 失败，功能美术全部走白模");
-                _loaded = true;
                 return;
             }
 
@@ -49,8 +46,6 @@ namespace GameLogic.ArtBinding
 
                 _slots[slot.id] = slot;
             }
-
-            _loaded = true;
         }
 
         public static void Unload()
@@ -62,7 +57,6 @@ namespace GameLogic.ArtBinding
             }
 
             _slots.Clear();
-            _loaded = false;
         }
 
         public static bool IsBound(string id)

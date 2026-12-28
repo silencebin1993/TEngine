@@ -1542,7 +1542,7 @@ namespace GameLogic.EditorTools
         private static void CheckUndergroundKernel()
         {
             var k = new PipeKernel(PipeConfig.Default);
-            const int N = 0, E = 1, W = 3;
+            const int E = 1, W = 3;
             const PipePieceKind U = PipePieceKind.Underground;
             // 水：泵 (0,0) → 管线 (1,0) → 地下口 A (2,0) 朝东 …… 地下口 B (8,0) 朝西 → 管线 (9,0)。中间 (3..7, 0) 是地下段。
             bool laid = k.Place(0, 0, PipePieceKind.Pump, 0, 0, 1) == PipeResult.Ok && k.Place(1, 0, PipePieceKind.Pipe, 0, 0, 0) == PipeResult.Ok

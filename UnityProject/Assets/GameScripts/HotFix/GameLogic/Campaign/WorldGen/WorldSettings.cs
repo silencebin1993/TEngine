@@ -396,7 +396,7 @@ namespace GameLogic.Campaign.WorldGen
 
         public static string EncodeShareCode(int seed, WorldSettings s)
         {
-            ulong payload = ((ulong)(uint)seed << 18) | ((ulong)(s.Version & 0x3F) << 12) | (ulong)(SettingsIndex(s) & 0xFFF);
+            ulong payload = ((ulong)(uint)seed << 18) | ((ulong)(uint)(s.Version & 0x3F) << 12) | (ulong)(uint)(SettingsIndex(s) & 0xFFF);
             ulong code = (payload << 10) | Checksum(payload);
             var chars = new char[12];
             for (int i = 11; i >= 0; i--)
@@ -445,7 +445,7 @@ namespace GameLogic.Campaign.WorldGen
                 {
                     return ShareError.BadFormat;
                 }
-                code = (code << 5) | (ulong)v;
+                code = (code << 5) | (ulong)(uint)v;
             }
             ulong payload = code >> 10;
             if ((code & 0x3FFUL) != Checksum(payload))

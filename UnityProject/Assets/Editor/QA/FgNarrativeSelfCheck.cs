@@ -408,7 +408,7 @@ namespace GameLogic.EditorTools
             UiConfirmDialog.Cancel();
             bool kept = NarrativeCutscenePlayerUIToolkit.IsShowing && !_player.Confirming && NarrativeService.Count(s) == 0 && s.Progress.PendingCutscene == NarrativeService.WakeId;
             // Esc：同样先确认；再取消。
-            bool escTop = UiEscapeStack.Top == _player;
+            bool escTop = ReferenceEquals(UiEscapeStack.Top, _player);
             string topName = UiEscapeStack.Top?.GetType().Name ?? "null";
             UiEscapeStack.CloseTop();
             _player.Tick(0.016f);

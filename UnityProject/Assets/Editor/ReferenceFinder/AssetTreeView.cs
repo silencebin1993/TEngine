@@ -5,14 +5,14 @@ using UnityEngine;
 
 namespace TEngine.Editor
 {
-    internal sealed class AssetTreeView : TreeView
+    internal sealed class AssetTreeView : TreeView<int>
     {
         private const float K_ICON_WIDTH = 18f;
         private const float K_ROW_HEIGHTS = 20f;
         private readonly GUIStyle _stateGuiStyle = new GUIStyle { richText = true, alignment = TextAnchor.MiddleCenter };
         public AssetViewItem assetRoot;
 
-        public AssetTreeView(TreeViewState state, MultiColumnHeader multicolumnHeader) : base(state, multicolumnHeader)
+        public AssetTreeView(TreeViewState<int> state, MultiColumnHeader multicolumnHeader) : base(state, multicolumnHeader)
         {
             rowHeight = K_ROW_HEIGHTS;
             columnIndexForTreeFoldouts = 0;
@@ -109,7 +109,7 @@ namespace TEngine.Editor
             return state;
         }
 
-        protected override TreeViewItem BuildRoot() => assetRoot;
+        protected override TreeViewItem<int> BuildRoot() => assetRoot;
 
         protected override void RowGUI(RowGUIArgs args)
         {

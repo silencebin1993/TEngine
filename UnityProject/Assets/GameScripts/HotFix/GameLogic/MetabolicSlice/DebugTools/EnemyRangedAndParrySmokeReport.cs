@@ -369,7 +369,9 @@ namespace GameLogic.MetabolicSlice.DebugTools
 
             // ── ⑦ 攻击节奏：更快，但 DPS 严格中性 ──
             {
-                if (MetabolicSliceBridge.AttackIntervalBase >= MetabolicSliceBridge.LegacyAttackInterval)
+                float attackIntervalBase = MetabolicSliceBridge.AttackIntervalBase;
+                float legacyAttackInterval = MetabolicSliceBridge.LegacyAttackInterval;
+                if (attackIntervalBase >= legacyAttackInterval)
                 {
                     return (false, "⑦ 新节奏基准应快于旧的 1.5s");
                 }

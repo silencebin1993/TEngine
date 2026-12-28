@@ -467,7 +467,9 @@ namespace GameLogic.Campaign.Regions
                 }
             }
 
-            if (CameraBoundsHalfExtentX <= 0f || CameraBoundsHalfExtentZ <= 0f)
+            float boundsHalfX = CameraBoundsHalfExtentX;
+            float boundsHalfZ = CameraBoundsHalfExtentZ;
+            if (boundsHalfX <= 0f || boundsHalfZ <= 0f)
             {
                 violations.Add("相机边界半宽/半高必须为正数（相机无锚点）"); // loc-ignore: 开发者自检 / 诊断文本
             }
