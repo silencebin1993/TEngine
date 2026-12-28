@@ -1,0 +1,23 @@
+{
+  "defaultTurnRateDeg": 720.0,
+  "directPitchDeg": 3.0,
+  "indirectPitchDeg": 35.0,
+  "antiAirPitchDeg": 60.0,
+  "rearYawThresholdDeg": 90.0,
+  "rearPitchFloorDeg": 0.0,
+  "recoilDistanceMeters": -0.12,
+  "recoilKickSeconds": 0.06,
+  "recoilReturnSeconds": 0.25,
+  "hitJitterDeg": 2.0,
+  "hitJitterSeconds": 0.15,
+  "hitJitterFrequencyHz": 22.0,
+  "hitFlashSeconds": 0.1,
+  "flashReducedMultiplier": 0.45,
+  "chassisImpulseBasePitchDeg": 2.5,
+  "chassisImpulseBaseY": -0.025,
+  "chassisImpulseDuration": 0.18,
+  "wheelRecoilFactor": 1.0,
+  "hoverRecoilFactor": 1.2,
+  "trackRecoilFactor": 0.6,
+  "fixedRecoilFactor": 0.0
+}

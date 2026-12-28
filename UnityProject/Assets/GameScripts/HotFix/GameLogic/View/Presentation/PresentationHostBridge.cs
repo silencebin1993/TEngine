@@ -25,6 +25,10 @@ namespace GameLogic.View.Presentation
             new VehicleGroundModule(), // PL-VEH-03a
             new Vehicle.LocomotionDriverModule(), // PL-VEH-06 / PL-VEH-08
             new Art.PresentationArtModule(), // PL-ART-01
+            new TurretRigModule(), // PL-VEH-05
+            new Morph.MorphShowcaseModule(), // PL-MORPH-01
+            new VfxPoolModule(), // PL-VFX-01 / PL-VFX-02
+            new Building.BuildingWorkAnimModule(), // PL-LOG-02 / PL-LOG-03
         };
 
         private static bool _registered;
@@ -43,6 +47,7 @@ namespace GameLogic.View.Presentation
             {
                 _registered = true;
                 VehicleRigAdapter.Install(); // PL-VEH-02：接 PresentationHooks 的机器表现挂上 / 摘下（只存引用；功能关时不写变换）
+                Vfx.VfxCueBinding.Install(); // M4 / PL-VFX-01：挂接 VfxPoolModule 生命周期钩子（关时 OnLocatedCue / IsClaimedByPL 置空）
                 foreach (IPresentationModule m in GameModulesTable)
                 {
                     try

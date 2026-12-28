@@ -51,6 +51,14 @@ namespace BinGames.Presentation
         public const string VehGroundId = "pl.vehground";
         /// <summary>PL-ART-01 运行时正式美术装配管道（PresentationArtModule：内容 ID 映射、多部件装配、三段键、引用计数、战痕贴图）：正式游戏登记，PL 分支开、合主线关。</summary>
         public const string ArtId = "pl.art";
+        /// <summary>M4 / PL-VEH-05 炮塔平滑转向与开火后坐（TurretRigModule）：正式游戏登记，PL 分支开、合主线关。</summary>
+        public const string TurretRigId = "pl.turretrig";
+        /// <summary>M4 / PL-MORPH-01 接入形变演出（MorphShowcaseModule）：正式游戏登记，PL 分支开、合主线关。</summary>
+        public const string MorphId = "pl.morph";
+        /// <summary>M4 / PL-VFX-01 统一特效对象池（VfxPoolModule）：正式游戏登记，PL 分支开、合主线关。</summary>
+        public const string VfxId = "pl.vfx";
+        /// <summary>M4 / PL-LOG-02 建筑工作动效（BuildingWorkAnimModule）：正式游戏登记，PL 分支开、合主线关。</summary>
+        public const string BldAnimId = "pl.bldanim";
 
         private static readonly PresentationFeature[] Table =
         {
@@ -61,6 +69,10 @@ namespace BinGames.Presentation
             new PresentationFeature(VehRigId, "VehicleRigModule", true, false, "VehicleRig"),
             new PresentationFeature(VehGroundId, "VehicleGroundModule", true, false, "-"),
             new PresentationFeature(ArtId, "PresentationArt", true, false, "-"),
+            new PresentationFeature(TurretRigId, "TurretRigModule", true, false, "TurretRig"),
+            new PresentationFeature(MorphId, "MorphShowcaseModule", true, false, "-"),
+            new PresentationFeature(VfxId, "VfxPoolModule", true, false, "-"),
+            new PresentationFeature(BldAnimId, "BuildingWorkAnimModule", true, false, "-"),
         };
 
         private static readonly Dictionary<string, bool> State = new Dictionary<string, bool>(StringComparer.Ordinal);

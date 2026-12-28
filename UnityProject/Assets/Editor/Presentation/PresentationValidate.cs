@@ -65,6 +65,11 @@ namespace GameLogic.EditorTools
             ("ArtResolve", ArtResolveValidate.Run),
             // M3 / PL-VEH-03a / PL-VEH-06 / PL-VEH-08 车辆贴地悬挂、四类行走机构与六足 VAT 量化自检
             ("VehDynamics", VehicleDynamicsValidate.Run),
+            // M4 / PL-VEH-05 / PL-MORPH-01 / PL-VFX-01 / PL-VFX-02 / 建筑工作动效综合自检
+            ("TurretRig", M4PresentationValidate.TurretRig),
+            ("MorphShowcase", M4PresentationValidate.MorphShowcase),
+            ("VfxPool", M4PresentationValidate.VfxPool),
+            ("BuildingWorkAnim", M4PresentationValidate.BuildingWorkAnim),
         };
 
         private static StringBuilder _report;

@@ -43,6 +43,7 @@ namespace GameLogic.View
 
         /// <summary>自检可替换：贴图来源（默认走 <see cref="ContentIcons.TryGetSprite"/>，还没加载好返回 null，这次特效跳过）。</summary>
         public static Func<string, Sprite> SpriteResolver = id => ContentIcons.TryGetSprite(id, out Sprite s) ? s : null;
+        public static Func<FeedbackCueId, bool> IsClaimedByPL;
 
         private sealed class Effect
         {
@@ -165,6 +166,7 @@ namespace GameLogic.View
                 {
                     continue;
                 }
+                if (IsClaimedByPL != null && IsClaimedByPL(_incoming[i].Cue)) continue;
                 if (TryGetSpec(_incoming[i].Cue, reduced, out VfxSpec spec) && EffectsDensityGate.Admit(GameSettings.EffectsDensity))
                 {
                     Spawn(_incoming[i], spec, now);

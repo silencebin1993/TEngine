@@ -93,6 +93,7 @@ namespace GameLogic.Campaign.Feedback
         public static System.Func<string> SiteProvider;
         /// <summary>FG0-ARCH-01：镜头正在观察的地点（GameRoot 注入）。不在世界里为 null。</summary>
         public static System.Func<string> ObservedSiteProvider;
+        public static System.Action<FeedbackCueId, Vector3, string> OnLocatedCue;
 
         /// <summary>时刻是否发生在镜头正在观察的地点（任一方未知时视为是，保持 Demo 行为）。</summary>
         public static bool IsInObservedSite(string siteId)
@@ -124,6 +125,7 @@ namespace GameLogic.Campaign.Feedback
         {
             _momentSequence++;
             Moments[(int)(_momentSequence % MomentCapacity)] = new PositionalMoment(_momentSequence, cue, position, SiteProvider?.Invoke());
+            OnLocatedCue?.Invoke(cue, position, SiteProvider?.Invoke());
         }
 
         /// <summary>本进程内某个时刻被触发的累计次数（含被节流的）。</summary>
@@ -161,6 +163,7 @@ namespace GameLogic.Campaign.Feedback
         /// 完全一样（不按距离衰减，缺电 / 建成这类提示不该因为镜头在远处就变小声），位置只交给通知中心做“点击定位”。</summary>
         public static void RaiseLocated(FeedbackCueId cue, Vector2 groundPosition, string detail = null, string sfxOverride = null)
         {
+            OnLocatedCue?.Invoke(cue, new Vector3(groundPosition.x, 0f, groundPosition.y), SiteProvider?.Invoke());
             RaiseInternal(cue, detail, sfxOverride, 1f, new Vector3(groundPosition.x, 0f, groundPosition.y));
         }
 

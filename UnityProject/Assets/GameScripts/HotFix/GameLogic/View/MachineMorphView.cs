@@ -68,6 +68,8 @@ namespace GameLogic.View
 
         /// <summary>测试注入：替换过渡秒数（null = 读表）。</summary>
         public static float? TransitionSecondsOverrideForTests;
+        public static System.Func<float, bool, float> PresentationCurve;
+        public static System.Action<int, bool, bool> PresentationTransitionStarted;
 
         private static float Duration => TransitionSecondsOverrideForTests ?? MachineMorph.TransitionSeconds;
 
@@ -209,9 +211,11 @@ namespace GameLogic.View
                 RebuildParts(e, primary, utility); // 组件换了（装配变更）：部件换成新组件的，进度保留。
             }
             bool changed = target != e.Target;
+            bool notify = !instant && (changed || (uplinked && !e.Uplinked));
             e.Target = target;
             e.Uplinked = uplinked;
             ApplyBeam(e);
+            if (notify) PresentationTransitionStarted?.Invoke(e.LogicId, target != MorphMask.None, uplinked);
             if (!instant && changed && target != MorphMask.None)
             {
                 // B14：第一次在玩家眼前“变身”（接入 / 离开 / 换装引起的过渡开始）时发钩子，引导内容在 FG15-UX-04；之后不重复。
@@ -332,7 +336,7 @@ namespace GameLogic.View
             }
             if (show)
             {
-                float s = p * p * (3f - 2f * p); // smoothstep：展开有起落，不是线性伸缩
+                float s = PresentationCurve != null ? PresentationCurve(p, (e.Target & MachineMorph.Categories[i]) != 0) : p * p * (3f - 2f * p);
                 g.localScale = Vector3.one * Mathf.Max(0.02f, s);
             }
         }
