@@ -12,6 +12,7 @@ using GameLogic.Campaign.Primitive;
 using GameLogic.Campaign.WorldSim;
 using GameLogic.Core;
 using GameLogic.View;
+using GameLogic.View.Presentation.Art;
 using TEngine;
 using Unity.Mathematics;
 using UnityEngine;
@@ -1865,6 +1866,7 @@ namespace GameLogic.Campaign.Regions
             badge.SetIcon(StateIconFor(building));
             // FG3-LOG-09：建好就按当前状态（虚影进度、施工标记）重画一次并记下外观签名——之后状态不变的轮询一次都不写。
             RefreshBuildingVisual(building);
+            PresentationArt.DressBuilding(go, building);
         }
 
         /// <summary>建筑状态 → 悬浮标记（外形区分：损坏✕圆 / 欠电闪电三角 / 出口堵塞横杠八边形 /
@@ -2079,6 +2081,7 @@ namespace GameLogic.Campaign.Regions
             renderer.sharedMaterial = ViewMaterials.Standard(baseColor);
             // AC-THEME-002：按底盘拼车辆剪影（胶囊只留作命中盒），与静默/铸造敌人在灰度下也能分清。
             PlaceholderSilhouette.ApplyMachine(go, renderer, machine.ChassisId);
+            PresentationArt.DressMachine(go, machine);
 
             MachineView view = go.AddComponent<MachineView>();
             view.Initialize(renderer, baseColor);

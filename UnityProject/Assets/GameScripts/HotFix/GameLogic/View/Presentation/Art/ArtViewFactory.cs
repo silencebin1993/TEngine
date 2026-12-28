@@ -1,0 +1,919 @@
+using System;
+using System.Collections.Generic;
+using Cysharp.Threading.Tasks;
+using GameLogic.Campaign;
+using GameLogic.Campaign.Blueprint;
+using UnityEngine;
+
+namespace GameLogic.View.Presentation.Art
+{
+    public enum ArtAnchorLayout
+    {
+        BuildingCube,
+        UnitCapsule,
+        TurretHead,
+    }
+
+    /// <summary>运行时正式美术装配工厂（PL-ART-01）：映射校验、接地反缩放、朝向对齐、多部件装配、异步取消防复活、诊断表。</summary>
+    public static class ArtViewFactory
+    {
+        public const string AnchorName = "ArtAnchor";
+
+        /// <summary>
+        /// 实查验证：mch_player_tracked_base (j_track_r z=-0.56) 与 mch_player_wheeled_base (p_wheel_fl +x/+z, rr -x/-z)
+        /// 导入 Unity 后功能端均朝 +X；现役 PlaceholderSilhouette / TurretViews 炮管均朝 +Z。
+        /// 绕 Y 轴旋转 -90° 可精确将 +X 对齐至 +Z（+Z 左翼对齐至 -X，右手/左手关系完全保持）。
+        /// </summary>
+        public static readonly Quaternion ModelForwardAlignment = Quaternion.Euler(0f, -90f, 0f);
+
+        private static readonly string[] ModuleSocketCandidates = { "skt_mod_top", "skt_mod_l", "skt_mod_r" };
+        private static readonly string[] UtilitySocketCandidates = { "skt_func_l", "skt_func_r" };
+
+        public sealed class DiagnosticRecord
+        {
+            public GameObject Target;
+            public int TargetInstanceId;
+            public string EntityName;
+            public string Kind;
+            public string ContentId;
+            public string AssetId;
+            public string Status;
+            public string ReasonCode;
+            public string Detail;
+            public string[] Sockets;
+            public int PartKeyCount;
+            public int MeshFilterCount;
+            public ArtPartIndex PartIndex;
+        }
+
+        private sealed class ManagedLease
+        {
+            public ArtInstanceHandle Handle;
+            public IArtAssetSource Source;
+            public List<UnityEngine.Object> Assets;
+            public bool Released;
+        }
+
+        private static readonly Dictionary<int, DiagnosticRecord> RecordsById = new Dictionary<int, DiagnosticRecord>();
+        private static readonly List<DiagnosticRecord> RecordList = new List<DiagnosticRecord>();
+        private static readonly Dictionary<int, int> EntityTokens = new Dictionary<int, int>();
+        private static readonly Dictionary<int, ArtInstanceHandle> ActiveHandles = new Dictionary<int, ArtInstanceHandle>();
+        private static readonly Dictionary<int, ManagedLease> ManagedLeases = new Dictionary<int, ManagedLease>();
+
+        private static IArtAssetSource _activeSource;
+        private static IArtAssetSource _defaultSource;
+        private static ArtContentMap _contentMap;
+        private static bool _contentMapLoaded;
+        private static int _worldGeneration = 1;
+        private static int _nextToken = 1;
+
+        public static int WorldGeneration => _worldGeneration;
+        public static ArtContentMap ContentMap => _contentMap;
+        public static IReadOnlyList<DiagnosticRecord> Records => RecordList;
+
+        public static IArtAssetSource ActiveSource
+        {
+            get
+            {
+                if (_activeSource == null)
+                {
+                    _defaultSource ??= new YooArtAssetSource();
+                    _activeSource = _defaultSource;
+                }
+
+                return _activeSource;
+            }
+        }
+
+        public static void SetAssetSource(IArtAssetSource source)
+        {
+            _activeSource = source;
+            _contentMap = null;
+            _contentMapLoaded = false;
+        }
+
+        public static void SetContentMap(ArtContentMap map)
+        {
+            _contentMap = map;
+            _contentMapLoaded = true;
+        }
+
+        public static void ResetOverrides()
+        {
+            _activeSource = _defaultSource;
+            _contentMap = null;
+            _contentMapLoaded = false;
+        }
+
+        public static void BumpWorldGeneration()
+        {
+            _worldGeneration++;
+            EntityTokens.Clear();
+        }
+
+        public static async UniTask<ArtContentMap> EnsureContentMapAsync()
+        {
+            if (_contentMapLoaded && _contentMap != null)
+            {
+                return _contentMap;
+            }
+
+            IArtAssetSource source = ActiveSource;
+            int generationAtStart = _worldGeneration;
+            TextAsset asset = null;
+            try
+            {
+                asset = await source.LoadTextAsync(ArtContentMap.Location);
+            }
+            catch (Exception ex)
+            {
+                _contentMap = ArtContentMap.Missing($"Failed to load art_content_map: {ex.Message}");
+                _contentMapLoaded = true;
+                return _contentMap;
+            }
+
+            if (asset == null)
+            {
+                _contentMap = ArtContentMap.Missing($"Asset not found: {ArtContentMap.Location}");
+                _contentMapLoaded = true;
+                return _contentMap;
+            }
+
+            string json = asset.text;
+            source.Release(asset);
+
+            if (generationAtStart != _worldGeneration)
+            {
+                // 切区过程中不覆盖新世代已注入的表
+                return _contentMap ?? ArtContentMap.Missing("world generation changed during load");
+            }
+
+            _contentMap = ArtContentMap.LoadFromJson(json, out _, out _);
+            _contentMapLoaded = true;
+            return _contentMap;
+        }
+
+        public static bool HasActiveVisual(GameObject hitbox)
+        {
+            if (hitbox == null)
+            {
+                return false;
+            }
+
+            int id = hitbox.GetInstanceID();
+            return ActiveHandles.TryGetValue(id, out ArtInstanceHandle handle) && handle != null && handle.HasActiveArt;
+        }
+
+        public static bool TryGetHandle(GameObject hitbox, out ArtInstanceHandle handle)
+        {
+            if (hitbox == null)
+            {
+                handle = null;
+                return false;
+            }
+
+            return ActiveHandles.TryGetValue(hitbox.GetInstanceID(), out handle) && handle != null;
+        }
+
+        public static bool TryGetRecord(GameObject hitbox, out DiagnosticRecord record)
+        {
+            if (hitbox == null)
+            {
+                record = null;
+                return false;
+            }
+
+            return RecordsById.TryGetValue(hitbox.GetInstanceID(), out record);
+        }
+
+        internal static void RegisterLease(int targetId, ArtInstanceHandle handle, IArtAssetSource source, List<UnityEngine.Object> trackedAssets)
+        {
+            if (targetId == 0 || handle == null)
+            {
+                return;
+            }
+
+            ReleaseManagedLease(targetId);
+            ManagedLeases[targetId] = new ManagedLease
+            {
+                Handle = handle,
+                Source = source,
+                Assets = trackedAssets,
+                Released = false,
+            };
+        }
+
+        private static void ReleaseManagedLease(int targetId)
+        {
+            if (!ManagedLeases.TryGetValue(targetId, out ManagedLease lease))
+            {
+                return;
+            }
+
+            ManagedLeases.Remove(targetId);
+            if (lease == null || lease.Released)
+            {
+                return;
+            }
+
+            lease.Released = true;
+            if (lease.Source != null && lease.Assets != null)
+            {
+                for (int i = 0; i < lease.Assets.Count; i++)
+                {
+                    UnityEngine.Object asset = lease.Assets[i];
+                    if (asset != null)
+                    {
+                        lease.Source.Release(asset);
+                    }
+                }
+            }
+
+            lease.Assets?.Clear();
+            if (lease.Handle != null)
+            {
+                lease.Handle.MarkReleasedFromFactory();
+            }
+        }
+
+        internal static void UnregisterHandle(ArtInstanceHandle handle)
+        {
+            if (handle == null)
+            {
+                return;
+            }
+
+            int id = handle.TargetInstanceId;
+            if (id != 0 && ManagedLeases.TryGetValue(id, out ManagedLease lease) && ReferenceEquals(lease.Handle, handle))
+            {
+                lease.Released = true;
+                ManagedLeases.Remove(id);
+            }
+
+            if (id != 0 && ActiveHandles.TryGetValue(id, out ArtInstanceHandle current) && ReferenceEquals(current, handle))
+            {
+                ActiveHandles.Remove(id);
+            }
+        }
+
+        public static void ClearDiagnostics()
+        {
+            RecordsById.Clear();
+            RecordList.Clear();
+        }
+
+        public static void ClearAll()
+        {
+            BumpWorldGeneration();
+
+            var handleSnapshot = new List<ArtInstanceHandle>(ActiveHandles.Values);
+            ActiveHandles.Clear();
+
+            var leaseIds = new List<int>(ManagedLeases.Keys);
+            var toDestroy = new List<GameObject>(handleSnapshot.Count);
+
+            for (int i = 0; i < handleSnapshot.Count; i++)
+            {
+                ArtInstanceHandle h = handleSnapshot[i];
+                if (h != null)
+                {
+                    h.RestoreFallbackVisuals();
+                    h.ReleaseAssets();
+                    toDestroy.Add(h.gameObject);
+                }
+            }
+
+            // 兜底回收：若外部在编辑模式 DestroyImmediate 了部分对象而未回调 OnDestroy，纯 C# 托管租约仍保证全部归零。
+            for (int i = 0; i < leaseIds.Count; i++)
+            {
+                ReleaseManagedLease(leaseIds[i]);
+            }
+
+            for (int i = 0; i < toDestroy.Count; i++)
+            {
+                DestroyObject(toDestroy[i]);
+            }
+
+            ClearDiagnostics();
+            EntityTokens.Clear();
+        }
+
+        public static void ResolveMachineLoadout(
+            MachineRecord machine,
+            out string weaponContentId,
+            out string structureContentId,
+            out string utilityContentId)
+        {
+            weaponContentId = null;
+            structureContentId = null;
+            utilityContentId = null;
+            if (machine == null || string.IsNullOrEmpty(machine.BlueprintId))
+            {
+                return;
+            }
+
+            CampaignState state = CampaignSession.Current;
+            if (state == null)
+            {
+                return;
+            }
+
+            BlueprintRecord bp = BlueprintEditorService.Find(state, machine.BlueprintId);
+            if (bp?.Versions == null || bp.Versions.Length == 0)
+            {
+                return;
+            }
+
+            BlueprintVersionRecord ver = null;
+            for (int i = 0; i < bp.Versions.Length; i++)
+            {
+                BlueprintVersionRecord v = bp.Versions[i];
+                if (v != null && v.Version == machine.BlueprintVersion)
+                {
+                    ver = v;
+                    break;
+                }
+            }
+
+            ver ??= BlueprintEditorService.FindActiveVersion(state, machine.BlueprintId);
+            if (ver == null)
+            {
+                return;
+            }
+
+            weaponContentId = ver.PrimaryId;
+            structureContentId = ver.StructureId;
+            utilityContentId = ver.UtilityId;
+        }
+
+        public static void Undress(GameObject hitbox)
+        {
+            if (hitbox == null)
+            {
+                return;
+            }
+
+            int id = hitbox.GetInstanceID();
+            EntityTokens[id] = _nextToken++;
+
+            if (ActiveHandles.TryGetValue(id, out ArtInstanceHandle handle))
+            {
+                ActiveHandles.Remove(id);
+                if (handle != null)
+                {
+                    handle.RestoreFallbackVisuals();
+                    handle.ReleaseAssets();
+                    DestroyObject(handle.gameObject);
+                }
+                else
+                {
+                    // handle 已被外部 DestroyImmediate 销毁且可能未回调 OnDestroy：由纯 C# 托管租约兜底释放。
+                    ReleaseManagedLease(id);
+                }
+            }
+            else
+            {
+                ReleaseManagedLease(id);
+                Transform existing = hitbox.transform.Find(AnchorName);
+                if (existing != null)
+                {
+                    ArtInstanceHandle orphan = existing.GetComponent<ArtInstanceHandle>();
+                    if (orphan != null)
+                    {
+                        orphan.RestoreFallbackVisuals();
+                        orphan.ReleaseAssets();
+                    }
+
+                    DestroyObject(existing.gameObject);
+                }
+            }
+
+            RemoveDiagnostic(id);
+        }
+
+        public static async UniTask<ArtInstanceHandle> DressAsync(
+            GameObject hitbox,
+            string kind,
+            string contentId,
+            ArtAnchorLayout layout,
+            string weaponContentId = null,
+            string structureContentId = null,
+            string utilityContentId = null,
+            string directBaseLocation = null)
+        {
+            if (hitbox == null)
+            {
+                return null;
+            }
+
+            int targetId = hitbox.GetInstanceID();
+            string loadoutSig = $"{contentId}|{weaponContentId}|{structureContentId}|{utilityContentId}|{directBaseLocation}";
+
+            // 若当前实体已完成相同装配，不重复重建。
+            if (ActiveHandles.TryGetValue(targetId, out ArtInstanceHandle existingHandle)
+                && existingHandle != null
+                && existingHandle.HasActiveArt
+                && string.Equals(existingHandle.LoadoutSignature, loadoutSig, StringComparison.Ordinal))
+            {
+                return existingHandle;
+            }
+
+            // 清理旧锚点与旧引用（保持引用计数成对）
+            Undress(hitbox);
+
+            int token = _nextToken++;
+            EntityTokens[targetId] = token;
+            int generation = _worldGeneration;
+            IArtAssetSource source = ActiveSource;
+
+            UpsertDiagnostic(new DiagnosticRecord
+            {
+                Target = hitbox,
+                TargetInstanceId = targetId,
+                EntityName = hitbox.name,
+                Kind = kind ?? string.Empty,
+                ContentId = contentId ?? string.Empty,
+                AssetId = string.Empty,
+                Status = "Pending",
+                ReasonCode = ArtResolveReason.None,
+                Detail = string.Empty,
+                Sockets = Array.Empty<string>(),
+                PartKeyCount = 0,
+                MeshFilterCount = 0,
+                PartIndex = null,
+            });
+
+            ArtContentMap map = await EnsureContentMapAsync();
+            if (IsStale(hitbox, targetId, token, generation))
+            {
+                return null;
+            }
+
+            if (map == null || !map.IsValid)
+            {
+                string reason = map == null ? ArtResolveReason.MapMissing : map.ErrorReason;
+                string detail = map == null ? "art_content_map is null" : map.ErrorDetail;
+                SetFallbackDiagnostic(hitbox, targetId, kind, contentId, reason, detail);
+                return null;
+            }
+
+            string baseLocation;
+            if (!string.IsNullOrEmpty(directBaseLocation))
+            {
+                baseLocation = directBaseLocation;
+            }
+            else if (!map.TryResolveCatalogKey(contentId, out baseLocation, out string resolveReason))
+            {
+                SetFallbackDiagnostic(hitbox, targetId, kind, contentId, resolveReason, $"contentId not bound in art_content_map: {contentId}");
+                return null;
+            }
+
+            GameObject basePrefab = null;
+            try
+            {
+                basePrefab = await source.LoadPrefabAsync(baseLocation);
+            }
+            catch (Exception ex)
+            {
+                basePrefab = null;
+                if (IsStale(hitbox, targetId, token, generation))
+                {
+                    return null;
+                }
+
+                SetFallbackDiagnostic(hitbox, targetId, kind, contentId, ArtResolveReason.AssetNotFound, $"load exception ({baseLocation}): {ex.Message}");
+                return null;
+            }
+
+            if (IsStale(hitbox, targetId, token, generation))
+            {
+                if (basePrefab != null)
+                {
+                    source.Release(basePrefab);
+                }
+
+                return null;
+            }
+
+            if (basePrefab == null)
+            {
+                SetFallbackDiagnostic(hitbox, targetId, kind, contentId, ArtResolveReason.AssetNotFound, $"prefab not found: {baseLocation}");
+                return null;
+            }
+
+            if (!ArtMeshParts.TryGetParts(baseLocation, basePrefab, out ArtMeshParts meshParts, out string bpError))
+            {
+                source.Release(basePrefab);
+                SetFallbackDiagnostic(hitbox, targetId, kind, contentId, ArtResolveReason.AssetNotFound, bpError);
+                return null;
+            }
+
+            // 建立 ArtAnchor（建筑反缩放 + 接地；单位/炮塔 1:1 接地）
+            var anchorGo = new GameObject(AnchorName);
+            Transform anchor = anchorGo.transform;
+            anchor.SetParent(hitbox.transform, false);
+            ApplyAnchorLayout(anchor, hitbox.transform, layout);
+
+            var handle = anchorGo.AddComponent<ArtInstanceHandle>();
+            handle.Initialize(hitbox, token, generation, source, contentId, loadoutSig);
+            handle.SetLoadoutIds(weaponContentId, structureContentId, utilityContentId);
+            handle.TrackAsset(basePrefab);
+            ActiveHandles[targetId] = handle;
+
+            // 隐藏原命中盒自身 MeshRenderer 与占位剪影（保留所有 Collider）
+            HidePlaceholders(hitbox, layout, handle);
+
+            // 实例化主体 Prefab：在 ArtAnchor 下严格保持 localScale=(1,1,1)，并通过 ModelForwardAlignment 对齐 +X -> +Z
+            GameObject baseInstance = UnityEngine.Object.Instantiate(basePrefab, anchor, false);
+            baseInstance.name = baseLocation;
+            baseInstance.transform.localPosition = Vector3.zero;
+            baseInstance.transform.localRotation = ModelForwardAlignment;
+            baseInstance.transform.localScale = Vector3.one;
+            StripColliders(baseInstance);
+
+            int meshFilterCount = meshParts.Count;
+            handle.PartIndex.IndexHierarchy(ArtPartIndex.RootSocketId, baseLocation, baseInstance.transform);
+
+            var sockets = CollectSockets(baseInstance.transform);
+            handle.SetSockets(sockets.Keys);
+
+            // 装配作战组件到 skt_weapon
+            bool weaponMounted = false;
+            if (!string.IsNullOrEmpty(weaponContentId) && sockets.TryGetValue(ArtPartIndex.WeaponSocketId, out Transform weaponSocket))
+            {
+                var (mounted, subMf) = await TryMountSubPartAsync(
+                    hitbox, targetId, token, generation, source, map, handle,
+                    ArtPartIndex.WeaponSocketId, weaponSocket, weaponContentId);
+                if (IsStale(hitbox, targetId, token, generation))
+                {
+                    CleanupStaleAnchor(anchorGo, handle);
+                    return null;
+                }
+
+                weaponMounted = mounted;
+                meshFilterCount += subMf;
+            }
+
+            // 依 skt_weapon 是否装上控制顶部填充盖板显隐
+            ApplyTopFillerVisibility(baseInstance.transform, !weaponMounted);
+
+            // 装配结构模块到 skt_mod_*
+            if (!string.IsNullOrEmpty(structureContentId) && TryFindFirstSocket(sockets, ModuleSocketCandidates, out string modSocketName, out Transform modSocket))
+            {
+                var (_, subMf) = await TryMountSubPartAsync(
+                    hitbox, targetId, token, generation, source, map, handle,
+                    modSocketName, modSocket, structureContentId);
+                if (IsStale(hitbox, targetId, token, generation))
+                {
+                    CleanupStaleAnchor(anchorGo, handle);
+                    return null;
+                }
+
+                meshFilterCount += subMf;
+            }
+
+            // 装配功能模块到 skt_func_*
+            if (!string.IsNullOrEmpty(utilityContentId) && TryFindFirstSocket(sockets, UtilitySocketCandidates, out string funcSocketName, out Transform funcSocket))
+            {
+                var (_, subMf) = await TryMountSubPartAsync(
+                    hitbox, targetId, token, generation, source, map, handle,
+                    funcSocketName, funcSocket, utilityContentId);
+                if (IsStale(hitbox, targetId, token, generation))
+                {
+                    CleanupStaleAnchor(anchorGo, handle);
+                    return null;
+                }
+
+                meshFilterCount += subMf;
+            }
+
+            handle.MarkActive(baseLocation);
+
+            var socketArray = new string[handle.SocketNames.Count];
+            for (int i = 0; i < handle.SocketNames.Count; i++)
+            {
+                socketArray[i] = handle.SocketNames[i];
+            }
+
+            UpsertDiagnostic(new DiagnosticRecord
+            {
+                Target = hitbox,
+                TargetInstanceId = targetId,
+                EntityName = hitbox.name,
+                Kind = kind ?? string.Empty,
+                ContentId = contentId ?? string.Empty,
+                AssetId = baseLocation,
+                Status = "Active",
+                ReasonCode = ArtResolveReason.None,
+                Detail = string.Empty,
+                Sockets = socketArray,
+                PartKeyCount = handle.PartIndex.Count,
+                MeshFilterCount = meshFilterCount,
+                PartIndex = handle.PartIndex,
+            });
+
+            return handle;
+        }
+
+        private static async UniTask<(bool mounted, int meshFilterCount)> TryMountSubPartAsync(
+            GameObject hitbox,
+            int targetId,
+            int token,
+            int generation,
+            IArtAssetSource source,
+            ArtContentMap map,
+            ArtInstanceHandle handle,
+            string socketName,
+            Transform socketTransform,
+            string partContentId)
+        {
+            if (socketTransform == null || string.IsNullOrEmpty(partContentId))
+            {
+                return (false, 0);
+            }
+
+            if (!map.TryResolveCatalogKey(partContentId, out string partLocation, out _))
+            {
+                return (false, 0);
+            }
+
+            GameObject partPrefab = null;
+            try
+            {
+                partPrefab = await source.LoadPrefabAsync(partLocation);
+            }
+            catch (Exception)
+            {
+                partPrefab = null;
+            }
+
+            if (IsStale(hitbox, targetId, token, generation))
+            {
+                if (partPrefab != null)
+                {
+                    source.Release(partPrefab);
+                }
+
+                return (false, 0);
+            }
+
+            if (partPrefab == null)
+            {
+                return (false, 0);
+            }
+
+            if (!ArtMeshParts.TryGetParts(partLocation, partPrefab, out ArtMeshParts partMeshParts, out _))
+            {
+                source.Release(partPrefab);
+                return (false, 0);
+            }
+
+            handle.TrackAsset(partPrefab);
+            GameObject partInstance = UnityEngine.Object.Instantiate(partPrefab, socketTransform, false);
+            partInstance.name = partLocation;
+            partInstance.transform.localPosition = Vector3.zero;
+            partInstance.transform.localRotation = Quaternion.identity;
+            partInstance.transform.localScale = Vector3.one;
+            StripColliders(partInstance);
+
+            handle.PartIndex.IndexHierarchy(socketName, partLocation, partInstance.transform);
+            return (true, partMeshParts.Count);
+        }
+
+        private static void CleanupStaleAnchor(GameObject anchorGo, ArtInstanceHandle handle)
+        {
+            if (handle != null)
+            {
+                handle.RestoreFallbackVisuals();
+                handle.ReleaseAssets();
+            }
+
+            if (anchorGo != null)
+            {
+                DestroyObject(anchorGo);
+            }
+        }
+
+        private static bool IsStale(GameObject hitbox, int targetId, int token, int generation)
+        {
+            if (hitbox == null || generation != _worldGeneration)
+            {
+                return true;
+            }
+
+            return !EntityTokens.TryGetValue(targetId, out int currentToken) || currentToken != token;
+        }
+
+        private static void ApplyAnchorLayout(Transform anchor, Transform hitboxTransform, ArtAnchorLayout layout)
+        {
+            anchor.localRotation = Quaternion.identity;
+            switch (layout)
+            {
+                case ArtAnchorLayout.BuildingCube:
+                    // 建筑 Cube 非等比缩放且居中抬高半高：先在无旋转的 ArtAnchor 上精确抵消父缩放并贴地，
+                    // 子 Prefab 再施加上 ModelForwardAlignment，避免非等比缩放与 -90° 旋转产生错切拉伸。
+                    Vector3 ps = hitboxTransform.localScale;
+                    float ix = Mathf.Abs(ps.x) > 1e-5f ? 1f / ps.x : 1f;
+                    float iy = Mathf.Abs(ps.y) > 1e-5f ? 1f / ps.y : 1f;
+                    float iz = Mathf.Abs(ps.z) > 1e-5f ? 1f / ps.z : 1f;
+                    anchor.localPosition = new Vector3(0f, -0.5f, 0f);
+                    anchor.localScale = new Vector3(ix, iy, iz);
+                    break;
+
+                case ArtAnchorLayout.UnitCapsule:
+                    anchor.localPosition = new Vector3(0f, -1f, 0f);
+                    anchor.localScale = Vector3.one;
+                    break;
+
+                default:
+                    anchor.localPosition = Vector3.zero;
+                    anchor.localScale = Vector3.one;
+                    break;
+            }
+        }
+
+        private static void HidePlaceholders(GameObject hitbox, ArtAnchorLayout layout, ArtInstanceHandle handle)
+        {
+            Renderer hitboxRenderer = hitbox.GetComponent<MeshRenderer>();
+            if (hitboxRenderer != null && hitboxRenderer.enabled)
+            {
+                hitboxRenderer.enabled = false;
+                handle.RecordHiddenRenderer(hitboxRenderer);
+            }
+
+            Transform silhouette = hitbox.transform.Find("Silhouette");
+            if (silhouette != null && silhouette.gameObject.activeSelf)
+            {
+                silhouette.gameObject.SetActive(false);
+                handle.RecordHiddenSilhouette(silhouette);
+            }
+
+            if (layout == ArtAnchorLayout.TurretHead)
+            {
+                Transform anchorTransform = handle.transform;
+                for (int i = 0; i < hitbox.transform.childCount; i++)
+                {
+                    Transform child = hitbox.transform.GetChild(i);
+                    if (child == anchorTransform)
+                    {
+                        continue;
+                    }
+
+                    Renderer[] childRenderers = child.GetComponentsInChildren<Renderer>(true);
+                    for (int r = 0; r < childRenderers.Length; r++)
+                    {
+                        Renderer renderer = childRenderers[r];
+                        if (renderer != null && renderer.enabled)
+                        {
+                            renderer.enabled = false;
+                            handle.RecordHiddenRenderer(renderer);
+                        }
+                    }
+                }
+            }
+        }
+
+        private static void StripColliders(GameObject root)
+        {
+            Collider[] colliders = root.GetComponentsInChildren<Collider>(true);
+            for (int i = 0; i < colliders.Length; i++)
+            {
+                if (colliders[i] != null)
+                {
+                    DestroyObject(colliders[i]);
+                }
+            }
+        }
+
+        private static Dictionary<string, Transform> CollectSockets(Transform root)
+        {
+            var result = new Dictionary<string, Transform>(StringComparer.OrdinalIgnoreCase);
+            Transform[] all = root.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < all.Length; i++)
+            {
+                Transform t = all[i];
+                if (t != null && t.name.StartsWith("skt_", StringComparison.OrdinalIgnoreCase) && !result.ContainsKey(t.name))
+                {
+                    result.Add(t.name, t);
+                }
+            }
+
+            return result;
+        }
+
+        private static bool TryFindFirstSocket(
+            Dictionary<string, Transform> sockets,
+            string[] candidates,
+            out string socketName,
+            out Transform socketTransform)
+        {
+            for (int i = 0; i < candidates.Length; i++)
+            {
+                if (sockets.TryGetValue(candidates[i], out socketTransform) && socketTransform != null)
+                {
+                    socketName = candidates[i];
+                    return true;
+                }
+            }
+
+            socketName = null;
+            socketTransform = null;
+            return false;
+        }
+
+        private static void ApplyTopFillerVisibility(Transform root, bool visible)
+        {
+            Transform[] all = root.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < all.Length; i++)
+            {
+                Transform t = all[i];
+                if (t == null)
+                {
+                    continue;
+                }
+
+                string n = t.name;
+                if (n.StartsWith("p_filler", StringComparison.OrdinalIgnoreCase)
+                    || n.IndexOf("top_filler", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    t.gameObject.SetActive(visible);
+                }
+            }
+        }
+
+        private static void SetFallbackDiagnostic(
+            GameObject hitbox,
+            int targetId,
+            string kind,
+            string contentId,
+            string reason,
+            string detail)
+        {
+            UpsertDiagnostic(new DiagnosticRecord
+            {
+                Target = hitbox,
+                TargetInstanceId = targetId,
+                EntityName = hitbox != null ? hitbox.name : "(destroyed)",
+                Kind = kind ?? string.Empty,
+                ContentId = contentId ?? string.Empty,
+                AssetId = string.Empty,
+                Status = "Fallback",
+                ReasonCode = reason ?? ArtResolveReason.AssetNotFound,
+                Detail = detail ?? string.Empty,
+                Sockets = Array.Empty<string>(),
+                PartKeyCount = 0,
+                MeshFilterCount = 0,
+                PartIndex = null,
+            });
+        }
+
+        private static void UpsertDiagnostic(DiagnosticRecord record)
+        {
+            int id = record.TargetInstanceId;
+            if (RecordsById.TryGetValue(id, out DiagnosticRecord old))
+            {
+                int idx = RecordList.IndexOf(old);
+                if (idx >= 0)
+                {
+                    RecordList[idx] = record;
+                }
+                else
+                {
+                    RecordList.Add(record);
+                }
+            }
+            else
+            {
+                RecordList.Add(record);
+            }
+
+            RecordsById[id] = record;
+        }
+
+        private static void RemoveDiagnostic(int targetId)
+        {
+            if (RecordsById.TryGetValue(targetId, out DiagnosticRecord old))
+            {
+                RecordsById.Remove(targetId);
+                RecordList.Remove(old);
+            }
+        }
+
+        private static void DestroyObject(UnityEngine.Object obj)
+        {
+            if (obj == null)
+            {
+                return;
+            }
+
+            if (Application.isPlaying)
+            {
+                UnityEngine.Object.Destroy(obj);
+            }
+            else
+            {
+                UnityEngine.Object.DestroyImmediate(obj);
+            }
+        }
+    }
+}

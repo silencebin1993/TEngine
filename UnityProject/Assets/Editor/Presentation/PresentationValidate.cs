@@ -61,6 +61,8 @@ namespace GameLogic.EditorTools
             ("UrpNoMagenta", UrpValidate.UrpNoMagenta),
             ("UrpPerf", UrpValidate.UrpPerf),
             ("UrpGlOverlay", UrpValidate.UrpGlOverlay),
+            // PL-ART-01 / M2 正式美术解析与装配自检（Art/ArtResolveValidate.cs）
+            ("ArtResolve", ArtResolveValidate.Run),
         };
 
         private static StringBuilder _report;

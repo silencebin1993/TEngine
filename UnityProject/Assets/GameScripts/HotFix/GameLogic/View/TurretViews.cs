@@ -9,6 +9,7 @@ using GameLogic.Campaign.Grid;
 using GameLogic.Campaign.Regions;
 using GameLogic.Campaign.Signal;
 using GameLogic.UI.Kit;
+using GameLogic.View.Presentation.Art;
 using UnityEngine;
 
 namespace GameLogic.View
@@ -246,6 +247,7 @@ namespace GameLogic.View
                     }
                     if (h.Root != null)
                     {
+                        PresentationArt.Undress(h.Root.gameObject);
                         UnityObjects.Release(h.Root.gameObject);
                     }
                 }
@@ -295,6 +297,8 @@ namespace GameLogic.View
                 h.Rig = MachineMorphView.BuildRig(h.Root, primary, utility, out int parts, h.Groups);
                 h.Parts = parts;
                 h.Mask = (MorphMask)255; // 强制下面按新部件重新展开
+                BuildingRecord tb = r != null ? HomeGridService.FindBuilding(state, r.BuildingId) : null;
+                PresentationArt.DressTurret(h.Root.gameObject, r.BuildingId, primary, tb != null && TurretCatalog.SizeOfType(tb.BuildingTypeId) == TurretCatalog.SizeHeavy);
             }
             if (h.Mask == mask)
             {
@@ -323,6 +327,7 @@ namespace GameLogic.View
                 }
                 if (h.Root != null)
                 {
+                    PresentationArt.Undress(h.Root.gameObject);
                     UnityObjects.Release(h.Root.gameObject);
                 }
             }
@@ -334,6 +339,7 @@ namespace GameLogic.View
         {
             foreach (Head h in Heads.Values)
             {
+                if (h.Root != null) PresentationArt.Undress(h.Root.gameObject);
                 if (h.Unit > 0 && _site != null && !_site.IsDisposed)
                 {
                     _site.UnbindView(h.Unit);

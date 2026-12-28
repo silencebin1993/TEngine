@@ -22,6 +22,7 @@ namespace GameLogic.View.Presentation
         private static readonly IPresentationModule[] GameModulesTable =
         {
             new VehicleRigModule(), // PL-VEH-02
+            new Art.PresentationArtModule(), // PL-ART-01
         };
 
         private static bool _registered;

@@ -8,6 +8,7 @@ using GameLogic.Campaign.WorldGen;
 using GameLogic.Campaign.WorldSim;
 using GameLogic.Core;
 using GameLogic.View;
+using GameLogic.View.Presentation.Art;
 using TEngine;
 using Unity.Mathematics;
 using UnityEngine;
@@ -694,6 +695,7 @@ namespace GameLogic.Campaign.Regions
             Color baseColor = new Color(0.72f, 0.82f, 0.9f);
             renderer.sharedMaterial = ViewMaterials.Standard(baseColor);
             PlaceholderSilhouette.ApplyMachine(go, renderer, machine.ChassisId);
+            PresentationArt.DressMachine(go, machine);
             MachineView view = go.AddComponent<MachineView>();
             view.Initialize(renderer, baseColor);
             marker.AttachView(view);

@@ -9,6 +9,7 @@ using GameLogic.Campaign.Content;
 using GameLogic.Campaign.WorldSim;
 using GameLogic.Core;
 using GameLogic.View;
+using GameLogic.View.Presentation.Art;
 using TEngine;
 using Unity.Mathematics;
 using UnityEngine;
@@ -1299,6 +1300,7 @@ namespace GameLogic.Campaign.Regions
                 renderer.sharedMaterial = ViewMaterials.Standard(enemy.IsAlive ? baseColor : new Color(0.25f, 0.25f, 0.25f));
                 // AC-THEME-002：铸造阵营方正厚重剪影；供能节点/主核心是大块结构（胶囊只留作命中盒）。
                 PlaceholderSilhouette.ApplyEnemy(go, renderer, enemy.EnemyTypeId);
+                PresentationArt.DressEnemy(go, enemy.EnemyTypeId);
                 // FG9-DATA-01（FG-GAP-049）：干扰场读法的敌人画出干扰范围（半径 = 表 effectRange），阵亡时隐藏（B05/B07 状态可见）。
                 AttachJamFieldRing(go, enemy);
 
@@ -1346,6 +1348,7 @@ namespace GameLogic.Campaign.Regions
             Color baseColor = new Color(0.75f, 0.8f, 0.9f); // 与另两区域机器配色区分（偏冷灰蓝）。
             renderer.sharedMaterial = ViewMaterials.Standard(baseColor);
             PlaceholderSilhouette.ApplyMachine(go, renderer, machine.ChassisId); // AC-THEME-002 车辆剪影。
+            PresentationArt.DressMachine(go, machine);
 
             MachineView view = go.AddComponent<MachineView>();
             view.Initialize(renderer, baseColor);

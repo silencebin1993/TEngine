@@ -9,6 +9,7 @@ using GameLogic.Core;
 using GameLogic.Localization;
 using GameLogic.Notifications;
 using GameLogic.View;
+using GameLogic.View.Presentation.Art;
 using TEngine;
 using Unity.Mathematics;
 using UnityEngine;
@@ -335,8 +336,10 @@ namespace GameLogic.Campaign.Regions
                     : stealth ? ViewMaterials.Get(TransparentShader, new Color(c.r, c.g, c.b, 0.25f))
                     : ViewMaterials.Standard(c);
                 go.GetComponentsInChildren(true, RendererScratch);
+                Transform artAnchor = go.transform.Find("ArtAnchor");
                 foreach (Renderer part in RendererScratch)
                 {
+                    if (artAnchor != null && part.transform.IsChildOf(artAnchor)) continue;
                     if (part.sharedMaterial != mat)
                     {
                         part.sharedMaterial = mat;
@@ -382,6 +385,7 @@ namespace GameLogic.Campaign.Regions
             Color baseColor = EnemyDefs.TryGet(e.EnemyTypeId, out MechEnemy row) ? EnemyDefs.ViewColor(row) : Color.magenta;
             renderer.sharedMaterial = ViewMaterials.Standard(baseColor);
             PlaceholderSilhouette.ApplyEnemy(go, renderer, e.EnemyTypeId);
+            PresentationArt.DressEnemy(go, e.EnemyTypeId);
             if (_combat.TryGetEnemyUnit(e.EnemyInstanceId, out int unit))
             {
                 _combat.BindView(unit, go.transform, 1f);

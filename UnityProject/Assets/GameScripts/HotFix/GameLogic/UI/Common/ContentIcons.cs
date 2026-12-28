@@ -54,6 +54,14 @@ namespace GameLogic.UI.Common
             ["organ_focus"] = "icon_chip_focus",
             ["organ_focus_plus"] = "icon_chip_focus_plus",
         };
+        private static readonly Dictionary<string, string> FormalArtIcons = new Dictionary<string, string>
+        {
+            ["supercomputer_core"] = "icn_itm_player_compute_remnant",
+            ["black_box"] = "icn_itm_player_blackbox",
+            ["swarm_drone"] = "icn_mch_player_swarm_drone",
+            ["chassis_colossus"] = "icn_mch_player_colossus",
+            ["chassis_burrow"] = "icn_mch_player_burrow",
+        };
 
         private static readonly Dictionary<string, Texture2D> Loaded = new Dictionary<string, Texture2D>();
         private static readonly Dictionary<string, List<VisualElement>> Waiting = new Dictionary<string, List<VisualElement>>();
@@ -67,6 +75,8 @@ namespace GameLogic.UI.Common
             {
                 return null;
             }
+            if (GameLogic.View.Presentation.Art.PresentationArt.IsEnabled && FormalArtIcons.TryGetValue(contentId, out string formalIcon))
+                return formalIcon;
             if (MechanicalContentFacade.TryGet(contentId, out MechanicalContentDef def) && !string.IsNullOrEmpty(def.IconId))
             {
                 return def.IconId;
