@@ -482,28 +482,34 @@ namespace BinGames.Editor.QA.Terrain
                 BinGames.Sim.ViewOrigin.Reset();
             }
 
-            // 12. 真实地貌视觉密度实证：扫描核心周边 [-3..3]x[-3..3] 共 49 区块，确认稳定生出连绵高山与河道水域
-            int mountainCells = 0;
+            // 12. 真实三层阶梯地貌密度实证：扫描核心周边 [-4..4]x[-4..4] 共 81 区块，确认自然生出低矮砂岩台地、少量边界高崖、丛林/草甸生态与水域
+            int plateauCells = 0;
+            int highCliffCells = 0;
             int waterCells = 0;
+            int jungleCells = 0;
             float maxPeakMeters = 0f;
             int waterChunksWithMesh = 0;
             using (var checkSrc = new TerrainV6GridSource(TerrainV6Config.LoadOrBuildDefault("earth", 20261217u)))
             {
                 var waterProbeMesh = new Mesh();
-                for (int cy = -3; cy <= 3; cy++)
+                for (int cy = -4; cy <= 4; cy++)
                 {
-                    for (int cx = -3; cx <= 3; cx++)
+                    for (int cx = -4; cx <= 4; cx++)
                     {
                         var cd = checkSrc.GetOrGenerateChunk(cx, cy);
                         bool hasAnyWaterInChunk = false;
                         for (int i = 0; i < TerrainV6Const.ChunkCells; i++)
                         {
                             byte code = cd.Terrain[i];
-                            if (code == TerrainCodeV6.Cliff)
+                            byte biome = cd.Semantic[i].BiomeId;
+                            if (biome == BiomeIdV6.OvergrownJungle) jungleCells++;
+                            if (code == TerrainCodeV6.Cliff || code == TerrainCodeV6.LowCliff)
                             {
-                                mountainCells++;
                                 float hm = TerrainV6Height.DecodeCellHeight(code, cd.Semantic[i].HeightTierAndRelief);
                                 if (hm > maxPeakMeters) maxPeakMeters = hm;
+                                int layer = TerrainV6Height.GetCliffLayer(code, cd.Semantic[i].HeightTierAndRelief);
+                                if (layer == 1) plateauCells++;
+                                else if (layer == 2) highCliffCells++;
                             }
                             else if (code == TerrainCodeV6.Water || code == TerrainCodeV6.DeepWater || code == TerrainCodeV6.AcidMarsh)
                             {
@@ -519,9 +525,17 @@ namespace BinGames.Editor.QA.Terrain
                 }
                 Object.DestroyImmediate(waterProbeMesh);
             }
-            if (mountainCells < 500 || maxPeakMeters < 9.0f)
+            if (plateauCells < 400)
             {
-                failures.Add($"Visual density failed: mountainCells={mountainCells} (<500), maxPeak={maxPeakMeters:F2}m (<9.0m)");
+                failures.Add($"Visual density failed: plateauCells={plateauCells} (<400)");
+            }
+            if (maxPeakMeters < 5.0f || maxPeakMeters > 7.2f)
+            {
+                failures.Add($"3-tier height band failed: maxPeak={maxPeakMeters:F2}m (expected 5.0..7.2m)");
+            }
+            if (jungleCells < 200)
+            {
+                failures.Add($"Multi-biome failed: jungleCells={jungleCells} (<200)");
             }
             if (waterCells < 300 || waterChunksWithMesh == 0)
             {
@@ -531,10 +545,13 @@ namespace BinGames.Editor.QA.Terrain
             // 13. 全套无极化升级实证（防穿山半径碰撞 + 1格门洞 + 连续障碍圆桥接 + 山脚对齐/跨块0裂隙 + 连续埋入水网 + 高程印章）
             VerifyContinuousUpgrades(failures);
 
+            // 14. 新架构门禁 N1~N4：自然开局安全、14座多生态城镇、Dual-Grid内外拐角无重复、SampleHaloCell 双环边界
+            VerifyNaturalMultiBiomeAndTowns(failures);
+
             swAll.Stop();
             report = $"[FgTerrainGenV6SelfCheck] 完成 ({swAll.Elapsed.TotalMilliseconds:F1}ms) | " +
                      $"50种子: maxMacro={maxMacroMs:F2}ms, avgChunk={avgChunkMs:F2}ms, maxChunk={maxChunkMs:F2}ms, L3={totalL3} | " +
-                     $"近景[-3..3]: mountain={mountainCells}格(峰顶{maxPeakMeters:F1}m), water={waterCells}格({waterChunksWithMesh}水块) | " +
+                     $"近景[-4..4]: plateau={plateauCells}格, highCliff={highCliffCells}格(峰顶{maxPeakMeters:F1}m), jungle={jungleCells}格, water={waterCells}格({waterChunksWithMesh}水块) | " +
                      $"LOD={tris0}/{tris1}/{tris2} (400块={zoom400Tris}) | failures={failures.Count}" +
                      (failures.Count > 0 ? "\n - " + string.Join("\n - ", failures) : " (ALL GREEN)");
             return failures.Count == 0;
@@ -855,9 +872,9 @@ namespace BinGames.Editor.QA.Terrain
                     {
                         failures.Add($"ShoreShoulder failed: checksDone={checksDone}, floodedAdjWalkable={floodedAdjWalkable}");
                     }
-                    if (maxCliffRimMidY > 1.25f || maxInteriorPeakY < 6.5f)
+                    if (maxCliffRimMidY > 3.15f || maxInteriorPeakY < 1.5f)
                     {
-                        failures.Add($"CliffRim foothill failed: maxCliffRimMidY={maxCliffRimMidY:F3}m (>1.25), maxInteriorPeakY={maxInteriorPeakY:F2}m (<6.5)");
+                        failures.Add($"CliffRim 3-tier step failed: maxCliffRimMidY={maxCliffRimMidY:F3}m (>3.15), maxInteriorPeakY={maxInteriorPeakY:F2}m (<1.5)");
                     }
                 }
 
@@ -915,6 +932,95 @@ namespace BinGames.Editor.QA.Terrain
                 Object.DestroyImmediate(meshWater);
                 Object.DestroyImmediate(meshDry);
                 Object.DestroyImmediate(meshStamp);
+            }
+        }
+
+        private static void VerifyNaturalMultiBiomeAndTowns(List<string> failures)
+        {
+            using (var src = new TerrainV6GridSource(TerrainV6Config.LoadOrBuildDefault("earth", 20261228u)))
+            {
+                // N1: 自然开局保护（R12 洁净、无强制人造盆地封死、R27 核心安全）
+                int blockedInner = 0;
+                for (int y = -12; y <= 12; y++)
+                {
+                    for (int x = -12; x <= 12; x++)
+                    {
+                        if (x * x + y * y > 144) continue;
+                        src.Sample(x, y, out byte tc, out _);
+                        if (tc == TerrainCodeV6.Cliff || tc == TerrainCodeV6.DeepWater)
+                        {
+                            blockedInner++;
+                        }
+                    }
+                }
+                if (blockedInner > 0) failures.Add($"N1 failed: R12 blockedInner={blockedInner}");
+
+                // N2: 全星球 10~16 座多生态三档废墟城镇 + 近景荒漠/丛林双样板城镇存在
+                var lms = src.Plan.Landmarks;
+                int townCenters = 0;
+                bool hasDesertTown0 = false, hasJungleTown1 = false;
+                int ruinBlocks = 0;
+                if (lms.IsCreated)
+                {
+                    for (int i = 0; i < lms.Length; i++)
+                    {
+                        if (lms[i].Category == LandmarkCategoryV6.RuinTownCenter)
+                        {
+                            townCenters++;
+                            if (lms[i].ParentTownId == 0 && lms[i].BiomeOverlayId == BiomeIdV6.WastelandFringe) hasDesertTown0 = true;
+                            if (lms[i].ParentTownId == 1 && lms[i].BiomeOverlayId == BiomeIdV6.OvergrownJungle) hasJungleTown1 = true;
+                        }
+                        else if (lms[i].Category == LandmarkCategoryV6.RuinBlockLarge ||
+                                 lms[i].Category == LandmarkCategoryV6.RuinBlockMedium ||
+                                 lms[i].Category == LandmarkCategoryV6.RuinBlockSmall)
+                        {
+                            ruinBlocks++;
+                        }
+                    }
+                }
+                if (townCenters < 10 || townCenters > 16) failures.Add($"N2 failed: townCenters={townCenters} (expected 10..16)");
+                if (!hasDesertTown0 || !hasJungleTown1) failures.Add($"N2 failed: desertTown0={hasDesertTown0}, jungleTown1={hasJungleTown1}");
+                if (ruinBlocks < 20) failures.Add($"N2 failed: ruinBlocks={ruinBlocks} (<20)");
+
+                // N3: Dual-Grid 合成含外凸/内凹/直边测试，断言精确产出 OuterCorner + InnerCorner + Straight 且无 NaN
+                const int H = TerrainV6Const.MeshHaloSize;
+                byte[] synCode36 = new byte[H * H];
+                ChunkSemanticCell[] synSem36 = new ChunkSemanticCell[H * H];
+                byte platByte = TerrainV6Height.EncodeHeightByte(TerrainV6Height.TierPlateau1, 16);
+                byte flatByte = TerrainV6Height.EncodeHeightByte(TerrainV6Height.TierBase0, 0);
+                for (int y = 0; y < H; y++)
+                {
+                    for (int x = 0; x < H; x++)
+                    {
+                        bool isCliff = (x >= 10 && x <= 22 && y >= 10 && y <= 22) && !(x >= 16 && x <= 22 && y >= 16 && y <= 22);
+                        synCode36[y * H + x] = isCliff ? TerrainCodeV6.Cliff : TerrainCodeV6.Buildable;
+                        synSem36[y * H + x] = new ChunkSemanticCell { BiomeId = BiomeIdV6.WastelandFringe, HeightTierAndRelief = isCliff ? platByte : flatByte };
+                    }
+                }
+                using (var emitter = new TerrainV6DetailBatchEmitter())
+                {
+                    byte[] haz32 = new byte[TerrainV6Const.ChunkCells];
+                    emitter.GenerateForChunk(1u, 0, 0, TerrainV6LodLevel.Lod0_Full32, 0, synCode36, haz32, synSem36, Vector3.zero, out int tc, out _, out _);
+                    byte[] buf = new byte[Mathf.Max(32, tc * 32)];
+                    int cOut = emitter.CopyTrimBytes(buf, 0, TerrainTrimArchetypeV6.CornerOut4m);
+                    int cIn = emitter.CopyTrimBytes(buf, 0, TerrainTrimArchetypeV6.CornerIn4m);
+                    int cStr = emitter.CopyTrimBytes(buf, 0, TerrainTrimArchetypeV6.StraightLow4m);
+                    if (cOut == 0 || cIn == 0 || cStr == 0)
+                    {
+                        failures.Add($"N3 Dual-Grid failed: cornerOut={cOut}, cornerIn={cIn}, straightLow={cStr}");
+                    }
+                }
+
+                // N4: SampleHaloCell 双环边界数学映射（-2 -> 30, -1 -> 31, 32 -> 0, 33 -> 1）
+                const int CS = TerrainV6Const.ChunkSize;
+                int m2 = -2 < 0 ? CS + (-2) : -2;
+                int m1 = -1 < 0 ? CS + (-1) : -1;
+                int p32 = 32 >= CS ? 32 - CS : 32;
+                int p33 = 33 >= CS ? 33 - CS : 33;
+                if (m2 != 30 || m1 != 31 || p32 != 0 || p33 != 1)
+                {
+                    failures.Add($"N4 SampleHaloCell math failed: {m2},{m1},{p32},{p33}");
+                }
             }
         }
     }

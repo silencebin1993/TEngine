@@ -3616,6 +3616,15 @@ namespace GameLogic.Campaign.Combat
             }
         }
 
+        /// <summary>连续地形/废墟印章/独立巨岩碰撞圆（x, y, 半径），独立于建筑 Steering Obstacles。</summary>
+        public void SetTerrainCircles(IReadOnlyList<float3> circles)
+        {
+            if (!IsDisposed)
+            {
+                Kernel.SetTerrainCircles(circles);
+            }
+        }
+
         /// <summary>兴趣点（x, y, 发现半径）与已发现标记。进场时写一次（读档从快照恢复）。</summary>
         public void SetPois(IReadOnlyList<float3> pois, IReadOnlyList<bool> alreadyReached)
         {

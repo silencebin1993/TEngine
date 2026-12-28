@@ -6,18 +6,26 @@ using UnityEngine.Rendering;
 namespace BinGames.TerrainVisual.GenV6
 {
     /// <summary>
-    /// GenV6 区块池化渲染器与 GPU 间接实例化管线：
-    /// - 0 逐块 Texture2D、0 CombineMeshes、0 MeshCollider；
-    /// - 400 片 34x34 控制图 Texture2DArray 池 + SRP Batcher MaterialPropertyBlock(_ChunkControlParams)；
-    /// - 纯 4B 对齐 32B GraphicsBuffer + Graphics.RenderMeshIndirect 提交通道。
+    /// GenV6 区块池化渲染器与多桶 GPU 间接实例化管线：
+    /// - 0 逐块 Texture2D、0 CombineMeshes、0 MeshCollider、稳态 0 B/帧 GC；
+    /// - 400 片 34x34 控制图 Texture2DArray 池 + 顶点 TEXCOORD0.z 传切片（0 MPB 保 SRP Batcher）；
+    /// - 固定池化 IndirectMeshBucket[24]：统一以 32B GraphicsBuffer + Graphics.RenderMeshIndirect 提交
+    ///   断崖 Trim / 废墟印章 / 贴地印花 Decal / 生态与崖脚散点，共享材质多桶独立绑定不串缓冲。
     /// </summary>
     public sealed class TerrainV6ChunkRenderer : IDisposable
     {
         private static readonly int PropPropInstances = Shader.PropertyToID("_TerrainPropInstances");
+        private static readonly int PropViewOriginOffset = Shader.PropertyToID("_TerrainViewOriginOffset");
+        private const string IndirectKeyword = "_TERRAIN_INDIRECT_BUFFER";
 
         public const string GroundShaderName = "BinGames/Terrain/PlanetGroundV6";
         public const string WaterShaderName = "BinGames/Terrain/PlanetWaterV6";
+        public const string PropIndirectShaderName = "BinGames/Terrain/PlanetPropIndirectV6";
+        public const string DecalShaderName = "BinGames/Terrain/PlanetDecalV6";
+
         public const int MaxIndirectInstances = 16384;
+        public const int MaxIndirectBuckets = 24;
+        private const int DefaultBucketInitialCapacity = 256;
 
         public sealed class RenderSlot
         {
@@ -39,11 +47,61 @@ namespace BinGames.TerrainVisual.GenV6
             public readonly List<Matrix4x4> VariantRockLocal = new List<Matrix4x4>(16);
         }
 
+        private sealed class IndirectMeshBucket : IDisposable
+        {
+            public GraphicsBuffer InstanceBuffer;
+            public GraphicsBuffer IndirectArgsBuffer;
+            public int InstanceCapacity;
+            public readonly uint[] IndirectArgs = { 0u, 0u, 0u, 0u, 0u };
+            public readonly MaterialPropertyBlock Mpb = new MaterialPropertyBlock();
+            public int ActiveCount;
+            public Mesh Mesh;
+            public Material Material;
+            public Bounds Bounds = new Bounds(Vector3.zero, new Vector3(4096f, 128f, 4096f));
+            public ShadowCastingMode ShadowMode = ShadowCastingMode.On;
+            public bool ReceiveShadows = true;
+
+            public void EnsureBuffers(int requiredCount)
+            {
+                int targetCap = Mathf.Clamp(Mathf.NextPowerOfTwo(Mathf.Max(requiredCount, DefaultBucketInitialCapacity)),
+                    DefaultBucketInitialCapacity, MaxIndirectInstances);
+                if (InstanceBuffer == null || InstanceCapacity < targetCap)
+                {
+                    InstanceBuffer?.Release();
+                    InstanceBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, targetCap, 32);
+                    InstanceCapacity = targetCap;
+                    Mpb.SetBuffer(PropPropInstances, InstanceBuffer);
+                }
+                if (IndirectArgsBuffer == null)
+                {
+                    IndirectArgsBuffer = new GraphicsBuffer(GraphicsBuffer.Target.IndirectArguments, 1, GraphicsBuffer.IndirectDrawIndexedArgs.size);
+                }
+            }
+
+            public void Clear()
+            {
+                ActiveCount = 0;
+            }
+
+            public void Dispose()
+            {
+                ActiveCount = 0;
+                Mesh = null;
+                Material = null;
+                InstanceBuffer?.Release();
+                InstanceBuffer = null;
+                InstanceCapacity = 0;
+                IndirectArgsBuffer?.Release();
+                IndirectArgsBuffer = null;
+            }
+        }
+
         private readonly Transform _parent;
         private readonly TerrainV6ControlTexPool _controlPool;
         private readonly TerrainV6PaletteBinder _paletteBinder;
         private readonly Dictionary<long, RenderSlot> _active = new Dictionary<long, RenderSlot>();
         private readonly Stack<RenderSlot> _pool = new Stack<RenderSlot>();
+        private readonly IndirectMeshBucket[] _buckets = new IndirectMeshBucket[MaxIndirectBuckets];
 
         private Material _ownedGroundMat;
         private Material _ownedWaterMat;
@@ -52,18 +110,9 @@ namespace BinGames.TerrainVisual.GenV6
         private ITerrainVisualTheme _theme;
         private string _planetId = "earth";
         private bool _whiteTideRevealed;
-
-        // GPU 间接实例化缓冲（32B stride）
-        private GraphicsBuffer _propInstanceBuffer;
-        private GraphicsBuffer _indirectArgsBuffer;
-        private readonly uint[] _indirectArgs = { 0u, 0u, 0u, 0u, 0u };
-        private int _activePropCount;
-        private Mesh _activePropMesh;
-        private Material _activePropMat;
-        private Bounds _propBounds = new Bounds(Vector3.zero, new Vector3(4096f, 128f, 4096f));
         private bool _disposed;
 
-        // 现成细节贴图与悬崖 3D 岩石实例化资源
+        // 现成细节贴图与悬崖 3D 岩石实例化资源（向后兼容旧链路）
         private Texture _detailSoilTex;
         private Texture _detailSoilNormal;
         private Texture _detailCliffTex;
@@ -76,7 +125,28 @@ namespace BinGames.TerrainVisual.GenV6
         public Vector3 OriginOffset { get; set; } = new Vector3(-0.5f, -0.04f, -0.5f);
 
         public int ActiveChunkCount => _active.Count;
-        public int ActivePropCount => _activePropCount;
+        public int ActivePropCount => _buckets[0].ActiveCount;
+        public int ActiveBucketCount
+        {
+            get
+            {
+                int n = 0;
+                for (int i = 0; i < MaxIndirectBuckets; i++)
+                {
+                    if (_buckets[i].ActiveCount > 0 && _buckets[i].Mesh != null && _buckets[i].Material != null) n++;
+                }
+                return n;
+            }
+        }
+        public int TotalActiveBucketInstances
+        {
+            get
+            {
+                int sum = 0;
+                for (int i = 0; i < MaxIndirectBuckets; i++) sum += _buckets[i].ActiveCount;
+                return sum;
+            }
+        }
         public TerrainV6ControlTexPool ControlPool => _controlPool;
         public Material ActiveGroundMaterial => _activeGroundMat;
         public Material ActiveWaterMaterial => _activeWaterMat;
@@ -88,6 +158,11 @@ namespace BinGames.TerrainVisual.GenV6
             _parent = parent;
             _controlPool = new TerrainV6ControlTexPool(controlPoolCapacity);
             _paletteBinder = new TerrainV6PaletteBinder();
+            for (int i = 0; i < MaxIndirectBuckets; i++)
+            {
+                _buckets[i] = new IndirectMeshBucket();
+            }
+            Shader.SetGlobalVector(PropViewOriginOffset, Vector4.zero);
             EnsureSharedMaterials();
         }
 
@@ -182,6 +257,12 @@ namespace BinGames.TerrainVisual.GenV6
             _pool.Push(slot);
         }
 
+        /// <summary>每帧 O(1) 同步浮动原点偏移至所有间接实例化 Shader（避免 ViewOrigin 漂移重传 GPU 缓冲）。</summary>
+        public void SetViewOriginOffset(Vector3 viewOriginOffset)
+        {
+            Shader.SetGlobalVector(PropViewOriginOffset, new Vector4(viewOriginOffset.x, viewOriginOffset.y, viewOriginOffset.z, 0f));
+        }
+
         /// <summary>挂接现成地表/岩壁贴图及 3D 悬崖岩石资源（零 Collider GPU 实例化绘制）。</summary>
         public void SetLegacyDetailProfile(Texture soilTex, Texture soilNormal, Texture cliffTex, Mesh rockMesh, Mesh rockVariantMesh, Material propMat)
         {
@@ -241,47 +322,109 @@ namespace BinGames.TerrainVisual.GenV6
             }
         }
 
-        public void UploadIndirectInstances(byte[] packed32BInstances, int count, Mesh propMesh, Material propMat, Bounds bounds)
+        /// <summary>向指定池化间接桶（0..23）上传 32B 打包实例数组，稳态零托管 GC。</summary>
+        public void UploadBucketInstances(
+            int bucketIndex,
+            byte[] packed32BInstances,
+            int count,
+            Mesh mesh,
+            Material material,
+            Bounds bounds,
+            ShadowCastingMode shadowMode = ShadowCastingMode.On,
+            bool receiveShadows = true)
         {
-            _activePropCount = Mathf.Clamp(count, 0, MaxIndirectInstances);
-            _activePropMesh = propMesh;
-            _activePropMat = propMat;
-            _propBounds = bounds;
-            if (_activePropCount <= 0 || propMesh == null || propMat == null || packed32BInstances == null)
+            if (_disposed || bucketIndex < 0 || bucketIndex >= MaxIndirectBuckets) return;
+            IndirectMeshBucket b = _buckets[bucketIndex];
+            int clamped = Mathf.Clamp(count, 0, MaxIndirectInstances);
+            b.ActiveCount = clamped;
+            b.Mesh = mesh;
+            b.Material = material;
+            b.Bounds = bounds;
+            b.ShadowMode = shadowMode;
+            b.ReceiveShadows = receiveShadows;
+
+            if (clamped <= 0 || mesh == null || material == null || packed32BInstances == null)
             {
+                b.ActiveCount = 0;
                 return;
             }
 
-            EnsureIndirectBuffers();
-            int byteCount = Mathf.Min(_activePropCount * 32, packed32BInstances.Length);
-            _propInstanceBuffer.SetData(packed32BInstances, 0, 0, byteCount);
-            _indirectArgs[0] = propMesh.GetIndexCount(0);
-            _indirectArgs[1] = (uint)_activePropCount;
-            _indirectArgs[2] = propMesh.GetIndexStart(0);
-            _indirectArgs[3] = propMesh.GetBaseVertex(0);
-            _indirectArgs[4] = 0u;
-            _indirectArgsBuffer.SetData(_indirectArgs);
+            if (!material.IsKeywordEnabled(IndirectKeyword))
+            {
+                material.EnableKeyword(IndirectKeyword);
+            }
+
+            b.EnsureBuffers(clamped);
+            int byteCount = Mathf.Min(clamped * 32, packed32BInstances.Length);
+            b.InstanceBuffer.SetData(packed32BInstances, 0, 0, byteCount);
+            b.Mpb.SetBuffer(PropPropInstances, b.InstanceBuffer);
+
+            b.IndirectArgs[0] = mesh.GetIndexCount(0);
+            b.IndirectArgs[1] = (uint)clamped;
+            b.IndirectArgs[2] = mesh.GetIndexStart(0);
+            b.IndirectArgs[3] = mesh.GetBaseVertex(0);
+            b.IndirectArgs[4] = 0u;
+            b.IndirectArgsBuffer.SetData(b.IndirectArgs);
         }
 
+        public void ClearBucket(int bucketIndex)
+        {
+            if (bucketIndex < 0 || bucketIndex >= MaxIndirectBuckets) return;
+            _buckets[bucketIndex].Clear();
+        }
+
+        public void ClearAllBuckets()
+        {
+            for (int i = 0; i < MaxIndirectBuckets; i++)
+            {
+                _buckets[i].Clear();
+            }
+        }
+
+        /// <summary>向后兼容单桶上传入口（直接映射到 Bucket 0）。</summary>
+        public void UploadIndirectInstances(byte[] packed32BInstances, int count, Mesh propMesh, Material propMat, Bounds bounds)
+        {
+            UploadBucketInstances(0, packed32BInstances, count, propMesh, propMat, bounds, ShadowCastingMode.On, true);
+        }
+
+        /// <summary>每帧提交全部活跃间接合批桶（Trim / Landmark / Decal / Scatter），0 B/帧 GC。</summary>
+        public void SubmitAllIndirectBuckets(Camera targetCamera = null)
+        {
+            if (_disposed) return;
+            for (int i = 0; i < MaxIndirectBuckets; i++)
+            {
+                IndirectMeshBucket b = _buckets[i];
+                if (b.ActiveCount <= 0 || b.Mesh == null || b.Material == null ||
+                    b.InstanceBuffer == null || b.IndirectArgsBuffer == null)
+                {
+                    continue;
+                }
+
+                var rp = new RenderParams(b.Material)
+                {
+                    worldBounds = b.Bounds,
+                    shadowCastingMode = b.ShadowMode,
+                    receiveShadows = b.ReceiveShadows,
+                    matProps = b.Mpb,
+                    camera = targetCamera,
+                };
+                Graphics.RenderMeshIndirect(rp, b.Mesh, b.IndirectArgsBuffer);
+            }
+        }
+
+        /// <summary>向后兼容提交入口（统一提交全部活跃间接桶）。</summary>
         public void SubmitIndirectDraws()
         {
-            if (_disposed || _activePropCount <= 0 || _activePropMesh == null || _activePropMat == null) return;
-            if (_propInstanceBuffer == null || _indirectArgsBuffer == null) return;
-
-            _activePropMat.SetBuffer(PropPropInstances, _propInstanceBuffer);
-            var rp = new RenderParams(_activePropMat)
-            {
-                worldBounds = _propBounds,
-                shadowCastingMode = ShadowCastingMode.On,
-                receiveShadows = true,
-            };
-            Graphics.RenderMeshIndirect(rp, _activePropMesh, _indirectArgsBuffer);
+            SubmitAllIndirectBuckets(null);
         }
 
         /// <summary>控制图切片索引已通过顶点 TEXCOORD0.z 传入，彻底免疫 ViewOrigin 漂移并保持 SRP Batcher 零 MPB 合批。</summary>
         public void RefreshAllChunkControlParams()
         {
-            // 保留空方法以兼容已有外部调用；无需再每帧刷新 MaterialPropertyBlock。
+            if (_parent != null)
+            {
+                SetViewOriginOffset(_parent.position);
+            }
         }
 
         private static void ApplyChunkControlProperty(RenderSlot slot)
@@ -363,18 +506,6 @@ namespace BinGames.TerrainVisual.GenV6
             if (_activeWaterMat == null) _activeWaterMat = _ownedWaterMat;
         }
 
-        private void EnsureIndirectBuffers()
-        {
-            if (_propInstanceBuffer == null)
-            {
-                _propInstanceBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, MaxIndirectInstances, 32);
-            }
-            if (_indirectArgsBuffer == null)
-            {
-                _indirectArgsBuffer = new GraphicsBuffer(GraphicsBuffer.Target.IndirectArguments, 1, GraphicsBuffer.IndirectDrawIndexedArgs.size);
-            }
-        }
-
         public void Dispose()
         {
             if (_disposed) return;
@@ -384,10 +515,10 @@ namespace BinGames.TerrainVisual.GenV6
             _active.Clear();
             while (_pool.Count > 0) DestroySlot(_pool.Pop());
 
-            _propInstanceBuffer?.Release();
-            _propInstanceBuffer = null;
-            _indirectArgsBuffer?.Release();
-            _indirectArgsBuffer = null;
+            for (int i = 0; i < MaxIndirectBuckets; i++)
+            {
+                _buckets[i]?.Dispose();
+            }
 
             DestroyObj(_ownedGroundMat);
             DestroyObj(_ownedWaterMat);

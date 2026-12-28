@@ -14,7 +14,11 @@ namespace BinGames.TerrainVisual.GenV6
         CoverWall = 5,
     }
 
-    /// <summary>6 态对称原型（16 态 Marching Squares 旋转折叠至此 6 态，减少 60% 建模量）。</summary>
+    /// <summary>
+    /// 模块化边缘对称原型：
+    /// - 0..5 保留原 6 态（16 态 Marching Squares 折叠，兼容既有 FoldMaskToCanonical 与回归单测）；
+    /// - 6..8 追加 Dual-Grid 内外拐角与斜坡翼（区分外凸角/内凹角/斜坡口）。
+    /// </summary>
     public enum TrimCanonicalShape : byte
     {
         Empty = 0,
@@ -23,6 +27,9 @@ namespace BinGames.TerrainVisual.GenV6
         Corner = 3,
         TJunction = 4,
         Cross = 5,
+        OuterCorner = 6,
+        InnerCorner = 7,
+        RampWing = 8,
     }
 
     [Serializable]
@@ -62,6 +69,11 @@ namespace BinGames.TerrainVisual.GenV6
         public GameObject Prefab;
         public string YooAssetLocation;
         public byte FallbackWhiteboxKind;
+        /// <summary>地标建筑本地连续碰撞圆 (x=dx, y=dz, z=radius米，避开主街，供 TerrainV6ObstacleBridge 零 MeshCollider 注入)。</summary>
+        public Vector3[] LocalColliderCircles;
+        /// <summary>可选静态合批网格与材质（非空时可直接走 RenderMeshIndirect 间接合批）。</summary>
+        public Mesh StaticBatchMesh;
+        public Material StaticBatchMaterial;
     }
 
     [Serializable]
@@ -73,25 +85,84 @@ namespace BinGames.TerrainVisual.GenV6
         public float DurationSeconds;
     }
 
+    /// <summary>
+    /// 星球暖金斜射光、三色环境光与晴天远景雾扩展色温配置（与 ITerrainVisualTheme.PlanetAtmosphereProfile 互补）。
+    /// </summary>
+    [Serializable]
+    public struct PlanetLightingPreset
+    {
+        public Color SunDayColor;
+        public Color SunDuskColor;
+        public Color SunNightColor;
+        public float SunDayIntensity;
+        public float SunNightIntensity;
+        public float SunAzimuthStartDeg;
+        public float SunAzimuthEndDeg;
+        public Color AmbientSkyColor;
+        public Color AmbientEquatorColor;
+        public Color AmbientGroundColor;
+        public float FogLinearStart;
+        public float FogLinearEnd;
+        public float AmbientDustAlpha;
+
+        public static PlanetLightingPreset EarthGoldenSunset => new PlanetLightingPreset
+        {
+            SunDayColor = new Color(1.0f, 0.847f, 0.659f, 1.0f),      // #FFD8A8 暖金 4600K
+            SunDuskColor = new Color(1.0f, 0.667f, 0.40f, 1.0f),      // #FFAA66 夕阳金橙
+            SunNightColor = new Color(0.478f, 0.588f, 0.769f, 1.0f),  // #7A96C4 冷月蓝
+            SunDayIntensity = 1.45f,
+            SunNightIntensity = 0.26f,
+            SunAzimuthStartDeg = 128f,
+            SunAzimuthEndDeg = 148f,
+            AmbientSkyColor = new Color(0.427f, 0.490f, 0.549f, 1.0f),     // #6D7D8C 冷灰青天顶
+            AmbientEquatorColor = new Color(0.478f, 0.416f, 0.337f, 1.0f), // #7A6A56 暖沙赤道
+            AmbientGroundColor = new Color(0.220f, 0.184f, 0.153f, 1.0f),  // #382F27 深褐地面
+            FogLinearStart = 145f,
+            FogLinearEnd = 310f,
+            AmbientDustAlpha = 0.12f,
+        };
+    }
+
     [CreateAssetMenu(fileName = "planet_new_artpack", menuName = "BinGames/地形/星球美术总包 (PlanetArtPack)")]
     public sealed class PlanetArtPack : ScriptableObject
     {
         public string PlanetId = "earth";
-        public int SchemaVersion = 1;
+        public int SchemaVersion = 2;
         public Texture2DArray AlbedoHeightArray;
         public Texture2DArray NormalSmoothAoArray;
         public Texture2D BiomeTerrainLut;
         public Material GroundMaterialTemplate;
         public Material WaterMaterialTemplate;
+
+        [Header("暖金斜射光与氛围配置")]
         public PlanetAtmosphereProfile Atmosphere = new PlanetAtmosphereProfile
         {
-            DayFogColor = new Color(0.58f, 0.62f, 0.66f, 1f),
+            DayFogColor = new Color(0.780f, 0.706f, 0.600f, 1f),
             NightFogColor = new Color(0.08f, 0.11f, 0.16f, 1f),
-            SunriseAngleDeg = 18f,
-            NoonAngleDeg = 62f,
-            SunsetAngleDeg = 20f,
+            SunriseAngleDeg = 22f,
+            NoonAngleDeg = 34f,
+            SunsetAngleDeg = 18f,
             MinEmissionRatioAtNight = 0.92f,
         };
+        public PlanetLightingPreset Lighting = PlanetLightingPreset.EarthGoldenSunset;
+
+        [Header("间接实例化四类表现合批资产（对齐 TerrainPropInstance.AuxMeta）")]
+        public Material CliffTrimMaterial;
+        /// <summary>0=low_4m, 1=high_4m, 2=corner_out, 3=corner_in, 4=end_2m, 5=t_4m, 6=boulder_01。</summary>
+        public Mesh[] CliffTrimArchetypeMeshes = Array.Empty<Mesh>();
+
+        public Material RuinStampMaterial;
+        /// <summary>起步废墟整块印章原型（ArchetypeVariant 0..N，兼容 Landmarks 目录）。</summary>
+        public Mesh[] RuinStampMeshes = Array.Empty<Mesh>();
+
+        public Material PropIndirectMaterial;
+        /// <summary>0=iron_sheet, 1=wood_frame, 2=barrel_crate, 3=tilted_lamp, 4=dry_scrub, 5=jungle_vine, 6=jungle_shrub, 7=jungle_tree。</summary>
+        public Mesh[] ScatterArchetypeMeshes = Array.Empty<Mesh>();
+
+        public Material DecalAtlasMaterial;
+        public Mesh DecalQuadMesh;
+
+        [Header("生态覆写与目录库")]
         public BiomeVisualKit[] Biomes = Array.Empty<BiomeVisualKit>();
         public TerrainTileSet SharedTrimSet;
         public PropScatterLibrary SharedScatter;
@@ -152,14 +223,16 @@ namespace BinGames.TerrainVisual.GenV6
         public Mesh WhiteboxDebrisMesh;
         public Color[] BiomeFallbackTints =
         {
-            new Color(0.55f, 0.58f, 0.52f, 1f),
-            new Color(0.46f, 0.48f, 0.52f, 1f),
-            new Color(0.52f, 0.44f, 0.40f, 1f),
-            new Color(0.42f, 0.52f, 0.50f, 1f),
-            new Color(0.48f, 0.42f, 0.46f, 1f),
-            new Color(0.82f, 0.80f, 0.76f, 1f),
-            new Color(0.50f, 0.50f, 0.48f, 1f),
-            new Color(0.32f, 0.46f, 0.56f, 1f),
+            new Color(0.55f, 0.52f, 0.44f, 1f), // 0 ReturnValley
+            new Color(0.46f, 0.48f, 0.52f, 1f), // 1 ShatteredCity
+            new Color(0.52f, 0.44f, 0.40f, 1f), // 2 FoundryOutpost
+            new Color(0.42f, 0.50f, 0.48f, 1f), // 3 SedimentLake
+            new Color(0.48f, 0.42f, 0.46f, 1f), // 4 HeatDeathDatacity
+            new Color(0.82f, 0.80f, 0.76f, 1f), // 5 WhiteTideBeachhead
+            new Color(0.54f, 0.48f, 0.40f, 1f), // 6 WastelandFringe
+            new Color(0.32f, 0.46f, 0.56f, 1f), // 7 OceanShelf
+            new Color(0.34f, 0.41f, 0.30f, 1f), // 8 OvergrownJungle
+            new Color(0.44f, 0.47f, 0.35f, 1f), // 9 TemperateValley
         };
     }
 
@@ -181,6 +254,8 @@ namespace BinGames.TerrainVisual.GenV6
         public TerrainVisualMode Mode { get; private set; }
         public GroundSplatRuntimeData GroundSplat { get; }
         public PlanetAtmosphereProfile Atmosphere { get; }
+        public PlanetLightingPreset LightingPreset { get; }
+        public PlanetArtPack Pack => _pack;
 
         public TerrainVisualThemeResolver(string planetId, PlanetArtPack pack, TerrainVisualMode mode, HotOverrideLookup hotLookup = null)
         {
@@ -214,13 +289,17 @@ namespace BinGames.TerrainVisual.GenV6
                 ? pack.Atmosphere
                 : new PlanetAtmosphereProfile
                 {
-                    DayFogColor = new Color(0.58f, 0.62f, 0.66f, 1f),
+                    DayFogColor = new Color(0.780f, 0.706f, 0.600f, 1f),
                     NightFogColor = new Color(0.08f, 0.11f, 0.16f, 1f),
-                    SunriseAngleDeg = 18f,
-                    NoonAngleDeg = 62f,
-                    SunsetAngleDeg = 20f,
+                    SunriseAngleDeg = 22f,
+                    NoonAngleDeg = 34f,
+                    SunsetAngleDeg = 18f,
                     MinEmissionRatioAtNight = 0.92f,
                 };
+
+            LightingPreset = (pack != null && pack.Lighting.SunDayIntensity > 0.01f)
+                ? pack.Lighting
+                : PlanetLightingPreset.EarthGoldenSunset;
         }
 
         public void SetMode(TerrainVisualMode mode)
@@ -247,7 +326,7 @@ namespace BinGames.TerrainVisual.GenV6
             Color[] fallbacks = _pack?.Whitebox?.BiomeFallbackTints;
             tint = (fallbacks != null && fallbacks.Length > 0)
                 ? fallbacks[biomeId % fallbacks.Length]
-                : new Color(0.52f, 0.54f, 0.50f, 1f);
+                : new Color(0.52f, 0.50f, 0.44f, 1f);
             atmosphereOverride = new BiomeAtmosphereOverride { FogTint = Color.white, BlendDurationSeconds = 2.0f };
             return false;
         }
@@ -289,6 +368,89 @@ namespace BinGames.TerrainVisual.GenV6
                 MaxScaleJitter = 0f,
                 IsWhiteboxFallback = true,
             };
+            return false;
+        }
+
+        /// <summary>按 AuxMeta 断崖原型下标 (0..6) 直接解析间接合批网格与材质。</summary>
+        public bool TryResolveCliffTrimArchetype(int archetypeId, out Mesh mesh, out Material material)
+        {
+            if (Mode != TerrainVisualMode.Whitebox && _pack != null &&
+                _pack.CliffTrimArchetypeMeshes != null &&
+                archetypeId >= 0 && archetypeId < _pack.CliffTrimArchetypeMeshes.Length &&
+                _pack.CliffTrimArchetypeMeshes[archetypeId] != null &&
+                IsUrpCompatibleMaterial(_pack.CliffTrimMaterial))
+            {
+                mesh = _pack.CliffTrimArchetypeMeshes[archetypeId];
+                material = _pack.CliffTrimMaterial;
+                return true;
+            }
+            mesh = _pack?.Whitebox?.WhiteboxBlockMesh;
+            material = _pack?.Whitebox?.WhiteboxTrimMaterial;
+            return false;
+        }
+
+        /// <summary>按 AuxMeta 生态/崖脚散点下标 (0..7) 解析间接合批网格与材质。</summary>
+        public bool TryResolveScatterArchetype(int archetypeId, out Mesh mesh, out Material material)
+        {
+            if (Mode != TerrainVisualMode.Whitebox && _pack != null &&
+                _pack.ScatterArchetypeMeshes != null &&
+                archetypeId >= 0 && archetypeId < _pack.ScatterArchetypeMeshes.Length &&
+                _pack.ScatterArchetypeMeshes[archetypeId] != null &&
+                IsUrpCompatibleMaterial(_pack.PropIndirectMaterial))
+            {
+                mesh = _pack.ScatterArchetypeMeshes[archetypeId];
+                material = _pack.PropIndirectMaterial;
+                return true;
+            }
+            mesh = _pack?.Whitebox?.WhiteboxDebrisMesh;
+            material = _pack?.Whitebox?.WhiteboxTrimMaterial;
+            return false;
+        }
+
+        /// <summary>按废墟印章变体下标解析静态合批网格、材质与本地碰撞圆数组。</summary>
+        public bool TryResolveRuinStampArchetype(int variantIndex, out Mesh mesh, out Material material, out Vector3[] localColliderCircles)
+        {
+            localColliderCircles = null;
+            if (Mode != TerrainVisualMode.Whitebox && _pack != null)
+            {
+                if (_pack.Landmarks != null && _pack.Landmarks.Entries != null &&
+                    variantIndex >= 0 && variantIndex < _pack.Landmarks.Entries.Length)
+                {
+                    LandmarkCatalogEntry entry = _pack.Landmarks.Entries[variantIndex];
+                    localColliderCircles = entry.LocalColliderCircles;
+                    if (entry.StaticBatchMesh != null && IsUrpCompatibleMaterial(entry.StaticBatchMaterial))
+                    {
+                        mesh = entry.StaticBatchMesh;
+                        material = entry.StaticBatchMaterial;
+                        return true;
+                    }
+                }
+                if (_pack.RuinStampMeshes != null &&
+                    variantIndex >= 0 && variantIndex < _pack.RuinStampMeshes.Length &&
+                    _pack.RuinStampMeshes[variantIndex] != null &&
+                    IsUrpCompatibleMaterial(_pack.RuinStampMaterial))
+                {
+                    mesh = _pack.RuinStampMeshes[variantIndex];
+                    material = _pack.RuinStampMaterial;
+                    return true;
+                }
+            }
+            mesh = _pack?.Whitebox?.WhiteboxBlockMesh;
+            material = _pack?.Whitebox?.WhiteboxTrimMaterial;
+            return false;
+        }
+
+        /// <summary>解析 4x2 贴地印花图集间接合批网格与材质。</summary>
+        public bool TryResolveDecalAtlas(out Mesh quadMesh, out Material material)
+        {
+            if (Mode != TerrainVisualMode.Whitebox && _pack != null && IsUrpCompatibleMaterial(_pack.DecalAtlasMaterial))
+            {
+                quadMesh = _pack.DecalQuadMesh;
+                material = _pack.DecalAtlasMaterial;
+                return true;
+            }
+            quadMesh = _pack?.DecalQuadMesh;
+            material = _pack?.Whitebox?.WhiteboxDecalMaterial;
             return false;
         }
 

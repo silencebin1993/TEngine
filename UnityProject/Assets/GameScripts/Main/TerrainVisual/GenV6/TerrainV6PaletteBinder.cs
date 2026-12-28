@@ -5,7 +5,8 @@ using UnityEngine.Experimental.Rendering;
 namespace BinGames.TerrainVisual.GenV6
 {
     /// <summary>
-    /// 负责生成 256x16 BiomeTerrainLut 并上传 PlanetGroundV6 所需的全局线性调色板与防剧透开关。
+    /// 负责生成 256x16 BiomeTerrainLut（R=主切片 0..15 raw byte, G=副切片 0..15 raw byte, B=副层权重 0..255）
+    /// 并上传 PlanetGroundV6 所需的全局线性调色板与防剧透开关。
     /// </summary>
     public sealed class TerrainV6PaletteBinder : IDisposable
     {
@@ -109,6 +110,13 @@ namespace BinGames.TerrainVisual.GenV6
             groundMat.SetFloat(PropUseLegacyDetailTex, hasAny ? 1.0f : 0.0f);
         }
 
+        /// <summary>
+        /// 构建地球默认 256x16 BiomeTerrainLut（严格 raw byte 0..15 编码，与 PlanetGroundV6.shader 逐位一致）：
+        /// R = primarySlice (0..15), G = secondarySlice (0..15), B = secondaryBlendWeight (0..255), A = 128。
+        /// 切片语义对齐 earth 16 层图集：
+        /// 0干裂荒漠土 / 1风积沙纹 / 2碾压主干道 / 3废墟水泥板 / 4净化苔草 / 5红褐碎砾坡 / 6红褐砂岩崖壁 /
+        /// 7焦土炭化 / 8金属矿 / 9稀土矿 / 10原油 / 11河床湿泥沙 / 12丛林腐殖土 / 13丛林低饱和苔草 / 14温带野草土 / 15青灰湿岩。
+        /// </summary>
         private void BuildDefaultLut()
         {
             _defaultLut = new Texture2D(256, 16, GraphicsFormat.R8G8B8A8_UNorm, TextureCreationFlags.None)
@@ -118,13 +126,90 @@ namespace BinGames.TerrainVisual.GenV6
                 wrapMode = TextureWrapMode.Clamp,
             };
             var px = new Color32[256 * 16];
-            for (int y = 0; y < 16; y++)
+            for (int biome = 0; biome < 16; biome++)
             {
-                for (int x = 0; x < 256; x++)
+                bool isJungle = biome == 8;
+                bool isTemperate = biome == 9;
+                bool isWetland = biome == 3;
+                bool isCity = biome == 1;
+
+                for (int code = 0; code < 256; code++)
                 {
-                    byte primary = (byte)(Mathf.Min(15, x) * 16);
-                    byte secondary = (byte)(Mathf.Min(15, (x + 1) & 15) * 16);
-                    px[y * 256 + x] = new Color32(primary, secondary, 128, 128);
+                    byte pri = 0;
+                    byte sec = 1;
+                    byte blend = 115;
+
+                    switch (code)
+                    {
+                        case 0: // buildable
+                            if (isJungle)         { pri = 12; sec = 13; blend = 145; } // 丛林腐殖土 + 深绿苔草
+                            else if (isTemperate) { pri = 14; sec = 13; blend = 105; } // 温带野草泥土 + 苔草
+                            else if (isWetland)   { pri = 11; sec = 12; blend = 115; } // 湿泥沙 + 腐殖土
+                            else if (isCity)      { pri = 0;  sec = 3;  blend = 90;  } // 干裂土 + 残破水泥
+                            else                  { pri = 0;  sec = 1;  blend = 120; } // 干裂荒漠土 + 风积沙纹
+                            break;
+                        case 1:  // water
+                        case 11: // deep_water
+                            pri = 11; sec = 11; blend = 0;
+                            break;
+                        case 2:  // oil
+                            pri = 10; sec = 7; blend = 60;
+                            break;
+                        case 3:  // ore_metal
+                            pri = 8; sec = 5; blend = 75;
+                            break;
+                        case 4:  // ore_rare
+                            pri = 9; sec = 5; blend = 75;
+                            break;
+                        case 5:  // ruin
+                            if (isJungle)         { pri = 3; sec = 13; blend = 130; } // 丛林废墟：水泥板缝长苔草
+                            else if (isTemperate) { pri = 3; sec = 14; blend = 95;  }
+                            else                  { pri = 3; sec = 1;  blend = 95;  } // 荒漠废墟：水泥板嵌风积沙
+                            break;
+                        case 6:  // cliff
+                            pri = (byte)((isJungle || isWetland || isTemperate) ? 15 : 6);
+                            sec = pri;
+                            blend = 0;
+                            break;
+                        case 7:  // scorched
+                        case 10: // meltpit
+                            pri = 7; sec = 0; blend = 40;
+                            break;
+                        case 8:  // glazed
+                            pri = 7; sec = 9; blend = 70;
+                            break;
+                        case 9:  // frozen
+                        case 18: // ice_bridge
+                            pri = 15; sec = 11; blend = 60;
+                            break;
+                        case 12: // coast
+                            pri = 1; sec = 11; blend = 100;
+                            break;
+                        case 13: // acid_marsh
+                            pri = 12; sec = 11; blend = 110;
+                            break;
+                        case 14: // low_cliff
+                        case 17: // cover_wall
+                            if (isJungle || isWetland) { pri = 15; sec = 13; blend = 85; }
+                            else                       { pri = 5;  sec = 6;  blend = 95; }
+                            break;
+                        case 15: // ramp
+                            if (isJungle) { pri = 12; sec = 2; blend = 120; }
+                            else          { pri = 5;  sec = 2; blend = 120; }
+                            break;
+                        case 16: // road
+                            if (isJungle)         { pri = 2; sec = 12; blend = 85; }
+                            else if (isTemperate) { pri = 2; sec = 14; blend = 65; }
+                            else                  { pri = 2; sec = 1;  blend = 55; }
+                            break;
+                        default:
+                            pri = (byte)(code & 15);
+                            sec = pri;
+                            blend = 0;
+                            break;
+                    }
+
+                    px[biome * 256 + code] = new Color32(pri, sec, blend, 128);
                 }
             }
             _defaultLut.SetPixels32(px);
@@ -133,43 +218,45 @@ namespace BinGames.TerrainVisual.GenV6
 
         private void PopulateEarthPalette()
         {
-            // 按美术规则 06（TerrainCampaignProfile 暖废土大地色系）校准 URP Linear 光照下的明快高可读调色板
-            SetWb(0, 0.62f, 0.55f, 0.45f, 0.86f);  // buildable 明亮暖废土黄褐土
-            SetWb(1, 0.26f, 0.50f, 0.60f, 0.22f);  // water 河床蓝灰湿泥
-            SetWb(2, 0.18f, 0.16f, 0.20f, 0.28f);  // oil
-            SetWb(3, 0.76f, 0.56f, 0.36f, 0.52f);  // ore_metal 暖铜矿脉
-            SetWb(4, 0.66f, 0.48f, 0.78f, 0.45f);  // ore_rare 紫晶稀土
-            SetWb(5, 0.60f, 0.58f, 0.54f, 0.86f);  // ruin 废墟混凝土板
-            SetWb(6, 0.58f, 0.56f, 0.52f, 0.86f);  // cliff 高山冷灰岩壁
-            SetWb(7, 0.26f, 0.21f, 0.17f, 0.86f);  // scorched
-            SetWb(8, 0.48f, 0.72f, 0.70f, 0.18f);  // glazed
-            SetWb(9, 0.68f, 0.80f, 0.88f, 0.32f);  // frozen
+            // 低饱和写实大地色系（严守 地形饱和度 < 建筑 < 单位，校准 URP Linear 光照）
+            SetWb(0, 0.58f, 0.50f, 0.40f, 0.88f);  // buildable 干裂黄褐荒漠土
+            SetWb(1, 0.26f, 0.46f, 0.54f, 0.22f);  // water 河床蓝灰湿泥
+            SetWb(2, 0.16f, 0.15f, 0.18f, 0.28f);  // oil
+            SetWb(3, 0.72f, 0.52f, 0.34f, 0.52f);  // ore_metal 暖铜矿脉
+            SetWb(4, 0.62f, 0.46f, 0.72f, 0.45f);  // ore_rare 紫晶稀土
+            SetWb(5, 0.54f, 0.52f, 0.48f, 0.86f);  // ruin 废墟混凝土板
+            SetWb(6, 0.56f, 0.44f, 0.35f, 0.88f);  // cliff 红褐分层砂岩壁
+            SetWb(7, 0.24f, 0.20f, 0.16f, 0.86f);  // scorched
+            SetWb(8, 0.46f, 0.68f, 0.66f, 0.18f);  // glazed
+            SetWb(9, 0.66f, 0.78f, 0.86f, 0.32f);  // frozen
             SetWb(10, 0.18f, 0.13f, 0.10f, 0.75f); // meltpit
-            SetWb(11, 0.14f, 0.32f, 0.48f, 0.16f); // deep_water
-            SetWb(12, 0.70f, 0.63f, 0.50f, 0.78f); // coast 浅暖沙河岸
-            SetWb(13, 0.48f, 0.58f, 0.28f, 0.32f); // acid_marsh
-            SetWb(14, 0.62f, 0.58f, 0.52f, 0.84f); // low_cliff 阶梯低崖
-            SetWb(15, 0.66f, 0.60f, 0.51f, 0.78f); // ramp 台地缓坡
-            SetWb(16, 0.50f, 0.52f, 0.56f, 0.66f); // road 清晰冷灰工业主干道
-            SetWb(17, 0.54f, 0.57f, 0.61f, 0.68f); // cover_wall 半高掩体
-            SetWb(18, 0.70f, 0.88f, 0.96f, 0.24f); // ice_bridge
+            SetWb(11, 0.14f, 0.30f, 0.44f, 0.16f); // deep_water
+            SetWb(12, 0.66f, 0.58f, 0.45f, 0.80f); // coast 暖沙浅滩
+            SetWb(13, 0.44f, 0.52f, 0.26f, 0.34f); // acid_marsh
+            SetWb(14, 0.58f, 0.47f, 0.38f, 0.85f); // low_cliff 红褐砂岩低崖
+            SetWb(15, 0.60f, 0.52f, 0.42f, 0.80f); // ramp 台地缓坡
+            SetWb(16, 0.48f, 0.45f, 0.42f, 0.72f); // road 碾压硬土/混凝土主干道
+            SetWb(17, 0.52f, 0.50f, 0.48f, 0.72f); // cover_wall 半高掩体
+            SetWb(18, 0.68f, 0.84f, 0.92f, 0.24f); // ice_bridge
 
-            SetBiomeTint(0, 0.52f, 0.47f, 0.38f, 0.20f); // ReturnValley 归还谷地（温暖黄土）
-            SetBiomeTint(1, 0.48f, 0.49f, 0.52f, 0.28f); // ShatteredCity 破碎都市（冷灰混凝土）
-            SetBiomeTint(2, 0.54f, 0.44f, 0.38f, 0.28f); // FoundryOutpost 铸造前哨（铁锈红褐）
-            SetBiomeTint(3, 0.40f, 0.50f, 0.46f, 0.26f); // SedimentLake 沉淀湖（湿润青灰）
-            SetBiomeTint(4, 0.50f, 0.42f, 0.48f, 0.30f); // HeatDeathDatacity 热寂数据城（冷紫矿灰）
-            SetBiomeTint(5, 0.78f, 0.77f, 0.74f, 0.42f); // WhiteTideBeachhead (仅揭示后生效)
-            SetBiomeTint(6, 0.50f, 0.48f, 0.43f, 0.18f); // WastelandFringe
-            SetBiomeTint(7, 0.32f, 0.45f, 0.54f, 0.24f); // OceanShelf
+            SetBiomeTint(0, 0.55f, 0.48f, 0.39f, 0.20f); // ReturnValley 归还谷地（暖黄沙土）
+            SetBiomeTint(1, 0.48f, 0.48f, 0.50f, 0.28f); // ShatteredCity 破碎都市（冷灰混凝土）
+            SetBiomeTint(2, 0.52f, 0.42f, 0.36f, 0.28f); // FoundryOutpost 铸造前哨（铁锈红褐）
+            SetBiomeTint(3, 0.40f, 0.48f, 0.44f, 0.26f); // SedimentLake 沉淀湖（湿润青灰）
+            SetBiomeTint(4, 0.48f, 0.42f, 0.46f, 0.30f); // HeatDeathDatacity 热寂数据城（冷紫矿灰）
+            SetBiomeTint(5, 0.78f, 0.77f, 0.74f, 0.42f); // WhiteTideBeachhead (仅第三幕揭示后生效)
+            SetBiomeTint(6, 0.56f, 0.47f, 0.37f, 0.22f); // WastelandFringe 干旱红土荒漠
+            SetBiomeTint(7, 0.32f, 0.44f, 0.52f, 0.24f); // OceanShelf 外海陆架
+            SetBiomeTint(8, 0.34f, 0.41f, 0.30f, 0.34f); // OvergrownJungle 蔓生丛林（低饱和湿润森林深绿褐）
+            SetBiomeTint(9, 0.44f, 0.47f, 0.35f, 0.28f); // TemperateValley 温带草甸河谷（低饱和橄榄草褐）
         }
 
         private void PopulateVulcanPalette()
         {
             PopulateEarthPalette();
-            SetWb(0, 0.28f, 0.25f, 0.24f, 0.84f);  // basalt_flats
+            SetWb(0, 0.28f, 0.25f, 0.24f, 0.84f);
             SetWb(6, 0.16f, 0.14f, 0.14f, 0.90f);
-            SetWb(13, 0.68f, 0.26f, 0.12f, 0.28f); // magma_trench
+            SetWb(13, 0.68f, 0.26f, 0.12f, 0.28f);
             SetBiomeTint(0, 0.30f, 0.27f, 0.25f, 0.35f);
             SetBiomeTint(1, 0.42f, 0.24f, 0.18f, 0.45f);
             SetBiomeTint(2, 0.34f, 0.35f, 0.39f, 0.35f);

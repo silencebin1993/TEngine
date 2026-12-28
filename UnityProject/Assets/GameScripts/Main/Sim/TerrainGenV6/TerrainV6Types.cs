@@ -56,6 +56,143 @@ namespace BinGames.Sim.TerrainGenV6
         public const byte MaxCode = 31;
     }
 
+    /// <summary>地球与通用星球生态编号常量（0..15，严禁在第三幕揭示前于生成期输出 WhiteTideBeachhead=5）。</summary>
+    public static class BiomeIdV6
+    {
+        public const byte ReturnValley = 0;
+        public const byte ShatteredCity = 1;
+        public const byte FoundryOutpost = 2;
+        public const byte SedimentLake = 3;
+        public const byte HeatDeathDatacity = 4;
+        public const byte WhiteTideBeachhead = 5; // 运行时事件激活，生成期严禁产出（FGR-GEN-041）
+        public const byte WastelandFringe = 6;
+        public const byte OceanShelf = 7;
+        public const byte OvergrownJungle = 8;    // 蔓生丛林（潮湿腐殖土 + 苔草 + 攀藤废墟）
+        public const byte TemperateValley = 9;    // 温带草甸河谷（近水草甸 + 湿润河岸）
+    }
+
+    /// <summary>地标锚点类别常量（对应 PlannedLandmarkSlot.Category）。</summary>
+    public static class LandmarkCategoryV6
+    {
+        public const byte Core = 0;
+        public const byte FactionEntry = 1;
+        public const byte InteriorGate = 2;
+        public const byte Dock = 3;
+        public const byte Arena = 4;
+        public const byte Offshore = 5;
+        public const byte RuinTownCenter = 6;
+        public const byte RuinBlockLarge = 7;
+        public const byte RuinBlockMedium = 8;
+        public const byte RuinBlockSmall = 9;
+    }
+
+    /// <summary>断崖模块化 Trim 原型编号（对应 AuxMeta 低 16 位）。</summary>
+    public static class TerrainTrimArchetypeV6
+    {
+        public const ushort StraightLow4m = 0;
+        public const ushort StraightHigh4m = 1;
+        public const ushort CornerOut4m = 2;
+        public const ushort CornerIn4m = 3;
+        public const ushort End2m = 4;
+        public const ushort TJunction4m = 5;
+        public const ushort Boulder01 = 6;
+        public const int Count = 7;
+    }
+
+    /// <summary>贴地印花 4x2 图集格编号（对应 AuxMeta 低 16 位，0..7）。</summary>
+    public static class TerrainDecalArchetypeV6
+    {
+        public const ushort TireRutStraight = 0;
+        public const ushort TireRutCurve = 1;
+        public const ushort ConcreteCrack = 2;
+        public const ushort CliffSandDrift = 3;
+        public const ushort FlatPebbles = 4;
+        public const ushort ScorchSoot = 5;
+        public const ushort JungleMudMoss = 6;
+        public const ushort RuinBrickEdge = 7;
+        public const int Count = 8;
+    }
+
+    /// <summary>生态与崖脚散点原型编号（对应 AuxMeta 低 16 位，0..7）。</summary>
+    public static class TerrainScatterArchetypeV6
+    {
+        public const ushort IronSheet = 0;
+        public const ushort WoodFrame = 1;
+        public const ushort BarrelCrate = 2;
+        public const ushort TiltedLamp = 3;
+        public const ushort DryScrub = 4;
+        public const ushort JungleVine = 5;
+        public const ushort JungleShrub = 6;
+        public const ushort JungleTree = 7;
+        public const int Count = 8;
+    }
+
+    /// <summary>
+    /// 32B TerrainPropInstance 统一编码助手（与 PlanetPropIndirectV6 / PlanetDecalV6 Shader 严格对齐）：
+    /// - VisualPack: low8=biomeId(0..15) | bits8..15=variant | bits16..23=wearSeed | bits24..31=fogFlags
+    /// - AuxMeta:    low16=archetypeId   | bits16..23=lod    | bits24..31=propKindFlags
+    /// </summary>
+    public static class TerrainPropPackV6
+    {
+        public const byte KindFlagScatter = 0;
+        public const byte KindFlagTrim = 1;
+        public const byte KindFlagDecal = 2;
+        public const byte KindFlagLandmark = 3;
+
+        public static uint PackVisual(byte biomeId, byte variant, byte wearSeed, byte fogFlags = 255)
+        {
+            return (uint)(biomeId & 0x0F)
+                   | ((uint)variant << 8)
+                   | ((uint)wearSeed << 16)
+                   | ((uint)fogFlags << 24);
+        }
+
+        public static uint PackAux(ushort archetypeId, byte lod, byte flags = 0)
+        {
+            return (uint)archetypeId
+                   | ((uint)lod << 16)
+                   | ((uint)flags << 24);
+        }
+
+        public static uint PackScaleXY(float sx, float sy)
+        {
+            ushort hx = (ushort)Unity.Mathematics.math.f32tof16(sx);
+            ushort hy = (ushort)Unity.Mathematics.math.f32tof16(sy);
+            return (uint)hx | ((uint)hy << 16);
+        }
+
+        public static uint PackScaleZSliceFlags(float sz, int sliceIndex, uint flags6 = 0u)
+        {
+            ushort hz = (ushort)Unity.Mathematics.math.f32tof16(sz);
+            uint hi16 = (uint)(sliceIndex & 0x3FF) | ((flags6 & 0x3Fu) << 10);
+            return (uint)hz | (hi16 << 16);
+        }
+
+        public static uint PackSmallest3(Unity.Mathematics.quaternion q)
+        {
+            Unity.Mathematics.float4 v = q.value;
+            Unity.Mathematics.float4 a = Unity.Mathematics.math.abs(v);
+            int maxIdx = 0;
+            float maxVal = a.x;
+            if (a.y > maxVal) { maxVal = a.y; maxIdx = 1; }
+            if (a.z > maxVal) { maxVal = a.z; maxIdx = 2; }
+            if (a.w > maxVal) { maxIdx = 3; }
+
+            float sign = (maxIdx == 0 ? v.x : maxIdx == 1 ? v.y : maxIdx == 2 ? v.z : v.w) < 0f ? -1f : 1f;
+            Unity.Mathematics.float3 c;
+            if (maxIdx == 0) c = new Unity.Mathematics.float3(v.y, v.z, v.w) * sign;
+            else if (maxIdx == 1) c = new Unity.Mathematics.float3(v.x, v.z, v.w) * sign;
+            else if (maxIdx == 2) c = new Unity.Mathematics.float3(v.x, v.y, v.w) * sign;
+            else c = new Unity.Mathematics.float3(v.x, v.y, v.z) * sign;
+
+            const float invSqrt2 = 1.41421356f;
+            uint ix = (uint)Unity.Mathematics.math.clamp((int)Unity.Mathematics.math.round((c.x * invSqrt2 * 0.5f + 0.5f) * 1023f), 0, 1023);
+            uint iy = (uint)Unity.Mathematics.math.clamp((int)Unity.Mathematics.math.round((c.y * invSqrt2 * 0.5f + 0.5f) * 1023f), 0, 1023);
+            uint iz = (uint)Unity.Mathematics.math.clamp((int)Unity.Mathematics.math.round((c.z * invSqrt2 * 0.5f + 0.5f) * 1023f), 0, 1023);
+            return ((uint)maxIdx << 30) | (ix << 20) | (iy << 10) | iz;
+        }
+    }
+
     /// <summary>单格 4B 语义数据包（不入存档，读档由 WorldIdentity + ChunkDiffs 确定性复算）。</summary>
     [StructLayout(LayoutKind.Sequential, Size = 4)]
     public struct ChunkSemanticCell
@@ -147,6 +284,8 @@ namespace BinGames.Sim.TerrainGenV6
         LandmarkPad = 9,
         LakeBasin = 10,
         FlattenCorridor = 11, // L1 修复注入的 6 格连通走廊
+        RuinTownBounds = 13,    // 三档废墟城镇边界与内部主街/广场语法
+        NaturalBiomePatch = 14, // 自然生态斑块（丛林 Biome 8 / 温带河谷 Biome 9 / 荒漠 Biome 6）
     }
 
     /// <summary>数据驱动 Pass 描述（从 Luban fg.TbGenPass 编译为 blittable 数组）。</summary>
@@ -240,12 +379,12 @@ namespace BinGames.Sim.TerrainGenV6
         public uint SubSeed;
     }
 
-    /// <summary>地标锚点槽位统一契约（Sim 产出只读数据，表现层按 YooAsset/白盒替换）。</summary>
+    /// <summary>地标锚点槽位统一契约（Sim 产出只读数据，不入存档，表现层按 YooAsset/白盒替换）。</summary>
     [StructLayout(LayoutKind.Sequential)]
     public struct PlannedLandmarkSlot
     {
         public int SlotId;
-        public byte Category; // 0=Core, 1=FactionEntry, 2=InteriorGate, 3=Dock, 4=Arena, 5=Offshore
+        public byte Category; // 0=Core, 1=FactionEntry, 2=InteriorGate, 3=Dock, 4=Arena, 5=Offshore, 6=RuinTownCenter, 7..9=RuinBlock(L/M/S)
         public byte BiomeId;
         public byte FactionId;
         public byte Rotation90;
@@ -257,6 +396,10 @@ namespace BinGames.Sim.TerrainGenV6
         public int BlendWidth;
         public uint SeedHash;
         public byte FallbackWhiteboxKind;
+        public short ParentTownId;     // -1=非城镇地标, 0..15=所属废墟城镇编号
+        public byte ArchetypeVariant;  // 废墟印章原型编号（0..3 起步 4 组 / 0..10 全星球）
+        public byte ElevationTier;     // 所在阶梯高程层（通常 TierBase0）
+        public byte BiomeOverlayId;    // 表现层生态变装覆层（如 6=荒漠沾沙, 8=丛林青苔藤蔓, 9=温带湿苔）
     }
 
     /// <summary>运行时生态覆写区（用于 FGR-GEN-041 第三幕白潮着陆激活等事件）。</summary>
@@ -327,10 +470,45 @@ namespace BinGames.Sim.TerrainGenV6
                 case TierDeepWater: return -3.6f;
                 case TierShallowWater: return -1.6f;
                 case TierBase0: return 0.0f;
-                case TierPlateau1: return 2.2f;
-                case TierHighCliff: return 6.5f;
+                case TierPlateau1: return 2.0f;
+                case TierHighCliff: return 5.0f;
                 default: return (tier - TierBase0) * tierStepM;
             }
+        }
+
+        /// <summary>将低 5 位量化为 3 档平坦沉积岩台面（0/1/2 -> 0.2 / 0.5333 / 0.8667）。</summary>
+        public static float Quant3Plateau(int low5)
+        {
+            if (low5 < 11) return 0.2f;             // 1.5 + 0.2 * 1.5 = 1.8m
+            if (low5 < 22) return 0.8f / 1.5f;      // 1.5 + 0.8       = 2.3m
+            return 1.3f / 1.5f;                     // 1.5 + 1.3       = 2.8m
+        }
+
+        /// <summary>将低 5 位量化为 3 档高崖台面（0/1/2 -> 5.2 / 6.0 / 6.8m）。</summary>
+        public static float Quant3HighCliff(int low5)
+        {
+            if (low5 < 11) return 0.1f;             // 5.0 + 0.1 * 2.0 = 5.2m
+            if (low5 < 22) return 0.5f;             // 5.0 + 0.5 * 2.0 = 6.0m
+            return 0.9f;                            // 5.0 + 0.9 * 2.0 = 6.8m
+        }
+
+        /// <summary>返回单格断崖阶梯层（0=平地/水域/道路, 1=一层台地/低崖 1.5~3.0m, 2=边界高崖 5.0~7.0m）。</summary>
+        public static byte GetCliffLayer(byte terrainCode, byte heightTierAndRelief)
+        {
+            int tier = (heightTierAndRelief >> 5) & 0x7;
+            if (terrainCode == TerrainCodeV6.Cliff)
+            {
+                return (byte)(tier >= TierHighCliff ? 2 : 1);
+            }
+            if (terrainCode == TerrainCodeV6.LowCliff)
+            {
+                return 1;
+            }
+            if (terrainCode != TerrainCodeV6.Ramp && terrainCode != TerrainCodeV6.Water && terrainCode != TerrainCodeV6.DeepWater && tier >= TierPlateau1)
+            {
+                return 1;
+            }
+            return 0;
         }
 
         public static byte EncodeHeightByte(int tier, int low5)
@@ -346,7 +524,11 @@ namespace BinGames.Sim.TerrainGenV6
         }
 
         /// <summary>
-        /// 解码单格高程（米）：当 terrainCode == ramp(15) 时，低 5 位 r in [0..31] 精确插值至上一阶层（6.25cm 步进）。
+        /// 解码单格高程（米）：
+        /// - Ramp(15): 低 5 位线性插值至上一阶层（6.25cm 步进，step=16 -> 1.03125m）；
+        /// - TierBase0 平地严格返回 0f（绝不 >0 护建筑底座与传送带）；
+        /// - LowCliff(14) 与 Cliff(6)+TierPlateau1 消除双重叠加 Bug，统一输出分层台地 1.8/2.3/2.8m；
+        /// - Cliff(6)+TierHighCliff 输出边界高崖 5.2/6.0/6.8m。
         /// </summary>
         public static float DecodeCellHeight(byte terrainCode, byte heightTierAndRelief, float tierStepM = TerrainV6Const.DefaultTierStepMeters)
         {
@@ -359,19 +541,29 @@ namespace BinGames.Sim.TerrainGenV6
             }
             if (terrainCode == TerrainCodeV6.Cliff)
             {
-                // 连绵山脊峰峦 6.5m ~ 15.5m
-                return TierBaseMeters(TierHighCliff, tierStepM) + (low5 / 31.0f) * 9.0f;
+                if (tier >= TierHighCliff)
+                {
+                    return 5.0f + Quant3HighCliff(low5) * 2.0f;
+                }
+                return 1.5f + Quant3Plateau(low5) * 1.5f;
             }
             if (terrainCode == TerrainCodeV6.LowCliff)
             {
-                return baseH + 2.0f + (low5 / 31.0f) * 1.2f;
+                return 1.5f + Quant3Plateau(low5) * 1.5f;
             }
             if (terrainCode == TerrainCodeV6.CoverWall)
             {
                 return baseH + 1.15f;
             }
-            // 普通平地微起伏仅向 [-0.08m, 0] 压低，绝不高于 y=0，确保建筑底座、传送带与建造格线不穿模
-            return baseH - (low5 / 31.0f) * 0.08f;
+            if (tier == TierBase0)
+            {
+                return 0.0f;
+            }
+            if (tier == TierShallowWater || tier == TierDeepWater)
+            {
+                return baseH - (low5 / 31.0f) * 0.08f;
+            }
+            return baseH;
         }
     }
 

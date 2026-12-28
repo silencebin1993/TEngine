@@ -184,6 +184,14 @@ MonoBehaviour:
         FilterRuleName: CollectAll
         AssetTags:
         UserData:
+      - CollectPath: Assets/GameRes/Raw/Terrain/Planets/earth
+        CollectorGUID: e9a4b7c2d1f04896b3e7c2105d8f4a61
+        CollectorType: 0
+        AddressRuleName: AddressByFileName
+        PackRuleName: PackDirectory
+        FilterRuleName: CollectAll
+        AssetTags: planet_earth
+        UserData:
   - PackageName: OtherPackage
     PackageDesc: 
     EnableAddressable: 1

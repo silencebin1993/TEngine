@@ -176,6 +176,8 @@ namespace GameLogic.View
             _profile.name = "FgPostProcessProfile";
             _profile.hideFlags = HideFlags.DontSave;
             // 非泛型 Add(Type)：热更层不实例化 AOT 泛型方法
+            var tonemapping = (Tonemapping)_profile.Add(typeof(Tonemapping), true);
+            tonemapping.mode.Override(TonemappingMode.ACES);
             var bloom = (Bloom)_profile.Add(typeof(Bloom), true);
             bloom.threshold.Override(Tune("settings.post_bloom_threshold", 1f));
             bloom.intensity.Override(Tune("settings.post_bloom_intensity", 0.6f));

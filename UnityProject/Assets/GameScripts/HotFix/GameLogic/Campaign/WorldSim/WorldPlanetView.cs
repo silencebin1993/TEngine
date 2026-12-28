@@ -51,11 +51,15 @@ namespace GameLogic.Campaign.WorldSim
         // GenV6 正式战役 3D URP 独立渲染器挂载（受 TerrainV6CampaignBridge.EnableGenV6VisualInCampaign 控制）
         private static GameObject _genV6Root;
         private static GameLogic.Terrain.TerrainV6WorldPresenter _genV6Presenter;
+        private static BinGames.TerrainVisual.GenV6.TerrainV6AmbientDust _ambientDust;
+        private static BinGames.TerrainVisual.GenV6.PlanetArtPack _earthArtPack;
         private static int _genV6Seed;
         private static int _genV6CoreX;
         private static int _genV6CoreY;
         private static string _genV6SourceId;
         private static bool _genV6Logged;
+        private static int _syncedObstacleRev = -1;
+        private static readonly List<Unity.Mathematics.float3> MergedObstacleCirclesScratch = new List<Unity.Mathematics.float3>(512);
 
         /// <summary>FG0-ARCH-06：当前画出来的据点 / 巡逻标记数（自检：迷雾外不画、休眠的也按“此刻”位置画）。</summary>
         public static int VisibleOutpostMarkerCount { get; private set; }
@@ -625,13 +629,16 @@ namespace GameLogic.Campaign.WorldSim
             _terrain = new WorldTerrainOverlay(_terrainRoot.transform, alpha: 0.4f, height: -0.05f, terrainView: true);
             _genV6Root = new GameObject("GenV6Terrain");
             _genV6Root.transform.SetParent(_root.transform, false);
+            _ambientDust = new BinGames.TerrainVisual.GenV6.TerrainV6AmbientDust(_genV6Root.transform);
             if (GameLogic.Terrain.TerrainV6CampaignBridge.EnableGenV6VisualInCampaign)
             {
                 _terrainRoot.SetActive(false);
             }
             if (Application.isPlaying)
             {
-                LoadPcgProfileAsync(++_pcgLoadEpoch).Forget();
+                int epoch = ++_pcgLoadEpoch;
+                LoadPcgProfileAsync(epoch).Forget();
+                LoadPlanetArtPackAsync(epoch, "earth", "planet_earth_artpack").Forget();
             }
             Shader shader = BinGames.Presentation.PresentationMaterials.FindShader(BinGames.Presentation.PresentationMaterialUse.Lit); // PL-RP-02：随管线
             _raidMaterial = new Material(shader) { color = new Color(0.85f, 0.18f, 0.12f) };
@@ -675,6 +682,33 @@ namespace GameLogic.Campaign.WorldSim
             }
         }
 
+        private static async UniTask LoadPlanetArtPackAsync(int epoch, string planetId, string artPackAddress)
+        {
+            BinGames.TerrainVisual.GenV6.PlanetArtPack pack = null;
+            try
+            {
+                pack = await GameModule.Resource.LoadAssetAsync<BinGames.TerrainVisual.GenV6.PlanetArtPack>(artPackAddress);
+                if (epoch != _pcgLoadEpoch || _genV6Root == null) return;
+                if (pack == null)
+                {
+                    TEngine.Log.Info($"[GenV6Terrain] 未找到正式星球美术包 {artPackAddress}，保持白盒降级模式。");
+                    return;
+                }
+                _earthArtPack = pack;
+                GameLogic.Terrain.TerrainV6CampaignBridge.BindPlanetArtPack(planetId, pack, BinGames.TerrainVisual.GenV6.TerrainVisualMode.Formal);
+                pack = null; // 所有权转交到 Shutdown
+                TEngine.Log.Info($"[GenV6Terrain] 已异步绑定正式星球美术包: {artPackAddress} (planet={planetId})");
+            }
+            catch (Exception e)
+            {
+                if (epoch == _pcgLoadEpoch) TEngine.Log.Warning($"[GenV6Terrain] 正式星球美术包加载回退白盒 ({artPackAddress}): {e.Message}");
+            }
+            finally
+            {
+                if (pack != null) GameModule.Resource.UnloadAsset(pack);
+            }
+        }
+
         private static void AttachPcgProfileToGenV6(TerrainProfile profile)
         {
             if (profile == null || _genV6Presenter == null) return;
@@ -695,12 +729,20 @@ namespace GameLogic.Campaign.WorldSim
         public static void Shutdown()
         {
             _pcgLoadEpoch++;
+            _ambientDust?.Dispose();
+            _ambientDust = null;
             _genV6Presenter?.Dispose();
             _genV6Presenter = null;
             _genV6Root = null;
             _genV6Logged = false;
             _terrain?.Dispose();
             _terrain = null;
+            if (_earthArtPack != null)
+            {
+                GameModule.Resource.UnloadAsset(_earthArtPack);
+                _earthArtPack = null;
+            }
+            _syncedObstacleRev = -1;
             if (_pcgProfile != null)
             {
                 GameModule.Resource.UnloadAsset(_pcgProfile);
@@ -772,7 +814,9 @@ namespace GameLogic.Campaign.WorldSim
             if (_genV6Presenter == null || _genV6Seed != seed || _genV6CoreX != core.X || _genV6CoreY != core.Y ||
                 !string.Equals(_genV6SourceId, sourceId, StringComparison.Ordinal))
             {
-                _genV6Presenter?.Dispose();
+                _ambientDust?.Dispose();
+            _ambientDust = null;
+            _genV6Presenter?.Dispose();
                 var ctx = GameLogic.Terrain.TerrainV6CampaignBridge.GetOrCreateCampaignContext(state);
                 _genV6Presenter = new GameLogic.Terrain.TerrainV6WorldPresenter(ctx, _genV6Root.transform);
                 _genV6Seed = seed;
@@ -780,7 +824,13 @@ namespace GameLogic.Campaign.WorldSim
                 _genV6CoreY = core.Y;
                 _genV6SourceId = sourceId;
                 _genV6Logged = false;
-                if (_pcgProfile != null)
+                if (_earthArtPack != null)
+            {
+                GameModule.Resource.UnloadAsset(_earthArtPack);
+                _earthArtPack = null;
+            }
+            _syncedObstacleRev = -1;
+            if (_pcgProfile != null)
                 {
                     AttachPcgProfileToGenV6(_pcgProfile);
                 }
@@ -802,8 +852,27 @@ namespace GameLogic.Campaign.WorldSim
                 pollutionView,
                 whiteTideRevealed,
                 _root.transform,
-                directionalSun: null,
+                directionalSun: DayNightLighting.Sun != null ? DayNightLighting.Sun : RenderSettings.sun,
                 buildAllImmediate: !Application.isPlaying);
+
+            if (_ambientDust != null)
+            {
+                _ambientDust.Follow(new Vector3(focus.X, 0f, focus.Y), _genV6Presenter.Atmosphere.CurrentSnapshot.DaylightFactor01);
+            }
+
+            // 同步废墟整块印章与独立巨岩碰撞圆至所有活跃战斗内核（0 GC、0 MeshCollider）
+            if (_syncedObstacleRev != _genV6Presenter.ObstacleCircleRevision)
+            {
+                _syncedObstacleRev = _genV6Presenter.ObstacleCircleRevision;
+                _genV6Presenter.CopyMergedTerrainCircles(MergedObstacleCirclesScratch);
+                foreach (var site in Combat.CombatSites.All)
+                {
+                    if (site != null && !site.IsDisposed)
+                    {
+                        site.SetTerrainCircles(MergedObstacleCirclesScratch);
+                    }
+                }
+            }
 
             if (!_genV6Logged)
             {
