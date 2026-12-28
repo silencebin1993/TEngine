@@ -916,6 +916,17 @@ namespace BinGames.EditorTools.FeatureArt
                     mat.SetFloat(BinGames.Presentation.PresentationMaterials.TrackScrollPropId, 0f);
                 }
 
+                // UrpTrackScrollLit 无条件采样 PBR 贴图而不声明 URP Lit 关键字；清除多余关键字保持 .mat YAML 零 InvalidKeywords
+                if (mat.shader != null && string.Equals(mat.shader.name, BinGames.Presentation.PresentationMaterials.TrackScrollShader, StringComparison.Ordinal))
+                {
+                    mat.DisableKeyword("_NORMALMAP");
+                    mat.DisableKeyword("_METALLICGLOSSMAP");
+                    mat.DisableKeyword("_METALLICSPECGLOSSMAP");
+                    mat.DisableKeyword("_OCCLUSIONMAP");
+                    mat.DisableKeyword("_EMISSION");
+                }
+
+                ApplyRigTrackSplineToMaterial(mat, packageDir, canonical, safeName);
                 EnsureMaterialTexturesRepeat(mat);
             }
 
@@ -927,6 +938,166 @@ namespace BinGames.EditorTools.FeatureArt
 
             return mat;
         }
+
+        [Serializable]
+        sealed class RigTrackSplineData
+        {
+            public int motion_mode;
+            public float tile_length_m;
+            public float perimeter_m;
+            public int link_count;
+            public int repeat_links;
+            public float[] c0;
+            public float[] c1;
+            public float[] c2;
+            public float[] c3;
+            public float[] out_theta;
+            public float[] s0;
+            public float[] s1;
+        }
+
+        [Serializable]
+        sealed class RigTrackSplineFile
+        {
+            public RigTrackSplineData track_spline;
+        }
+
+        static void ApplyRigTrackSplineToMaterial(Material mat, string packageDir, string canonical, string safeMatName)
+        {
+            if (mat == null || string.IsNullOrEmpty(packageDir) || string.IsNullOrEmpty(canonical))
+            {
+                return;
+            }
+
+            var spline = TryLoadRigTrackSpline(packageDir, canonical, safeMatName);
+            var validSpline = spline != null
+                && spline.motion_mode == 1
+                && HasVec4(spline.c0) && HasVec4(spline.c1) && HasVec4(spline.c2) && HasVec4(spline.c3)
+                && HasVec4(spline.out_theta) && HasVec4(spline.s0) && HasVec4(spline.s1)
+                && spline.s1[3] > 0.05f;
+
+            if (validSpline)
+            {
+                if (mat.HasProperty("_TrackMotionMode")) mat.SetFloat("_TrackMotionMode", 1f);
+                if (mat.HasProperty("_TrackTileLength"))
+                {
+                    var tileLen = spline.tile_length_m > 0.01f ? spline.tile_length_m : 0.36f;
+                    mat.SetFloat("_TrackTileLength", tileLen);
+                }
+
+                if (mat.HasProperty("_TrackLoopC0")) mat.SetVector("_TrackLoopC0", ToVec4(spline.c0));
+                if (mat.HasProperty("_TrackLoopC1")) mat.SetVector("_TrackLoopC1", ToVec4(spline.c1));
+                if (mat.HasProperty("_TrackLoopC2")) mat.SetVector("_TrackLoopC2", ToVec4(spline.c2));
+                if (mat.HasProperty("_TrackLoopC3")) mat.SetVector("_TrackLoopC3", ToVec4(spline.c3));
+                if (mat.HasProperty("_TrackLoopOutTheta")) mat.SetVector("_TrackLoopOutTheta", ToVec4(spline.out_theta));
+                if (mat.HasProperty("_TrackLoopS0")) mat.SetVector("_TrackLoopS0", ToVec4(spline.s0));
+                if (mat.HasProperty("_TrackLoopS1")) mat.SetVector("_TrackLoopS1", ToVec4(spline.s1));
+            }
+            else
+            {
+                if (mat.HasProperty("_TrackMotionMode")) mat.SetFloat("_TrackMotionMode", 0f);
+                if (spline != null && spline.tile_length_m > 0.01f && mat.HasProperty("_TrackTileLength"))
+                {
+                    mat.SetFloat("_TrackTileLength", spline.tile_length_m);
+                }
+
+                if (mat.HasProperty("_TrackLoopC0")) mat.SetVector("_TrackLoopC0", Vector4.zero);
+                if (mat.HasProperty("_TrackLoopC1")) mat.SetVector("_TrackLoopC1", Vector4.zero);
+                if (mat.HasProperty("_TrackLoopC2")) mat.SetVector("_TrackLoopC2", Vector4.zero);
+                if (mat.HasProperty("_TrackLoopC3")) mat.SetVector("_TrackLoopC3", Vector4.zero);
+                if (mat.HasProperty("_TrackLoopOutTheta")) mat.SetVector("_TrackLoopOutTheta", Vector4.zero);
+                if (mat.HasProperty("_TrackLoopS0")) mat.SetVector("_TrackLoopS0", Vector4.zero);
+                if (mat.HasProperty("_TrackLoopS1")) mat.SetVector("_TrackLoopS1", Vector4.zero);
+            }
+        }
+
+        static RigTrackSplineData TryLoadRigTrackSpline(string packageDir, string canonical, string safeMatName)
+        {
+            var rigAssetPath = $"{packageDir.TrimEnd('/')}/{canonical}_rig.json";
+            var rigAbs = AbsFromAsset(rigAssetPath);
+            if (!File.Exists(rigAbs))
+            {
+                return null;
+            }
+
+            try
+            {
+                var raw = File.ReadAllText(rigAbs, Encoding.UTF8);
+                if (string.IsNullOrEmpty(raw))
+                {
+                    return null;
+                }
+
+                // 优先检查可选按材质名覆盖表 "track_splines_by_material": { "<safeMatName>": { ... } }
+                if (!string.IsNullOrEmpty(safeMatName) && raw.IndexOf("\"track_splines_by_material\"", StringComparison.Ordinal) >= 0)
+                {
+                    var mapJson = ExtractNamedJsonObject(raw, "track_splines_by_material");
+                    if (!string.IsNullOrEmpty(mapJson))
+                    {
+                        var perMatJson = ExtractNamedJsonObject(mapJson, safeMatName);
+                        if (!string.IsNullOrEmpty(perMatJson))
+                        {
+                            var perMat = JsonUtility.FromJson<RigTrackSplineData>(perMatJson);
+                            if (perMat != null && (perMat.motion_mode != 0 || perMat.tile_length_m > 0f))
+                            {
+                                return perMat;
+                            }
+                        }
+                    }
+                }
+
+                var parsed = JsonUtility.FromJson<RigTrackSplineFile>(raw);
+                return parsed != null ? parsed.track_spline : null;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[FeatureArtGamePrefabBaker] 解析 {rigAssetPath} 中的 track_spline 失败：{ex.Message}");
+                return null;
+            }
+        }
+
+        static string ExtractNamedJsonObject(string json, string key)
+        {
+            var token = $"\"{key}\"";
+            var idx = json.IndexOf(token, StringComparison.Ordinal);
+            if (idx < 0) return null;
+            var colon = json.IndexOf(':', idx + token.Length);
+            if (colon < 0) return null;
+            var start = json.IndexOf('{', colon + 1);
+            if (start < 0) return null;
+
+            var depth = 0;
+            var inStr = false;
+            var esc = false;
+            for (var i = start; i < json.Length; i++)
+            {
+                var ch = json[i];
+                if (inStr)
+                {
+                    if (esc) esc = false;
+                    else if (ch == '\\') esc = true;
+                    else if (ch == '"') inStr = false;
+                    continue;
+                }
+
+                if (ch == '"') inStr = true;
+                else if (ch == '{') depth++;
+                else if (ch == '}')
+                {
+                    depth--;
+                    if (depth == 0)
+                    {
+                        return json.Substring(start, i - start + 1);
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        static bool HasVec4(float[] arr) => arr != null && arr.Length == 4;
+
+        static Vector4 ToVec4(float[] arr) => new Vector4(arr[0], arr[1], arr[2], arr[3]);
 
         static void EnsureMaterialTexturesRepeat(Material mat)
         {

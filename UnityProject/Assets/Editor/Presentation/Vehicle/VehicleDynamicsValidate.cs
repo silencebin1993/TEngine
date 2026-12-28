@@ -1791,6 +1791,22 @@ namespace GameLogic.EditorTools
                 filterSet.Add(tok.Trim());
             }
 
+            float qaMoveSpeed = 1.73f;
+            string rawSpeed = Environment.GetEnvironmentVariable("BINGAMES_TRACK_QA_MOVE_SPEED");
+            if (!string.IsNullOrWhiteSpace(rawSpeed) &&
+                float.TryParse(rawSpeed.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float parsedSpeed))
+            {
+                qaMoveSpeed = parsedSpeed;
+            }
+
+            float qaTurnRate = 35f;
+            string rawTurn = Environment.GetEnvironmentVariable("BINGAMES_TRACK_QA_TURN_RATE");
+            if (!string.IsNullOrWhiteSpace(rawTurn) &&
+                float.TryParse(rawTurn.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float parsedTurn))
+            {
+                qaTurnRate = parsedTurn;
+            }
+
             var report = new TrackedQaProbeReport
             {
                 device = SystemInfo.graphicsDeviceName,
@@ -1918,8 +1934,8 @@ namespace GameLogic.EditorTools
                         RenderCameraToTexture(cam, rt, texA);
                         File.WriteAllBytes(Path.Combine(outDir, $"gpu_{canonical}_t0.png"), texA.EncodeToPNG());
 
-                        // 推进 t=0.5s（MoveSpeed=1.73, TurnRate=35 避开整数齿距重合）
-                        driver.Update(0.5f, new VehicleRigSignals { MoveSpeed = 1.73f, TurnRate = 35f });
+                        // 推进 t=0.5s（支持环境变量覆盖 MoveSpeed / TurnRate，避免链节距整数倍重合）
+                        driver.Update(0.5f, new VehicleRigSignals { MoveSpeed = qaMoveSpeed, TurnRate = qaTurnRate });
                         item.leftScrollT1 = driver.LeftBeltScroll;
                         item.rightScrollT1 = driver.RightBeltScroll;
 
