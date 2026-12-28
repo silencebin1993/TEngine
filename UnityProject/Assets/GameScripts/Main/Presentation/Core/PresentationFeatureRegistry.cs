@@ -131,6 +131,16 @@ namespace BinGames.Presentation
         public const string ShorelineId = "pl.shoreline";
         /// <summary>PL-LIQ-03b 17 种物质纹样 v2。</summary>
         public const string MatterGlyphsId = "pl.matterglyphs";
+        /// <summary>PL-ATM-01 天空、雾、昼夜联动。</summary>
+        public const string AtmosphereId = "pl.atmosphere";
+        /// <summary>PL-ATM-02 天气表现升级。</summary>
+        public const string WeatherFxId = "pl.weatherfx";
+        /// <summary>PL-NIGHT-01 静默夜与夜间假灯。</summary>
+        public const string NightLightsId = "pl.nightlights";
+        /// <summary>PL-FAC-01 阵营轮廓与发光语言。</summary>
+        public const string FactionLangId = "pl.factionlang";
+        /// <summary>PL-MENU-01 主菜单 3D 背景小景。</summary>
+        public const string MenuDioramaId = "pl.menudiorama";
 
         private static readonly PresentationFeature[] Table =
         {
@@ -177,6 +187,11 @@ namespace BinGames.Presentation
             new PresentationFeature(LiquidsId, "LiquidFamily", true, false, "-"),
             new PresentationFeature(ShorelineId, "Shoreline", true, false, "-"),
             new PresentationFeature(MatterGlyphsId, "MatterGlyphsV2", true, false, "-", PresentationAccessUse.Colorblind),
+            new PresentationFeature(AtmosphereId, "AtmosphereDirector", true, false, "-"),
+            new PresentationFeature(WeatherFxId, "WeatherFxDirector", true, false, "-", PresentationAccessUse.Flash),
+            new PresentationFeature(NightLightsId, "NightLightsView", true, false, "-"),
+            new PresentationFeature(FactionLangId, "FactionLanguage", true, false, "-"),
+            new PresentationFeature(MenuDioramaId, "MenuDiorama", true, false, "-", PresentationAccessUse.Nudge | PresentationAccessUse.Shake | PresentationAccessUse.SlowMotion),
         };
 
         private static readonly Dictionary<string, bool> State = new Dictionary<string, bool>(StringComparer.Ordinal);

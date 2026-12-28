@@ -149,6 +149,12 @@ namespace GameLogic.EditorTools
             ("LiquidFamily", Group5BValidate.LiquidFamily),
             ("Shoreline", Group5BValidate.Shoreline),
             ("MatterGlyphs", Group5BValidate.MatterGlyphs),
+            // Group 5C
+            ("AtmDay", Group5CValidate.AtmDay),
+            ("AtmWeather", Group5CValidate.AtmWeather),
+            ("NightLights", Group5CValidate.NightLights),
+            ("FacLanguage", Group5CValidate.FacLanguage),
+            ("MenuDiorama", Group5CValidate.MenuDiorama),
         };
 
         private static StringBuilder _report;

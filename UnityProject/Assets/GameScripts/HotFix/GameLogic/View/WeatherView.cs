@@ -150,8 +150,12 @@ namespace GameLogic.View
             _lastDensity = -1f;
         }
 
+        /// <summary>S-42 PL-ATM-02：PL 天气表现接管粒子时置 true（默认 false）。</summary>
+        public static bool SuppressParticles;
+
         private static void ApplyParticles()
         {
+            if (SuppressParticles) { if (_ps != null && _ps.isPlaying) _ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear); _lastRate = 0f; return; } // S-42 PL-ATM-02
             float max = Mathf.Max(0f, Tuning("env.weather.particles_max", 600f));
             float rate = Kind == WeatherService.Clear ? 0f : max * Strength;
             EmissionRate = rate;

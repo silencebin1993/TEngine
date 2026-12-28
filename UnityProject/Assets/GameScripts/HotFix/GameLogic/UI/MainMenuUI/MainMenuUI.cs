@@ -311,8 +311,13 @@ namespace GameLogic
         /// <summary>覆盖确认框取消后回到哪一页（从存档列表点"新建于此槽"时回列表，从主菜单"新建"时回主菜单）。</summary>
         private MenuView _confirmReturnView = MenuView.Root;
 
+        /// <summary>S-43 PL-MENU-01：PL 主菜单 3D 背景小景接管时将 MenuBackdrop 置透明（默认 false）。</summary>
+        public static bool PlDioramaTransparentBackdrop;
+
         protected override void OnCreate()
         {
+            if (BinGames.Presentation.PresentationFeatureRegistry.IsOn(BinGames.Presentation.PresentationFeatureRegistry.MenuDioramaId))
+                View.Presentation.MenuDiorama.NotifyOpened(); // S-43 PL-MENU-01
             ApplyVisualSystem();
             TrackHeader(_tfRoot, "VisualMenuHeader", "mainmenu.earth_reclamation", null);
             TrackHeader(_tfSlotList, "VisualSlotHeader", "mainmenu.campaign_files", "mainmenu.pick_a_file_to");
@@ -450,7 +455,8 @@ namespace GameLogic
             if (canvasRoot != null)
             {
                 ConfigureMenuCanvas(canvasRoot);
-                EnsureSurface(canvasRoot, "MenuBackdrop", page, Color.clear, 0, true);
+                Color backdrop = PlDioramaTransparentBackdrop ? new Color(page.r, page.g, page.b, 0f) : page; // S-43 PL-MENU-01
+                EnsureSurface(canvasRoot, "MenuBackdrop", backdrop, Color.clear, 0, true);
             }
 
             ConfigureView(_tfRoot as RectTransform, new Vector2(560f, 620f), surface, edge, 34); // FG14-SBX-02：多一个“沙盒模式”按钮（46 + 间距 12）
@@ -1208,6 +1214,7 @@ namespace GameLogic
 
         protected override void OnDestroy()
         {
+            View.Presentation.MenuDiorama.NotifyClosed(); // S-43 PL-MENU-01
             if (_slotThumbTex != null)
             {
                 for (int i = 0; i < _slotThumbTex.Length; i++)
