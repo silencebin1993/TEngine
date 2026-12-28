@@ -22,6 +22,8 @@ namespace GameLogic.View.Presentation
         private static readonly IPresentationModule[] GameModulesTable =
         {
             new VehicleRigModule(), // PL-VEH-02
+            new VehicleGroundModule(), // PL-VEH-03a
+            new Vehicle.LocomotionDriverModule(), // PL-VEH-06 / PL-VEH-08
             new Art.PresentationArtModule(), // PL-ART-01
         };
 

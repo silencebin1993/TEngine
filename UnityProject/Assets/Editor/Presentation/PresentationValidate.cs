@@ -63,6 +63,8 @@ namespace GameLogic.EditorTools
             ("UrpGlOverlay", UrpValidate.UrpGlOverlay),
             // PL-ART-01 / M2 正式美术解析与装配自检（Art/ArtResolveValidate.cs）
             ("ArtResolve", ArtResolveValidate.Run),
+            // M3 / PL-VEH-03a / PL-VEH-06 / PL-VEH-08 车辆贴地悬挂、四类行走机构与六足 VAT 量化自检
+            ("VehDynamics", VehicleDynamicsValidate.Run),
         };
 
         private static StringBuilder _report;

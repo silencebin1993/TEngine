@@ -46,6 +46,7 @@ namespace BinGames.Presentation
         internal static Entry[] Entries = new Entry[16];
         internal static RigInput[] Inputs = new RigInput[16];
         internal static RigState[] States = new RigState[16];
+        internal static RigPose[] LastPoses = new RigPose[16];
         internal static VehicleRigSignals[] Signals = new VehicleRigSignals[16];
         private static readonly Dictionary<int, int> IndexOfKey = new Dictionary<int, int>(64);
         // 注销时记下最后朝向（没装甲的机器停着时 Facing 不随移动更新），同一台再挂上时从这个朝向开始，镜头飞走再回来不跳成默认朝向
@@ -75,6 +76,7 @@ namespace BinGames.Presentation
                 System.Array.Resize(ref Entries, n);
                 System.Array.Resize(ref Inputs, n);
                 System.Array.Resize(ref States, n);
+                System.Array.Resize(ref LastPoses, n);
                 System.Array.Resize(ref Signals, n);
             }
             int i = Count++;
@@ -85,6 +87,7 @@ namespace BinGames.Presentation
             };
             Inputs[i] = new RigInput { Archetype = (byte)archetype, Phase = Phase(key) };
             States[i] = LastYaw.TryGetValue(key, out float yaw) ? new RigState { SeedYaw = yaw, HasSeedYaw = 1 } : default;
+            LastPoses[i] = default;
             Signals[i] = default;
             IndexOfKey[key] = i;
             Version++;
@@ -220,6 +223,7 @@ namespace BinGames.Presentation
                 float yaw = States[i].Init != 0 ? States[i].Yaw : States[i].SeedYaw;
                 byte has = (byte)(keepSeed && (States[i].Init != 0 || States[i].HasSeedYaw != 0) ? 1 : 0);
                 States[i] = new RigState { SeedYaw = yaw, HasSeedYaw = has };
+                LastPoses[i] = default;
                 Signals[i] = default;
             }
         }
@@ -259,10 +263,12 @@ namespace BinGames.Presentation
                 Entries[i] = Entries[last];
                 Inputs[i] = Inputs[last];
                 States[i] = States[last];
+                LastPoses[i] = LastPoses[last];
                 Signals[i] = Signals[last];
                 IndexOfKey[Entries[i].Key] = i;
             }
             Entries[last] = default;
+            LastPoses[last] = default;
             Version++;
         }
 
@@ -627,6 +633,7 @@ namespace BinGames.Presentation
             h = new VehicleRigWriteJob { Poses = _poses, Bases = _bases }.Schedule(_nodes, h);
             h.Complete();
             NativeArray<RigState>.Copy(_states, 0, VehicleRigSystem.States, 0, count);
+            NativeArray<RigPose>.Copy(_poses, 0, VehicleRigSystem.LastPoses, 0, count);
             NativeArray<VehicleRigSignals>.Copy(_signals, 0, VehicleRigSystem.Signals, 0, count);
             LastJobCount = count;
         }

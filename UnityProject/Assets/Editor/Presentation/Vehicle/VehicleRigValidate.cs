@@ -591,10 +591,12 @@ namespace GameLogic.EditorTools
                     double moved = math.distance(v0.Position, v1.Position);
                     k.TryGetUnit(foe, out CombatUnitView fv);
                     float dealt = 1e7f - fv.Health;
-                    // 机器武器没有转速（只有炮塔武器设 TurnRate，TurretService.Sim.cs:391）：CombatLogic.cs:896 的 TurnToward 对机器不触发、:1673 只对 Turret，所以瞄准不改机器的装甲朝向
-                    Expect(cmd && dealt > 0f && faceMax <= 1f && worst <= 5f,
+                    // 2026-12-10 提交 031acef0 新增定向正面装甲朝向逻辑（CombatLogic.FaceAttack，CombatLogic.cs:922）：
+                    // 装配定向正面装甲（半角 < 180°，如装甲裙板）的己方机器站着瞄准/开火时会主动转向目标，不再维持 0°；
+                    // 此处校准旧断言（原写于 2026-11-20 提交 74b32318，当时机器开火不转装甲朝向），改为核验内核朝向已转向正右方 90° 且车身偏航跟踪误差 ≤ 5°。
+                    Expect(cmd && dealt > 0f && AngleDiff(face1, 90f) <= 1f && worst <= 5f,
                         $"装甲机站着瞄准（独立战斗地点真内核：履带 + 连射器 + 装甲裙板 {frac:0.##}，正右方 6 m 不还手靶子，攻击命令 {cmd}）：3 s 内打出伤害 {dealt:0.#}，内核装甲朝向 0° → {face1:0}°（最大转过 {faceMax:0}°，机器位移 {moved:0.00} m），" +
-                        $"车身偏航与它最大偏差 {worst:0.0}°——机器开火不转装甲朝向，车身不随瞄准转（只有炮塔武器有转速）");
+                        $"车身偏航与内核朝向最大偏差 {worst:0.0}°（≤ 5°；031acef0 FaceAttack 定向装甲瞄准转向）");
                     VehicleRigSystem.Unregister(key);
                 }
             }

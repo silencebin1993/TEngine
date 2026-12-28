@@ -47,6 +47,8 @@ namespace BinGames.Presentation
         public const string RpTrialId = "pl.rptrial";
         /// <summary>PL-VEH-02 机器表现 Rig（VehicleRigModule：掉头先转车身、起步抬头、急停前倾、转弯侧倾、悬浮浮动）：正式游戏登记，PL 分支开、合主线关。</summary>
         public const string VehRigId = "pl.vehrig";
+        /// <summary>M3 / PL-VEH-03a 地表采样与贴地悬挂（VehicleGroundModule：4 点微地形采样、临界阻尼俯仰/侧倾/高度补偿）：正式游戏登记，PL 分支开、合主线关。</summary>
+        public const string VehGroundId = "pl.vehground";
         /// <summary>PL-ART-01 运行时正式美术装配管道（PresentationArtModule：内容 ID 映射、多部件装配、三段键、引用计数、战痕贴图）：正式游戏登记，PL 分支开、合主线关。</summary>
         public const string ArtId = "pl.art";
 
@@ -57,6 +59,7 @@ namespace BinGames.Presentation
             new PresentationFeature(CaptureId, "PresentationCaptureTarget", false, false, "-"),
             new PresentationFeature(RpTrialId, "RpTrialShim", false, false, "-"),
             new PresentationFeature(VehRigId, "VehicleRigModule", true, false, "VehicleRig"),
+            new PresentationFeature(VehGroundId, "VehicleGroundModule", true, false, "-"),
             new PresentationFeature(ArtId, "PresentationArt", true, false, "-"),
         };
 
