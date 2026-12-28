@@ -548,6 +548,9 @@ namespace BinGames.Editor.QA.Terrain
             // 14. 新架构门禁 N1~N4：自然开局安全、14座多生态城镇、Dual-Grid内外拐角无重复、SampleHaloCell 双环边界
             VerifyNaturalMultiBiomeAndTowns(failures);
 
+            // 15. 防复发门禁：GenV6 全部 ScriptableObject 必须拥有独立 MonoScript，且地球资源目录全部资产类型有效
+            VerifyEarthArtPackAndScriptableObjects(failures);
+
             swAll.Stop();
             report = $"[FgTerrainGenV6SelfCheck] 完成 ({swAll.Elapsed.TotalMilliseconds:F1}ms) | " +
                      $"50种子: maxMacro={maxMacroMs:F2}ms, avgChunk={avgChunkMs:F2}ms, maxChunk={maxChunkMs:F2}ms, L3={totalL3} | " +
@@ -1020,6 +1023,73 @@ namespace BinGames.Editor.QA.Terrain
                 if (m2 != 30 || m1 != 31 || p32 != 0 || p33 != 1)
                 {
                     failures.Add($"N4 SampleHaloCell math failed: {m2},{m1},{p32},{p33}");
+                }
+            }
+        }
+
+        private static void VerifyEarthArtPackAndScriptableObjects(List<string> failures)
+        {
+            // 15.1 校验 BinGames.TerrainVisual.GenV6 命名空间下所有非抽象 ScriptableObject 都拥有独立 MonoScript
+            var asm = typeof(PlanetArtPack).Assembly;
+            foreach (Type t in asm.GetTypes())
+            {
+                if (!typeof(ScriptableObject).IsAssignableFrom(t) || t.IsAbstract) continue;
+                if (!string.Equals(t.Namespace, "BinGames.TerrainVisual.GenV6", StringComparison.Ordinal)) continue;
+                ScriptableObject inst = null;
+                try
+                {
+                    inst = ScriptableObject.CreateInstance(t);
+                    MonoScript ms = MonoScript.FromScriptableObject(inst);
+                    if (ms == null)
+                    {
+                        failures.Add($"ScriptableObject missing dedicated .cs MonoScript: {t.FullName}");
+                    }
+                }
+                finally
+                {
+                    if (inst != null) Object.DestroyImmediate(inst);
+                }
+            }
+
+            // 15.2 校验地球总包与地标目录资产类型及引用完整性
+            const string earthRoot = "Assets/GameRes/Raw/Terrain/Planets/earth";
+            const string artPackPath = earthRoot + "/planet_earth_artpack.asset";
+            const string landmarksPath = earthRoot + "/ter_earth_landmarks.asset";
+
+            Type artPackType = AssetDatabase.GetMainAssetTypeAtPath(artPackPath);
+            if (artPackType != typeof(PlanetArtPack))
+            {
+                failures.Add($"Invalid main asset type for {artPackPath}: {artPackType?.FullName ?? "null"}");
+            }
+            Type lmType = AssetDatabase.GetMainAssetTypeAtPath(landmarksPath);
+            if (lmType != typeof(LandmarkVisualCatalog))
+            {
+                failures.Add($"Invalid main asset type for {landmarksPath}: {lmType?.FullName ?? "null"}");
+            }
+
+            PlanetArtPack pack = AssetDatabase.LoadAssetAtPath<PlanetArtPack>(artPackPath);
+            if (pack == null || pack.Landmarks == null || pack.Landmarks.Entries == null || pack.Landmarks.Entries.Length < 4)
+            {
+                failures.Add($"Earth PlanetArtPack or Landmarks catalog invalid (entries={pack?.Landmarks?.Entries?.Length ?? -1})");
+            }
+
+            // 15.3 校验地球资源目录下所有非 .meta 文件均可被 YooAsset 识别为有效资产
+            if (System.IO.Directory.Exists(earthRoot))
+            {
+                foreach (string rawPath in System.IO.Directory.GetFiles(earthRoot, "*", System.IO.SearchOption.AllDirectories))
+                {
+                    string assetPath = rawPath.Replace('\\', '/');
+                    if (assetPath.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) ||
+                        assetPath.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) ||
+                        assetPath.EndsWith(".DS_Store", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    Type mainType = AssetDatabase.GetMainAssetTypeAtPath(assetPath);
+                    if (mainType == null)
+                    {
+                        failures.Add($"Invalid asset under YooAsset collected earth folder: {assetPath}");
+                    }
                 }
             }
         }
