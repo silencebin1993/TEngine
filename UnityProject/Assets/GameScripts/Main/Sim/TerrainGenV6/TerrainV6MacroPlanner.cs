@@ -1088,6 +1088,8 @@ namespace BinGames.Sim.TerrainGenV6
                     StreetHalfW = cand.StreetHalfW,
                     Seed = cand.Seed,
                 };
+                int preTownZoneCount = zoneList.Length;
+                int preTownLandmarkCount = landmarkList.Length;
                 TerrainV6TownWfcPlanner.BuildOrganicTown(
                     in planet,
                     planetSeed,
@@ -1099,6 +1101,9 @@ namespace BinGames.Sim.TerrainGenV6
                     ref nextSlotId,
                     out int gateX,
                     out int gateY);
+
+                // 收紧/剔除无废墟落点的空盲端支路（彻底消除伸出小镇的圆头“香肠死胡同”，保留主街接驳与全部废墟连通）
+                TrimTownBranchStubs(ref zoneList, preTownZoneCount, in landmarkList, preTownLandmarkCount, gateX, gateY);
 
                 // 用 Catmull-Rom 地形感知弯曲主干道将枢纽无缝接入城镇弯曲主街口（0 死胡同）
                 AddCurvedRoadSpine(
@@ -1114,6 +1119,171 @@ namespace BinGames.Sim.TerrainGenV6
                     cand.StreetHalfW,
                     cand.Seed ^ 0x54524430u);
             }
+        }
+
+        /// <summary>
+        /// 基于城镇道路端点连通图与已落地废墟建筑坐标，迭代裁剪/删除全部空荡盲端“香肠死胡同”：
+        /// - 距外部接驳口 (gateX, gateY) <= 10m 的端点永久保护（高速路无缝接入主街）；
+        /// - 悬空末端（无邻接段）若距本镇最近废墟 > 9.5m 则直接移除（或沿线段向废墟端收口）；
+        /// - 保证至少保留 3 段主街，确保 N1~N8 建筑连通性零退化。
+        /// </summary>
+        private static void TrimTownBranchStubs(
+            ref NativeList<MacroZoneV6> zoneList,
+            int zoneStartIndex,
+            in NativeList<PlannedLandmarkSlot> landmarkList,
+            int landmarkStartIndex,
+            int gateX,
+            int gateY)
+        {
+            const float joinDistSq = 4.5f * 4.5f;
+            const float gateProtectSq = 10.0f * 10.0f;
+            const float ruinSupportDistSq = 9.5f * 9.5f;
+
+            for (int pass = 0; pass < 6; pass++)
+            {
+                int roadCount = 0;
+                for (int i = zoneStartIndex; i < zoneList.Length; i++)
+                {
+                    if (zoneList[i].Kind == MacroZoneKind.RoadCorridor) roadCount++;
+                }
+                if (roadCount <= 3) break;
+
+                bool changed = false;
+                for (int i = zoneList.Length - 1; i >= zoneStartIndex; i--)
+                {
+                    MacroZoneV6 z = zoneList[i];
+                    if (z.Kind != MacroZoneKind.RoadCorridor) continue;
+
+                    bool aConnected = IsTownEndpointConnected(in zoneList, zoneStartIndex, i, z.Ax, z.Ay, gateX, gateY, joinDistSq, gateProtectSq);
+                    bool bConnected = IsTownEndpointConnected(in zoneList, zoneStartIndex, i, z.Bx, z.By, gateX, gateY, joinDistSq, gateProtectSq);
+                    if (aConnected && bConnected) continue;
+
+                    // 若整段孤立，直接移除
+                    if (!aConnected && !bConnected)
+                    {
+                        zoneList.RemoveAt(i);
+                        changed = true;
+                        roadCount--;
+                        if (roadCount <= 3) break;
+                        continue;
+                    }
+
+                    // 仅有一端为悬空盲端（自由端 tip）
+                    bool tipIsB = aConnected;
+                    float tx = tipIsB ? z.Bx : z.Ax;
+                    float ty = tipIsB ? z.By : z.Ay;
+                    float rx = tipIsB ? z.Ax : z.Bx;
+                    float ry = tipIsB ? z.Ay : z.By;
+
+                    float tipRuinSq = NearestTownRuinDistSq(in landmarkList, landmarkStartIndex, tx, ty);
+                    if (tipRuinSq <= ruinSupportDistSq) continue;
+
+                    // 若根端连着废墟街口且末端伸入空沙地，先沿线段向根端二分收口到最近有废墟支撑的点；若整段无支撑则删除
+                    float rootRuinSq = NearestTownRuinDistSq(in landmarkList, landmarkStartIndex, rx, ry);
+                    float segLen = math.length(new float2(tx - rx, ty - ry));
+                    if (segLen < 3.5f || rootRuinSq > ruinSupportDistSq * 1.45f)
+                    {
+                        zoneList.RemoveAt(i);
+                        changed = true;
+                        roadCount--;
+                        if (roadCount <= 3) break;
+                        continue;
+                    }
+
+                    // 检查线段上是否还有被废墟支撑的截点；没有就直接整段删掉消除圆头香肠
+                    float bestT = -1f;
+                    for (int s = 3; s >= 1; s--)
+                    {
+                        float t = s * 0.25f;
+                        float px = math.lerp(rx, tx, t);
+                        float py = math.lerp(ry, ty, t);
+                        if (NearestTownRuinDistSq(in landmarkList, landmarkStartIndex, px, py) <= ruinSupportDistSq)
+                        {
+                            bestT = t;
+                            break;
+                        }
+                    }
+
+                    if (bestT < 0f || segLen * bestT < 3.0f)
+                    {
+                        zoneList.RemoveAt(i);
+                        changed = true;
+                        roadCount--;
+                        if (roadCount <= 3) break;
+                        continue;
+                    }
+
+                    int nx = (int)math.round(math.lerp(rx, tx, bestT));
+                    int ny = (int)math.round(math.lerp(ry, ty, bestT));
+                    if (tipIsB) { z.Bx = nx; z.By = ny; }
+                    else { z.Ax = nx; z.Ay = ny; }
+                    int pad = z.Radius + 10;
+                    z.MinX = math.min(z.Ax, z.Bx) - pad;
+                    z.MinY = math.min(z.Ay, z.By) - pad;
+                    z.MaxX = math.max(z.Ax, z.Bx) + pad;
+                    z.MaxY = math.max(z.Ay, z.By) + pad;
+                    zoneList[i] = z;
+                    changed = true;
+                }
+
+                if (!changed) break;
+            }
+        }
+
+        private static bool IsTownEndpointConnected(
+            in NativeList<MacroZoneV6> zoneList,
+            int startIndex,
+            int selfIndex,
+            int px,
+            int py,
+            int gateX,
+            int gateY,
+            float joinDistSq,
+            float gateProtectSq)
+        {
+            float dgx = px - gateX;
+            float dgy = py - gateY;
+            if (dgx * dgx + dgy * dgy <= gateProtectSq) return true;
+
+            for (int j = startIndex; j < zoneList.Length; j++)
+            {
+                if (j == selfIndex) continue;
+                MacroZoneV6 o = zoneList[j];
+                if (o.Kind != MacroZoneKind.RoadCorridor) continue;
+                float d1x = px - o.Ax;
+                float d1y = py - o.Ay;
+                if (d1x * d1x + d1y * d1y <= joinDistSq) return true;
+                float d2x = px - o.Bx;
+                float d2y = py - o.By;
+                if (d2x * d2x + d2y * d2y <= joinDistSq) return true;
+                // 兼容 T 型分叉：端点落在另一段道路线段中段上
+                if (TerrainV6Math.DistSqToSegment(px, py, o.Ax, o.Ay, o.Bx, o.By) <= joinDistSq) return true;
+            }
+            return false;
+        }
+
+        private static float NearestTownRuinDistSq(
+            in NativeList<PlannedLandmarkSlot> landmarkList,
+            int startIndex,
+            float px,
+            float py)
+        {
+            float best = 1e12f;
+            for (int i = startIndex; i < landmarkList.Length; i++)
+            {
+                PlannedLandmarkSlot lm = landmarkList[i];
+                if (lm.Category != LandmarkCategoryV6.RuinBlockLarge &&
+                    lm.Category != LandmarkCategoryV6.RuinBlockMedium &&
+                    lm.Category != LandmarkCategoryV6.RuinBlockSmall)
+                {
+                    continue;
+                }
+                float dx = px - lm.OriginX;
+                float dy = py - lm.OriginY;
+                float dSq = dx * dx + dy * dy;
+                if (dSq < best) best = dSq;
+            }
+            return best;
         }
 
         private static byte ResolveTownBiome(

@@ -1073,12 +1073,20 @@ namespace BinGames.Sim.TerrainGenV6
                     if (isSteep && UseContinuousField != 0)
                     {
                         float2 downDir = math.normalizesafe(new float2(normalWS.x, normalWS.z), float2.zero);
-                        float downhillH = TerrainV6ContinuousField.EvaluatePointCore(
+                        float probeR = 1.65f * sx;
+                        float hD = TerrainV6ContinuousField.EvaluatePointCore(
                             in Planet, PlanetSeed, HasOceanZone, in OceanZone, in Zones, in sortedArr, in RuntimeOverrides,
-                            pt.x + downDir.x * (1.20f * sx), pt.y + downDir.y * (1.20f * sx),
+                            pt.x + downDir.x * probeR, pt.y + downDir.y * probeR,
                             out _, out _, out _, out _, out _, out _, out _);
-                        refGroundH = math.min(groundH, downhillH + 0.28f);
-                        placeXZ -= downDir * (0.52f * sx);
+                        float hU = TerrainV6ContinuousField.EvaluatePointCore(
+                            in Planet, PlanetSeed, HasOceanZone, in OceanZone, in Zones, in sortedArr, in RuntimeOverrides,
+                            pt.x - downDir.x * probeR, pt.y - downDir.y * probeR,
+                            out _, out _, out _, out _, out _, out _, out _);
+                        // 严禁在孤立尖峰顶点顶“石头帽”：若沿坡双侧均显著更低则跳过该岩体
+                        if (hD < groundH - 0.50f && hU < groundH - 0.35f) continue;
+
+                        refGroundH = math.min(groundH, hD + 0.24f);
+                        placeXZ -= downDir * (0.58f * sx);
                     }
                     float embedY = OriginOffset.y + refGroundH - sinkFactor * sy - 0.68f * math.min(slopeGrade, 1.5f);
                     float3 posWS = new float3(OriginOffset.x + placeXZ.x, embedY, OriginOffset.z + placeXZ.y);
@@ -1169,18 +1177,25 @@ namespace BinGames.Sim.TerrainGenV6
         [ReadOnly] public NativeArray<ChunkSemanticCell> Semantic36;
         public NativeList<TerrainPropInstance> OutDecals;
         public NativeList<TerrainPropInstance> OutScatter;
+        public NativeList<TerrainPropInstance> OutGrass;
+        public NativeList<TerrainPropInstance> OutLinear;
 
         public void Execute()
         {
             OutDecals.Clear();
             OutScatter.Clear();
+            OutGrass.Clear();
+            OutLinear.Clear();
             int cap = Lod == TerrainV6LodLevel.Lod0_Full32 ? 96 : (Lod == TerrainV6LodLevel.Lod1_Half16 ? 16 : 0);
+            int grassCap = Lod == TerrainV6LodLevel.Lod0_Full32 ? 220 : (Lod == TerrainV6LodLevel.Lod1_Half16 ? 48 : 0);
+            int linearCap = Lod == TerrainV6LodLevel.Lod0_Full32 ? 64 : (Lod == TerrainV6LodLevel.Lod1_Half16 ? 16 : 0);
             if (cap == 0) return;
 
             const int CS = TerrainV6Const.ChunkSize;
             const int Halo = TerrainV6Const.MeshHaloSize;     // 36
             const int Margin = TerrainV6Const.MeshHaloMargin; // 2
             uint chunkSeed = TerrainV6Math.DeriveChunkSeed(PlanetSeed ^ 0x4445434Cu, ChunkX, ChunkY);
+            int iSeed = unchecked((int)PlanetSeed);
             float baseWx = ChunkX * (float)CS;
             float baseWz = ChunkY * (float)CS;
             int stride = Lod == TerrainV6LodLevel.Lod0_Full32 ? 2 : 4;
@@ -1212,7 +1227,11 @@ namespace BinGames.Sim.TerrainGenV6
                     uint h = TerrainV6Math.DeriveCellHash(chunkSeed, lx, ly, 0x44533631u);
                     float wx = baseWx + lx + 0.5f;
                     float wz = baseWz + ly + 0.5f;
+                    float dxCore = wx - Planet.CoreX;
+                    float dzCore = wz - Planet.CoreY;
+                    float distCoreSq = dxCore * dxCore + dzCore * dzCore;
                     float y;
+                    float rawH;
                     float3 normalWS = new float3(0f, 1f, 0f);
                     float slopeGrade = 0f;
                     float roadMask = code == TerrainCodeV6.Road ? 1.0f : 0f;
@@ -1226,8 +1245,9 @@ namespace BinGames.Sim.TerrainGenV6
                         ContinuousTerrainSample s = TerrainV6ContinuousField.SampleWithLocalZones(
                             in Planet, PlanetSeed, HasOceanZone, in OceanZone, in Zones, in sortedArr, in RuntimeOverrides,
                             wx, wz, 0.5f);
-                        if (s.WaterDepth > -0.08f) continue;
-                        y = OriginOffset.y + s.Height;
+                        if (s.WaterDepth > -0.02f) continue;
+                        rawH = s.Height;
+                        y = OriginOffset.y + rawH;
                         normalWS = s.Normal;
                         slopeGrade = s.SlopeGrade;
                         roadMask = s.RoadMask;
@@ -1239,8 +1259,21 @@ namespace BinGames.Sim.TerrainGenV6
                     }
                     else
                     {
-                        y = OriginOffset.y + TerrainV6Height.DecodeCellHeight(code, sem.HeightTierAndRelief, TierStepMeters);
+                        rawH = TerrainV6Height.DecodeCellHeight(code, sem.HeightTierAndRelief, TierStepMeters);
+                        y = OriginOffset.y + rawH;
                     }
+
+                    // 采样单一真源炮弹坑信息（仅在距核心 > 22m 且非道路/水域/高崖处触发）
+                    float craterBowl01 = 0f;
+                    float craterRim01 = 0f;
+                    if (UseContinuousField != 0 && distCoreSq > 22f * 22f && waterDepth < -0.45f && roadMask < 0.08f && slopeGrade < 0.45f &&
+                        (flags & (TacticalFlagBits.LandmarkFootprint | TacticalFlagBits.ArenaFloor)) == 0)
+                    {
+                        TerrainV6ContinuousField.EvaluateShellCrater(iSeed, wx, wz, out craterBowl01, out craterRim01);
+                    }
+
+                    // 低频森林斑块噪音（乔木抱团成林，灌木依附林缘，消灭草原撒胡椒面）
+                    float forestMask = TerrainV6FastNoise.OpenSimplex2S(iSeed ^ 0x464F5253, wx * (1.0f / 46.0f), wz * (1.0f / 46.0f));
 
                     float cellX = OriginOffset.x + wx;
                     float cellZ = OriginOffset.z + wz;
@@ -1248,12 +1281,22 @@ namespace BinGames.Sim.TerrainGenV6
 
                     if (OutDecals.Length < cap)
                     {
-                        EmitCellDecal(hx, hy, Halo, code, biomeId, flags, cellX, y, cellZ, normalWS, slopeGrade, roadMask, roadTan, erosion, h, wear);
+                        EmitCellDecal(hx, hy, Halo, code, biomeId, flags, cellX, y, cellZ, normalWS, slopeGrade, roadMask, roadTan, erosion, craterBowl01, h, wear);
                     }
 
-                    if (OutScatter.Length < cap)
+                    if (waterDepth <= -0.08f && OutScatter.Length < cap)
                     {
-                        EmitCellScatter(hx, hy, Halo, code, biomeId, flags, Hazard32[idx32], cellX, y, cellZ, slopeGrade, roadMask, waterDepth, isOcean, h, wear);
+                        EmitCellScatter(hx, hy, Halo, code, biomeId, flags, Hazard32[idx32], cellX, y, cellZ, slopeGrade, roadMask, roadTan, waterDepth, isOcean, forestMask, distCoreSq, h, wear);
+                    }
+
+                    if (OutGrass.Length < grassCap)
+                    {
+                        EmitCellGrass(code, biomeId, flags, cellX, y, cellZ, slopeGrade, roadMask, waterDepth, isOcean, forestMask, distCoreSq, h, wear);
+                    }
+
+                    if (OutLinear.Length < linearCap)
+                    {
+                        EmitCellLinear(hx, hy, Halo, code, biomeId, flags, Hazard32[idx32], cellX, y, cellZ, rawH, normalWS, slopeGrade, roadMask, roadTan, waterDepth, isOcean, craterRim01, distCoreSq, h, wear);
                     }
                 }
             }
@@ -1276,6 +1319,7 @@ namespace BinGames.Sim.TerrainGenV6
             float roadMask,
             float2 roadTan,
             float erosion,
+            float craterBowl01,
             uint h,
             byte wear)
         {
@@ -1288,6 +1332,15 @@ namespace BinGames.Sim.TerrainGenV6
             // (a) 弯曲道路双轨车辙已升级至 PlanetGroundV6.shader 沿连续 blendW.r 无缝程序生成（彻底消灭断开黑杠补丁与路外溢出）
             if (code == TerrainCodeV6.Road || roadMask >= 0.55f)
             {
+                return;
+            }
+
+            // (a2) 炮弹坑中心补焦土战痕印花（5）
+            if (craterBowl01 > 0.55f && roll <= 170u)
+            {
+                float yaw = ((h >> 8) & 0xFFu) * (6.2831853f / 256.0f);
+                float sz = 2.8f + craterBowl01 * 1.4f;
+                AddInstanceAligned(ref OutDecals, new float3(x, y, z), yaw, normalWS, sz, 1f, sz, TerrainDecalArchetypeV6.ScorchSoot, biomeId, 0, wear, decalFlag);
                 return;
             }
 
@@ -1357,23 +1410,28 @@ namespace BinGames.Sim.TerrainGenV6
             float z,
             float slopeGrade,
             float roadMask,
+            float2 roadTan,
             float waterDepth,
             byte isOcean,
+            float forestMask,
+            float distCoreSq,
             uint h,
             byte wear)
         {
             uint roll = (h >> 4) & 0xFFu;
             bool isJungle = biomeId == BiomeIdV6.OvergrownJungle;
             bool isTemp = biomeId == BiomeIdV6.TemperateValley;
+            bool isReturn = biomeId == BiomeIdV6.ReturnValley;
 
             if ((flags & (TacticalFlagBits.NoPropScatter | TacticalFlagBits.MainCorridor | TacticalFlagBits.LandmarkFootprint | TacticalFlagBits.ArenaFloor)) != 0) return;
             if (roadMask > 0.14f || code == TerrainCodeV6.Road || code == TerrainCodeV6.Ramp || code == TerrainCodeV6.CoverWall) return;
+            if (distCoreSq < 14f * 14f) return;
 
             // (a) 山脊/缓坡枯黄草簇（4）或丛林坡地灌木/藤蔓（5/6）
             if (code == TerrainCodeV6.Cliff || code == TerrainCodeV6.LowCliff)
             {
                 if (slopeGrade > 0.72f) return; // 极陡悬崖不插立式植被
-                if (roll > (isJungle ? 54u : 26u)) return;
+                if (roll > (isJungle ? 58u : 28u)) return;
                 float yaw = ((h >> 12) & 0xFFu) * (360f / 256f);
                 float sc = 0.85f + ((h >> 20) & 0x0Fu) * 0.025f;
                 ushort arch = isJungle
@@ -1383,14 +1441,15 @@ namespace BinGames.Sim.TerrainGenV6
                 return;
             }
 
-            // (b) 崖脚依附散点（斜倚锈铁皮=0、破木架=1、油桶木箱=2；丛林加攀藤=5）
+            // (b) 崖脚依附散点（斜倚锈铁皮=0、破木架=1、油桶木箱=2；丛林加攀藤/灌木）
             if ((flags & TacticalFlagBits.CoverEdge) != 0 && code == TerrainCodeV6.Buildable && slopeGrade < 0.34f)
             {
-                if (roll > 56u) return;
+                if (roll > 62u) return;
                 float yaw = ((h >> 12) & 0xFFu) * (360f / 256f);
                 float sc = 0.90f + ((h >> 20) & 0x0Fu) * 0.02f;
                 ushort arch;
                 if (isJungle && (roll % 3u) == 0u) arch = TerrainScatterArchetypeV6.JungleVine;
+                else if ((isTemp || isJungle) && (roll % 4u) == 1u) arch = TerrainScatterArchetypeV6.JungleShrub;
                 else
                 {
                     uint m = roll % 3u;
@@ -1400,7 +1459,7 @@ namespace BinGames.Sim.TerrainGenV6
                 return;
             }
 
-            // (c) 废墟街肩与弯路路侧：歪斜断电路灯=3、油桶木箱=2；丛林废墟外缘加攀墙藤蔓=5
+            // (c) 废墟街肩与弯路路侧：沿公路切线排布歪斜断电路灯=3、油桶木箱=2；废墟墙角加攀墙藤蔓/灌木
             bool adjRoad =
                 TerrainCode36[(hy + 1) * halo + hx] == TerrainCodeV6.Road ||
                 TerrainCode36[(hy - 1) * halo + hx] == TerrainCodeV6.Road ||
@@ -1412,29 +1471,36 @@ namespace BinGames.Sim.TerrainGenV6
                 (Semantic36[hy * halo + (hx + 1)].TacticalFlags & TacticalFlagBits.LandmarkFootprint) != 0 ||
                 (Semantic36[hy * halo + (hx - 1)].TacticalFlags & TacticalFlagBits.LandmarkFootprint) != 0;
 
-            if (adjLandmark && isJungle && roll <= 95u)
+            if (adjLandmark && (isJungle || isTemp) && roll <= 95u)
             {
                 float yaw = ((h >> 12) & 0xFFu) * (360f / 256f);
-                float sc = 0.95f + ((h >> 20) & 0x0Fu) * 0.025f;
-                AddInstanceYaw(ref OutScatter, new float3(x, y, z), yaw, sc, sc, sc, TerrainScatterArchetypeV6.JungleVine, biomeId, hazard, wear, TerrainPropPackV6.KindFlagScatter);
+                float sc = 0.92f + ((h >> 20) & 0x0Fu) * 0.025f;
+                ushort arch = isJungle ? TerrainScatterArchetypeV6.JungleVine : TerrainScatterArchetypeV6.JungleShrub;
+                AddInstanceYaw(ref OutScatter, new float3(x, y, z), yaw, sc, sc, sc, arch, biomeId, hazard, wear, TerrainPropPackV6.KindFlagScatter);
                 return;
             }
-            if ((adjRoad || code == TerrainCodeV6.Ruin) && roll <= 26u && slopeGrade < 0.30f)
+            if (adjRoad && roadMask >= 0.06f && roll <= 38u && slopeGrade < 0.30f)
+            {
+                float roadYaw = math.degrees(math.atan2(-roadTan.y, roadTan.x));
+                ushort arch = (roll % 3u) != 0u ? TerrainScatterArchetypeV6.TiltedLamp : TerrainScatterArchetypeV6.BarrelCrate;
+                AddInstanceYaw(ref OutScatter, new float3(x, y - 0.02f, z), roadYaw, 1f, 1f, 1f, arch, biomeId, hazard, wear, TerrainPropPackV6.KindFlagScatter);
+                return;
+            }
+            if (code == TerrainCodeV6.Ruin && roll <= 26u && slopeGrade < 0.30f)
             {
                 float yaw = ((h >> 12) & 0xFFu) * (360f / 256f);
-                ushort arch = (adjRoad && (roll & 1u) == 0u) ? TerrainScatterArchetypeV6.TiltedLamp : TerrainScatterArchetypeV6.BarrelCrate;
-                AddInstanceYaw(ref OutScatter, new float3(x, y, z), yaw, 1f, 1f, 1f, arch, biomeId, hazard, wear, TerrainPropPackV6.KindFlagScatter);
+                AddInstanceYaw(ref OutScatter, new float3(x, y, z), yaw, 1f, 1f, 1f, TerrainScatterArchetypeV6.BarrelCrate, biomeId, hazard, wear, TerrainPropPackV6.KindFlagScatter);
                 return;
             }
 
-            // (c2) 自然河岸/湖岸水际草灌带（打破直坡岸缘，避开海滩开阔湿沙）
+            // (c2) 自然河岸/湖岸水际灌木带（避开海滩开阔湿沙）
             bool onFreshShore = isOcean == 0 && waterDepth >= -1.45f && waterDepth <= -0.10f && slopeGrade < 0.42f;
-            if (onFreshShore && (code == TerrainCodeV6.Coast || code == TerrainCodeV6.Buildable) && roll <= 44u)
+            if (onFreshShore && (code == TerrainCodeV6.Coast || code == TerrainCodeV6.Buildable) && roll <= 48u)
             {
                 float jx = (((h >> 12) & 0x3Fu) / 63f - 0.5f) * 0.60f;
                 float jz = (((h >> 18) & 0x3Fu) / 63f - 0.5f) * 0.60f;
                 float yaw = ((h >> 8) & 0xFFu) * (360f / 256f);
-                float sc = 0.72f + ((h >> 24) & 0x0Fu) * 0.026f;
+                float sc = 0.72f + ((h >> 24) & 0x0Fu) * 0.028f;
                 ushort arch = (isJungle || isTemp || (roll & 1u) == 0u)
                     ? TerrainScatterArchetypeV6.JungleShrub
                     : TerrainScatterArchetypeV6.DryScrub;
@@ -1442,31 +1508,176 @@ namespace BinGames.Sim.TerrainGenV6
                 return;
             }
 
-            // (d) 丛林 BiomeId=8 / 温带河谷 BiomeId=9 / 荒漠稀疏枯草原野植被
+            // (d) 《突袭4》自然聚落植被：
+            // - 乔木抱团成林（forestMask > 0.28f），scale 0.80..1.45 形成高低错落真实树冠层；
+            // - 灌木依附林缘（forestMask ∈ [0.10..0.38]），彻底消灭草原均匀撒胡椒面！
             if (code == TerrainCodeV6.Buildable && slopeGrade < 0.36f)
             {
-                if (isJungle && roll <= 52u)
+                float jx = (((h >> 12) & 0x3Fu) / 63f - 0.5f) * 0.85f;
+                float jz = (((h >> 18) & 0x3Fu) / 63f - 0.5f) * 0.85f;
+                float yaw = ((h >> 8) & 0xFFu) * (360f / 256f);
+
+                if (isJungle)
                 {
-                    float jx = (((h >> 12) & 0x3Fu) / 63f - 0.5f) * 0.55f;
-                    float jz = (((h >> 18) & 0x3Fu) / 63f - 0.5f) * 0.55f;
-                    float yaw = ((h >> 8) & 0xFFu) * (360f / 256f);
-                    bool isTree = roll <= 16u && !adjRoad;
-                    float sc = isTree ? (0.88f + ((h >> 24) & 0x0Fu) * 0.024f) : (0.80f + ((h >> 24) & 0x0Fu) * 0.03f);
-                    ushort arch = isTree ? TerrainScatterArchetypeV6.JungleTree : TerrainScatterArchetypeV6.JungleShrub;
-                    AddInstanceYaw(ref OutScatter, new float3(x + jx, y - 0.04f, z + jz), yaw, sc, sc, sc, arch, biomeId, hazard, wear, TerrainPropPackV6.KindFlagScatter);
+                    if (forestMask > 0.14f && roll <= 68u && !adjRoad)
+                    {
+                        float sc = 0.80f + ((h >> 24) & 0x1Fu) * (0.65f / 31.0f); // [0.80 .. 1.45]
+                        AddInstanceYaw(ref OutScatter, new float3(x + jx, y - 0.06f, z + jz), yaw, sc, sc, sc, TerrainScatterArchetypeV6.JungleTree, biomeId, hazard, wear, TerrainPropPackV6.KindFlagScatter);
+                    }
+                    else if (forestMask >= -0.05f && roll <= 42u)
+                    {
+                        float sc = 0.78f + ((h >> 24) & 0x0Fu) * 0.032f;
+                        AddInstanceYaw(ref OutScatter, new float3(x + jx, y - 0.04f, z + jz), yaw, sc, sc, sc, TerrainScatterArchetypeV6.JungleShrub, biomeId, hazard, wear, TerrainPropPackV6.KindFlagScatter);
+                    }
                 }
-                else if (isTemp && roll <= 22u)
+                else if (isTemp || isReturn)
                 {
-                    float yaw = ((h >> 8) & 0xFFu) * (360f / 256f);
-                    float sc = 0.78f + ((h >> 24) & 0x0Fu) * 0.022f;
-                    AddInstanceYaw(ref OutScatter, new float3(x, y - 0.03f, z), yaw, sc, sc, sc, TerrainScatterArchetypeV6.JungleShrub, biomeId, hazard, wear, TerrainPropPackV6.KindFlagScatter);
+                    if (forestMask > 0.32f && roll <= 52u && !adjRoad && distCoreSq > 22f * 22f)
+                    {
+                        float sc = 0.80f + ((h >> 24) & 0x1Fu) * (0.58f / 31.0f); // [0.80 .. 1.38]
+                        AddInstanceYaw(ref OutScatter, new float3(x + jx, y - 0.06f, z + jz), yaw, sc, sc, sc, TerrainScatterArchetypeV6.JungleTree, biomeId, hazard, wear, TerrainPropPackV6.KindFlagScatter);
+                    }
+                    else if (forestMask >= 0.12f && forestMask <= 0.42f && roll <= 34u)
+                    {
+                        float sc = 0.75f + ((h >> 24) & 0x0Fu) * 0.026f;
+                        AddInstanceYaw(ref OutScatter, new float3(x + jx, y - 0.04f, z + jz), yaw, sc, sc, sc, TerrainScatterArchetypeV6.JungleShrub, biomeId, hazard, wear, TerrainPropPackV6.KindFlagScatter);
+                    }
                 }
-                else if (!isJungle && !isTemp && roll <= 10u)
+                else if (roll <= 12u && forestMask > 0.05f)
                 {
-                    float yaw = ((h >> 8) & 0xFFu) * (360f / 256f);
-                    float sc = 0.72f + ((h >> 24) & 0x0Fu) * 0.025f;
-                    AddInstanceYaw(ref OutScatter, new float3(x, y - 0.02f, z), yaw, sc, sc, sc, TerrainScatterArchetypeV6.DryScrub, biomeId, hazard, wear, TerrainPropPackV6.KindFlagScatter);
+                    // 荒漠枯草也轻微抱团生长，不再孤立撒胡椒面
+                    float sc = 0.78f + ((h >> 24) & 0x0Fu) * 0.03f;
+                    AddInstanceYaw(ref OutScatter, new float3(x + jx, y - 0.03f, z + jz), yaw, sc, sc, sc, TerrainScatterArchetypeV6.DryScrub, biomeId, hazard, wear, TerrainPropPackV6.KindFlagScatter);
                 }
+            }
+        }
+
+        private void EmitCellGrass(
+            byte code,
+            byte biomeId,
+            byte flags,
+            float x,
+            float y,
+            float z,
+            float slopeGrade,
+            float roadMask,
+            float waterDepth,
+            byte isOcean,
+            float forestMask,
+            float distCoreSq,
+            uint h,
+            byte wear)
+        {
+            if (distCoreSq < 12f * 12f) return;
+            if ((flags & (TacticalFlagBits.NoPropScatter | TacticalFlagBits.MainCorridor | TacticalFlagBits.LandmarkFootprint | TacticalFlagBits.ArenaFloor)) != 0) return;
+            if (code == TerrainCodeV6.Road || code == TerrainCodeV6.Cliff || code == TerrainCodeV6.CoverWall || roadMask > 0.22f || slopeGrade > 0.40f) return;
+
+            uint roll = (h >> 8) & 0xFFu;
+            float jx = (((h >> 12) & 0x3Fu) / 63f - 0.5f) * 1.15f;
+            float jz = (((h >> 18) & 0x3Fu) / 63f - 0.5f) * 1.15f;
+            float yaw = (h & 0xFFu) * (360f / 256f);
+
+            // 内陆河湖岸带密集芦苇（避开咸水海滩）
+            if (isOcean == 0 && waterDepth >= -0.88f && waterDepth <= -0.02f && (code == TerrainCodeV6.Coast || code == TerrainCodeV6.Buildable))
+            {
+                if (roll <= 185u)
+                {
+                    float sc = 0.85f + ((h >> 24) & 0x0Fu) * 0.030f;
+                    AddInstanceYaw(ref OutGrass, new float3(x + jx * 0.6f, y - 0.04f, z + jz * 0.6f), yaw, sc, sc, sc, TerrainGrassArchetypeV6.ShoreReeds, biomeId, 0, wear, TerrainPropPackV6.KindFlagGrass);
+                }
+                return;
+            }
+
+            if (waterDepth > -0.10f || code != TerrainCodeV6.Buildable) return;
+
+            // 大片风动草海（TemperateValley / OvergrownJungle 高密度铺满；ReturnValley 湿润缓坡适度铺展）
+            bool isTemp = biomeId == BiomeIdV6.TemperateValley;
+            bool isJungle = biomeId == BiomeIdV6.OvergrownJungle;
+            bool isReturn = biomeId == BiomeIdV6.ReturnValley;
+            uint threshold = isTemp ? 210u : (isJungle ? 175u : (isReturn && forestMask > -0.08f ? 128u : 0u));
+            if (threshold > 0u && roll <= threshold)
+            {
+                float scXZ = 0.90f + ((h >> 24) & 0x0Fu) * 0.028f;
+                float scY = 0.82f + ((h >> 20) & 0x0Fu) * 0.032f;
+                AddInstanceYaw(ref OutGrass, new float3(x + jx, y - 0.04f, z + jz), yaw, scXZ, scY, scXZ, TerrainGrassArchetypeV6.MeadowGrassPatch, biomeId, 0, wear, TerrainPropPackV6.KindFlagGrass);
+            }
+        }
+
+        private void EmitCellLinear(
+            int hx,
+            int hy,
+            int halo,
+            byte code,
+            byte biomeId,
+            byte flags,
+            byte hazard,
+            float x,
+            float y,
+            float z,
+            float rawH,
+            float3 normalWS,
+            float slopeGrade,
+            float roadMask,
+            float2 roadTan,
+            float waterDepth,
+            byte isOcean,
+            float craterRim01,
+            float distCoreSq,
+            uint h,
+            byte wear)
+        {
+            if (distCoreSq < 15f * 15f || isOcean != 0 || waterDepth > -0.25f) return;
+            if ((flags & (TacticalFlagBits.NoPropScatter | TacticalFlagBits.MainCorridor | TacticalFlagBits.LandmarkFootprint | TacticalFlagBits.ArenaFloor)) != 0) return;
+            if (code == TerrainCodeV6.Road || code == TerrainCodeV6.Cliff || code == TerrainCodeV6.Ramp) return;
+
+            uint roll = (h >> 12) & 0xFFu;
+
+            // 1. 沿公路外肩（roadMask ∈ [0.16..0.36]）严格顺公路切线排布水泥护栏/路障
+            if (roadMask >= 0.16f && roadMask <= 0.36f && slopeGrade < 0.28f && roll <= 52u)
+            {
+                float yaw = math.degrees(math.atan2(-roadTan.y, roadTan.x));
+                AddInstanceYaw(ref OutLinear, new float3(x, y - 0.04f, z), yaw, 1f, 1f, 1f, TerrainLinearArchetypeV6.RoadBarrier, biomeId, hazard, wear, TerrainPropPackV6.KindFlagLinear);
+                return;
+            }
+
+            if (roadMask > 0.16f) return;
+
+            // 2. 沿弹坑群外缘与废墟街口前沿排布战地沙袋掩体与少量战损残骸
+            if (craterRim01 > 0.24f && slopeGrade < 0.32f && distCoreSq > 24f * 24f)
+            {
+                if (roll <= 22u)
+                {
+                    float yaw = math.degrees(math.atan2(-normalWS.z, normalWS.x)) + 90f;
+                    AddInstanceYaw(ref OutLinear, new float3(x, y - 0.06f, z), yaw, 1f, 1f, 1f, TerrainLinearArchetypeV6.SandbagFence, biomeId, hazard, wear, TerrainPropPackV6.KindFlagLinear);
+                }
+                else if (roll >= 248u)
+                {
+                    float yaw = (h & 0xFFu) * (360f / 256f);
+                    AddInstanceYaw(ref OutLinear, new float3(x, y - 0.14f, z), yaw, 0.92f, 0.92f, 0.92f, TerrainLinearArchetypeV6.BattleWreck, biomeId, hazard, wear, TerrainPropPackV6.KindFlagLinear);
+                }
+                return;
+            }
+
+            // 3. 沿梯田土坎等高线（1.15m 阶距）与废墟镇外缘排布风化干砌石墙
+            bool adjRuin =
+                TerrainCode36[(hy + 1) * halo + hx] == TerrainCodeV6.Ruin ||
+                TerrainCode36[(hy - 1) * halo + hx] == TerrainCodeV6.Ruin ||
+                TerrainCode36[hy * halo + (hx + 1)] == TerrainCodeV6.Ruin ||
+                TerrainCode36[hy * halo + (hx - 1)] == TerrainCodeV6.Ruin;
+            if (adjRuin && code == TerrainCodeV6.Buildable && slopeGrade < 0.28f && roll <= 44u)
+            {
+                float yaw = math.degrees(math.atan2(-normalWS.z, normalWS.x)) + 90f;
+                ushort arch = (roll & 1u) == 0u ? TerrainLinearArchetypeV6.StoneWall : TerrainLinearArchetypeV6.SandbagFence;
+                AddInstanceYaw(ref OutLinear, new float3(x, y - 0.05f, z), yaw, 1f, 1f, 1f, arch, biomeId, hazard, wear, TerrainPropPackV6.KindFlagLinear);
+                return;
+            }
+
+            bool isValley = biomeId == BiomeIdV6.TemperateValley || biomeId == BiomeIdV6.ReturnValley;
+            if (isValley && code == TerrainCodeV6.Buildable && slopeGrade >= 0.04f && slopeGrade <= 0.18f &&
+                TerrainV6ContinuousField.IsTerraceRiserContour(rawH) && roll <= 32u)
+            {
+                float contourYaw = math.degrees(math.atan2(normalWS.x, normalWS.z));
+                AddInstanceYaw(ref OutLinear, new float3(x, y - 0.06f, z), contourYaw, 1f, 1f, 1f, TerrainLinearArchetypeV6.StoneWall, biomeId, hazard, wear, TerrainPropPackV6.KindFlagLinear);
             }
         }
 
@@ -1928,6 +2139,8 @@ namespace BinGames.Sim.TerrainGenV6
         private NativeList<TerrainPropInstance> _tmpTrims;
         private NativeList<TerrainPropInstance> _tmpDecals;
         private NativeList<TerrainPropInstance> _tmpScatter;
+        private NativeList<TerrainPropInstance> _tmpGrass;
+        private NativeList<TerrainPropInstance> _tmpLinear;
         private NativeArray<MacroZoneV6> _emptyZones;
         private NativeHashMap<long, int2> _emptyBuckets;
         private NativeArray<int> _emptyBucketIndices;
@@ -1942,6 +2155,8 @@ namespace BinGames.Sim.TerrainGenV6
             _tmpTrims = new NativeList<TerrainPropInstance>(256, Allocator.Persistent);
             _tmpDecals = new NativeList<TerrainPropInstance>(128, Allocator.Persistent);
             _tmpScatter = new NativeList<TerrainPropInstance>(128, Allocator.Persistent);
+            _tmpGrass = new NativeList<TerrainPropInstance>(256, Allocator.Persistent);
+            _tmpLinear = new NativeList<TerrainPropInstance>(96, Allocator.Persistent);
             _emptyZones = new NativeArray<MacroZoneV6>(0, Allocator.Persistent);
             _emptyBuckets = new NativeHashMap<long, int2>(1, Allocator.Persistent);
             _emptyBucketIndices = new NativeArray<int>(0, Allocator.Persistent);
@@ -2052,6 +2267,8 @@ namespace BinGames.Sim.TerrainGenV6
                 Semantic36 = _sem36,
                 OutDecals = _tmpDecals,
                 OutScatter = _tmpScatter,
+                OutGrass = _tmpGrass,
+                OutLinear = _tmpLinear,
             };
             dsJob.Run();
 
@@ -2063,6 +2280,8 @@ namespace BinGames.Sim.TerrainGenV6
         public int TrimCount => _tmpTrims.IsCreated ? _tmpTrims.Length : 0;
         public int DecalCount => _tmpDecals.IsCreated ? _tmpDecals.Length : 0;
         public int ScatterCount => _tmpScatter.IsCreated ? _tmpScatter.Length : 0;
+        public int GrassCount => _tmpGrass.IsCreated ? _tmpGrass.Length : 0;
+        public int LinearCount => _tmpLinear.IsCreated ? _tmpLinear.Length : 0;
 
         public int CopyTrimBytes(byte[] dstBuffer, int dstInstanceOffset, int archetypeFilter = -1) =>
             CopyFilteredBytes(_tmpTrims, dstBuffer, dstInstanceOffset, archetypeFilter);
@@ -2072,6 +2291,12 @@ namespace BinGames.Sim.TerrainGenV6
 
         public int CopyScatterBytes(byte[] dstBuffer, int dstInstanceOffset, int archetypeFilter = -1) =>
             CopyFilteredBytes(_tmpScatter, dstBuffer, dstInstanceOffset, archetypeFilter);
+
+        public int CopyGrassBytes(byte[] dstBuffer, int dstInstanceOffset, int archetypeFilter = -1) =>
+            CopyFilteredBytes(_tmpGrass, dstBuffer, dstInstanceOffset, archetypeFilter);
+
+        public int CopyLinearBytes(byte[] dstBuffer, int dstInstanceOffset, int archetypeFilter = -1) =>
+            CopyFilteredBytes(_tmpLinear, dstBuffer, dstInstanceOffset, archetypeFilter);
 
         /// <summary>将单个 PlannedLandmarkSlot 打包为 32B TerrainPropInstance（使用连续 GroundY 与任意角 YawDegrees）。</summary>
         public static bool WriteLandmarkInstance(
@@ -2160,6 +2385,8 @@ namespace BinGames.Sim.TerrainGenV6
             if (_tmpTrims.IsCreated) _tmpTrims.Dispose();
             if (_tmpDecals.IsCreated) _tmpDecals.Dispose();
             if (_tmpScatter.IsCreated) _tmpScatter.Dispose();
+            if (_tmpGrass.IsCreated) _tmpGrass.Dispose();
+            if (_tmpLinear.IsCreated) _tmpLinear.Dispose();
             if (_emptyZones.IsCreated) _emptyZones.Dispose();
             if (_emptyBuckets.IsCreated) _emptyBuckets.Dispose();
             if (_emptyBucketIndices.IsCreated) _emptyBucketIndices.Dispose();

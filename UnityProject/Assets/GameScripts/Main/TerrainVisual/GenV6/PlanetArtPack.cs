@@ -166,8 +166,18 @@ namespace BinGames.TerrainVisual.GenV6
         public Material PropIndirectMaterial;
         /// <summary>草/灌木/藤蔓/树木专用风动与逆光透光材质（BinGames/Terrain/PlanetFoliageV6，未配置时回退 PropIndirectMaterial）。</summary>
         public Material FoliageIndirectMaterial;
+        /// <summary>2K 轻吉卜力镂空植被材质（BinGames/Terrain/PlanetFoliageV6，_AlphaClip=1, _Cull=0, _GrassDistanceFade=0）。</summary>
+        public Material FoliageAlphaMaterial;
+        /// <summary>草原草海与河岸芦苇专用材质（BinGames/Terrain/PlanetFoliageV6，_GrassDistanceFade=1）。</summary>
+        public Material GrassSeaMaterial;
+        /// <summary>《突袭4》线性战地套件与战损残骸专用材质（BinGames/Terrain/PlanetPropIndirectV6）。</summary>
+        public Material LinearPropMaterial;
         /// <summary>0=iron_sheet, 1=wood_frame, 2=barrel_crate, 3=tilted_lamp, 4=dry_scrub, 5=jungle_vine, 6=jungle_shrub, 7=jungle_tree。</summary>
         public Mesh[] ScatterArchetypeMeshes = Array.Empty<Mesh>();
+        /// <summary>草海/芦苇原型网格（0=grass_meadow_patch, 1=shore_reeds）。</summary>
+        public Mesh[] GrassArchetypeMeshes = Array.Empty<Mesh>();
+        /// <summary>线性战地套件原型网格（0=road_barrier, 1=stone_wall, 2=sandbag_fence, 3=battle_wreck）。</summary>
+        public Mesh[] LinearArchetypeMeshes = Array.Empty<Mesh>();
 
         public Material DecalAtlasMaterial;
         public Mesh DecalQuadMesh;
@@ -334,7 +344,7 @@ namespace BinGames.TerrainVisual.GenV6
             return false;
         }
 
-        /// <summary>按 AuxMeta 生态/崖脚散点下标 (0..7) 解析间接合批网格与材质（4..7 植被类优先走 FoliageIndirectMaterial）。</summary>
+        /// <summary>按 AuxMeta 生态/崖脚散点下标 (0..7) 解析间接合批网格与材质（4..7 优先 FoliageAlphaMaterial → FoliageIndirectMaterial → PropIndirectMaterial）。</summary>
         public bool TryResolveScatterArchetype(int archetypeId, out Mesh mesh, out Material material)
         {
             if (Mode != TerrainVisualMode.Whitebox && _pack != null &&
@@ -343,9 +353,12 @@ namespace BinGames.TerrainVisual.GenV6
                 _pack.ScatterArchetypeMeshes[archetypeId] != null)
             {
                 bool isFoliage = archetypeId >= 4;
-                Material resolvedMat = (isFoliage && IsUrpCompatibleMaterial(_pack.FoliageIndirectMaterial))
-                    ? _pack.FoliageIndirectMaterial
-                    : _pack.PropIndirectMaterial;
+                Material resolvedMat = _pack.PropIndirectMaterial;
+                if (isFoliage)
+                {
+                    if (IsUrpCompatibleMaterial(_pack.FoliageAlphaMaterial)) resolvedMat = _pack.FoliageAlphaMaterial;
+                    else if (IsUrpCompatibleMaterial(_pack.FoliageIndirectMaterial)) resolvedMat = _pack.FoliageIndirectMaterial;
+                }
                 if (IsUrpCompatibleMaterial(resolvedMat))
                 {
                     mesh = _pack.ScatterArchetypeMeshes[archetypeId];
@@ -355,6 +368,52 @@ namespace BinGames.TerrainVisual.GenV6
             }
             mesh = _pack?.Whitebox?.WhiteboxDebrisMesh;
             material = _pack?.Whitebox?.WhiteboxTrimMaterial;
+            return false;
+        }
+
+        /// <summary>按 AuxMeta 草海/芦苇下标 (0..1) 解析间接合批网格与材质（缺省回退 FoliageAlpha/FoliageIndirect）。</summary>
+        public bool TryResolveGrassArchetype(int archetypeId, out Mesh mesh, out Material material)
+        {
+            if (Mode != TerrainVisualMode.Whitebox && _pack != null &&
+                _pack.GrassArchetypeMeshes != null &&
+                archetypeId >= 0 && archetypeId < _pack.GrassArchetypeMeshes.Length &&
+                _pack.GrassArchetypeMeshes[archetypeId] != null)
+            {
+                Material resolvedMat = _pack.GrassSeaMaterial;
+                if (!IsUrpCompatibleMaterial(resolvedMat)) resolvedMat = _pack.FoliageAlphaMaterial;
+                if (!IsUrpCompatibleMaterial(resolvedMat)) resolvedMat = _pack.FoliageIndirectMaterial;
+                if (IsUrpCompatibleMaterial(resolvedMat))
+                {
+                    mesh = _pack.GrassArchetypeMeshes[archetypeId];
+                    material = resolvedMat;
+                    return true;
+                }
+            }
+            mesh = null;
+            material = null;
+            return false;
+        }
+
+        /// <summary>按 AuxMeta 线性战地套件下标 (0..3) 解析间接合批网格与材质（缺省回退 PropIndirectMaterial）。</summary>
+        public bool TryResolveLinearArchetype(int archetypeId, out Mesh mesh, out Material material)
+        {
+            if (Mode != TerrainVisualMode.Whitebox && _pack != null &&
+                _pack.LinearArchetypeMeshes != null &&
+                archetypeId >= 0 && archetypeId < _pack.LinearArchetypeMeshes.Length &&
+                _pack.LinearArchetypeMeshes[archetypeId] != null)
+            {
+                Material resolvedMat = IsUrpCompatibleMaterial(_pack.LinearPropMaterial)
+                    ? _pack.LinearPropMaterial
+                    : _pack.PropIndirectMaterial;
+                if (IsUrpCompatibleMaterial(resolvedMat))
+                {
+                    mesh = _pack.LinearArchetypeMeshes[archetypeId];
+                    material = resolvedMat;
+                    return true;
+                }
+            }
+            mesh = null;
+            material = null;
             return false;
         }
 

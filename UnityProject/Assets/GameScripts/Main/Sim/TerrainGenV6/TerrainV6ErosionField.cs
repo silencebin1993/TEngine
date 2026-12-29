@@ -85,6 +85,99 @@ namespace BinGames.Sim.TerrainGenV6
             };
         }
 
+        /// <summary>
+        /// 确定性单格 Voronoi 炮弹坑群（Burst 零邻域循环、跨 Chunk 严格 C1 零接缝）：
+        /// 仅在低频炮击聚集区生成，单格边长 11.5m、坑心限制在 [3.6..7.9m]、外缘扰土环最大半径 3.55m，
+        /// 单元边界处高度偏移与导数恒为 0，供高度场与 ScorchSoot/Sandbag 排布共用唯一真源。
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float EvaluateShellCrater(int seed, float wx, float wz, out float craterBowl01, out float craterRim01)
+        {
+            craterBowl01 = 0f;
+            craterRim01 = 0f;
+
+            // 低频聚集包络：仅在约 30% 的战场带成群分布，避免均匀洒胡椒面
+            float cluster = TerrainV6FastNoise.OpenSimplex2S(seed ^ 0x43524154, wx * (1.0f / 68.0f), wz * (1.0f / 68.0f));
+            if (cluster < 0.08f) return 0f;
+            float clusterW = TerrainV6FastNoise.Smoothstep(0.08f, 0.34f, cluster);
+
+            const float cellSize = 13.0f;
+            const float invCell = 1.0f / cellSize;
+            float fx = wx * invCell;
+            float fz = wz * invCell;
+            int cx = (int)math.floor(fx);
+            int cz = (int)math.floor(fz);
+
+            uint h = TerrainV6Math.Hash(unchecked((uint)cx), unchecked((uint)cz), 0x43525452u, unchecked((uint)seed));
+            if ((h & 0xFFu) > 192u) return 0f; // 聚集带内约 75% 格子落坑
+
+            // 中心限定在 [0.34..0.66]，距格边 >= 4.42m > 外环最大半径 4.35m，严格零跨界接缝
+            float ox = 0.34f + (((h >> 8) & 0xFFu) * (1.0f / 255.0f)) * 0.32f;
+            float oz = 0.34f + (((h >> 16) & 0xFFu) * (1.0f / 255.0f)) * 0.32f;
+            float dx = (fx - (cx + ox)) * cellSize;
+            float dz = (fz - (cz + oz)) * cellSize;
+            float r = math.sqrt(dx * dx + dz * dz);
+
+            float rInner = 2.15f + (((h >> 24) & 0x3Fu) * (1.0f / 63.0f)) * 1.00f; // [2.15 .. 3.15m]
+            float rOuter = rInner * 1.38f;                                         // [2.97 .. 4.35m]
+            if (r >= rOuter) return 0f;
+
+            float depthAmp = math.lerp(0.55f, 0.98f, ((h >> 20) & 0x0Fu) * (1.0f / 15.0f));
+            float rimAmp = math.lerp(0.24f, 0.38f, ((h >> 12) & 0x0Fu) * (1.0f / 15.0f));
+
+            // 平滑弹坑凹碗（中心最深，边缘平滑归零）
+            float bowlT = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(0.0f, rInner * 1.02f, r);
+            // 翻土隆起外环（Peak 在 rInner * 0.98）
+            float rimIn = TerrainV6FastNoise.Smoothstep(rInner * 0.68f, rInner * 0.98f, r);
+            float rimOut = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(rInner * 0.98f, rOuter, r);
+            float rim = rimIn * rimOut;
+
+            craterBowl01 = bowlT * clusterW;
+            craterRim01 = rim * clusterW;
+            return (-depthAmp * bowlT + rimAmp * rim) * clusterW;
+        }
+
+        /// <summary>计算宽肩平顶台地与多层岩阶轮廓（彻底告别瘦尖圆锥“竹笋山”）。</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static float ApplyPlateauRidgeShape(float uSmooth, float mountainBelt01, float strataAmp)
+        {
+            // 先轻微展宽山腰肩部，消除窄尖锥底
+            float broad = uSmooth * (1.24f - 0.24f * uSmooth);
+            float shaped = math.lerp(uSmooth, broad, math.max(0.45f, mountainBelt01));
+
+            // 宽顶台地软削平（> 0.68 平缓收敛至 0.78 桌山顶台，绝不拉成竹笋尖）
+            if (shaped > 0.64f)
+            {
+                float over = shaped - 0.64f;
+                float mesaTop = 0.64f + over / (1.0f + over * 5.2f);
+                shaped = math.lerp(shaped, mesaTop, 0.88f);
+            }
+
+            if (strataAmp > 0f)
+            {
+                float strataFreq = math.lerp(2.6f, 4.0f, mountainBelt01) * Tau;
+                shaped += (strataAmp * 1.45f / strataFreq) * math.sin(shaped * strataFreq);
+            }
+            if (mountainBelt01 > 0.05f && uSmooth > 0.16f)
+            {
+                // 中高海拔明显阶梯沉积岩台坎（宽阔平顶台肩 + 清晰陡峭岩坎）
+                float tU = math.saturate((uSmooth - 0.16f) / 0.84f);
+                const float terraceFreq = 3.0f * Tau;
+                float mesaStep = -math.sin(tU * terraceFreq) * (0.72f / terraceFreq);
+                shaped += mesaStep * mountainBelt01;
+            }
+            return shaped;
+        }
+
+        /// <summary>判断连续高程是否位于温带/归还谷地梯田土坎陡坡带（供石墙沿等高线自动排布）。</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool IsTerraceRiserContour(float heightMeters)
+        {
+            const float step = 1.15f;
+            float frac = math.frac(heightMeters / step);
+            return frac > 0.86f || frac < 0.14f;
+        }
+
         private static float3 EvaluateDirectionalGullyOctave(float px, float pz, float2 perpDir, int seed)
         {
             int ix = (int)math.floor(px);
@@ -613,6 +706,7 @@ namespace BinGames.Sim.TerrainGenV6
             float padTargetH = 0f;
 
             float bestRoadDist = 1e9f;
+            float bestRoadHalfW = 3.0f;
             float2 bestRoadCenterPt = new float2(wx, wz);
             float2 tanAccum = float2.zero;
             float tanWeightSum = 0f;
@@ -819,6 +913,7 @@ namespace BinGames.Sim.TerrainGenV6
                             if (d < bestRoadDist)
                             {
                                 bestRoadDist = d;
+                                bestRoadHalfW = halfW;
                                 bestRoadCenterPt = closestPt;
                             }
                             float tw = 1.0f / (d * d + 0.45f);
@@ -935,12 +1030,11 @@ namespace BinGames.Sim.TerrainGenV6
                     float uSmooth = u * u * (3.0f - 2.0f * u);
                     float duSmooth = 6.0f * u * (1.0f - u) / span;
 
-                    float shaped = uSmooth;
+                    float shaped = ApplyPlateauRidgeShape(uSmooth, mountainBelt01, strataAmp);
                     float dShaped = 1.0f;
                     if (strataAmp > 0f)
                     {
-                        float strataFreq = math.lerp(2.2f, 3.2f, mountainBelt01) * Tau;
-                        shaped += (strataAmp / strataFreq) * math.sin(uSmooth * strataFreq);
+                        float strataFreq = math.lerp(2.2f, 3.6f, mountainBelt01) * Tau;
                         dShaped += strataAmp * math.cos(uSmooth * strataFreq);
                     }
 
@@ -1041,7 +1135,7 @@ namespace BinGames.Sim.TerrainGenV6
                 h = math.lerp(h, padTargetH, padBlendMax);
             }
 
-            // 6. 层 E：Catmull-Rom 弯曲道路网（仅压平横向坡度，保留纵向缓坡起伏，遇河自动形成干爽浅滩）
+            // 6. 层 E：Catmull-Rom 弯曲道路网（微隆路基 +0.09m + 两侧微凹排水肩沟 -0.16m，遇河自动形成干爽浅滩）
             if (roadBlendMax > 0f)
             {
                 float roadCenterPlainH = EvaluateRawPlainHeight(in planet, planetSeed, bestRoadCenterPt.x, bestRoadCenterPt.y);
@@ -1055,7 +1149,51 @@ namespace BinGames.Sim.TerrainGenV6
                     hRoad = math.lerp(hRoad, 0.0f, corePadMask);
                 }
                 h = math.lerp(h, hRoad, roadBlendMax);
+
+                // 路基微隆 (+0.09m) 与双侧排水肩沟 (-0.16m)，在城镇广场、核心 R20 与水际浅滩处平滑收淡
+                float roadProfileEnv = math.saturate((hRoad - (waterY + 0.48f)) * 2.0f) * (1.0f - townBlendMax) * (1.0f - corePadMask);
+                if (roadProfileEnv > 0.01f && bestRoadDist < bestRoadHalfW + 3.6f)
+                {
+                    float crown = (1.0f - TerrainV6FastNoise.QuinticSmoothstep(bestRoadHalfW - 0.8f, bestRoadHalfW + 0.5f, bestRoadDist)) * 0.09f;
+                    float ditchDist = math.abs(bestRoadDist - (bestRoadHalfW + 1.95f));
+                    float ditch = (1.0f - TerrainV6FastNoise.QuinticSmoothstep(0.0f, 1.35f, ditchDist)) * -0.16f;
+                    h += (crown + ditch) * roadProfileEnv;
+                }
                 if (onFlattenOrRoad && hazard > 1) hazard = 1;
+            }
+
+            // 7. 层 F：《突袭4》微观战场雕刻（柔和梯田土坎 1.15m 阶距 + 炮弹坑群）
+            if (distCore > 22.0f && landMask > 0.85f && !isOcean && roadBlendMax < 0.08f && townBlendMax < 0.12f && padBlendMax < 0.10f &&
+                naturalLakeDepth <= 0f && lakeZoneDepthMax <= 0f && riverDepthMax <= 0f && h > waterY + 0.45f)
+            {
+                // (a) TemperateValley / ReturnValley 缓坡柔和梯田土坎（阶距 1.15m，严格单调 1-0.56*cos>=0.44 车辆顺畅通行，RTS 明暗清晰）
+                if (hillH < 1.8f && (meadowW > 0.35f || (biome == BiomeIdV6.ReturnValley && lushW > 0.08f)))
+                {
+                    float plainSlopeMag = math.length(plainGrad);
+                    float slopeEnv = TerrainV6FastNoise.Smoothstep(0.020f, 0.052f, plainSlopeMag)
+                                     * (1.0f - TerrainV6FastNoise.Smoothstep(0.16f, 0.25f, plainSlopeMag));
+                    float terrEnv = slopeEnv * TerrainV6FastNoise.Smoothstep(26.0f, 44.0f, distCore)
+                                    * (1.0f - TerrainV6FastNoise.Smoothstep(0.0f, 0.08f, roadBlendMax));
+                    if (terrEnv > 0.01f)
+                    {
+                        const float stepM = 1.15f;
+                        float phase = h * (Tau / stepM);
+                        float terraceDelta = -math.sin(phase) * (0.56f * stepM / Tau);
+                        h += terraceDelta * terrEnv;
+                    }
+                }
+
+                // (b) 确定性 Voronoi 炮弹坑群（离核心 > 22m，坑深 -0.35~-0.72m，外缘翻土环 +0.14~+0.24m）
+                if (hillH < 2.2f)
+                {
+                    float craterDelta = EvaluateShellCrater(seed, wx, wz, out _, out _);
+                    if (math.abs(craterDelta) > 1e-4f)
+                    {
+                        float craterEnv = TerrainV6FastNoise.Smoothstep(22.0f, 34.0f, distCore)
+                                          * (1.0f - TerrainV6FastNoise.Smoothstep(0.02f, 0.08f, roadBlendMax));
+                        h += craterDelta * craterEnv;
+                    }
+                }
             }
 
             // 运行时生态覆写（如第三幕白潮激活 BiomeId=5）

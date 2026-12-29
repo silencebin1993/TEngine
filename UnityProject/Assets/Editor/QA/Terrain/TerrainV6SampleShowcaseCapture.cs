@@ -83,7 +83,7 @@ namespace BinGames.Editor.QA.Terrain
             var sun = sunGo.AddComponent<Light>();
             sun.type = LightType.Directional;
             sun.shadows = LightShadows.Soft;
-            sun.shadowStrength = 0.62f;
+            sun.shadowStrength = 0.78f;
             sun.shadowBias = 0.03f;
             sun.shadowNormalBias = 0.35f;
             sun.intensity = 2.05f;
@@ -93,13 +93,19 @@ namespace BinGames.Editor.QA.Terrain
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Linear;
 
-            // ACES 后处理 Volume
+            // ACES 后处理 Volume（增强突袭4立体明暗对比，保持夜晚发光保留率 >= 0.90）
             var volProfile = ScriptableObject.CreateInstance<VolumeProfile>();
             var tm = volProfile.Add<Tonemapping>(true);
             tm.mode.Override(TonemappingMode.ACES);
             var bloom = volProfile.Add<Bloom>(true);
             bloom.threshold.Override(1.0f);
             bloom.intensity.Override(0.45f);
+            var colorAdj = volProfile.Add<ColorAdjustments>(true);
+            colorAdj.contrast.Override(10.0f);
+            colorAdj.saturation.Override(4.0f);
+            var vignette = volProfile.Add<Vignette>(true);
+            vignette.intensity.Override(0.16f);
+            vignette.smoothness.Override(0.45f);
             var volGo = new GameObject("ShowcaseVolume");
             var vol = volGo.AddComponent<Volume>();
             vol.isGlobal = true;
@@ -118,8 +124,10 @@ namespace BinGames.Editor.QA.Terrain
                 ctx.BindVisualTheme(resolver);
                 presenter = new TerrainV6WorldPresenter(ctx, root.transform, 256);
 
-                // 按连续高度贴地摆放基地自发光锚点
-                emissiveRefs = CreateBaseEmissiveAnchors(root.transform, presenter);
+                // 按连续高度贴地摆放基地自发光锚点（专用于 01/04 夜晚发光对比，拍完 04 即隐藏防穿帮）
+                var emissiveAnchorRoot = new GameObject("_BaseEmissiveProbes");
+                emissiveAnchorRoot.transform.SetParent(root.transform, false);
+                emissiveRefs = CreateBaseEmissiveAnchors(emissiveAnchorRoot.transform, presenter);
 
                 TerrainV6MacroPlan plan = ctx.Source.Plan;
 
@@ -172,11 +180,12 @@ namespace BinGames.Editor.QA.Terrain
                 totalMagenta += CaptureViewSafe(cam, rt, readTex, startLook, startLook + new Vector3(-34f, 28f, -38f),
                     Path.Combine(OutputDir, "04_night_emission_check.png"), presenter, out float lumNight, out float nightEmissiveAvg);
 
-                // 补采白天发光区亮度
+                // 补采白天发光区亮度，随后隐藏测试用白盒发光探针（严防污染 ss_02 与 rts_01 实拍）
                 SyncAndApplyDay(presenter, sun, cam, startLook, true);
                 RenderCameraToTex(cam, rt, readTex, startLook, ClampCameraPos(presenter, startLook + new Vector3(-34f, 28f, -38f)), presenter);
                 float dayEmissiveAvg = MeasureBrightBlueCenter(readTex);
                 float emissiveRatio = dayEmissiveAvg > 0.01f ? nightEmissiveAvg / dayEmissiveAvg : 1f;
+                emissiveAnchorRoot.SetActive(false);
 
                 // ── 05：弯路近景特写（验 0 处 1m 道路锯齿 + 浅灰公路暖沙半埋路肩） ──
                 SyncAndApplyDay(presenter, sun, cam, roadLook, true);
@@ -312,6 +321,47 @@ namespace BinGames.Editor.QA.Terrain
                     cam.fieldOfView = 38f;
                 }
 
+                // ── 突袭4 + 轻吉卜力专项验收（G:/AI-Work/Output/terrain-pcg-showcase/sudden-strike/） ──
+                string ssDir = Path.Combine(OutputDir, "sudden-strike");
+                Directory.CreateDirectory(ssDir);
+                try
+                {
+                    // 1. 草原 + 林缘 + 轻吉卜力树冠与风动草海
+                    cam.orthographic = false;
+                    cam.fieldOfView = 38f;
+                    SyncAndApplyDay(presenter, sun, cam, grassLook, true, viewRadius: 5);
+                    totalMagenta += CaptureViewRaw(cam, rt, readTex, grassLook, grassLook + new Vector3(-16f, 11.5f, -18f),
+                        Path.Combine(ssDir, "ss_01_grass_ghibli_closeup.png"), presenter, out _);
+
+                    // 2. 带标线公路 + 废墟镇主街与沿路线性套件（正对真实 town0Pos，无白盒探针与香肠死胡同）
+                    Vector3 roadTownLook = town0Pos + new Vector3(-8f, 0f, -6f);
+                    roadTownLook.y = SampleRenderGroundY(presenter, roadTownLook.x, roadTownLook.z);
+                    SyncAndApplyDay(presenter, sun, cam, roadTownLook, true, viewRadius: 5);
+                    totalMagenta += CaptureViewRaw(cam, rt, readTex, roadTownLook, roadTownLook + new Vector3(-24f, 19f, -26f),
+                        Path.Combine(ssDir, "ss_02_road_barriers_town.png"), presenter, out _);
+
+                    // 3. 中高空弹坑群 + 阶梯梯田 + 台地山峰 + 云影
+                    cam.orthographic = true;
+                    cam.orthographicSize = 36f;
+                    Vector3 craterTerraceLook = new Vector3(cliffLook.x * 0.62f, SampleRenderGroundY(presenter, cliffLook.x * 0.62f, cliffLook.z * 0.62f), cliffLook.z * 0.62f);
+                    SyncAndApplyDay(presenter, sun, cam, craterTerraceLook, true, viewRadius: 6);
+                    totalMagenta += CaptureViewRaw(cam, rt, readTex, craterTerraceLook, craterTerraceLook + new Vector3(-56f, 74f, -56f),
+                        Path.Combine(ssDir, "ss_03_craters_terraces_rts.png"), presenter, out _);
+
+                    // 4. 河岸芦苇 + 四层通透海湾浪花（直接锚定已验证的海湾浅滩 shoreline）
+                    cam.orthographic = false;
+                    cam.fieldOfView = 38f;
+                    Vector3 reedsBayLook = beachWetLook;
+                    SyncAndApplyDay(presenter, sun, cam, reedsBayLook, true, viewRadius: 5);
+                    totalMagenta += CaptureViewRaw(cam, rt, readTex, reedsBayLook, reedsBayLook + new Vector3(-22f, 15f, -24f),
+                        Path.Combine(ssDir, "ss_04_river_reeds_bay.png"), presenter, out _);
+                }
+                finally
+                {
+                    cam.orthographic = false;
+                    cam.fieldOfView = 38f;
+                }
+
                 // 切回原点汇总基准统计
                 SyncAndApplyDay(presenter, sun, cam, startLook, true);
 
@@ -319,6 +369,7 @@ namespace BinGames.Editor.QA.Terrain
                               $"  \"seed\": {ShowcaseSeed},\n" +
                               $"  \"shots_count\": 12,\n" +
                               $"  \"dual_cam_shots_count\": 9,\n" +
+                              $"  \"sudden_strike_shots_count\": 4,\n" +
                               $"  \"active_chunks\": {presenter.ActiveChunkCount},\n" +
                               $"  \"active_buckets\": {presenter.Renderer.ActiveBucketCount},\n" +
                               $"  \"trim_instances\": {presenter.LastTrimInstanceCount},\n" +

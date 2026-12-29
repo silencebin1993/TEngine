@@ -38,6 +38,7 @@ namespace BinGames.TerrainVisual.GenV6
 
         private static readonly int PropSkyZenithGlobal = Shader.PropertyToID("_TerrainSkyZenithColor");
         private static readonly int PropSkyHorizonGlobal = Shader.PropertyToID("_TerrainSkyHorizonColor");
+        private static readonly int PropCloudShadowStrength = Shader.PropertyToID("_TerrainCloudShadowStrength");
         private static readonly int PropZenithColor = Shader.PropertyToID("_ZenithColor");
         private static readonly int PropMidSkyColor = Shader.PropertyToID("_MidSkyColor");
         private static readonly int PropHorizonColor = Shader.PropertyToID("_HorizonColor");
@@ -205,6 +206,14 @@ namespace BinGames.TerrainVisual.GenV6
             {
                 directionalSun.transform.rotation = sunRot;
             }
+
+            // 推送全局流动云影强度（白天 0.26、黄昏 0.18、夜晚 0.0；0 压暗 Emission）
+            float cloudStrength = Mathf.Lerp(0.0f, 0.26f, brightDay);
+            if (brightDay > 0.05f && twilightBand > 0.0f)
+            {
+                cloudStrength = Mathf.Lerp(cloudStrength, 0.18f, twilightBand * 0.85f);
+            }
+            Shader.SetGlobalFloat(PropCloudShadowStrength, cloudStrength);
         }
 
         /// <summary>

@@ -127,6 +127,24 @@ namespace BinGames.Sim.TerrainGenV6
         public const int Count = 8;
     }
 
+    /// <summary>草海与河岸芦苇原型编号（独立间接桶 20..21，对应 AuxMeta 低 16 位）。</summary>
+    public static class TerrainGrassArchetypeV6
+    {
+        public const ushort MeadowGrassPatch = 0;
+        public const ushort ShoreReeds = 1;
+        public const int Count = 2;
+    }
+
+    /// <summary>《突袭4》线性战地套件与半埋残骸原型编号（独立间接桶 22..25，对应 AuxMeta 低 16 位）。</summary>
+    public static class TerrainLinearArchetypeV6
+    {
+        public const ushort RoadBarrier = 0;
+        public const ushort StoneWall = 1;
+        public const ushort SandbagFence = 2;
+        public const ushort BattleWreck = 3;
+        public const int Count = 4;
+    }
+
     /// <summary>
     /// 32B TerrainPropInstance 统一编码助手（与 PlanetPropIndirectV6 / PlanetDecalV6 Shader 严格对齐）：
     /// - VisualPack: low8=biomeId(0..15) | bits8..15=variant | bits16..23=wearSeed | bits24..31=fogFlags
@@ -138,6 +156,8 @@ namespace BinGames.Sim.TerrainGenV6
         public const byte KindFlagTrim = 1;
         public const byte KindFlagDecal = 2;
         public const byte KindFlagLandmark = 3;
+        public const byte KindFlagGrass = 4;
+        public const byte KindFlagLinear = 5;
 
         public static uint PackVisual(byte biomeId, byte variant, byte wearSeed, byte fogFlags = 255)
         {

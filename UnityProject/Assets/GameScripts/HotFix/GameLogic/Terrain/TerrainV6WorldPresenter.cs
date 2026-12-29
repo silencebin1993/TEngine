@@ -27,7 +27,7 @@ namespace GameLogic.Terrain
         public const int MaxCampaignIntegratePerFrame = 6;
         public const double StreamingFrameBudgetMs = 2.5;
 
-        private const uint AllBucketsMask = (1u << 20) - 1u;
+        private const uint AllBucketsMask = (1u << 26) - 1u;
         private const uint RuinBucketsMask = 0xFu << BucketRuinStart;
 
         private readonly PlanetRuntimeContext _context;
@@ -49,11 +49,15 @@ namespace GameLogic.Terrain
         private readonly TerrainV6DetailBatchEmitter _detailEmitter = new TerrainV6DetailBatchEmitter();
         private readonly byte[] _propPackedBuffer = new byte[TerrainV6ChunkRenderer.MaxIndirectInstances * 32];
 
-        // 20 槽零 GC 间接合批汇总缓冲（0..6=断崖Trim, 7=贴地印花, 8..15=生态散点, 16..19=废墟印章）
+        // 26 槽零 GC 间接合批汇总缓冲（0..6=断崖Trim, 7=贴地印花, 8..15=生态散点, 16..19=废墟印章, 20..21=草海/芦苇, 22..25=线性战地套件）
         public const int BucketTrimStart = 0;
         public const int BucketDecalIndex = 7;
         public const int BucketScatterStart = 8;
         public const int BucketRuinStart = 16;
+        public const int BucketGrassStart = 20;
+        public const int BucketLinearStart = 22;
+        public const int TotalActiveBuckets = 26;
+        private const int ChunkDetailSlotCount = 22; // 0..15=Trim/Decal/Scatter, 16..17=Grass(20..21), 18..21=Linear(22..25)
         private const int MaxActiveChunksCached = 512;
         private const int PerBucketByteCap = 16384 * 32; // 与 TerrainV6ChunkRenderer.MaxIndirectInstances 一致
         private readonly Dictionary<long, ChunkDetailCache> _chunkDetails = new Dictionary<long, ChunkDetailCache>();
@@ -61,7 +65,7 @@ namespace GameLogic.Terrain
         private readonly byte[] _bucketUploadScratch = new byte[PerBucketByteCap];
         private readonly List<TerrainPropColliderCircle> _activePropCircles = new List<TerrainPropColliderCircle>(256);
         private readonly List<float3> _mergedCirclesScratch = new List<float3>(512);
-        private readonly int[] _bucketLastCounts = new int[20];
+        private readonly int[] _bucketLastCounts = new int[TotalActiveBuckets];
         private uint _dirtyBucketMask = AllBucketsMask;
         private bool _hasLastRuinWindow;
         private int _lastRuinFocusCx;
@@ -79,24 +83,36 @@ namespace GameLogic.Terrain
         private ITerrainVisualTheme _lastVisualTheme;
         private bool _hadFormalBuckets;
 
+        private static int BucketToCacheSlot(int bucketIdx)
+        {
+            if (bucketIdx < 16) return bucketIdx;
+            if (bucketIdx >= BucketGrassStart && bucketIdx < TotalActiveBuckets) return 16 + (bucketIdx - BucketGrassStart);
+            return -1;
+        }
+
+        private static int CacheSlotToBucket(int slot) => slot < 16 ? slot : (BucketGrassStart + (slot - 16));
+
         private sealed class ChunkDetailCache
         {
-            public readonly byte[][] Buckets = new byte[16][];
-            public readonly int[] Counts = new int[16];
+            public readonly byte[][] Buckets = new byte[ChunkDetailSlotCount][];
+            public readonly int[] Counts = new int[ChunkDetailSlotCount];
             public int ControlSlice;
 
             public ChunkDetailCache()
             {
-                for (int i = 0; i < 16; i++)
+                for (int i = 0; i < ChunkDetailSlotCount; i++)
                 {
-                    int cap = i == BucketDecalIndex ? 256 : (i < 7 ? 128 : 96);
+                    int cap = i == BucketDecalIndex ? 256
+                        : (i >= 16 && i < 18) ? 256   // Grass/Reeds
+                        : i >= 18 ? 96                // Linear barriers/walls/sandbags/wrecks
+                        : (i < 7 ? 128 : 96);         // Trim / Scatter
                     Buckets[i] = new byte[cap * 32];
                 }
             }
 
             public void ClearCounts()
             {
-                for (int i = 0; i < 16; i++) Counts[i] = 0;
+                for (int i = 0; i < ChunkDetailSlotCount; i++) Counts[i] = 0;
             }
         }
 
@@ -106,6 +122,8 @@ namespace GameLogic.Terrain
         public int LastDecalInstanceCount { get; private set; }
         public int LastScatterInstanceCount { get; private set; }
         public int LastRuinInstanceCount { get; private set; }
+        public int LastGrassInstanceCount { get; private set; }
+        public int LastLinearInstanceCount { get; private set; }
 
         // 战役同步零 GC 复用缓冲
         private readonly byte[] _mergedTerrain = new byte[TerrainV6Const.ChunkCells];
@@ -147,6 +165,9 @@ namespace GameLogic.Terrain
         public int WindowChunkX { get; private set; }
         public int WindowChunkY { get; private set; }
         public int WindowRadius { get; private set; }
+
+        /// <summary>查询区块 (cx, cy) 当前是否处于活跃渲染窗口中（与 <see cref="ActiveChunkCount"/> 保持同步）。</summary>
+        public bool HasActiveChunk(int cx, int cy) => !_disposed && _loadedLods.ContainsKey(TerrainV6Math.PackChunkKey(cx, cy));
 
         /// <summary>控制远景环在战略地图打开时自动隐藏（收口 PL-TER-06 FarRing 契约）。</summary>
         public void SetFarRingStrategicMapHidden(bool strategicMapOpen)
@@ -1195,7 +1216,9 @@ namespace GameLogic.Terrain
         {
             return _context.VisualTheme is TerrainVisualThemeResolver resolver && resolver.Pack != null &&
                    (resolver.Pack.CliffTrimMaterial != null || resolver.Pack.RuinStampMaterial != null ||
-                    resolver.Pack.PropIndirectMaterial != null || resolver.Pack.DecalAtlasMaterial != null);
+                    resolver.Pack.PropIndirectMaterial != null || resolver.Pack.DecalAtlasMaterial != null ||
+                    resolver.Pack.FoliageAlphaMaterial != null || resolver.Pack.GrassSeaMaterial != null ||
+                    resolver.Pack.LinearPropMaterial != null);
         }
 
         private void RebuildChunkDetailCache(long chunkKey, int cx, int cy, TerrainV6LodLevel lod, int controlSlice, byte[] haz32)
@@ -1208,9 +1231,9 @@ namespace GameLogic.Terrain
 
             // 记录该块更新前非空桶位，避免 0 -> 0 的无关桶被误标脏并重传 GraphicsBuffer
             uint prevNonEmptyMask = 0u;
-            for (int b = 0; b < 16; b++)
+            for (int s = 0; s < ChunkDetailSlotCount; s++)
             {
-                if (cache.Counts[b] > 0) prevNonEmptyMask |= (1u << b);
+                if (cache.Counts[s] > 0) prevNonEmptyMask |= (1u << CacheSlotToBucket(s));
             }
 
             cache.ClearCounts();
@@ -1257,6 +1280,22 @@ namespace GameLogic.Terrain
                 cache.Counts[b] = cnt;
                 if (cnt > 0) newNonEmptyMask |= (1u << b);
             }
+            for (int arch = 0; arch < TerrainGrassArchetypeV6.Count; arch++)
+            {
+                int b = BucketGrassStart + arch;
+                int slot = BucketToCacheSlot(b);
+                int cnt = _detailEmitter.CopyGrassBytes(cache.Buckets[slot], 0, arch);
+                cache.Counts[slot] = cnt;
+                if (cnt > 0) newNonEmptyMask |= (1u << b);
+            }
+            for (int arch = 0; arch < TerrainLinearArchetypeV6.Count; arch++)
+            {
+                int b = BucketLinearStart + arch;
+                int slot = BucketToCacheSlot(b);
+                int cnt = _detailEmitter.CopyLinearBytes(cache.Buckets[slot], 0, arch);
+                cache.Counts[slot] = cnt;
+                if (cnt > 0) newNonEmptyMask |= (1u << b);
+            }
 
             _dirtyBucketMask |= (prevNonEmptyMask | newNonEmptyMask);
         }
@@ -1273,6 +1312,8 @@ namespace GameLogic.Terrain
                     LastDecalInstanceCount = 0;
                     LastScatterInstanceCount = 0;
                     LastRuinInstanceCount = 0;
+                    LastGrassInstanceCount = 0;
+                    LastLinearInstanceCount = 0;
                     _dirtyBucketMask = 0u;
                 }
                 return;
@@ -1347,7 +1388,8 @@ namespace GameLogic.Terrain
                 _bucketLastCounts[bucketIdx] = written;
                 if (written > 0)
                 {
-                    ShadowCastingMode scatterShadow = arch == TerrainScatterArchetypeV6.JungleTree
+                    // 轻吉卜力镂空树冠（JungleTree）与灌木（JungleShrub）均开启投影洒出斑驳树荫！
+                    ShadowCastingMode scatterShadow = (arch == TerrainScatterArchetypeV6.JungleTree || arch == TerrainScatterArchetypeV6.JungleShrub)
                         ? ShadowCastingMode.On
                         : ShadowCastingMode.Off;
                     _renderer.UploadBucketInstances(bucketIdx, _bucketUploadScratch, written, mesh, mat, drawBounds, scatterShadow, true);
@@ -1356,6 +1398,46 @@ namespace GameLogic.Terrain
                 {
                     _renderer.ClearBucket(bucketIdx);
                 }
+            }
+
+            // 3b. 桶 20..21: 草海与河岸芦苇（关投影、收阴影）
+            for (int arch = 0; arch < TerrainGrassArchetypeV6.Count; arch++)
+            {
+                int bucketIdx = BucketGrassStart + arch;
+                if ((mask & (1u << bucketIdx)) == 0u) continue;
+
+                if (!resolver.TryResolveGrassArchetype(arch, out Mesh mesh, out Material mat) || mesh == null || mat == null)
+                {
+                    _renderer.ClearBucket(bucketIdx);
+                    _bucketLastCounts[bucketIdx] = 0;
+                    continue;
+                }
+                int written = PackChunkBucket(bucketIdx);
+                _bucketLastCounts[bucketIdx] = written;
+                if (written > 0)
+                    _renderer.UploadBucketInstances(bucketIdx, _bucketUploadScratch, written, mesh, mat, drawBounds, ShadowCastingMode.Off, true);
+                else
+                    _renderer.ClearBucket(bucketIdx);
+            }
+
+            // 3c. 桶 22..25: 《突袭4》线性战地套件与半埋残骸（开投影、收阴影）
+            for (int arch = 0; arch < TerrainLinearArchetypeV6.Count; arch++)
+            {
+                int bucketIdx = BucketLinearStart + arch;
+                if ((mask & (1u << bucketIdx)) == 0u) continue;
+
+                if (!resolver.TryResolveLinearArchetype(arch, out Mesh mesh, out Material mat) || mesh == null || mat == null)
+                {
+                    _renderer.ClearBucket(bucketIdx);
+                    _bucketLastCounts[bucketIdx] = 0;
+                    continue;
+                }
+                int written = PackChunkBucket(bucketIdx);
+                _bucketLastCounts[bucketIdx] = written;
+                if (written > 0)
+                    _renderer.UploadBucketInstances(bucketIdx, _bucketUploadScratch, written, mesh, mat, drawBounds, ShadowCastingMode.On, true);
+                else
+                    _renderer.ClearBucket(bucketIdx);
             }
 
             // 4. 桶 16..19: 4 组废墟城镇整块印章 + 同步收集本地碰撞圆（仅窗口或主题变化时重算）
@@ -1418,15 +1500,19 @@ namespace GameLogic.Terrain
 
             _renderer.UpdateAllActiveBucketBounds(drawBounds);
 
-            int totalTrims = 0, totalScatter = 0, totalRuins = 0;
+            int totalTrims = 0, totalScatter = 0, totalRuins = 0, totalGrass = 0, totalLinear = 0;
             for (int arch = 0; arch < TerrainTrimArchetypeV6.Count; arch++) totalTrims += _bucketLastCounts[BucketTrimStart + arch];
             for (int arch = 0; arch < TerrainScatterArchetypeV6.Count; arch++) totalScatter += _bucketLastCounts[BucketScatterStart + arch];
             for (int variant = 0; variant < 4; variant++) totalRuins += _bucketLastCounts[BucketRuinStart + variant];
+            for (int arch = 0; arch < TerrainGrassArchetypeV6.Count; arch++) totalGrass += _bucketLastCounts[BucketGrassStart + arch];
+            for (int arch = 0; arch < TerrainLinearArchetypeV6.Count; arch++) totalLinear += _bucketLastCounts[BucketLinearStart + arch];
 
             LastTrimInstanceCount = totalTrims;
             LastDecalInstanceCount = _bucketLastCounts[BucketDecalIndex];
             LastScatterInstanceCount = totalScatter;
             LastRuinInstanceCount = totalRuins;
+            LastGrassInstanceCount = totalGrass;
+            LastLinearInstanceCount = totalLinear;
             _dirtyBucketMask = 0u;
         }
 
@@ -1451,16 +1537,18 @@ namespace GameLogic.Terrain
 
         private int PackChunkBucket(int bucketIdx)
         {
+            int slot = BucketToCacheSlot(bucketIdx);
+            if (slot < 0) return 0;
             int maxInst = TerrainV6ChunkRenderer.MaxIndirectInstances;
             int written = 0;
             foreach (var kv in _chunkDetails)
             {
                 ChunkDetailCache c = kv.Value;
-                int cnt = c.Counts[bucketIdx];
+                int cnt = c.Counts[slot];
                 if (cnt <= 0) continue;
                 int copyCnt = Mathf.Min(cnt, maxInst - written);
                 if (copyCnt <= 0) break;
-                Buffer.BlockCopy(c.Buckets[bucketIdx], 0, _bucketUploadScratch, written * 32, copyCnt * 32);
+                Buffer.BlockCopy(c.Buckets[slot], 0, _bucketUploadScratch, written * 32, copyCnt * 32);
                 written += copyCnt;
             }
             return written;
@@ -1470,9 +1558,9 @@ namespace GameLogic.Terrain
         {
             if (_chunkDetails.TryGetValue(chunkKey, out ChunkDetailCache c))
             {
-                for (int b = 0; b < 16; b++)
+                for (int s = 0; s < ChunkDetailSlotCount; s++)
                 {
-                    if (c.Counts[b] > 0) _dirtyBucketMask |= (1u << b);
+                    if (c.Counts[s] > 0) _dirtyBucketMask |= (1u << CacheSlotToBucket(s));
                 }
                 _chunkDetails.Remove(chunkKey);
                 c.ClearCounts();
