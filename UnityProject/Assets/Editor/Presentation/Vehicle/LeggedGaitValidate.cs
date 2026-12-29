@@ -26,16 +26,25 @@ namespace GameLogic.EditorTools
         public const string VatTexPath = "Assets/GameRes/Raw/Actor/Machine/Textures/mch_player_legged_vat_position.png";
         public const string VatMetaPath = "Assets/GameRes/Raw/Actor/Machine/Textures/mch_player_legged_vat_meta.json";
 
-        // 验收红线（coordinator #11 & #38 抖动/大步幅/降频升级）
+        // 验收红线（coordinator #11 & #38 抖动/大步幅/降频升级；S76 前后四肢外展舒展防内蜷升级）
         public const float VatMaxDriftMm = 12f;
         public const float VatMaxSlipRatio = 0.03f;
-        public const float VatSweepMin = 0.80f;
-        public const float VatSweepMax = 0.90f;
+        public const float VatSweepMin = 0.72f;
+        public const float VatSweepMax = 0.82f;
         public const float VatSweepConsistency = 1.05f;
         public const float MinNeighborGapM = 0.06f;
         public const float MinRodDistM = 0.18f;
         public const float MaxFlatJointDeltaDeg = 30f;
         public const float MaxFlatJointJerkDeg = 45f;
+        public const float MinCornerHorizOutreachM = 0.34f;
+        public const float MinCornerStanceKneeDeg = 57f;
+        public const float MaxCornerStanceShinInwardDeg = 22f;
+        public const float MinCornerSwingCoreKneeDeg = 55f;
+        public const float MaxCornerSwingCoreShinInwardDeg = 5f;
+        public const float MinMidHorizOutreachM = 0.68f;
+        public const float MinMidKneeDeg = 90f;
+        public const float MaxMidShinInwardDeg = 0f;
+        public const float MinVatHullFootGapM = 0.14f;
         private const float GroundedEpsM = 0.008f;   // 关键帧着地判定：比该腿最低点高不超过 8 mm（RGBA8 Y 量化 2.3 mm，摆动首帧已抬 ≥ 2 cm）
         private const float SoleBandM = 0.012f;       // 脚底控制点：比静止脚掌最低点高不超过 12 mm
         private const float FixedDt = 1f / 60f;
@@ -83,6 +92,14 @@ namespace GameLogic.EditorTools
             public float maxJointJerkDeg;
             public int stanceReversals;
             public int swingReversals;
+            public float minCornerHorizM;
+            public float minCornerStanceKneeDeg;
+            public float maxCornerStanceShinInwardDeg;
+            public float minCornerSwingCoreKneeDeg;
+            public float maxCornerSwingCoreShinInwardDeg;
+            public float minMidHorizM;
+            public float minMidKneeDeg;
+            public float maxMidShinInwardDeg;
             public bool passed;
             public string note;
         }
@@ -97,6 +114,15 @@ namespace GameLogic.EditorTools
             public bool periodicWrap;
             public int frameCount;
             public float minNeighborGapTexture;
+            public float vatMinCornerHorizM;
+            public float vatMinCornerStanceKneeDeg;
+            public float vatMaxCornerStanceShinInwardDeg;
+            public float vatMinCornerSwingCoreKneeDeg;
+            public float vatMaxCornerSwingCoreShinInwardDeg;
+            public float vatMinMidHorizM;
+            public float vatMinMidKneeDeg;
+            public float vatMaxMidShinInwardDeg;
+            public float vatMinHullFootGapM;
             public List<LegTextureStat> legs = new List<LegTextureStat>();
             public List<ScenarioStat> scenarios = new List<ScenarioStat>();
             public List<string> shots = new List<string>();
@@ -143,6 +169,11 @@ namespace GameLogic.EditorTools
             public bool[,] Grounded;          // [leg, frame]
             public Vector2[,] FootMinXZ;      // [leg, frame] 脚掌控制点 XZ 包围盒
             public Vector2[,] FootMaxXZ;
+            public Vector3[,] HipKey;         // [leg, frame] 从 VAT PNG 刚体复原的髋关节坐标
+            public Vector3[,] KneeKey;        // [leg, frame] 从 VAT PNG 刚体复原的膝关节坐标
+            public Vector3[,] AnkleKey;       // [leg, frame] 从 VAT PNG 复原的脚踝坐标
+            public float MinHullFootGapM;     // 全 32 帧 p_hull 与 6 只脚掌 3D AABB 最小净空
+            public bool HasJointRig;
 
             public void FrameAt(float phase, out int f0, out int f1, out float blend)
             {
@@ -239,7 +270,50 @@ namespace GameLogic.EditorTools
                 Grounded = new bool[LegIds.Length, n],
                 FootMinXZ = new Vector2[LegIds.Length, n],
                 FootMaxXZ = new Vector2[LegIds.Length, n],
+                HipKey = new Vector3[LegIds.Length, n],
+                KneeKey = new Vector3[LegIds.Length, n],
+                AnkleKey = new Vector3[LegIds.Length, n],
+                MinHullFootGapM = float.MaxValue,
             };
+
+            var footMin3D = new Vector3[LegIds.Length, n];
+            var footMax3D = new Vector3[LegIds.Length, n];
+
+            // 从正式六足 Prefab 读取静止关节（模型根空间，与 merged.vertices 坐标系 1:1 一致）
+            var restHips = new Vector3[LegIds.Length];
+            var restKnees = new Vector3[LegIds.Length];
+            var restAnkles = new Vector3[LegIds.Length];
+            bool hasPrefabJoints = TryReadPrefabRestJoints(restHips, restKnees, restAnkles);
+
+            VatMetaPart hullPart = Array.Find(meta.partOrder, p => p != null && p.name == "p_hull");
+            var hullMin3D = new Vector3[n];
+            var hullMax3D = new Vector3[n];
+            int[][] hullClusters = null;
+            Vector3 hullO0 = Vector3.zero, hullE10 = Vector3.right, hullE20 = Vector3.up, hullE30 = Vector3.forward;
+            if (hullPart != null)
+            {
+                hullClusters = BuildThreeClusters(rest, seen, hullPart.vertexOffset, hullPart.vertexCount);
+                if (hullClusters != null)
+                {
+                    ClusterFrame(rest, null, 0, 0, 0, Vector3.zero, Vector3.zero, 0, hullClusters, out hullO0, out hullE10, out hullE20, out hullE30);
+                }
+                for (int f = 0; f < n; f++)
+                {
+                    var hmn = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+                    var hmx = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+                    for (int v = hullPart.vertexOffset; v < hullPart.vertexOffset + hullPart.vertexCount; v += 2)
+                    {
+                        if (!seen[v]) continue;
+                        Vector3 hp = rest[v] + Decode(px, texW, vpr, rpf, pMin, pMax, v, f);
+                        hmn = Vector3.Min(hmn, hp);
+                        hmx = Vector3.Max(hmx, hp);
+                    }
+                    hullMin3D[f] = hmn;
+                    hullMax3D[f] = hmx;
+                }
+            }
+
+            bool allJointsOk = hasPrefabJoints && hullClusters != null;
 
             for (int leg = 0; leg < LegIds.Length; leg++)
             {
@@ -249,6 +323,24 @@ namespace GameLogic.EditorTools
                     error = "meta.partOrder 缺 p_leg_foot_" + LegIds[leg];
                     return null;
                 }
+                VatMetaPart upperPart = Array.Find(meta.partOrder, p => p != null && p.name == "p_leg_upper_" + LegIds[leg]);
+                int[][] upperClusters = upperPart != null ? BuildThreeClusters(rest, seen, upperPart.vertexOffset, upperPart.vertexCount) : null;
+                Vector3 hipLocalInHull = Vector3.zero;
+                Vector3 upO0 = Vector3.zero, upE10 = Vector3.right, upE20 = Vector3.up, upE30 = Vector3.forward;
+                Vector3 kneeLocalInUp = Vector3.zero;
+                if (allJointsOk && upperClusters != null)
+                {
+                    Vector3 dh = restHips[leg] - hullO0;
+                    hipLocalInHull = new Vector3(Vector3.Dot(dh, hullE10), Vector3.Dot(dh, hullE20), Vector3.Dot(dh, hullE30));
+                    ClusterFrame(rest, null, 0, 0, 0, Vector3.zero, Vector3.zero, 0, upperClusters, out upO0, out upE10, out upE20, out upE30);
+                    Vector3 dk = restKnees[leg] - upO0;
+                    kneeLocalInUp = new Vector3(Vector3.Dot(dk, upE10), Vector3.Dot(dk, upE20), Vector3.Dot(dk, upE30));
+                }
+                else
+                {
+                    allJointsOk = false;
+                }
+
                 float restMinY = float.MaxValue;
                 for (int v = part.vertexOffset; v < part.vertexOffset + part.vertexCount; v++)
                 {
@@ -277,21 +369,185 @@ namespace GameLogic.EditorTools
 
                     var mn = new Vector2(float.MaxValue, float.MaxValue);
                     var mx = new Vector2(float.MinValue, float.MinValue);
+                    var mn3 = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+                    var mx3 = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+                    Vector3 offAcc = Vector3.zero;
+                    int offCount = 0;
                     for (int a = 0; a < all.Count; a += 3)
                     {
-                        Vector3 p = rest[all[a]] + Decode(px, texW, vpr, rpf, pMin, pMax, all[a], f);
+                        Vector3 off = Decode(px, texW, vpr, rpf, pMin, pMax, all[a], f);
+                        Vector3 p = rest[all[a]] + off;
                         mn = Vector2.Min(mn, new Vector2(p.x, p.z));
                         mx = Vector2.Max(mx, new Vector2(p.x, p.z));
+                        mn3 = Vector3.Min(mn3, p);
+                        mx3 = Vector3.Max(mx3, p);
+                        offAcc += off;
+                        offCount++;
                     }
                     model.FootMinXZ[leg, f] = mn;
                     model.FootMaxXZ[leg, f] = mx;
+                    footMin3D[leg, f] = mn3;
+                    footMax3D[leg, f] = mx3;
+
+                    if (hullPart != null)
+                    {
+                        model.MinHullFootGapM = Mathf.Min(model.MinHullFootGapM, AabbGap3D(hullMin3D[f], hullMax3D[f], mn3, mx3));
+                    }
+                    if (allJointsOk)
+                    {
+                        ClusterFrame(rest, px, texW, vpr, rpf, pMin, pMax, f, hullClusters, out Vector3 ho, out Vector3 he1, out Vector3 he2, out Vector3 he3);
+                        model.HipKey[leg, f] = ho + he1 * hipLocalInHull.x + he2 * hipLocalInHull.y + he3 * hipLocalInHull.z;
+                        ClusterFrame(rest, px, texW, vpr, rpf, pMin, pMax, f, upperClusters, out Vector3 uo, out Vector3 ue1, out Vector3 ue2, out Vector3 ue3);
+                        model.KneeKey[leg, f] = uo + ue1 * kneeLocalInUp.x + ue2 * kneeLocalInUp.y + ue3 * kneeLocalInUp.z;
+                        model.AnkleKey[leg, f] = restAnkles[leg] + (offCount > 0 ? offAcc / offCount : Vector3.zero);
+                    }
                 }
                 for (int f = 0; f < n; f++)
                 {
                     model.Grounded[leg, f] = model.SoleKey[leg, f].y <= minSoleY + GroundedEpsM;
                 }
             }
+            model.HasJointRig = allJointsOk;
             return model;
+        }
+
+        private static bool TryReadPrefabRestJoints(Vector3[] hips, Vector3[] knees, Vector3[] ankles)
+        {
+            GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(LeggedPrefabPath);
+            if (prefab == null) return false;
+            Transform root = prefab.transform;
+            Transform[] all = root.GetComponentsInChildren<Transform>(true);
+            for (int leg = 0; leg < LegIds.Length; leg++)
+            {
+                string n = LegIds[leg];
+                Transform h = null, k = null, a = null;
+                for (int i = 0; i < all.Length; i++)
+                {
+                    string tn = all[i].name;
+                    if (tn == "j_leg_" + n + "_hip") h = all[i];
+                    else if (tn == "j_leg_" + n + "_knee") k = all[i];
+                    else if (tn == "j_leg_" + n + "_ankle") a = all[i];
+                }
+                if (h == null || k == null || a == null) return false;
+                hips[leg] = LocalMatrixToRoot(h, root).MultiplyPoint3x4(Vector3.zero);
+                knees[leg] = LocalMatrixToRoot(k, root).MultiplyPoint3x4(Vector3.zero);
+                ankles[leg] = LocalMatrixToRoot(a, root).MultiplyPoint3x4(Vector3.zero);
+            }
+            return true;
+        }
+
+        private static Matrix4x4 LocalMatrixToRoot(Transform t, Transform root)
+        {
+            Matrix4x4 m = Matrix4x4.identity;
+            Transform cur = t;
+            while (cur != null && cur != root)
+            {
+                m = Matrix4x4.TRS(cur.localPosition, cur.localRotation, cur.localScale) * m;
+                cur = cur.parent;
+            }
+            return m;
+        }
+
+        private static int[][] BuildThreeClusters(Vector3[] rest, bool[] seen, int offset, int count)
+        {
+            var valid = new List<int>(count);
+            Vector3 centroid = Vector3.zero;
+            for (int v = offset; v < offset + count && v < rest.Length; v++)
+            {
+                if (!seen[v]) continue;
+                valid.Add(v);
+                centroid += rest[v];
+            }
+            if (valid.Count < 12) return null;
+            centroid /= valid.Count;
+
+            Vector3 s0 = rest[valid[0]];
+            float bestD0 = -1f;
+            for (int i = 0; i < valid.Count; i++)
+            {
+                float d = (rest[valid[i]] - centroid).sqrMagnitude;
+                if (d > bestD0) { bestD0 = d; s0 = rest[valid[i]]; }
+            }
+            Vector3 s1 = s0;
+            float bestD1 = -1f;
+            for (int i = 0; i < valid.Count; i++)
+            {
+                float d = (rest[valid[i]] - s0).sqrMagnitude;
+                if (d > bestD1) { bestD1 = d; s1 = rest[valid[i]]; }
+            }
+            Vector3 v01 = s1 - s0;
+            Vector3 s2 = s0;
+            float bestArea = -1f;
+            for (int i = 0; i < valid.Count; i++)
+            {
+                float a = Vector3.Cross(rest[valid[i]] - s0, v01).sqrMagnitude;
+                if (a > bestArea) { bestArea = a; s2 = rest[valid[i]]; }
+            }
+            if (bestArea < 1e-8f) return null;
+
+            int kCount = Mathf.Min(32, valid.Count);
+            Vector3[] seeds = { s0, s1, s2 };
+            var clusters = new int[3][];
+            for (int c = 0; c < 3; c++)
+            {
+                Vector3 seed = seeds[c];
+                valid.Sort((a, b) => (rest[a] - seed).sqrMagnitude.CompareTo((rest[b] - seed).sqrMagnitude));
+                clusters[c] = new int[kCount];
+                for (int i = 0; i < kCount; i++) clusters[c][i] = valid[i];
+            }
+            return clusters;
+        }
+
+        private static void ClusterFrame(
+            Vector3[] rest, Color32[] px, int texW, int vpr, int rpf, Vector3 pMin, Vector3 pMax, int frame,
+            int[][] clusters, out Vector3 origin, out Vector3 e1, out Vector3 e2, out Vector3 e3)
+        {
+            Vector3 p0 = ClusterMean(rest, px, texW, vpr, rpf, pMin, pMax, frame, clusters[0]);
+            Vector3 p1 = ClusterMean(rest, px, texW, vpr, rpf, pMin, pMax, frame, clusters[1]);
+            Vector3 p2 = ClusterMean(rest, px, texW, vpr, rpf, pMin, pMax, frame, clusters[2]);
+            origin = p0;
+            e1 = (p1 - p0).normalized;
+            e3 = Vector3.Cross(e1, p2 - p0).normalized;
+            e2 = Vector3.Cross(e3, e1);
+        }
+
+        private static Vector3 ClusterMean(
+            Vector3[] rest, Color32[] px, int texW, int vpr, int rpf, Vector3 pMin, Vector3 pMax, int frame, int[] vids)
+        {
+            Vector3 acc = Vector3.zero;
+            for (int i = 0; i < vids.Length; i++)
+            {
+                int v = vids[i];
+                acc += px != null ? (rest[v] + Decode(px, texW, vpr, rpf, pMin, pMax, v, frame)) : rest[v];
+            }
+            return acc / Mathf.Max(1, vids.Length);
+        }
+
+        private static float AabbGap3D(Vector3 aMin, Vector3 aMax, Vector3 bMin, Vector3 bMax)
+        {
+            float dx = Mathf.Max(0f, Mathf.Max(aMin.x - bMax.x, bMin.x - aMax.x));
+            float dy = Mathf.Max(0f, Mathf.Max(aMin.y - bMax.y, bMin.y - aMax.y));
+            float dz = Mathf.Max(0f, Mathf.Max(aMin.z - bMax.z, bMin.z - aMax.z));
+            float d = Mathf.Sqrt(dx * dx + dy * dy + dz * dz);
+            if (d > 0f) return d;
+            float ox = Mathf.Min(aMax.x - bMin.x, bMax.x - aMin.x);
+            float oy = Mathf.Min(aMax.y - bMin.y, bMax.y - aMin.y);
+            float oz = Mathf.Min(aMax.z - bMin.z, bMax.z - aMin.z);
+            return -Mathf.Min(ox, Mathf.Min(oy, oz));
+        }
+
+        /// <summary>计算单腿外展舒展指标：水平髋-踝距、上-下腿内夹角、小腿相对竖直 -Y 向内反折角（正=内蜷，负=外展）。</summary>
+        private static void EvaluateLegOutreach(Vector3 hip, Vector3 knee, Vector3 ankle, out float horizR, out float kneeDeg, out float shinInwardDeg)
+        {
+            Vector3 d = ankle - hip;
+            horizR = Mathf.Sqrt(d.x * d.x + d.z * d.z);
+            Vector3 u = hip - knee;
+            Vector3 v = ankle - knee;
+            float denom = Mathf.Max(u.magnitude * v.magnitude, 1e-6f);
+            kneeDeg = Mathf.Acos(Mathf.Clamp(Vector3.Dot(u, v) / denom, -1f, 1f)) * Mathf.Rad2Deg;
+            Vector3 rad = horizR > 1e-5f ? new Vector3(d.x / horizR, 0f, d.z / horizR) : Vector3.zero;
+            Vector3 shin = ankle - knee;
+            shinInwardDeg = Mathf.Atan2(-Vector3.Dot(shin, rad), -shin.y) * Mathf.Rad2Deg;
         }
 
         private static Vector3 Decode(Color32[] px, int texW, int vpr, int rpf, Vector3 pMin, Vector3 pMax, int vid, int frame)
@@ -409,6 +665,93 @@ namespace GameLogic.EditorTools
             check(m.MetaStride > 0f && Mathf.Abs(m.MetaStride - rep.measuredStride) <= 0.02f,
                 $"meta.strideMetersPerCycle={m.MetaStride:F3} 与贴图实测 {rep.measuredStride:F3} m 一致（≤ 2 cm）");
             check(minGap >= MinNeighborGapM, $"VAT 同侧邻脚脚掌 XZ 包围盒最小净空 {minGap:F3} m（≥ {MinNeighborGapM}）");
+
+            // VAT 前后四肢外展舒展防内蜷 & 中腿防退化硬断言（从实测 PNG 32 帧复原关节）
+            float cMinH = float.MaxValue, cStMinK = float.MaxValue, cStMaxIn = float.MinValue;
+            float cSwMinK = float.MaxValue, cSwMaxIn = float.MinValue;
+            float mMinH = float.MaxValue, mMinK = float.MaxValue, mMaxIn = float.MinValue;
+            int swCoreSamples = 0;
+            if (m.HasJointRig)
+            {
+                for (int leg = 0; leg < LegIds.Length; leg++)
+                {
+                    bool isMid = LegIds[leg] == "ml" || LegIds[leg] == "mr";
+                    int start = -1;
+                    for (int f = 0; f < n; f++)
+                    {
+                        if (m.Grounded[leg, f] && !m.Grounded[leg, (f - 1 + n) % n]) { start = f; break; }
+                    }
+                    if (start < 0) continue;
+                    int stLen = 0;
+                    while (stLen < n && m.Grounded[leg, (start + stLen) % n]) stLen++;
+                    int swLen = n - stLen;
+
+                    for (int k = 0; k < stLen; k++)
+                    {
+                        int f = (start + k) % n;
+                        EvaluateLegOutreach(m.HipKey[leg, f], m.KneeKey[leg, f], m.AnkleKey[leg, f], out float hr, out float kDeg, out float sIn);
+                        if (isMid)
+                        {
+                            mMinH = Mathf.Min(mMinH, hr);
+                            mMinK = Mathf.Min(mMinK, kDeg);
+                            mMaxIn = Mathf.Max(mMaxIn, sIn);
+                        }
+                        else
+                        {
+                            cMinH = Mathf.Min(cMinH, hr);
+                            cStMinK = Mathf.Min(cStMinK, kDeg);
+                            cStMaxIn = Mathf.Max(cStMaxIn, sIn);
+                        }
+                    }
+                    for (int k = 0; k < swLen; k++)
+                    {
+                        int f = (start + stLen + k) % n;
+                        float s = (float)(k + 1) / (swLen + 1);
+                        EvaluateLegOutreach(m.HipKey[leg, f], m.KneeKey[leg, f], m.AnkleKey[leg, f], out float hr, out float kDeg, out float sIn);
+                        if (isMid)
+                        {
+                            mMinH = Mathf.Min(mMinH, hr);
+                            mMinK = Mathf.Min(mMinK, kDeg);
+                            mMaxIn = Mathf.Max(mMaxIn, sIn);
+                        }
+                        else if (s >= 0.25f && s <= 0.75f)
+                        {
+                            cSwMinK = Mathf.Min(cSwMinK, kDeg);
+                            cSwMaxIn = Mathf.Max(cSwMaxIn, sIn);
+                            swCoreSamples++;
+                        }
+                    }
+                }
+            }
+            rep.vatMinCornerHorizM = m.HasJointRig ? cMinH : 0f;
+            rep.vatMinCornerStanceKneeDeg = m.HasJointRig ? cStMinK : 0f;
+            rep.vatMaxCornerStanceShinInwardDeg = m.HasJointRig ? cStMaxIn : 999f;
+            rep.vatMinCornerSwingCoreKneeDeg = swCoreSamples > 0 ? cSwMinK : 0f;
+            rep.vatMaxCornerSwingCoreShinInwardDeg = swCoreSamples > 0 ? cSwMaxIn : 999f;
+            rep.vatMinMidHorizM = m.HasJointRig ? mMinH : 0f;
+            rep.vatMinMidKneeDeg = m.HasJointRig ? mMinK : 0f;
+            rep.vatMaxMidShinInwardDeg = m.HasJointRig ? mMaxIn : 999f;
+            rep.vatMinHullFootGapM = m.MinHullFootGapM < float.MaxValue * 0.5f ? m.MinHullFootGapM : 0f;
+
+            bool vatCornerStanceOk = m.HasJointRig
+                && rep.vatMinCornerHorizM >= MinCornerHorizOutreachM
+                && rep.vatMinCornerStanceKneeDeg >= MinCornerStanceKneeDeg
+                && rep.vatMaxCornerStanceShinInwardDeg <= MaxCornerStanceShinInwardDeg;
+            bool vatCornerSwingOk = swCoreSamples > 0
+                && rep.vatMinCornerSwingCoreKneeDeg >= MinCornerSwingCoreKneeDeg
+                && rep.vatMaxCornerSwingCoreShinInwardDeg <= MaxCornerSwingCoreShinInwardDeg;
+            bool vatMidOk = m.HasJointRig
+                && rep.vatMinMidHorizM >= MinMidHorizOutreachM
+                && rep.vatMinMidKneeDeg >= MinMidKneeDeg
+                && rep.vatMaxMidShinInwardDeg <= MaxMidShinInwardDeg;
+            check(vatCornerStanceOk,
+                $"VAT 角腿支撑外展防内蜷：minHoriz {rep.vatMinCornerHorizM:F3} m（≥{MinCornerHorizOutreachM:F2}）、minKnee {rep.vatMinCornerStanceKneeDeg:F1}°（≥{MinCornerStanceKneeDeg:F0}°）、maxShinIn {rep.vatMaxCornerStanceShinInwardDeg:+0.0;-0.0;0.0}°（≤{MaxCornerStanceShinInwardDeg:F0}°）");
+            check(vatCornerSwingOk,
+                $"VAT 角腿摆动核心[0.25,0.75]外展防内蜷：minKnee {rep.vatMinCornerSwingCoreKneeDeg:F1}°（≥{MinCornerSwingCoreKneeDeg:F0}°）、maxShinIn {rep.vatMaxCornerSwingCoreShinInwardDeg:+0.0;-0.0;0.0}°（≤{MaxCornerSwingCoreShinInwardDeg:F0}°）");
+            check(vatMidOk,
+                $"VAT 中腿舒展防退化：minHoriz {rep.vatMinMidHorizM:F3} m（≥{MinMidHorizOutreachM:F2}）、minKnee {rep.vatMinMidKneeDeg:F1}°（≥{MinMidKneeDeg:F0}°）、maxShinIn {rep.vatMaxMidShinInwardDeg:+0.0;-0.0;0.0}°（≤{MaxMidShinInwardDeg:F0}°）");
+            check(rep.vatMinHullFootGapM >= MinVatHullFootGapM,
+                $"VAT 脚掌与机身 3D AABB 最小净空 {rep.vatMinHullFootGapM:F3} m（≥{MinVatHullFootGapM:F2}）");
         }
 
         // ───────────────────────── VAT 运行时驱动（位移锁相）世界坐标滑步 ─────────────────────────
@@ -620,8 +963,8 @@ namespace GameLogic.EditorTools
         public const string LeggedPrefabPath = "Assets/GameRes/Raw/Actor/Machine/mch_player_legged_base/mch_player_legged_base.prefab";
         public const float IkMaxDriftMm = 2f;
         public const float IkMaxSlipRatio = 0.01f;
-        public const float IkSweepMin = 0.78f;
-        public const float IkSweepMax = 0.90f;
+        public const float IkSweepMin = 0.70f;
+        public const float IkSweepMax = 0.82f;
         public const float IkMinLift = 0.20f;
         private const int IkKeyBase = 0x5A1E0000;
 
@@ -815,9 +1158,25 @@ namespace GameLogic.EditorTools
         /// </summary>
         public static ScenarioStat ProbeIk(IkRig rig, string name, int frames, IkProfile profile, MicroReliefSurfaceSampler sampler, bool followTerrain, int warmFrames = 45)
         {
-            var stat = new ScenarioStat { chain = "IK", name = name, frames = frames, minNeighborGap = float.MaxValue, minRodDist = float.MaxValue };
+            var stat = new ScenarioStat
+            {
+                chain = "IK",
+                name = name,
+                frames = frames,
+                minNeighborGap = float.MaxValue,
+                minRodDist = float.MaxValue,
+                minCornerHorizM = float.MaxValue,
+                minCornerStanceKneeDeg = float.MaxValue,
+                maxCornerStanceShinInwardDeg = float.MinValue,
+                minCornerSwingCoreKneeDeg = float.MaxValue,
+                maxCornerSwingCoreShinInwardDeg = float.MinValue,
+                minMidHorizM = float.MaxValue,
+                minMidKneeDeg = float.MaxValue,
+                maxMidShinInwardDeg = float.MinValue,
+            };
             var soles = new float3[6];
             var grounded = new byte[6];
+            var footStates = new LeggedIkFootState[6];
             var tracks = new IkLegTrack[6];
             for (int i = 0; i < 6; i++) tracks[i] = new IkLegTrack();
             var jointSnap = new Quaternion[18];
@@ -883,6 +1242,7 @@ namespace GameLogic.EditorTools
                 }
 
                 totalActiveTime += Mathf.Max(0f, dt);
+                bool hasFootStates = LeggedIkGaitSystem.TryGetFootStates(rig.Key, footStates);
                 Vector3 body = root.position;
                 for (int leg = 0; leg < 6; leg++)
                 {
@@ -1001,6 +1361,33 @@ namespace GameLogic.EditorTools
                     {
                         Vector3 bend = BendNormalLocal(rig, leg);
                         if (Vector3.Dot(bend.normalized, rig.RestBendLocal[leg].normalized) < 0.2f) kneeOk = false;
+
+                        if (rig.Knees[leg] != null && rig.Ankles[leg] != null)
+                        {
+                            Vector3 hl = rig.Model.InverseTransformPoint(rig.Hips[leg].position);
+                            Vector3 kl = rig.Model.InverseTransformPoint(rig.Knees[leg].position);
+                            Vector3 al = rig.Model.InverseTransformPoint(rig.Ankles[leg].position);
+                            EvaluateLegOutreach(hl, kl, al, out float hr, out float kDeg, out float sIn);
+                            string ln = LeggedIkGaitSystem.GetLegName(leg);
+                            bool isMid = ln == "ml" || ln == "mr";
+                            if (isMid)
+                            {
+                                stat.minMidHorizM = Mathf.Min(stat.minMidHorizM, hr);
+                                stat.minMidKneeDeg = Mathf.Min(stat.minMidKneeDeg, kDeg);
+                                stat.maxMidShinInwardDeg = Mathf.Max(stat.maxMidShinInwardDeg, sIn);
+                            }
+                            else if (g)
+                            {
+                                stat.minCornerHorizM = Mathf.Min(stat.minCornerHorizM, hr);
+                                stat.minCornerStanceKneeDeg = Mathf.Min(stat.minCornerStanceKneeDeg, kDeg);
+                                stat.maxCornerStanceShinInwardDeg = Mathf.Max(stat.maxCornerStanceShinInwardDeg, sIn);
+                            }
+                            else if (hasFootStates && footStates[leg].SwingProgress >= 0.25f && footStates[leg].SwingProgress <= 0.75f)
+                            {
+                                stat.minCornerSwingCoreKneeDeg = Mathf.Min(stat.minCornerSwingCoreKneeDeg, kDeg);
+                                stat.maxCornerSwingCoreShinInwardDeg = Mathf.Max(stat.maxCornerSwingCoreShinInwardDeg, sIn);
+                            }
+                        }
                     }
                 }
                 if (!paused)
@@ -1080,15 +1467,15 @@ namespace GameLogic.EditorTools
             MicroReliefSurfaceSampler wave = MicroReliefSurfaceSampler.CreateWave(0.06f, 3.2f);
             var scenarios = new (string Name, int Frames, IkProfile P, bool Terrain, bool CheckSweep, bool CheckLift, float MaxHz, bool CheckSmooth60)[]
             {
-                ("直行 1.6 m/s", 300, (int f, out float dt, out float y) => { dt = FixedDt; y = 0f; return 1.6f; }, false, true, true, 1.10f, true),
-                ("直行 2.2 m/s", 300, (int f, out float dt, out float y) => { dt = FixedDt; y = 0f; return 2.2f; }, false, true, true, 1.45f, true),
-                ("直行 5.6 m/s", 300, (int f, out float dt, out float y) => { dt = FixedDt; y = 0f; return 5.6f; }, false, true, true, 3.35f, true),
+                ("直行 1.6 m/s", 300, (int f, out float dt, out float y) => { dt = FixedDt; y = 0f; return 1.6f; }, false, true, true, 1.15f, true),
+                ("直行 2.2 m/s", 300, (int f, out float dt, out float y) => { dt = FixedDt; y = 0f; return 2.2f; }, false, true, true, 1.55f, true),
+                ("直行 5.6 m/s", 300, (int f, out float dt, out float y) => { dt = FixedDt; y = 0f; return 5.6f; }, false, true, true, 3.80f, true),
                 ("启停 0→5.6→0", 360, (int f, out float dt, out float y) => { dt = FixedDt; y = 0f; return f < 120 ? 5.6f * f / 120f : f < 240 ? 5.6f : Mathf.Max(0f, 5.6f * (330 - f) / 90f); }, false, false, false, 0f, false),
-                ("倒车 -2.0 m/s", 300, (int f, out float dt, out float y) => { dt = FixedDt; y = 0f; return -2.0f; }, false, false, false, 1.45f, false),
+                ("倒车 -2.0 m/s", 300, (int f, out float dt, out float y) => { dt = FixedDt; y = 0f; return -2.0f; }, false, false, false, 1.50f, false),
                 ("原地转向 90°/s", 300, (int f, out float dt, out float y) => { dt = FixedDt; y = 90f; return 0f; }, false, false, false, 0f, false),
                 ("行进转向 2.2 m/s + 90°/s", 300, (int f, out float dt, out float y) => { dt = FixedDt; y = 90f; return 2.2f; }, false, false, false, 0f, false),
                 ("暂停冻结（2.2 m/s 中途 dt=0 × 30 帧）", 180, (int f, out float dt, out float y) => { dt = f >= 90 && f < 120 ? 0f : FixedDt; y = 0f; return 2.2f; }, false, false, false, 0f, false),
-                ("2× 倍速（dt=1/30，2.2 m/s）", 150, (int f, out float dt, out float y) => { dt = 2f * FixedDt; y = 0f; return 2.2f; }, false, false, false, 1.45f, false),
+                ("2× 倍速（dt=1/30，2.2 m/s）", 150, (int f, out float dt, out float y) => { dt = 2f * FixedDt; y = 0f; return 2.2f; }, false, false, false, 1.55f, false),
                 ("起伏地形（波浪 ±0.06 m，2.2 m/s）", 300, (int f, out float dt, out float y) => { dt = FixedDt; y = 0f; return 2.2f; }, true, false, false, 1.60f, false),
             };
             int k = 0;
@@ -1120,6 +1507,22 @@ namespace GameLogic.EditorTools
                         $"OBB隙 {st.minNeighborGap:F3} m（≥{MinNeighborGapM}）、杆距 {st.minRodDist:F3} m（≥{MinRodDistM}）、" +
                         $"连点 {st.rapidReTriggers}、弹跳 {st.phantomBounces}、maxΔ {st.maxJointDeltaDeg:F1}°/Δ² {st.maxJointJerkDeg:F1}° rev[st={st.stanceReversals},sw={st.swingReversals}]" +
                         (string.IsNullOrEmpty(st.note) ? string.Empty : "；" + st.note));
+                    if (s.CheckSmooth60)
+                    {
+                        bool cornerStOk = st.minCornerHorizM >= MinCornerHorizOutreachM
+                            && st.minCornerStanceKneeDeg >= MinCornerStanceKneeDeg
+                            && st.maxCornerStanceShinInwardDeg <= MaxCornerStanceShinInwardDeg;
+                        bool cornerSwOk = st.minCornerSwingCoreKneeDeg < float.MaxValue * 0.5f
+                            && st.minCornerSwingCoreKneeDeg >= MinCornerSwingCoreKneeDeg
+                            && st.maxCornerSwingCoreShinInwardDeg <= MaxCornerSwingCoreShinInwardDeg;
+                        bool midOk = st.minMidHorizM >= MinMidHorizOutreachM
+                            && st.minMidKneeDeg >= MinMidKneeDeg
+                            && st.maxMidShinInwardDeg <= MaxMidShinInwardDeg;
+                        check(cornerStOk && cornerSwOk && midOk,
+                            $"IK 外展防内蜷「{st.name}」：角腿支撑[minH={st.minCornerHorizM:F3}m(≥{MinCornerHorizOutreachM:F2}), minK={st.minCornerStanceKneeDeg:F1}°(≥{MinCornerStanceKneeDeg:F0}°), maxIn={st.maxCornerStanceShinInwardDeg:+0.0;-0.0;0.0}°(≤{MaxCornerStanceShinInwardDeg:F0}°)]、" +
+                            $"角腿摆动核[minK={st.minCornerSwingCoreKneeDeg:F1}°(≥{MinCornerSwingCoreKneeDeg:F0}°), maxIn={st.maxCornerSwingCoreShinInwardDeg:+0.0;-0.0;0.0}°(≤{MaxCornerSwingCoreShinInwardDeg:F0}°)]、" +
+                            $"中腿[minH={st.minMidHorizM:F3}m(≥{MinMidHorizOutreachM:F2}), minK={st.minMidKneeDeg:F1}°(≥{MinMidKneeDeg:F0}°), maxIn={st.maxMidShinInwardDeg:+0.0;-0.0;0.0}°(≤{MaxMidShinInwardDeg:F0}°)]");
+                    }
                 }
                 finally
                 {
@@ -1290,7 +1693,7 @@ namespace GameLogic.EditorTools
                     JitterAccumulator ac = accs[a];
                     float hz = ac.StepHzPerLeg;
                     float sweep = ac.SweepCount > 0 ? ac.SumSweep / ac.SweepCount : 0f;
-                    bool ok = ac.RapidReTriggers == 0 && bounces[a] == 0 && hz <= 1.80f && ac.MaxSoleDriftMm <= 3.0f;
+                    bool ok = ac.RapidReTriggers == 0 && bounces[a] == 0 && hz <= 2.00f && ac.MaxSoleDriftMm <= 3.0f;
                     rep.scenarios.Add(new ScenarioStat
                     {
                         chain = "LabIK",
@@ -1309,7 +1712,7 @@ namespace GameLogic.EditorTools
                         passed = ok,
                     });
                     check(ok,
-                        $"沙盒实景「{terrainNames[a]}」：步频 {hz:F2} Hz（≤1.80）、扫掠 {sweep:F3} m、漂移 {ac.MaxSoleDriftMm:F3} mm（≤3.0）、" +
+                        $"沙盒实景「{terrainNames[a]}」：步频 {hz:F2} Hz（≤2.00）、扫掠 {sweep:F3} m、漂移 {ac.MaxSoleDriftMm:F3} mm（≤3.0）、" +
                         $"连点 {ac.RapidReTriggers}（=0）、弹跳 {bounces[a]}（=0）、maxΔ {Mathf.Max(ac.MaxDTheta[0], Mathf.Max(ac.MaxDTheta[1], ac.MaxDTheta[2])):F1}°、" +
                         $"rev[st={ac.RevStance[0] + ac.RevStance[1] + ac.RevStance[2]},sw={ac.RevSwing[0] + ac.RevSwing[1] + ac.RevSwing[2]}]");
                 }

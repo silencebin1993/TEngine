@@ -202,23 +202,24 @@ namespace BinGames.Presentation
         public const int JointsPerLeg = 3;
         public const int JointsPerUnit = LegCount * JointsPerLeg; // 18
 
-        // 运动学与步态核心标定参数（方案 B 大步幅低频无抖动，已过 1.6/2.2/5.6 m/s、启停、倒车、90°/s 转向、2×、变帧率与四块大起伏地形全量验证）
+        // 运动学与步态核心标定参数（S76 统一舒展口径：双链对齐 sweep=0.76m / crouch=-0.095m / 角腿摆动外绕弧 0.12m）
         private const float FootRingRadius = 1.45f;
         private const float MinHalfStride = 0.340f;
-        private const float CruiseHalfStride = 0.425f; // 平地 1.6~2.2 m/s 稳态跨距 ~0.84~0.85 m，对齐 VAT v2.1 (1.68 m/周期)
-        private const float SprintHalfStrideBonus = 0.009f; // 5.6 m/s 疾跑微扩至 ~0.434 m，步频稳控 <= 3.30 Hz
-        private const float MaxLocalExcursionX = 0.440f;
+        private const float CruiseHalfStride = 0.380f; // 平地 1.6~2.2 m/s 稳态跨距 ~0.76 m，对齐 VAT S76 (1.52 m/周期)
+        private const float SprintHalfStrideBonus = 0.004f; // 5.6 m/s 疾跑微扩至 ~0.384 m（sweep=0.768 m），兼顾 OBB ≥ 0.085 m 与伸展余量
+        private const float MaxLocalExcursionX = 0.395f;
         private const float MinLiftHeight = 0.220f;
         private const float LiftHeightSpeedBonus = 0.016f;
+        private const float CornerSwingOutZ = 0.120f;  // 角腿摆动期横向平滑外绕弧峰值（+0.12m * sin²(πu)，u=0/1 位置与速度归零）
         private const float MinSwingDuration = 0.146f;     // 稳态保 >= 9 帧摆动，根治短摆动关节甩鞭
         private const float TightAccelMinSwingDuration = 0.108f; // 急加速/高伸展防拉断保护下限（仍 >= 6.5 帧，绝不出现 2 帧瞬移甩鞭）
-        private const float MaxSwingDuration = 0.520f;     // 1.6 m/s 慢走保 ~1.00 Hz 沉稳重机甲步频
+        private const float MaxSwingDuration = 0.520f;     // 1.6 m/s 慢走保 ~1.05 Hz 沉稳重机甲步频
         private const float IdleSettleSwingDuration = 0.240f;
         private const float NormalMinStanceDwell = 0.112f; // 硬驻留期（>= 6 帧），彻底根治落地后 <= 4 帧连点抖动
         private const float SprintMinStanceDwell = 0.097f;
         private const float AbsoluteMinStanceDwell = 0.088f; // 极端伸展保护亦保 > 5 帧（60fps 下连点 == 0）
-        private const float CombatCrouchDepth = 0.060f;    // 行走自动微蹲 -60 mm（匹配 VAT v2.1 -50 mm 观感），释放伸展余量
-        private const float RoughTerrainExtraCrouch = 0.085f;
+        private const float CombatCrouchDepth = 0.095f;    // 行走自动微蹲 -95 mm（对齐 VAT S76），释放前后四肢外展余量
+        private const float RoughTerrainExtraCrouch = 0.050f; // 锁定大起伏总下蹲上限 0.095+0.050+0.065 = 0.210 m 不变，保越野腹底净空
         private const float RoughStretchExtraCrouch = 0.065f;
         private const float IdleSpeedThreshold = 0.05f;
         private const float IdleYawRateRadThreshold = 0.034906585f; // 2 deg/s
@@ -915,16 +916,20 @@ namespace BinGames.Presentation
                     float2 swingLocalXZ = math.lerp(ls.SwingStartLocalXZ, ls.SwingTargetLocalXZ, su);
                     float sinArc = math.sin(math.PI * u);
 
-                    // 角腿奇异点温和外避：避免摆动经过髋关节正侧时水平半径过小诱发 hip yaw 猛甩
+                    // S76 角腿摆动平滑外绕弧：+0.12m * sin²(πu)（u=0/1 位置与速度归零，零滑步零撞脚；不被 SafeZMaxAbs 截断）
                     if (c.IsCorner != 0)
                     {
-                        float rr = math.length(swingLocalXZ - c.HipLocalPos.xz);
-                        if (rr < 0.25f)
+                        swingLocalXZ.y += c.SideSignZ * CornerSwingOutZ * (sinArc * sinArc);
+                        float2 fromHipSw = swingLocalXZ - c.HipLocalPos.xz;
+                        float rr = math.length(fromHipSw);
+                        float maxSwingR = (c.UpperLen + c.LowerLen) * ReachSafeFactor;
+                        if (rr > maxSwingR && rr > 1e-5f)
+                        {
+                            swingLocalXZ = c.HipLocalPos.xz + fromHipSw * (maxSwingR / rr);
+                        }
+                        else if (rr < 0.25f)
                         {
                             swingLocalXZ.y += c.SideSignZ * (0.25f - rr) * sinArc;
-                            swingLocalXZ.y = c.SideSignZ > 0f
-                                ? math.min(swingLocalXZ.y, c.SafeZMaxAbs)
-                                : math.max(swingLocalXZ.y, -c.SafeZMaxAbs);
                         }
                     }
 
@@ -2249,7 +2254,7 @@ namespace BinGames.Presentation
             float soleOffsetY = EstimateSoleOffsetY(hipParent, ankle, foot, restAnkleInHull.y);
             float restSoleYInHull = restAnkleInHull.y - soleOffsetY;
 
-            // 自动标定落脚中心 homeLocalPos（与 VAT v2 视觉轮廓对齐：角腿纵向/横向略内收，中腿保外侧通道，全腿 <= 94% 伸展且邻脚净空 >= 0.14m）
+            // 自动标定落脚中心 homeLocalPos（S76 统一舒展口径：对齐 VAT S76，角腿外展至 dx≈±0.400m / dz≈±0.360m，中腿保持外侧独立通道 ±0.765m）
             float rdx = restAnkleInHull.x - hipPos.x;
             float rdz = restAnkleInHull.z - hipPos.z;
             float sideSignZ = hipPos.z >= 0f ? 1f : -1f;
@@ -2261,20 +2266,20 @@ namespace BinGames.Presentation
             float safeZMaxAbs;
             if (isCorner)
             {
-                // 方案 B 角腿通道：纵向外展至 0.748*rdx 确保 0.84~0.86 m 大步距后撤仍位于髋前侧（防剪刀穿模），横向收敛避让中腿通道
-                homeDx = rdx * 0.748f;
-                float rawDz = rdz * 0.445f;
-                homeDz = sideSignZ * math.max(0.185f, math.abs(rawDz));
-                safeZMinAbs = math.abs(hipPos.z) + 0.15f;
-                safeZMaxAbs = math.abs(hipPos.z) + 0.24f;
+                // S76 角腿通道：dx≈±0.400m（0.7385*rdx，sweep=0.76m 后撤仍停在髋前侧 +0.020m），dz≈±0.360m（0.851*rdz，离机身壁 +0.341m）
+                homeDx = rdx * 0.7385f;
+                float rawDz = rdz * 0.851f;
+                homeDz = sideSignZ * math.max(0.355f, math.abs(rawDz));
+                safeZMinAbs = math.abs(hipPos.z) + 0.320f;
+                safeZMaxAbs = math.abs(hipPos.z) + 0.410f;
             }
             else
             {
-                // 方案 B 中腿通道：维持外侧独立通道（与角腿 safeZMaxAbs 留出 0.45 m 横向隔离带，疾跑/急弯 OBB >= 0.06 m、3D 杆距 >= 0.18 m）
+                // S76 中腿通道：微外展至 dz≈±0.765m（1.113*rdz），保证全周期外展美感并与角腿维持安全 OBB / 3D 杆距隔离
                 homeDx = rdx;
-                homeDz = rdz * 1.035f;
-                safeZMinAbs = math.abs(hipPos.z) + 0.69f;
-                safeZMaxAbs = math.abs(hipPos.z) + 0.80f;
+                homeDz = rdz * 1.113f;
+                safeZMinAbs = math.abs(hipPos.z) + 0.735f;
+                safeZMaxAbs = math.abs(hipPos.z) + 0.845f;
             }
 
             float3 homeLocal = new float3(hipPos.x + homeDx, restSoleYInHull, hipPos.z + homeDz);
