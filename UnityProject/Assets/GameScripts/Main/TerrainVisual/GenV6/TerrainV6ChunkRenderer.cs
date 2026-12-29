@@ -23,7 +23,7 @@ namespace BinGames.TerrainVisual.GenV6
         public const string PropIndirectShaderName = "BinGames/Terrain/PlanetPropIndirectV6";
         public const string DecalShaderName = "BinGames/Terrain/PlanetDecalV6";
 
-        public const int MaxIndirectInstances = 16384;
+        public const int MaxIndirectInstances = 32768;
         public const int MaxIndirectBuckets = 40;
         private const int DefaultBucketInitialCapacity = 256;
 

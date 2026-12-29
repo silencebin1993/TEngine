@@ -681,7 +681,7 @@ namespace BinGames.Sim.TerrainGenV6
             if (isOcean) biome = planet.OceanBiomeId;
 
             // 扫描本地已排序 Zone：区分连续生态权重、领地柔化、城镇、地基、水域、弯曲道路
-            float patchStartEnv = TerrainV6FastNoise.QuinticSmoothstep(24.0f, 44.0f, distCore) * landMask;
+            float patchStartEnv = TerrainV6FastNoise.QuinticSmoothstep(12.0f, 26.0f, distCore) * landMask;
             float patchJungleW = 0f;
             float patchMeadowW = 0f;
             float patchDesertW = 0f;

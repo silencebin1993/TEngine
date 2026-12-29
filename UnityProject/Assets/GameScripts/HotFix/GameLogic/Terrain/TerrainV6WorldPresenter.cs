@@ -64,7 +64,7 @@ namespace GameLogic.Terrain
         public const int TotalActiveBuckets = 34;
         private const int ChunkDetailSlotCount = 24; // 0..15=Trim/Decal/Scatter, 16..17=Grass(20..21), 18..21=Linear(22..25), 22=Bank(27), 23=Boulder(33)
         private const int MaxActiveChunksCached = 512;
-        private const int PerBucketByteCap = 16384 * 32; // 与 TerrainV6ChunkRenderer.MaxIndirectInstances 一致
+        private const int PerBucketByteCap = TerrainV6ChunkRenderer.MaxIndirectInstances * 32; // 与 TerrainV6ChunkRenderer.MaxIndirectInstances 严格同步
         private readonly Dictionary<long, ChunkDetailCache> _chunkDetails = new Dictionary<long, ChunkDetailCache>();
         private readonly Stack<ChunkDetailCache> _chunkDetailPool = new Stack<ChunkDetailCache>();
         private readonly byte[] _bucketUploadScratch = new byte[PerBucketByteCap];
@@ -116,7 +116,8 @@ namespace GameLogic.Terrain
                 for (int i = 0; i < ChunkDetailSlotCount; i++)
                 {
                     int cap = i == BucketDecalIndex ? 256
-                        : (i >= 16 && i < 18) ? 256   // Grass/Reeds
+                        : i == 16 ? 640               // MeadowGrassPatch 宽润纯 3D 实体草海
+                        : i == 17 ? 256               // ShoreReeds 河岸立体芦苇
                         : (i >= 18 && i < 22) ? 96    // Linear barriers/walls/sandbags/wrecks
                         : (i >= 22) ? 80              // EarthRiverBank / RiverBoulder
                         : (i < 7 ? 128 : 96);         // Trim / Scatter

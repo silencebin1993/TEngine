@@ -1191,7 +1191,7 @@ namespace BinGames.Sim.TerrainGenV6
             OutBanks.Clear();
             OutRiverBoulders.Clear();
             int cap = Lod == TerrainV6LodLevel.Lod0_Full32 ? 96 : (Lod == TerrainV6LodLevel.Lod1_Half16 ? 16 : 0);
-            int grassCap = Lod == TerrainV6LodLevel.Lod0_Full32 ? 380 : (Lod == TerrainV6LodLevel.Lod1_Half16 ? 84 : 0);
+            int grassCap = Lod == TerrainV6LodLevel.Lod0_Full32 ? 580 : (Lod == TerrainV6LodLevel.Lod1_Half16 ? 96 : 0);
             int linearCap = Lod == TerrainV6LodLevel.Lod0_Full32 ? 64 : (Lod == TerrainV6LodLevel.Lod1_Half16 ? 16 : 0);
             int bankCap = Lod == TerrainV6LodLevel.Lod0_Full32 ? 6 : (Lod == TerrainV6LodLevel.Lod1_Half16 ? 2 : 0);
             int boulderCap = Lod == TerrainV6LodLevel.Lod0_Full32 ? 64 : (Lod == TerrainV6LodLevel.Lod1_Half16 ? 16 : 0);
@@ -1297,7 +1297,7 @@ namespace BinGames.Sim.TerrainGenV6
 
                     if (OutGrass.Length < grassCap)
                     {
-                        EmitCellGrass(code, biomeId, flags, cellX, y, cellZ, slopeGrade, roadMask, waterDepth, isOcean, forestMask, distCoreSq, h, wear);
+                        EmitCellGrass(code, biomeId, flags, cellX, y, cellZ, normalWS, slopeGrade, roadMask, waterDepth, isOcean, forestMask, distCoreSq, iSeed, h, wear);
                     }
 
                     if (OutLinear.Length < linearCap)
@@ -1618,47 +1618,80 @@ namespace BinGames.Sim.TerrainGenV6
             float x,
             float y,
             float z,
+            float3 normalWS,
             float slopeGrade,
             float roadMask,
             float waterDepth,
             byte isOcean,
             float forestMask,
             float distCoreSq,
+            int iSeed,
             uint h,
             byte wear)
         {
-            if (distCoreSq < 12f * 12f) return;
+            if (distCoreSq < 6.5f * 6.5f) return;
             if ((flags & (TacticalFlagBits.NoPropScatter | TacticalFlagBits.MainCorridor | TacticalFlagBits.LandmarkFootprint | TacticalFlagBits.ArenaFloor)) != 0) return;
-            if (code == TerrainCodeV6.Road || code == TerrainCodeV6.Cliff || code == TerrainCodeV6.CoverWall || roadMask > 0.22f || slopeGrade > 0.40f) return;
+            if (code == TerrainCodeV6.Road || code == TerrainCodeV6.Cliff || code == TerrainCodeV6.CoverWall || roadMask > 0.24f || slopeGrade > 0.42f) return;
 
-            uint roll = (h >> 8) & 0xFFu;
-            float jx = (((h >> 12) & 0x3Fu) / 63f - 0.5f) * 1.15f;
-            float jz = (((h >> 18) & 0x3Fu) / 63f - 0.5f) * 1.15f;
-            float yaw = (h & 0xFFu) * (360f / 256f);
+            float invNy = 1.0f / math.max(normalWS.y, 0.35f);
+            float distCore = math.sqrt(distCoreSq);
+            float coreFade = math.saturate((distCore - 6.5f) / 4.5f);
+            float edgeFade = math.saturate((0.24f - roadMask) / 0.16f) * math.saturate((0.38f - slopeGrade) / 0.16f) * coreFade;
 
-            // 内陆河湖岸带密集芦苇（避开咸水海滩）
+            // 内陆河湖岸带茂密纯 3D 立体芦苇（Lod0 每格点错落 2 簇，法线斜率投影贴地）
             if (isOcean == 0 && waterDepth >= -0.88f && waterDepth <= -0.02f && (code == TerrainCodeV6.Coast || code == TerrainCodeV6.Buildable))
             {
-                if (roll <= 185u)
+                int reedEmit = Lod == TerrainV6LodLevel.Lod0_Full32 ? 2 : 1;
+                for (int ri = 0; ri < reedEmit; ri++)
                 {
-                    float sc = 0.85f + ((h >> 24) & 0x0Fu) * 0.030f;
-                    AddInstanceYaw(ref OutGrass, new float3(x + jx * 0.6f, y - 0.04f, z + jz * 0.6f), yaw, sc, sc, sc, TerrainGrassArchetypeV6.ShoreReeds, biomeId, 0, wear, TerrainPropPackV6.KindFlagGrass);
+                    uint rh = TerrainV6Math.Hash(h, (uint)(ri + 1), 0u, 0x52454544u);
+                    if (((rh >> 8) & 0xFFu) > 205u) continue;
+                    float ox = (((rh >> 12) & 0x3Fu) / 63f - 0.5f) * 1.15f;
+                    float oz = (((rh >> 18) & 0x3Fu) / 63f - 0.5f) * 1.15f;
+                    float subY = y - (normalWS.x * ox + normalWS.z * oz) * invNy;
+                    float yaw = (rh & 0xFFu) * (360f / 256f);
+                    float sc = 0.86f + ((rh >> 24) & 0x0Fu) * 0.028f;
+                    byte subWear = (byte)((rh >> 16) & 0xFFu);
+                    AddInstanceYaw(ref OutGrass, new float3(x + ox, subY - 0.03f, z + oz), yaw, sc, sc, sc, TerrainGrassArchetypeV6.ShoreReeds, biomeId, 0, subWear, TerrainPropPackV6.KindFlagGrass);
                 }
                 return;
             }
 
             if (waterDepth > -0.10f || code != TerrainCodeV6.Buildable) return;
 
-            // 大片风动草海（TemperateValley / OvergrownJungle 高密度铺满；ReturnValley 湿润缓坡适度铺展）
             bool isTemp = biomeId == BiomeIdV6.TemperateValley;
             bool isJungle = biomeId == BiomeIdV6.OvergrownJungle;
             bool isReturn = biomeId == BiomeIdV6.ReturnValley;
-            uint threshold = isTemp ? 245u : (isJungle ? 215u : (isReturn && forestMask > -0.18f ? 175u : 0u));
-            if (threshold > 0u && roll <= threshold)
+            if (!isTemp && !isJungle && !(isReturn && forestMask > -0.22f)) return;
+
+            // 连续聚簇起伏场（斑块中心高密茂盛，边缘与路边自然变矮缩小融进草皮）
+            float clump = TerrainV6FastNoise.OpenSimplex2S(iSeed ^ 0x47524153, x * 0.085f, z * 0.085f) * 0.5f + 0.5f;
+            int emitCount;
+            if (Lod == TerrainV6LodLevel.Lod0_Full32)
             {
-                float scXZ = 1.05f + ((h >> 24) & 0x0Fu) * 0.025f;
-                float scY = 0.84f + ((h >> 20) & 0x0Fu) * 0.032f;
-                AddInstanceYaw(ref OutGrass, new float3(x + jx, y - 0.04f, z + jz), yaw, scXZ, scY, scXZ, TerrainGrassArchetypeV6.MeadowGrassPatch, biomeId, 0, wear, TerrainPropPackV6.KindFlagGrass);
+                emitCount = isTemp ? (clump > 0.35f ? 3 : 2)
+                    : (isJungle ? 2 : (clump > 0.40f ? 2 : 1));
+            }
+            else
+            {
+                emitCount = (isTemp || (isJungle && clump > 0.35f)) ? 1 : 0;
+            }
+
+            // 黄金角 + 分层防重叠抖动，配合宽润 2.0m 级大簇无缝覆盖草原
+            float baseAng = (h & 0xFFu) * (6.2831853f / 256.0f);
+            for (int si = 0; si < emitCount; si++)
+            {
+                uint sh = TerrainV6Math.Hash(h, (uint)(si + 1), (uint)wear, 0x47524153u);
+                float ang = baseAng + si * 2.3999632f;
+                float rad = emitCount == 1 ? 0f : (0.58f + (((sh >> 4) & 0x0Fu) / 15f) * 0.42f);
+                float ox = (emitCount == 1 ? 0f : math.cos(ang) * rad) + (((sh >> 12) & 0x3Fu) / 63f - 0.5f) * (emitCount == 1 ? 1.15f : 0.48f);
+                float oz = (emitCount == 1 ? 0f : math.sin(ang) * rad) + (((sh >> 18) & 0x3Fu) / 63f - 0.5f) * (emitCount == 1 ? 1.15f : 0.48f);
+                float subY = y - (normalWS.x * ox + normalWS.z * oz) * invNy;
+                float yaw = (sh & 0xFFu) * (360f / 256f);
+                float scXZ = (1.02f + ((sh >> 24) & 0x0Fu) * 0.0226f) * math.lerp(0.84f, 1.06f, edgeFade);
+                float scY = (0.84f + ((sh >> 20) & 0x0Fu) * 0.028f) * math.lerp(0.55f, 1.15f, clump) * math.lerp(0.42f, 1.0f, edgeFade);
+                byte subWear = (byte)((sh >> 8) & 0xFFu);
+                AddInstanceYaw(ref OutGrass, new float3(x + ox, subY - 0.03f, z + oz), yaw, scXZ, scY, scXZ, TerrainGrassArchetypeV6.MeadowGrassPatch, biomeId, 0, subWear, TerrainPropPackV6.KindFlagGrass);
             }
         }
 
@@ -2216,7 +2249,7 @@ namespace BinGames.Sim.TerrainGenV6
             _tmpTrims = new NativeList<TerrainPropInstance>(256, Allocator.Persistent);
             _tmpDecals = new NativeList<TerrainPropInstance>(128, Allocator.Persistent);
             _tmpScatter = new NativeList<TerrainPropInstance>(128, Allocator.Persistent);
-            _tmpGrass = new NativeList<TerrainPropInstance>(256, Allocator.Persistent);
+            _tmpGrass = new NativeList<TerrainPropInstance>(640, Allocator.Persistent);
             _tmpLinear = new NativeList<TerrainPropInstance>(96, Allocator.Persistent);
             _tmpBanks = new NativeList<TerrainPropInstance>(64, Allocator.Persistent);
             _tmpRiverBoulders = new NativeList<TerrainPropInstance>(80, Allocator.Persistent);

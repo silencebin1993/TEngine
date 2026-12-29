@@ -164,6 +164,9 @@ namespace BinGames.Editor.QA.Terrain
                 SyncAndApplyDay(presenter, sun, cam, startLook, true);
                 totalMagenta += CaptureViewSafe(cam, rt, readTex, startLook, startLook + new Vector3(-34f, 28f, -38f),
                     Path.Combine(OutputDir, "01_natural_valley_cliff.png"), presenter, out float lumDay);
+                float dayEmissiveAvg = MeasureBrightBlueCenter(readTex);
+                // 拍完 01 立即隐藏测试用白盒发光探针，防止 02/03 左上角穿帮
+                emissiveAnchorRoot.SetActive(false);
 
                 // ── 02：干旱荒漠废墟城镇（TownId=0） ──
                 SyncAndApplyDay(presenter, sun, cam, town0Pos, true);
@@ -176,14 +179,11 @@ namespace BinGames.Editor.QA.Terrain
                     Path.Combine(OutputDir, "03_jungle_overgrown_town.png"), presenter, out _);
 
                 // ── 04：深夜 00:30 自发光保留对比（硬门禁 nightEmissiveRatio >= 0.90） ──
+                emissiveAnchorRoot.SetActive(true);
                 SyncAndApplyDay(presenter, sun, cam, startLook, false);
                 totalMagenta += CaptureViewSafe(cam, rt, readTex, startLook, startLook + new Vector3(-34f, 28f, -38f),
                     Path.Combine(OutputDir, "04_night_emission_check.png"), presenter, out float lumNight, out float nightEmissiveAvg);
 
-                // 补采白天发光区亮度，随后隐藏测试用白盒发光探针（严防污染 ss_02 与 rts_01 实拍）
-                SyncAndApplyDay(presenter, sun, cam, startLook, true);
-                RenderCameraToTex(cam, rt, readTex, startLook, ClampCameraPos(presenter, startLook + new Vector3(-34f, 28f, -38f)), presenter);
-                float dayEmissiveAvg = MeasureBrightBlueCenter(readTex);
                 float emissiveRatio = dayEmissiveAvg > 0.01f ? nightEmissiveAvg / dayEmissiveAvg : 1f;
                 emissiveAnchorRoot.SetActive(false);
 
@@ -326,11 +326,12 @@ namespace BinGames.Editor.QA.Terrain
                 Directory.CreateDirectory(ssDir);
                 try
                 {
-                    // 1. 草原 + 林缘 + 轻吉卜力树冠与风动草海
+                    // 1. 开阔温带草原 + 林缘低角度贴地特写（锚定 (-14, 25) 避开高架铁路桥，专门检验纯 3D 立体草叶与融地效果）
                     cam.orthographic = false;
                     cam.fieldOfView = 38f;
-                    SyncAndApplyDay(presenter, sun, cam, grassLook, true, viewRadius: 5);
-                    totalMagenta += CaptureViewRaw(cam, rt, readTex, grassLook, grassLook + new Vector3(-16f, 11.5f, -18f),
+                    Vector3 meadowLowLook = new Vector3(-14f, SampleRenderGroundY(presenter, -14f, 25f), 25f);
+                    SyncAndApplyDay(presenter, sun, cam, meadowLowLook, true, viewRadius: 5);
+                    totalMagenta += CaptureViewRaw(cam, rt, readTex, meadowLowLook, meadowLowLook + new Vector3(-10f, 5.2f, -11.5f),
                         Path.Combine(ssDir, "ss_01_grass_ghibli_closeup.png"), presenter, out _);
 
                     // 2. 带标线公路 + 废墟镇主街与沿路线性套件（正对真实 town0Pos，无白盒探针与香肠死胡同）
@@ -420,7 +421,7 @@ namespace BinGames.Editor.QA.Terrain
                         panLook + new Vector3(-56f, 64f, -58f),
                         Path.Combine(upDir, "up_03_town_to_prairie_panorama.png"), presenter, out _);
 
-                    // 4. up_04：近景肉鸽视角锚定真实弯曲主河谷段（带鹅卵石浅滩 + 金橄榄牧草毯 + 灰白圆石，避开小圆池塘）
+                    // 4. up_04：近景肉鸽视角锚定真实弯曲主河谷段（带鹅卵石浅滩 + 纯3D立体草原 + 灰白圆石）
                     cam.orthographic = true;
                     cam.orthographicSize = 11.5f;
                     Vector3 prairieBase = bridgeLook + bridgeRiverTangent * 22f;
@@ -429,6 +430,15 @@ namespace BinGames.Editor.QA.Terrain
                     totalMagenta += CaptureViewRaw(cam, rt, readTex, prairieLook,
                         prairieLook + new Vector3(-34f, 40f, -34f),
                         Path.Combine(upDir, "up_04_prairie_valley_closeup.png"), presenter, out _);
+
+                    // 5. up_05：1:1 复刻用户反馈截图机位（seed=20261228, (-14, 25), 17:17 暖金, 约 52° 斜俯视）
+                    cam.orthographic = false;
+                    cam.fieldOfView = 42f;
+                    Vector3 userMeadowLook = new Vector3(-14f, SampleRenderGroundY(presenter, -14f, 25f), 25f);
+                    SyncAndApplyDay(presenter, sun, cam, userMeadowLook, true, viewRadius: 5);
+                    totalMagenta += CaptureViewRaw(cam, rt, readTex, userMeadowLook,
+                        userMeadowLook + new Vector3(0f, 16.5f, -12.5f),
+                        Path.Combine(upDir, "up_05_user_view_meadow_verify.png"), presenter, out _);
                 }
                 finally
                 {
@@ -444,7 +454,7 @@ namespace BinGames.Editor.QA.Terrain
                               $"  \"shots_count\": 12,\n" +
                               $"  \"dual_cam_shots_count\": 9,\n" +
                               $"  \"sudden_strike_shots_count\": 4,\n" +
-                              $"  \"urban_prairie_shots_count\": 4,\n" +
+                              $"  \"urban_prairie_shots_count\": 5,\n" +
                               $"  \"active_chunks\": {presenter.ActiveChunkCount},\n" +
                               $"  \"active_buckets\": {presenter.Renderer.ActiveBucketCount},\n" +
                               $"  \"trim_instances\": {presenter.LastTrimInstanceCount},\n" +

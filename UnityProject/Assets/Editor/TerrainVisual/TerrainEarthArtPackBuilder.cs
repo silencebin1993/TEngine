@@ -30,6 +30,7 @@ namespace BinGames.Editor.TerrainVisual
         public const string WaterShader = "BinGames/Terrain/PlanetWaterV6";
         public const string PropShader = "BinGames/Terrain/PlanetPropIndirectV6";
         public const string FoliageShader = "BinGames/Terrain/PlanetFoliageV6";
+        public const string GrassShader = "BinGames/Terrain/PlanetGrassV6";
         public const string DecalShader = "BinGames/Terrain/PlanetDecalV6";
 
         [Serializable]
@@ -312,7 +313,6 @@ namespace BinGames.Editor.TerrainVisual
             Texture2D folNrm = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Props/env_earth_foliage_atlas_nrm.png");
             Texture2D folMs = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Props/env_earth_foliage_atlas_ms_ao.png");
             Material foliageAlphaMat = null;
-            Material grassSeaMat = null;
             if (folAlb != null)
             {
                 foliageAlphaMat = CreateOrUpdateMat(EarthRoot + "/ter_earth_foliage_alpha_mat.mat", FoliageShader, mat =>
@@ -326,7 +326,7 @@ namespace BinGames.Editor.TerrainVisual
                     mat.SetFloat("_Metallic", 0.0f);
                     mat.SetFloat("_BumpScale", 0.80f);
                     mat.SetFloat("_AlphaClip", 1.0f);
-                    mat.SetFloat("_Cutoff", 0.36f);
+                    mat.SetFloat("_AlphaCutoff", 0.36f);
                     mat.SetFloat("_Cull", 0.0f);
                     mat.SetFloat("_GrassDistanceFade", 0.0f);
                     mat.SetVector("_WindDirection", new Vector4(0.82f, 0.57f, 0.14f, 0.0f));
@@ -346,44 +346,44 @@ namespace BinGames.Editor.TerrainVisual
                     mat.SetFloat("_WaterLevelY", -0.45f);
                     mat.EnableKeyword("_TERRAIN_INDIRECT_BUFFER");
                 });
-                grassSeaMat = CreateOrUpdateMat(EarthRoot + "/ter_earth_grass_sea_mat.mat", FoliageShader, mat =>
-                {
-                    mat.SetTexture("_BaseMap", folAlb);
-                    mat.SetColor("_BaseColor", new Color(0.98f, 1.0f, 0.94f, 1.0f));
-                    if (folNrm != null) mat.SetTexture("_BumpMap", folNrm);
-                    if (folMs != null) mat.SetTexture("_MetallicGlossMap", folMs);
-                    mat.SetFloat("_UseMetallicGlossMap", folMs != null ? 1.0f : 0.0f);
-                    mat.SetFloat("_Smoothness", 0.18f);
-                    mat.SetFloat("_Metallic", 0.0f);
-                    mat.SetFloat("_BumpScale", 0.72f);
-                    mat.SetFloat("_AlphaClip", 1.0f);
-                    mat.SetFloat("_Cutoff", 0.34f);
-                    mat.SetFloat("_Cull", 0.0f);
-                    mat.SetFloat("_GrassDistanceFade", 1.0f);
-                    mat.SetFloat("_GrassFadeNear", 48.0f);
-                    mat.SetFloat("_GrassFadeFar", 92.0f);
-                    mat.SetVector("_WindDirection", new Vector4(0.82f, 0.57f, 0.14f, 0.0f));
-                    mat.SetFloat("_WindSpeed", 1.65f);
-                    mat.SetFloat("_WindStrength", 0.18f);
-                    mat.SetFloat("_FlutterSpeed", 4.6f);
-                    mat.SetFloat("_FlutterStrength", 0.036f);
-                    mat.SetFloat("_WindAnchorHeight", 0.08f);
-                    mat.SetColor("_TranslucencyColor", new Color(0.70f, 0.82f, 0.30f, 1.0f));
-                    mat.SetFloat("_TranslucencyStrength", 0.65f);
-                    mat.SetFloat("_TranslucencyPower", 2.4f);
-                    mat.SetColor("_CanopyTipTint", new Color(1.14f, 1.14f, 0.96f, 1.0f));
-                    mat.SetFloat("_CanopyBaseShade", 0.84f);
-                    mat.SetFloat("_VariationStrength", 0.18f);
-                    mat.SetFloat("_GroundBlendHeight", 0.18f);
-                    mat.SetFloat("_GroundBlendStrength", 0.28f);
-                    mat.SetFloat("_WaterLevelY", -0.45f);
-                    mat.EnableKeyword("_TERRAIN_INDIRECT_BUFFER");
-                });
             }
             else
             {
-                log.Add("未找到 env_earth_foliage_atlas_albedo.png，FoliageAlphaMaterial/GrassSeaMaterial 暂保持 null");
+                log.Add("未找到 env_earth_foliage_atlas_albedo.png，FoliageAlphaMaterial 暂保持 null");
             }
+
+            // 《原神》级纯 3D 实体立体草海专属材质（PlanetGrassV6：0 纸片、0 DepthNormals 黑沟、0 自投影脏条）
+            Material grassSeaMat = CreateOrUpdateMat(EarthRoot + "/ter_earth_grass_sea_mat.mat", GrassShader, mat =>
+            {
+                mat.SetFloat("_UseIndirectBuffer", 1.0f);
+                mat.SetFloat("_GrassFadeNear", 42.0f);
+                mat.SetFloat("_GrassFadeFar", 88.0f);
+                mat.SetFloat("_OrthoFadeNear", 20.0f);
+                mat.SetFloat("_OrthoFadeFar", 42.0f);
+                mat.SetColor("_TempRootColor", new Color(0.395f, 0.488f, 0.325f, 1.0f));
+                mat.SetColor("_TempMidColor", new Color(0.355f, 0.525f, 0.262f, 1.0f));
+                mat.SetColor("_TempTipColor", new Color(0.565f, 0.675f, 0.302f, 1.0f));
+                mat.SetColor("_JungleRootColor", new Color(0.315f, 0.412f, 0.278f, 1.0f));
+                mat.SetColor("_JungleTipColor", new Color(0.435f, 0.568f, 0.285f, 1.0f));
+                mat.SetColor("_AridRootColor", new Color(0.465f, 0.445f, 0.315f, 1.0f));
+                mat.SetColor("_AridTipColor", new Color(0.610f, 0.560f, 0.365f, 1.0f));
+                mat.SetFloat("_RootGroundBlend", 0.90f);
+                mat.SetFloat("_FlowerDensity", 0.22f);
+                mat.SetVector("_WindDirection", new Vector4(0.82f, 0.57f, 0.13f, 0.08f));
+                mat.SetFloat("_WindSpeed", 1.55f);
+                mat.SetFloat("_WindStrength", 0.20f);
+                mat.SetFloat("_FlutterSpeed", 4.4f);
+                mat.SetFloat("_FlutterStrength", 0.032f);
+                mat.SetColor("_WindWaveCrestTint", new Color(1.16f, 1.13f, 0.88f, 1.0f));
+                mat.SetFloat("_GhibliWrap", 0.62f);
+                mat.SetColor("_ShadowTintColor", new Color(0.28f, 0.40f, 0.34f, 1.0f));
+                mat.SetColor("_TranslucencyColor", new Color(0.72f, 0.86f, 0.34f, 1.0f));
+                mat.SetFloat("_TranslucencyStrength", 0.58f);
+                mat.SetFloat("_Smoothness", 0.18f);
+                mat.SetFloat("_NormalUpBlend", 0.24f);
+                mat.SetFloat("_WaterLevelY", -0.45f);
+                mat.EnableKeyword("_TERRAIN_INDIRECT_BUFFER");
+            });
 
             Texture2D linAlb = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Props/env_earth_linear_atlas_albedo.png");
             Texture2D linNrm = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Props/env_earth_linear_atlas_nrm.png");
