@@ -240,12 +240,85 @@ namespace BinGames.Editor.QA.Terrain
                     WorldTerrainOverlay.GenV6BuildableSampler = prevBuildSampler;
                 }
 
+                // ── 方案 1 新增：双镜头三档地表验收（G:/AI-Work/Output/terrain-pcg-showcase/dual-cam/） ──
+                // 包含 5 张近景肉鸽正交直控特写 (orthoSize 10~12m) + 1 张透视贴地特写对比 + 3 张高空 RTS 战略全景 (orthoSize 38~44m)
+                string dualCamDir = Path.Combine(OutputDir, "dual-cam");
+                Directory.CreateDirectory(dualCamDir);
+
+                Vector3 oreCracksLook = new Vector3(51f, SampleRenderGroundY(presenter, 51f, 71f), 71f);
+                Vector3 riverbankLook = LocateRiverbankPebbleSpot(plan, presenter, seamLakeLook);
+                Vector3 beachWetLook = LocateBeachWetSandSpot(plan, presenter, bayLook);
+
+                try
+                {
+                    // (A) 1 张透视极近贴地特写对比（验证 POM 立体碎石/柏油颗粒与零糊图）
+                    cam.orthographic = false;
+                    cam.fieldOfView = 38f;
+                    SyncAndApplyDay(presenter, sun, cam, roadLook, true);
+                    totalMagenta += CaptureViewRaw(cam, rt, readTex, roadLook, roadLook + new Vector3(-6.8f, 6.4f, -7.2f),
+                        Path.Combine(dualCamDir, "rogue_00_persp_closeup.png"), presenter, out _);
+
+                    // (B) 5 张近景肉鸽正交直控特写（orthographic=true, orthoSize=10.5~11.5m，模拟正式游戏直控俯视视角）
+                    cam.orthographic = true;
+                    Vector3 rogueOrthoOff = new Vector3(-34f, 44f, -34f);
+
+                    cam.orthographicSize = 10.5f;
+                    SyncAndApplyDay(presenter, sun, cam, roadLook, true);
+                    totalMagenta += CaptureViewRaw(cam, rt, readTex, roadLook, roadLook + rogueOrthoOff,
+                        Path.Combine(dualCamDir, "rogue_01_desert_road.png"), presenter, out _);
+
+                    cam.orthographicSize = 11.0f;
+                    SyncAndApplyDay(presenter, sun, cam, oreCracksLook, true);
+                    totalMagenta += CaptureViewRaw(cam, rt, readTex, oreCracksLook, oreCracksLook + rogueOrthoOff,
+                        Path.Combine(dualCamDir, "rogue_02_ore_cracks.png"), presenter, out _);
+
+                    cam.orthographicSize = 11.0f;
+                    SyncAndApplyDay(presenter, sun, cam, grassLook, true);
+                    totalMagenta += CaptureViewRaw(cam, rt, readTex, grassLook, grassLook + rogueOrthoOff,
+                        Path.Combine(dualCamDir, "rogue_03_grassland_soil.png"), presenter, out _);
+
+                    cam.orthographicSize = 10.5f;
+                    SyncAndApplyDay(presenter, sun, cam, riverbankLook, true);
+                    totalMagenta += CaptureViewRaw(cam, rt, readTex, riverbankLook, riverbankLook + rogueOrthoOff,
+                        Path.Combine(dualCamDir, "rogue_04_riverbank_pebbles.png"), presenter, out _);
+
+                    cam.orthographicSize = 11.5f;
+                    SyncAndApplyDay(presenter, sun, cam, beachWetLook, true);
+                    totalMagenta += CaptureViewRaw(cam, rt, readTex, beachWetLook, beachWetLook + rogueOrthoOff,
+                        Path.Combine(dualCamDir, "rogue_05_beach_wet_sand.png"), presenter, out _);
+
+                    // (C) 3 张高空 RTS 战略全景（orthographic=true, orthoSize=40~44m，viewRadius=6 保全景铺满无裁边）
+                    Vector3 rtsOrthoOff = new Vector3(-68f, 92f, -68f);
+
+                    cam.orthographicSize = 42.0f;
+                    SyncAndApplyDay(presenter, sun, cam, town0Pos, true, viewRadius: 6);
+                    totalMagenta += CaptureViewRaw(cam, rt, readTex, town0Pos, town0Pos + rtsOrthoOff,
+                        Path.Combine(dualCamDir, "rts_01_desert_town_macro.png"), presenter, out _);
+
+                    cam.orthographicSize = 42.0f;
+                    SyncAndApplyDay(presenter, sun, cam, grassLook, true, viewRadius: 6);
+                    totalMagenta += CaptureViewRaw(cam, rt, readTex, grassLook, grassLook + rtsOrthoOff,
+                        Path.Combine(dualCamDir, "rts_02_grassland_jungle_macro.png"), presenter, out _);
+
+                    cam.orthographicSize = 44.0f;
+                    Vector3 rtsBayLook = new Vector3(bayLook.x + 12f, Mathf.Max(bayLook.y, 0f), bayLook.z - 8f);
+                    SyncAndApplyDay(presenter, sun, cam, rtsBayLook, true, viewRadius: 6);
+                    totalMagenta += CaptureViewRaw(cam, rt, readTex, rtsBayLook, rtsBayLook + rtsOrthoOff,
+                        Path.Combine(dualCamDir, "rts_03_mountain_bay_macro.png"), presenter, out _);
+                }
+                finally
+                {
+                    cam.orthographic = false;
+                    cam.fieldOfView = 38f;
+                }
+
                 // 切回原点汇总基准统计
                 SyncAndApplyDay(presenter, sun, cam, startLook, true);
 
                 string json = "{\n" +
                               $"  \"seed\": {ShowcaseSeed},\n" +
                               $"  \"shots_count\": 12,\n" +
+                              $"  \"dual_cam_shots_count\": 9,\n" +
                               $"  \"active_chunks\": {presenter.ActiveChunkCount},\n" +
                               $"  \"active_buckets\": {presenter.Renderer.ActiveBucketCount},\n" +
                               $"  \"trim_instances\": {presenter.LastTrimInstanceCount},\n" +
@@ -283,15 +356,80 @@ namespace BinGames.Editor.QA.Terrain
             }
         }
 
-        private static void SyncAndApplyDay(TerrainV6WorldPresenter presenter, Light sun, Camera cam, Vector3 focus, bool isDay)
+        private static void SyncAndApplyDay(TerrainV6WorldPresenter presenter, Light sun, Camera cam, Vector3 focus, bool isDay, int viewRadius = 4)
         {
-            presenter.SyncWindow(focus, 4, isDay ? 0.72f : 0.02f, 0.016f, true, sun);
+            presenter.SyncWindow(focus, viewRadius, isDay ? 0.72f : 0.02f, 0.016f, true, sun);
             presenter.Atmosphere.ApplyToScene(sun, cam, overrideFog: true, overrideSun: true, ambientScale: 1.0f);
             Shader.SetGlobalFloat("_GlobalWetness", 0f);
             Shader.SetGlobalFloat("_PL_Wetness", 0f);
             Shader.SetGlobalFloat("_PL_Frost", 0f);
             Shader.SetGlobalFloat("_GlobalSilenceDesaturation", 0f);
             Shader.SetGlobalVector("_TerrainViewOriginOffset", Vector4.zero);
+        }
+
+        private static Vector3 LocateRiverbankPebbleSpot(TerrainV6MacroPlan plan, TerrainV6WorldPresenter presenter, Vector3 fallback)
+        {
+            float bestScore = -1e6f;
+            Vector3 best = fallback;
+            for (int dz = -24; dz <= 24; dz += 3)
+            {
+                for (int dx = -24; dx <= 24; dx += 3)
+                {
+                    float wx = fallback.x + dx;
+                    float wz = fallback.z + dz;
+                    ContinuousTerrainSample s = TerrainV6ContinuousField.Sample(plan, wx, wz);
+                    // 优先挑选紧贴水际的浅滩鹅卵石岸线（-0.25m <= WaterDepth <= +0.25m）
+                    if (s.WaterDepth < -0.35f || s.WaterDepth > 0.30f) continue;
+                    float score = 15f - Mathf.Abs(s.WaterDepth) * 28f - s.SlopeGrade * 6f;
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        best = new Vector3(wx, Mathf.Max(SampleRenderGroundY(presenter, wx, wz), TerrainV6Const.DefaultWaterLevelY), wz);
+                    }
+                }
+            }
+            return best;
+        }
+
+        private static Vector3 LocateBeachWetSandSpot(TerrainV6MacroPlan plan, TerrainV6WorldPresenter presenter, Vector3 fallback)
+        {
+            float bestScore = -1e6f;
+            Vector3 best = fallback;
+            for (int dz = -28; dz <= 28; dz += 3)
+            {
+                for (int dx = -28; dx <= 28; dx += 3)
+                {
+                    float wx = fallback.x + dx;
+                    float wz = fallback.z + dz;
+                    ContinuousTerrainSample s = TerrainV6ContinuousField.Sample(plan, wx, wz);
+                    if (s.WaterDepth < -0.50f || s.WaterDepth > 0.25f) continue;
+                    float score = 15f - Mathf.Abs(s.WaterDepth + 0.08f) * 24f - s.SlopeGrade * 12f + (s.IsOcean != 0 ? 4f : 0f);
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        best = new Vector3(wx, Mathf.Max(SampleRenderGroundY(presenter, wx, wz), TerrainV6Const.DefaultWaterLevelY), wz);
+                    }
+                }
+            }
+            return best;
+        }
+
+        private static int CaptureViewRaw(Camera cam, RenderTexture rt, Texture2D tex, Vector3 lookAt, Vector3 camPos, string pngPath,
+            TerrainV6WorldPresenter presenter, out float avgLuma)
+        {
+            RenderCameraToTex(cam, rt, tex, lookAt, camPos, presenter);
+            File.WriteAllBytes(pngPath, tex.EncodeToPNG());
+            Color32[] px = tex.GetPixels32();
+            int magenta = 0;
+            double lumaSum = 0;
+            for (int i = 0; i < px.Length; i++)
+            {
+                byte r = px[i].r, g = px[i].g, b = px[i].b;
+                if (r > 220 && b > 220 && g < 35) magenta++;
+                lumaSum += (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
+            }
+            avgLuma = (float)(lumaSum / px.Length);
+            return magenta;
         }
 
         private static Vector3 LocateSlopedBuildGridSpot(TerrainV6MacroPlan plan, TerrainV6WorldPresenter presenter)

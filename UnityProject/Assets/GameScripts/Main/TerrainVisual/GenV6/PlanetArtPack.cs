@@ -134,6 +134,14 @@ namespace BinGames.TerrainVisual.GenV6
         public Material GroundMaterialTemplate;
         public Material WaterMaterialTemplate;
 
+        [Header("双镜头三档多尺度地表纹理（可选，缺失时安全降级兼容旧包与白盒）")]
+        /// <summary>近景肉鸽 6 层 2K 微细节反照率与置换高度阵列（sRGB BC7 + 12 Mips，供 POM 立体凹凸）。</summary>
+        public Texture2DArray DetailAlbedoHeightArray;
+        /// <summary>近景肉鸽 6 层 2K 微细节法线/光滑度/AO 阵列（Linear BC7 + 12 Mips）。</summary>
+        public Texture2DArray DetailNormalSmoothAoArray;
+        /// <summary>高空 RTS 2K 宏观大地貌脉络图（Linear RGBA：R风蚀沙脊/G草甸斑块/B干河冲积纹/A起伏调制）。</summary>
+        public Texture2D MacroGeoTexture;
+
         [Header("暖金斜射光与氛围配置")]
         public PlanetAtmosphereProfile Atmosphere = new PlanetAtmosphereProfile
         {

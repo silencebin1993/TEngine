@@ -21,6 +21,9 @@ namespace BinGames.Editor.TerrainVisual
     {
         public const string EarthRoot = "Assets/GameRes/Raw/Terrain/Planets/earth";
         public const string SlicesSourceDir = "Assets/GameRes/Art/Production~/terrain-v6-build/earth-slices";
+        public const string DetailSlicesSourceDir = "Assets/GameRes/Art/Production~/terrain-v6-build/earth-detail-slices";
+        public const string MacroGeoSourcePath = "Assets/GameRes/Art/Production~/terrain-v6-build/earth-macro/ter_earth_macro_geo.png";
+        public const string MacroGeoAssetPath = EarthRoot + "/ter_earth_macro_geo.png";
         public const string CatalogJsonPath = "Assets/GameRes/Art/Production~/terrain-v6-build/terrain_catalog.json";
         public const string ArtPackPath = EarthRoot + "/planet_earth_artpack.asset";
         public const string GroundShader = "BinGames/Terrain/PlanetGroundV6";
@@ -123,14 +126,37 @@ namespace BinGames.Editor.TerrainVisual
             ConfigureSourceImporters();
             AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
 
-            // 2. 从 Production~/terrain-v6-build/earth-slices/ 烘焙 16 层 1K BC7 压缩 Texture2DArray（总显存 <= 42.6 MB < 48 MB）
-            Texture2DArray albedoArr = BuildSliceArray(SlicesSourceDir, "albedo_h", true, EarthRoot + "/ter_earth_albedo_arr.asset", out int builtA);
-            Texture2DArray nrmArr = BuildSliceArray(SlicesSourceDir, "nrm_sm_ao", false, EarthRoot + "/ter_earth_nrm_arr.asset", out int builtN);
+            // 2. 从 Production~/terrain-v6-build/earth-slices/ 烘焙 16 层 1K BC7 主地表阵列（~42.7 MB）
+            Texture2DArray albedoArr = BuildSliceArray(SlicesSourceDir, "ter_earth_slice_", "albedo_h", 1024, 16, true, EarthRoot + "/ter_earth_albedo_arr.asset", out int builtA);
+            Texture2DArray nrmArr = BuildSliceArray(SlicesSourceDir, "ter_earth_slice_", "nrm_sm_ao", 1024, 16, false, EarthRoot + "/ter_earth_nrm_arr.asset", out int builtN);
             if (albedoArr == null || nrmArr == null || builtA != 16 || builtN != 16)
             {
                 summary = $"[TerrainEarthArtPackBuilder] 地表切片打包不足: albedo={builtA}, nrm={builtN}";
                 return false;
             }
+
+            // 2.5 烘焙 6 层 2K BC7 近景肉鸽微细节阵列（~64.0 MB，12 Mips，Trilinear，Aniso 8；缺失时安全降级）
+            Texture2DArray detailAlbedoArr = null;
+            Texture2DArray detailNrmArr = null;
+            int builtDA = 0, builtDN = 0;
+            if (Directory.Exists(DetailSlicesSourceDir))
+            {
+                detailAlbedoArr = BuildSliceArray(DetailSlicesSourceDir, "ter_earth_detail_", "albedo_h", 2048, 6, true, EarthRoot + "/ter_earth_detail_albedo_arr.asset", out builtDA);
+                detailNrmArr = BuildSliceArray(DetailSlicesSourceDir, "ter_earth_detail_", "nrm_sm_ao", 2048, 6, false, EarthRoot + "/ter_earth_detail_nrm_arr.asset", out builtDN);
+                if (builtDA != 6 || builtDN != 6)
+                {
+                    log.Add($"2K 近景微细节切片不完整: albedo={builtDA}/6, nrm={builtDN}/6");
+                }
+            }
+            else
+            {
+                log.Add($"未找到 2K 近景微细节目录，保持降级: {DetailSlicesSourceDir}");
+            }
+            bool hasDetailArrays = detailAlbedoArr != null && detailNrmArr != null && builtDA == 6 && builtDN == 6;
+
+            // 2.6 同步并配置 2K 高空 RTS 宏观大地貌图（~5.3 MB，Linear BC7，12 Mips，Trilinear，Aniso 8）
+            Texture2D macroTex = SyncAndImportMacroGeoTexture(MacroGeoSourcePath, MacroGeoAssetPath, log);
+            bool hasMacroGeo = macroTex != null;
 
             // 3. 烘焙 256x16 Point BiomeTerrainLut（raw byte 0..15 双层主/副切片混合）
             Texture2D lut = BuildEarthBiomeLut(EarthRoot + "/ter_earth_lut.asset");
@@ -166,6 +192,22 @@ namespace BinGames.Editor.TerrainVisual
                 mat.SetFloat("_BeachWetSwashWidth", 1.45f);
                 mat.SetFloat("_RoadShoulderWidth", 0.42f);
                 mat.SetFloat("_RoadRutStrength", 0.14f);
+                // 方案 1：双镜头三档地表贴图与参数（对齐 PlanetGroundV6 定稿契约）
+                if (detailAlbedoArr != null) mat.SetTexture("_DetailAlbedoArray", detailAlbedoArr);
+                if (detailNrmArr != null) mat.SetTexture("_DetailNormalArray", detailNrmArr);
+                mat.SetFloat("_UseDetailArray", hasDetailArrays ? 1.0f : 0.0f);
+                mat.SetFloat("_DetailTileScale", 0.72f);
+                mat.SetFloat("_DetailAlbedoStrength", 0.42f);
+                mat.SetFloat("_DetailNormalStrength", 0.92f);
+                mat.SetFloat("_DetailParallaxScale", 0.026f);
+                mat.SetFloat("_DetailFootprintNear", 0.024f);
+                mat.SetFloat("_DetailFootprintFar", 0.052f);
+                if (macroTex != null) mat.SetTexture("_MacroGeoTex", macroTex);
+                mat.SetFloat("_UseMacroGeo", hasMacroGeo ? 1.0f : 0.0f);
+                mat.SetFloat("_MacroGeoScale", 0.0085f);
+                mat.SetFloat("_MacroGeoStrength", 0.30f);
+                mat.SetFloat("_MacroFootprintStart", 0.042f);
+                mat.SetFloat("_MacroFootprintFull", 0.082f);
             });
 
             Material waterMat = CreateOrUpdateMat(EarthRoot + "/ter_earth_water_mat.mat", WaterShader, mat =>
@@ -302,6 +344,9 @@ namespace BinGames.Editor.TerrainVisual
             pack.WaterMaterialTemplate = waterMat;
             pack.AlbedoHeightArray = albedoArr;
             pack.NormalSmoothAoArray = nrmArr;
+            pack.DetailAlbedoHeightArray = hasDetailArrays ? detailAlbedoArr : null;
+            pack.DetailNormalSmoothAoArray = hasDetailArrays ? detailNrmArr : null;
+            pack.MacroGeoTexture = macroTex;
             pack.BiomeTerrainLut = lut;
             pack.Atmosphere = new PlanetAtmosphereProfile
             {
@@ -343,7 +388,7 @@ namespace BinGames.Editor.TerrainVisual
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
 
-            summary = $"[TerrainEarthArtPackBuilder] PASS | slices={builtA}/{builtN} | cliffs={CountNonNull(cliffMeshes)}/7 | ruins={CountNonNull(ruinMeshes)}/4 | props={CountNonNull(propMeshes)}/8 | artPack={ArtPackPath}" +
+            summary = $"[TerrainEarthArtPackBuilder] PASS | slices={builtA}/{builtN} | detail={builtDA}/{builtDN} | macro={(hasMacroGeo ? "OK" : "MISSING")} | cliffs={CountNonNull(cliffMeshes)}/7 | ruins={CountNonNull(ruinMeshes)}/4 | props={CountNonNull(propMeshes)}/8 | artPack={ArtPackPath}" +
                       (log.Count > 0 ? "\nWarnings:\n - " + string.Join("\n - ", log) : string.Empty);
             return true;
         }
@@ -360,8 +405,10 @@ namespace BinGames.Editor.TerrainVisual
                     if (ti == null) continue;
                     bool isNormalMap = path.EndsWith("_nrm.png", StringComparison.OrdinalIgnoreCase);
                     bool isLinearData = path.EndsWith("_ms_ao.png", StringComparison.OrdinalIgnoreCase) ||
-                                        path.EndsWith("_nrm_sm_ao.png", StringComparison.OrdinalIgnoreCase);
+                                        path.EndsWith("_nrm_sm_ao.png", StringComparison.OrdinalIgnoreCase) ||
+                                        path.EndsWith("_macro_geo.png", StringComparison.OrdinalIgnoreCase);
                     bool isDecalAlb = path.EndsWith("dcl_earth_atlas_albedo.png", StringComparison.OrdinalIgnoreCase);
+                    bool isMacroGeo = path.EndsWith("_macro_geo.png", StringComparison.OrdinalIgnoreCase);
 
                     bool dirty = false;
                     if (isNormalMap && ti.textureType != TextureImporterType.NormalMap)
@@ -373,6 +420,15 @@ namespace BinGames.Editor.TerrainVisual
                     if (ti.sRGBTexture != wantSrgb) { ti.sRGBTexture = wantSrgb; dirty = true; }
                     if (ti.maxTextureSize < 2048) { ti.maxTextureSize = 2048; dirty = true; }
                     if (isDecalAlb && !ti.alphaIsTransparency) { ti.alphaIsTransparency = true; dirty = true; }
+                    if (isMacroGeo)
+                    {
+                        if (!ti.mipmapEnabled) { ti.mipmapEnabled = true; dirty = true; }
+                        if (ti.filterMode != FilterMode.Trilinear) { ti.filterMode = FilterMode.Trilinear; dirty = true; }
+                        if (ti.anisoLevel != 8) { ti.anisoLevel = 8; dirty = true; }
+                        if (ti.wrapMode != TextureWrapMode.Repeat) { ti.wrapMode = TextureWrapMode.Repeat; dirty = true; }
+                        if (ti.alphaIsTransparency) { ti.alphaIsTransparency = false; dirty = true; }
+                        if (ti.textureCompression != TextureImporterCompression.Compressed) { ti.textureCompression = TextureImporterCompression.Compressed; dirty = true; }
+                    }
                     if (dirty) ti.SaveAndReimport();
                 }
                 else if (path.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase))
@@ -392,14 +448,75 @@ namespace BinGames.Editor.TerrainVisual
             }
         }
 
-        private static Texture2DArray BuildSliceArray(string folder, string suffix, bool srgb, string outPath, out int built)
+        private static Texture2D SyncAndImportMacroGeoTexture(string srcPath, string dstAssetPath, List<string> log)
         {
-            const int Size = 1024;
-            const int Count = 16;
+            if (!File.Exists(srcPath))
+            {
+                log.Add($"未找到 2K 宏观地貌源图，保持降级: {srcPath}");
+                return AssetDatabase.LoadAssetAtPath<Texture2D>(dstAssetPath);
+            }
+
+            byte[] srcBytes = File.ReadAllBytes(srcPath);
+            bool needWrite = !File.Exists(dstAssetPath);
+            if (!needWrite)
+            {
+                byte[] dstBytes = File.ReadAllBytes(dstAssetPath);
+                if (dstBytes.Length != srcBytes.Length) needWrite = true;
+                else
+                {
+                    for (int i = 0; i < srcBytes.Length; i++)
+                    {
+                        if (srcBytes[i] != dstBytes[i]) { needWrite = true; break; }
+                    }
+                }
+            }
+            if (needWrite)
+            {
+                // 原地覆写目标 PNG，100% 保护 Unity .meta GUID
+                File.WriteAllBytes(dstAssetPath, srcBytes);
+                AssetDatabase.ImportAsset(dstAssetPath, ImportAssetOptions.ForceSynchronousImport);
+            }
+
+            var ti = AssetImporter.GetAtPath(dstAssetPath) as TextureImporter;
+            if (ti != null)
+            {
+                bool dirty = false;
+                if (ti.sRGBTexture) { ti.sRGBTexture = false; dirty = true; }
+                if (ti.maxTextureSize != 2048) { ti.maxTextureSize = 2048; dirty = true; }
+                if (!ti.mipmapEnabled) { ti.mipmapEnabled = true; dirty = true; }
+                if (ti.filterMode != FilterMode.Trilinear) { ti.filterMode = FilterMode.Trilinear; dirty = true; }
+                if (ti.anisoLevel != 8) { ti.anisoLevel = 8; dirty = true; }
+                if (ti.wrapMode != TextureWrapMode.Repeat) { ti.wrapMode = TextureWrapMode.Repeat; dirty = true; }
+                if (ti.alphaIsTransparency) { ti.alphaIsTransparency = false; dirty = true; }
+                if (ti.textureCompression != TextureImporterCompression.Compressed) { ti.textureCompression = TextureImporterCompression.Compressed; dirty = true; }
+
+                var st = ti.GetPlatformTextureSettings("Standalone");
+                if (!st.overridden || st.maxTextureSize != 2048 || st.format != TextureImporterFormat.BC7)
+                {
+                    st.overridden = true;
+                    st.maxTextureSize = 2048;
+                    st.format = TextureImporterFormat.BC7;
+                    st.textureCompression = TextureImporterCompression.Compressed;
+                    ti.SetPlatformTextureSettings(st);
+                    dirty = true;
+                }
+                if (dirty) ti.SaveAndReimport();
+            }
+
+            Texture2D tex = AssetDatabase.LoadAssetAtPath<Texture2D>(dstAssetPath);
+            if (tex != null)
+            {
+                Debug.Log($"[TerrainEarthArtPackBuilder] MacroGeo synced: {dstAssetPath} | {tex.width}x{tex.height} | mips={tex.mipmapCount} | aniso={tex.anisoLevel} | filter={tex.filterMode}");
+            }
+            return tex;
+        }
+
+        private static Texture2DArray BuildSliceArray(string folder, string filePrefix, string suffix, int size, int count, bool srgb, string outPath, out int built)
+        {
             built = 0;
 
             GraphicsFormat arrFmt = srgb ? GraphicsFormat.RGBA_BC7_SRGB : GraphicsFormat.RGBA_BC7_UNorm;
-            var arr = new Texture2DArray(Size, Size, Count, arrFmt, TextureCreationFlags.MipChain)
+            var arr = new Texture2DArray(size, size, count, arrFmt, TextureCreationFlags.MipChain)
             {
                 name = Path.GetFileNameWithoutExtension(outPath),
                 wrapMode = TextureWrapMode.Repeat,
@@ -409,9 +526,9 @@ namespace BinGames.Editor.TerrainVisual
 
             int mipCount = arr.mipmapCount;
             bool linearRead = !srgb;
-            for (int i = 0; i < Count; i++)
+            for (int i = 0; i < count; i++)
             {
-                string filePath = Path.Combine(folder, $"ter_earth_slice_{i:D2}_{suffix}.png");
+                string filePath = Path.Combine(folder, $"{filePrefix}{i:D2}_{suffix}.png");
                 if (!File.Exists(filePath)) continue;
 
                 byte[] pngBytes = File.ReadAllBytes(filePath);
@@ -421,19 +538,19 @@ namespace BinGames.Editor.TerrainVisual
                     if (!tmp.LoadImage(pngBytes, false)) continue;
                     tmp.Apply(true, false);
                     EditorUtility.CompressTexture(tmp, TextureFormat.BC7, TextureCompressionQuality.Normal);
+                    byte[] mipBytes = tmp.GetRawTextureData<byte>().ToArray();
                     for (int m = 0; m < mipCount; m++)
                     {
-                        byte[] mipBytes = tmp.GetRawTextureData<byte>().ToArray();
                         // 按 BC7 4x4 块 (16B/block) 精确计算本 mip 偏移，支持跨平台无 GPU Readback 持久化到 .asset
                         int offset = 0;
                         for (int pm = 0; pm < m; pm++)
                         {
-                            int pw = Mathf.Max(1, Size >> pm);
-                            int ph = Mathf.Max(1, Size >> pm);
+                            int pw = Mathf.Max(1, size >> pm);
+                            int ph = Mathf.Max(1, size >> pm);
                             offset += ((pw + 3) / 4) * ((ph + 3) / 4) * 16;
                         }
-                        int mw = Mathf.Max(1, Size >> m);
-                        int mh = Mathf.Max(1, Size >> m);
+                        int mw = Mathf.Max(1, size >> m);
+                        int mh = Mathf.Max(1, size >> m);
                         int mBytes = ((mw + 3) / 4) * ((mh + 3) / 4) * 16;
                         if (offset + mBytes <= mipBytes.Length)
                         {
@@ -455,9 +572,9 @@ namespace BinGames.Editor.TerrainVisual
             Texture2DArray existingArr = AssetDatabase.LoadAssetAtPath<Texture2DArray>(outPath);
             Texture2DArray finalArr;
             if (existingArr != null &&
-                existingArr.width == Size &&
-                existingArr.height == Size &&
-                existingArr.depth == Count &&
+                existingArr.width == size &&
+                existingArr.height == size &&
+                existingArr.depth == count &&
                 existingArr.graphicsFormat == arrFmt &&
                 existingArr.mipmapCount == mipCount)
             {
@@ -479,7 +596,7 @@ namespace BinGames.Editor.TerrainVisual
                 finalArr = AssetDatabase.LoadAssetAtPath<Texture2DArray>(outPath);
             }
             long diskBytes = File.Exists(outPath) ? new FileInfo(outPath).Length : 0;
-            Debug.Log($"[TerrainEarthArtPackBuilder] BC7 Array saved: {outPath} | fmt={finalArr.graphicsFormat} | mips={mipCount} | built={built} | fileMB={diskBytes / (1024.0 * 1024.0):F2}");
+            Debug.Log($"[TerrainEarthArtPackBuilder] BC7 Array saved: {outPath} | {size}x{size}x{count} | fmt={finalArr.graphicsFormat} | mips={mipCount} | built={built} | fileMB={diskBytes / (1024.0 * 1024.0):F2}");
             return finalArr;
         }
 
