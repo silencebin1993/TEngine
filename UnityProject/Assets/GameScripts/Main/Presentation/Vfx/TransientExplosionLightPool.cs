@@ -9,7 +9,7 @@ namespace BinGames.Presentation
     /// - 全局上限 6 盏，阴影恒关闭（LightShadows.None）；
     /// - 仅在 QualitySettings.GetQualityLevel() >= 3（High / VeryHigh / Ultra）时激活；
     /// - 按优先级与最老槽位抢占，指数衰减 intensity * exp(-k * t) 到期自动熄灭；
-    /// - 运行期惰性挂载 DontSave 隐藏根与轻量自动驱动组件，支持外部显式 Tick 且避免同帧双算。
+    /// - 运行期惰性挂载 DontSave 隐藏根，严格由调用方显式 Tick(dt) 驱动（游戏内由 VfxPoolModule.Tick(frame) 统一推进，零直读 Time.*）。
     /// </summary>
     public static class TransientExplosionLightPool
     {
@@ -36,7 +36,6 @@ namespace BinGames.Presentation
         private static bool _initialized;
         private static int _activeCount;
         private static long _nextSequence = 1;
-        private static int _lastExplicitTickFrame = -1;
 
         /// <summary>当前正在发光衰减的活动点光数量（0..6）。</summary>
         public static int ActiveCount => _activeCount;
@@ -120,20 +119,6 @@ namespace BinGames.Presentation
         /// <summary>按时间推进所有活动点光的指数衰减，到期自动关闭。</summary>
         public static void Tick(float deltaTime)
         {
-            if (Application.isPlaying)
-            {
-                _lastExplicitTickFrame = Time.frameCount;
-            }
-            TickInternal(deltaTime);
-        }
-
-        /// <summary>供 PlayMode 自动驱动组件调用，若本帧已有显式 Tick 则跳过以防双算。</summary>
-        internal static void AutoTick(float deltaTime)
-        {
-            if (_lastExplicitTickFrame == Time.frameCount)
-            {
-                return;
-            }
             TickInternal(deltaTime);
         }
 
@@ -151,7 +136,6 @@ namespace BinGames.Presentation
                 }
             }
             _activeCount = 0;
-            _lastExplicitTickFrame = -1;
 
             if (!Application.isPlaying && _root != null)
             {
@@ -281,11 +265,6 @@ namespace BinGames.Presentation
                 UnityEngine.Object.DontDestroyOnLoad(_root);
             }
 
-            if (Application.isPlaying)
-            {
-                _root.AddComponent<TransientExplosionLightPoolDriver>();
-            }
-
             for (int i = 0; i < MaxLights; i++)
             {
                 var child = new GameObject($"TransientFlash_{i}")
@@ -327,20 +306,6 @@ namespace BinGames.Presentation
                 }
                 _root = null;
             }
-        }
-    }
-
-    /// <summary>PlayMode 轻量自动衰减驱动组件（仅挂在 DontSave 池根上，不挂进任何特效预制体）。</summary>
-    internal sealed class TransientExplosionLightPoolDriver : MonoBehaviour
-    {
-        private void Update()
-        {
-            TransientExplosionLightPool.AutoTick(Time.deltaTime);
-        }
-
-        private void OnDestroy()
-        {
-            TransientExplosionLightPool.Clear();
         }
     }
 }

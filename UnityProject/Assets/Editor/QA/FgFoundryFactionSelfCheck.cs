@@ -783,6 +783,7 @@ namespace GameLogic.EditorTools
             byte[] snap = k.Serialize();
             ulong h0 = k.StateHash();
             using var b = new CombatKernel(k.Config, 64);
+            CombatSite.ApplyContent(b);
             CombatLoadResult lr = b.Load(snap);
             ulong h1 = b.StateHash();
             double t0 = _t;

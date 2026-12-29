@@ -370,6 +370,9 @@ namespace GameLogic.Campaign.Combat
         public int FindNearestHostile(Vector2 at, float radius) =>
             IsDisposed ? 0 : Kernel.FindNearest(new double2(at.x, at.y), radius, CombatFaction.Hostile);
 
+        /// <summary>经桥接层击毁指定单位（FG14 §5 硬约束 3：热更层不直接调 <c>site.Kernel.Kill</c>）。</summary>
+        public bool KillUnit(int unitId, int killerUnitId = 0) => !IsDisposed && Kernel.Kill(unitId, killerUnitId);
+
         /// <summary>FG11-E2E-01（FG-GAP-238）：最近的可选中中立单位（冷却塔遗址；攻击键 + 左键的显式攻击目标）。</summary>
         public int FindNearestNeutral(Vector2 at, float radius) =>
             IsDisposed ? 0 : Kernel.FindNearest(new double2(at.x, at.y), radius, CombatFaction.Neutral);

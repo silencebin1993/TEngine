@@ -1335,6 +1335,8 @@ namespace GameLogic.EditorTools
             }
             run.Prereq = true;
             int cues0 = FeedbackCues.CountOf(FeedbackCueId.ExpeditionMarchHalted);
+            int deniedPrev = FeedbackCues.CountOf(FeedbackCueId.Denied);
+            RegionSquadCommandSystem squad = WorldSimulation.Home?.SquadCommands;
             int n = ids.Count;
             var maxStrike = new int[n];
             var retries = new int[n];
@@ -1343,6 +1345,11 @@ namespace GameLogic.EditorTools
             var gaveUp = new string[n];
             var hadMove = new bool[n];
             var lastStrikes = new int[n];
+            var stuckEventText = new string[n];
+            for (int k = 0; k < n; k++)
+            {
+                stuckEventText[k] = GameText.Format("squad.ev.stuck_gave_up", MachineNaming.Short(ids[k]));
+            }
             bool everHalted = false;
             long t0 = GameClock.Ticks;
             bool done = StepUntil(() =>
@@ -1354,6 +1361,9 @@ namespace GameLogic.EditorTools
                     return true;
                 }
                 everHalted |= m.Halted == ExpeditionMarchService.HaltRouteTruncated;
+                int deniedNow = FeedbackCues.CountOf(FeedbackCueId.Denied);
+                bool deniedThisStep = deniedNow > deniedPrev;
+                deniedPrev = deniedNow;
                 CombatSite home = CombatSites.Get(HomeValleyLayout.RegionId);
                 for (int k = 0; k < n && home != null; k++)
                 {
@@ -1368,16 +1378,25 @@ namespace GameLogic.EditorTools
                     {
                         retries[k]++;
                     }
+                    bool prevRetryBit = hadRetryBit[k];
                     hadRetryBit[k] = bit;
                     if (strikes > 0 && firstStrike[k] == null)
                     {
                         firstStrike[k] = DescribeUnit(home, unit, ids[k]);
                     }
                     maxStrike[k] = Math.Max(maxStrike[k], strikes);
-                    // 移动命令带着受阻计数消失 = 以“受阻”放弃（走到站位的正常结束前一拍没有受阻计数）
-                    if (hadMove[k] && !has && lastStrikes[k] > 0 && gaveUp[k] == null)
+                    // 仅按内核真正发出的受阻/不可达放弃事件（CommandEnded: Stuck / Unreachable → Denied + squad.ev.stuck_gave_up）判定放弃命令；
+                    // 成员途中仅记过 1/3 次受阻后在下次 ProgressInterval 清零前正常 Arrived 不算放弃命令。
+                    if (hadMove[k] && !has && gaveUp[k] == null)
                     {
-                        gaveUp[k] = DescribeUnit(home, unit, ids[k]);
+                        bool gaveUpNow = squad != null
+                            ? deniedThisStep && (squad.RecentEvents.Contains(stuckEventText[k])
+                                                 || (home.TryGetNavState(unit, out _, out NavFailReason navFail) && navFail != NavFailReason.None))
+                            : prevRetryBit && lastStrikes[k] > 0;
+                        if (gaveUpNow)
+                        {
+                            gaveUp[k] = DescribeUnit(home, unit, ids[k]);
+                        }
                     }
                     hadMove[k] = has && c.Kind == CombatCommandKind.Move;
                     lastStrikes[k] = strikes;

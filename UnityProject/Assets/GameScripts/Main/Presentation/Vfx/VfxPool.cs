@@ -600,6 +600,7 @@ namespace BinGames.Presentation
         {
             _lastSmoothSeconds = double.NaN;
             VfxPool.Clear();
+            TransientExplosionLightPool.Clear();
             OnModuleDisabled?.Invoke();
         }
 
@@ -607,6 +608,7 @@ namespace BinGames.Presentation
         {
             _lastSmoothSeconds = double.NaN;
             VfxPool.Clear();
+            TransientExplosionLightPool.Clear();
             OnModuleRebuild?.Invoke(reason);
         }
 
@@ -632,6 +634,10 @@ namespace BinGames.Presentation
             if (VfxPool.ActiveCount > 0 || VfxPool.OverflowP0Count > 0)
             {
                 VfxPool.Tick(dt);
+            }
+            if (TransientExplosionLightPool.ActiveCount > 0)
+            {
+                TransientExplosionLightPool.Tick(dt);
             }
         }
     }

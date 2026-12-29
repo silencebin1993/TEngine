@@ -428,6 +428,7 @@ namespace GameLogic.EditorTools
             public readonly List<(List<GridCell> Path, int GoalDir)> RecyclerRoutes = new List<(List<GridCell>, int)>();
             public int WornLeft;
             public readonly List<long> PendingGens = new List<long>();
+            public readonly HashSet<long> ReservedCells = new HashSet<long>();
             public readonly SortedDictionary<string, int> SpendBy = new SortedDictionary<string, int>(StringComparer.Ordinal);
             public long RecyclerScrap;
             public readonly List<string> Claims = new List<string>();
@@ -771,7 +772,7 @@ namespace GameLogic.EditorTools
                 if (GameClock.Ticks >= run.PendingTurrets[i])
                 {
                     run.PendingTurrets.RemoveAt(i);
-                    PlaceNearCore(s, TurretCatalog.LightTypeId, playerGates: true, out _);
+                    PlaceNearCore(run, s, TurretCatalog.LightTypeId, playerGates: true, out _);
                 }
             }
             if (run.TurretsOwed > 0)
@@ -794,7 +795,7 @@ namespace GameLogic.EditorTools
                 if (GameClock.Ticks >= run.PendingGens[i])
                 {
                     run.PendingGens.RemoveAt(i);
-                    PlaceNearCore(s, Generator2, playerGates: true, out _);
+                    PlaceNearCore(run, s, Generator2, playerGates: true, out _);
                     run.Generators++;
                 }
             }
@@ -887,9 +888,15 @@ namespace GameLogic.EditorTools
             ExpeditionMarchService.BeginReturnFromSite(s, site, alive);
             double expect = site == City ? run.MarchCity : run.MarchFo;
             long cap = GameClock.Ticks + GameClock.TicksFor(Math.Max(2.0, expect * 3.0) * 60.0);
+            int returnSeconds = 0;
             while (ExpeditionMarchService.IsMarching(s) && GameClock.Ticks < cap)
             {
                 WorldSimulation.StepMany(GameClock.StepHz * 2);
+                returnSeconds += 2;
+                if (returnSeconds % 10 == 0)
+                {
+                    Tick(run, s);
+                }
             }
             if (ExpeditionMarchService.IsMarching(s))
             {
@@ -903,10 +910,16 @@ namespace GameLogic.EditorTools
         /// 在核心周围找一格放下 <paramref name="type"/>。<paramref name="playerGates"/> = true 时按玩家新放置校验（解锁 / 研发 / 节奏门槛、数量上限、炮塔蓝图）——
         /// 门槛没开就抛出（机器人做了真实玩家做不到的事 = 自检失败，复审 P1）。
         /// </summary>
-        private static BuildingRecord PlaceNearCore(CampaignState s, string type, bool playerGates, out GridPlacementResult check)
+        private static BuildingRecord PlaceNearCore(BotRun run, CampaignState s, string type, bool playerGates, out GridPlacementResult check)
         {
             GridCell core = HomeGridService.CorePivot(s);
             check = null;
+            if (TurretCatalog.IsTurretType(type))
+            {
+                return PlaceTurretAroundCore(run, s, core, type, playerGates, out check);
+            }
+            // 非防御建筑保持贴核心内圈（dy = ±r 从 r = 6 起），留在炮塔 18m 火力罩内且不外扩到外围侵占维修件产线或暴露给西侧突袭；
+            // 同时避开正在施工中的产线预留格（run.ReservedCells）。
             for (int r = 6; r < 40; r++)
             {
                 for (int dx = -r; dx <= r; dx++)
@@ -914,6 +927,10 @@ namespace GameLogic.EditorTools
                     foreach (int dy in new[] { -r, r })
                     {
                         var c = new GridCell(core.X + dx, core.Y + dy);
+                        if (OverlapsReserved(run, type, c))
+                        {
+                            continue;
+                        }
                         GridPlacementResult v = HomeGridService.ValidatePlacement(s, type, c, 0, asPlayerPlacement: playerGates, checkCost: false);
                         if (v.Ok)
                         {
@@ -928,6 +945,167 @@ namespace GameLogic.EditorTools
                 }
             }
             throw new InvalidOperationException($"核心周围放不下 {type}");
+        }
+
+        /// <summary>
+        /// 轻 / 重型炮塔环绕核心四向布防：
+        /// 2×2 炮塔枢轴在左下角，叠加核心周围 3 格保留通道（[-5..5]），导致北 / 东紧贴通道在 r = 6 而南 / 西在 r = 7；
+        /// 若只扫 dy = ±r 且按 r = 6 先到先得，会把绝大多数炮塔堆到北侧、南侧火力空虚（如种子 20261017 突袭从南侧 (2,-12) 展开时 7/9 座在 18m 射程外）。
+        /// 这里在最内两圈可用环（firstValidR..firstValidR+1）扫齐四边，挑“贴核心且尽量分散在已有炮塔空档”的合法格，不偷看突袭方向。
+        /// </summary>
+        private static BuildingRecord PlaceTurretAroundCore(BotRun run, CampaignState s, GridCell core, string type, bool playerGates, out GridPlacementResult check)
+        {
+            BuildingGrid g = GridContent.Building(type);
+            var coreCenter = new Vector2(core.X, core.Y);
+            var existing = new List<Vector2>();
+            foreach (BuildingRecord b in s.BuildingRecords ?? Array.Empty<BuildingRecord>())
+            {
+                if (b != null && b.RegionId == HomeValleyLayout.RegionId && TurretCatalog.IsTurretType(b.BuildingTypeId))
+                {
+                    existing.Add(b.Position);
+                }
+            }
+            bool found = false;
+            float bestScore = float.MaxValue;
+            GridCell bestCell = default;
+            int firstValidR = -1;
+            var scratch = new GridPlacementResult();
+            for (int r = 6; r < 40; r++)
+            {
+                if (firstValidR >= 0 && r > firstValidR + 1)
+                {
+                    break;
+                }
+                foreach (GridCell c in PerimeterRing(core, r))
+                {
+                    if (OverlapsReserved(run, type, c))
+                    {
+                        continue;
+                    }
+                    GridPlacementResult v = HomeGridService.ValidatePlacement(s, type, c, 0, asPlayerPlacement: playerGates, checkCost: false, into: scratch);
+                    if (!v.Ok)
+                    {
+                        if (playerGates && v.Reasons.Count > 0 && v.Reasons[0].Code is GridBlockReason.Locked or GridBlockReason.MaxCount or GridBlockReason.NotPlaceable or GridBlockReason.TurretNoBlueprint)
+                        {
+                            throw new InvalidOperationException($"{type} 的玩家门槛没开（{v.Reasons[0].Code}）：机器人不能替玩家绕过");
+                        }
+                        continue;
+                    }
+                    if (firstValidR < 0)
+                    {
+                        firstValidR = r;
+                    }
+                    Vector2 pos = g != null ? GridMath.FootprintCenter(c, g.FootprintW, g.FootprintH, 0) : new Vector2(c.X, c.Y);
+                    float distCore = Vector2.Distance(pos, coreCenter);
+                    // 等距内环平局优先西 / 南侧（不偷看突袭方向，同时避免首座炮塔偏落东侧 (6,-1) 够不着西侧首袭）
+                    float tie = (pos.x - coreCenter.x + pos.y - coreCenter.y) * 1e-3f;
+                    float score = distCore + tie;
+                    if (existing.Count > 0)
+                    {
+                        float minDist = float.MaxValue;
+                        for (int i = 0; i < existing.Count; i++)
+                        {
+                            float d = Vector2.Distance(pos, existing[i]);
+                            if (d < minDist)
+                            {
+                                minDist = d;
+                            }
+                        }
+                        score = distCore * 2.5f - minDist + tie;
+                    }
+                    if (!found || score < bestScore - 1e-5f)
+                    {
+                        found = true;
+                        bestScore = score;
+                        bestCell = c;
+                    }
+                }
+            }
+            if (!found)
+            {
+                throw new InvalidOperationException($"核心周围放不下 {type}");
+            }
+            check = HomeGridService.ValidatePlacement(s, type, bestCell, 0, asPlayerPlacement: playerGates, checkCost: false);
+            return Register(s, type, bestCell);
+        }
+
+        private static bool OverlapsReserved(BotRun run, string type, GridCell pivot)
+        {
+            if (run == null || run.ReservedCells.Count == 0)
+            {
+                return false;
+            }
+            foreach (GridCell cell in FgjM4Common.Footprint(type, pivot, 0))
+            {
+                if (run.ReservedCells.Contains(FgjM4Common.Key(cell)))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static void ReservePlanCells(BotRun run, FgjM4Common.FactoryPlan plan, string poleType, List<GridCell> poles, IEnumerable<GridCell> extraRoute = null)
+        {
+            run.ReservedCells.Clear();
+            if (plan != null)
+            {
+                foreach (long k in plan.Used)
+                {
+                    run.ReservedCells.Add(k);
+                }
+                foreach (FgjM4Common.Placed b in plan.Buildings)
+                {
+                    foreach (GridCell c in FgjM4Common.Footprint(b.Type, b.Pivot, 0))
+                    {
+                        run.ReservedCells.Add(FgjM4Common.Key(c));
+                    }
+                }
+                foreach (FgjM4Common.Route r in plan.Routes)
+                {
+                    foreach (GridCell c in r.Path)
+                    {
+                        run.ReservedCells.Add(FgjM4Common.Key(c));
+                    }
+                }
+            }
+            if (poles != null)
+            {
+                foreach (GridCell p in poles)
+                {
+                    foreach (GridCell c in FgjM4Common.Footprint(poleType, p, 0))
+                    {
+                        run.ReservedCells.Add(FgjM4Common.Key(c));
+                    }
+                }
+            }
+            if (extraRoute != null)
+            {
+                foreach (GridCell c in extraRoute)
+                {
+                    run.ReservedCells.Add(FgjM4Common.Key(c));
+                }
+            }
+        }
+
+        private static IEnumerable<GridCell> PerimeterRing(GridCell core, int r)
+        {
+            for (int d = -r; d <= r; d++)
+            {
+                yield return new GridCell(core.X - r, core.Y + d);
+            }
+            for (int d = -r + 1; d <= r; d++)
+            {
+                yield return new GridCell(core.X + d, core.Y - r);
+            }
+            for (int d = -r + 1; d <= r; d++)
+            {
+                yield return new GridCell(core.X + r, core.Y + d);
+            }
+            for (int d = -r + 1; d < r; d++)
+            {
+                yield return new GridCell(core.X + d, core.Y + r);
+            }
         }
 
         /// <summary>主时间线上的一次建造：真实门槛（playerGates）→ 废料之外的材料（fg.TbBuildMaterial，如超控阵列的监听阵列核）在库 → 真实花费（<see cref="Spend"/>）→ 真实工期 → 建成并投入材料。</summary>
@@ -945,7 +1123,7 @@ namespace GameLogic.EditorTools
             (int cost, float secs) = BuildCost(type);
             Spend(run, s, cost, "建造 " + type);
             Wait(run, s, secs / 60.0);
-            PlaceNearCore(s, type, playerGates, out _);
+            PlaceNearCore(run, s, type, playerGates, out _);
             foreach (BuildMaterialNeed m in mats)
             {
                 HomeInventory.RemoveUpTo(s, m.Item, m.Amount); // 施工只取“建成”的结果：完工记为投入（BuildMaterials 类注释）
@@ -1146,38 +1324,67 @@ namespace GameLogic.EditorTools
             {
                 throw new InvalidOperationException($"回收站的玩家放置被拒（{v.Reasons.FirstOrDefault().Code}）");
             }
-            EnsurePower(run, s, FgjM4Common.Recycler);
-            (int rc, float rs) = BuildCost(FgjM4Common.Recycler);
-            (int pc, float ps) = BuildCost(pole);
-            int cells = route.Path.Count;
-            Spend(run, s, rc, "建造 回收站");
-            Spend(run, s, pc * poles.Count, "建造 电塔 ×" + poles.Count);
-            Spend(run, s, belt.Tool.ScrapPerCell * cells, "铺传送带 ×" + cells);
-            Wait(run, s, Math.Max(rs, Math.Max(ps, HomeValleyConstruction.BeltSecondsPerCell * cells)) / 60.0);
-            foreach (GridCell c in poles)
+            ReservePlanCells(run, plan, pole, poles, route.Path);
+            try
             {
-                if (!HomeGridService.ValidatePlacement(s, pole, c, 0, asPlayerPlacement: true, checkCost: false).Ok)
+                EnsurePower(run, s, FgjM4Common.Recycler);
+                (int rc, float rs) = BuildCost(FgjM4Common.Recycler);
+                (int pc, float ps) = BuildCost(pole);
+                int cells = route.Path.Count;
+                Spend(run, s, rc, "建造 回收站");
+                Spend(run, s, pc * poles.Count, "建造 电塔 ×" + poles.Count);
+                Spend(run, s, belt.Tool.ScrapPerCell * cells, "铺传送带 ×" + cells);
+                Wait(run, s, Math.Max(rs, Math.Max(ps, HomeValleyConstruction.BeltSecondsPerCell * cells)) / 60.0);
+                foreach (GridCell c in poles)
                 {
-                    throw new InvalidOperationException($"电塔 {pole} ({c.X},{c.Y}) 的玩家放置被拒");
+                    if (!HomeGridService.ValidatePlacement(s, pole, c, 0, asPlayerPlacement: true, checkCost: false).Ok)
+                    {
+                        throw new InvalidOperationException($"电塔 {pole} ({c.X},{c.Y}) 的玩家放置被拒");
+                    }
+                    Register(s, pole, c);
                 }
-                Register(s, pole, c);
+                BuildingRecord r = Register(s, FgjM4Common.Recycler, rec.Pivot);
+                List<GridCell> beltPath = route.Path;
+                if (!beltPath.All(c => HomeGridService.ValidateBeltCell(s, c).Ok)
+                    && FgjM4Common.PortOutside(FgjM4Common.Recycler, rec.Pivot, 0, FgjM4Common.Recycler + ".out0", out GridCell outCell, out _))
+                {
+                    // 施工 Wait 期间若突袭在原规划带格上留下残骸 / 固态残留（如 (2,-3)），绕开障碍重算一段带，不浪费已花废料也不留断头回收站。
+                    GridCell goal = beltPath[beltPath.Count - 1];
+                    HashSet<long> avoidNow = FgjM4Common.BaseAvoid(s);
+                    avoidNow.Remove(FgjM4Common.Key(outCell));
+                    avoidNow.Remove(FgjM4Common.Key(goal));
+                    List<GridCell> rerouted = FgjM4Common.PlanRoute(s, outCell, goal, route.GoalDir, 3, avoidNow, 12, FgjM4Common.BeltOk(s));
+                    if (rerouted != null)
+                    {
+                        int extra = rerouted.Count - beltPath.Count;
+                        if (extra > 0)
+                        {
+                            Spend(run, s, belt.Tool.ScrapPerCell * extra, "铺传送带 ×" + extra);
+                        }
+                        beltPath = rerouted;
+                        cells = beltPath.Count;
+                    }
+                }
+                for (int i = 0; i < cells; i++)
+                {
+                    int dir = i + 1 < cells ? FgjM3Common.DirOf(beltPath[i], beltPath[i + 1]) : route.GoalDir;
+                    BeltOpResult b = BeltNetworkService.TryPlace(s, beltPath[i], (BeltDir)dir, belt.Tool.Tier);
+                    if (!b.Ok)
+                    {
+                        throw new InvalidOperationException($"传送带第 {i + 1}/{cells} 格 ({beltPath[i].X},{beltPath[i].Y}) 放不下");
+                    }
+                }
+                BeltPortService.Sync(s);
+                ProductionService.Sync(s, force: true);
+                run.RecyclerIds.Add(r.BuildingId);
+                run.RecyclerBelts += cells;
+                run.RecyclerRoutes.Add((beltPath, route.GoalDir));
+                run.RecyclerPoles += poles.Count;
             }
-            BuildingRecord r = Register(s, FgjM4Common.Recycler, rec.Pivot);
-            for (int i = 0; i < cells; i++)
+            finally
             {
-                int dir = i + 1 < cells ? FgjM3Common.DirOf(route.Path[i], route.Path[i + 1]) : route.GoalDir;
-                BeltOpResult b = BeltNetworkService.TryPlace(s, route.Path[i], (BeltDir)dir, belt.Tool.Tier);
-                if (!b.Ok)
-                {
-                    throw new InvalidOperationException($"传送带第 {i + 1}/{cells} 格 ({route.Path[i].X},{route.Path[i].Y}) 放不下");
-                }
+                run.ReservedCells.Clear();
             }
-            BeltPortService.Sync(s);
-            ProductionService.Sync(s, force: true);
-            run.RecyclerIds.Add(r.BuildingId);
-            run.RecyclerBelts += cells;
-            run.RecyclerRoutes.Add((route.Path, route.GoalDir));
-            run.RecyclerPoles += poles.Count;
         }
 
         /// <summary>
@@ -1250,50 +1457,58 @@ namespace GameLogic.EditorTools
                 }
                 int cells = plan.Routes.Sum(r => r.Path.Count);
                 float secs = HomeValleyConstruction.BeltSecondsPerCell * cells;
-                foreach (FgjM4Common.Placed b in plan.Buildings)
+                ReservePlanCells(run, plan, pole, poles);
+                try
                 {
-                    EnsurePower(run, s, b.Type);
-                    (int bc, float bs) = BuildCost(b.Type);
-                    Spend(run, s, bc, "建造 维修件产线 " + b.Type);
-                    secs = Math.Max(secs, bs);
-                }
-                (int pc, float ps) = BuildCost(pole);
-                Spend(run, s, pc * poles.Count, "建造 电塔 ×" + poles.Count);
-                Spend(run, s, belt.Tool.ScrapPerCell * cells, "铺传送带 ×" + cells);
-                Wait(run, s, Math.Max(secs, ps) / 60.0);
-                foreach (GridCell c in poles)
-                {
-                    Register(s, pole, c);
-                }
-                var ids = new Dictionary<string, string>(StringComparer.Ordinal);
-                foreach (FgjM4Common.Placed b in plan.Buildings)
-                {
-                    ids[b.Key] = Register(s, b.Type, b.Pivot).BuildingId;
-                }
-                foreach (FgjM4Common.Route r in plan.Routes)
-                {
-                    for (int i = 0; i < r.Path.Count; i++)
+                    foreach (FgjM4Common.Placed b in plan.Buildings)
                     {
-                        int dir = i + 1 < r.Path.Count ? FgjM3Common.DirOf(r.Path[i], r.Path[i + 1]) : r.GoalDir;
-                        if (!BeltNetworkService.TryPlace(s, r.Path[i], (BeltDir)dir, belt.Tool.Tier).Ok)
+                        EnsurePower(run, s, b.Type);
+                        (int bc, float bs) = BuildCost(b.Type);
+                        Spend(run, s, bc, "建造 维修件产线 " + b.Type);
+                        secs = Math.Max(secs, bs);
+                    }
+                    (int pc, float ps) = BuildCost(pole);
+                    Spend(run, s, pc * poles.Count, "建造 电塔 ×" + poles.Count);
+                    Spend(run, s, belt.Tool.ScrapPerCell * cells, "铺传送带 ×" + cells);
+                    Wait(run, s, Math.Max(secs, ps) / 60.0);
+                    foreach (GridCell c in poles)
+                    {
+                        Register(s, pole, c);
+                    }
+                    var ids = new Dictionary<string, string>(StringComparer.Ordinal);
+                    foreach (FgjM4Common.Placed b in plan.Buildings)
+                    {
+                        ids[b.Key] = Register(s, b.Type, b.Pivot).BuildingId;
+                    }
+                    foreach (FgjM4Common.Route r in plan.Routes)
+                    {
+                        for (int i = 0; i < r.Path.Count; i++)
                         {
-                            throw new InvalidOperationException($"维修件产线 {r.Key} 第 {i + 1}/{r.Path.Count} 格放不下");
+                            int dir = i + 1 < r.Path.Count ? FgjM3Common.DirOf(r.Path[i], r.Path[i + 1]) : r.GoalDir;
+                            if (!BeltNetworkService.TryPlace(s, r.Path[i], (BeltDir)dir, belt.Tool.Tier).Ok)
+                            {
+                                throw new InvalidOperationException($"维修件产线 {r.Key} 第 {i + 1}/{r.Path.Count} 格放不下");
+                            }
                         }
                     }
-                }
-                BeltPortService.Sync(s);
-                ProductionService.Sync(s, force: true);
-                foreach (FgjM4Common.Placed b in plan.Buildings.Where(b => b.Recipe != null))
-                {
-                    if (!ProductionService.TrySetRecipe(s, ids[b.Key], b.Recipe, out string msg))
+                    BeltPortService.Sync(s);
+                    ProductionService.Sync(s, force: true);
+                    foreach (FgjM4Common.Placed b in plan.Buildings.Where(b => b.Recipe != null))
                     {
-                        throw new InvalidOperationException($"{b.Type} 设配方 {b.Recipe} 被拒：{msg}");
+                        if (!ProductionService.TrySetRecipe(s, ids[b.Key], b.Recipe, out string msg))
+                        {
+                            throw new InvalidOperationException($"{b.Type} 设配方 {b.Recipe} 被拒：{msg}");
+                        }
                     }
+                    run.KitWs.Add(ids[kits.Key]);
+                    run.KitLineBelts += cells;
+                    run.RecyclerPoles += poles.Count;
+                    return;
                 }
-                run.KitWs.Add(ids[kits.Key]);
-                run.KitLineBelts += cells;
-                run.RecyclerPoles += poles.Count;
-                return;
+                finally
+                {
+                    run.ReservedCells.Clear();
+                }
             }
             throw new InvalidOperationException("维修件产线放不下：" + (fails.Count == 0 ? blockWhy : string.Join("；", fails.Take(3))));
         }
@@ -1493,33 +1708,41 @@ namespace GameLogic.EditorTools
                     No("玩家放置被拒");
                     continue;
                 }
-                EnsurePower(run, s, FgjM4Common.Recycler);
-                (int rc, float rs) = BuildCost(FgjM4Common.Recycler);
-                (int pc, float ps) = BuildCost(pole);
-                Spend(run, s, rc, "建造 回收站");
-                Spend(run, s, pc * poles.Count, "建造 电塔 ×" + poles.Count);
-                Spend(run, s, belt.Tool.ScrapPerCell * path.Count, "铺传送带 ×" + path.Count);
-                Wait(run, s, Math.Max(rs, Math.Max(ps, HomeValleyConstruction.BeltSecondsPerCell * path.Count)) / 60.0);
-                foreach (GridCell c in poles)
+                ReservePlanCells(run, plan, pole, poles, path);
+                try
                 {
-                    Register(s, pole, c);
-                }
-                BuildingRecord r = Register(s, FgjM4Common.Recycler, rec.Pivot);
-                for (int i = 0; i < path.Count; i++)
-                {
-                    int dir = i + 1 < path.Count ? FgjM3Common.DirOf(path[i], path[i + 1]) : goalDir;
-                    if (!BeltNetworkService.TryPlace(s, path[i], (BeltDir)dir, belt.Tool.Tier).Ok)
+                    EnsurePower(run, s, FgjM4Common.Recycler);
+                    (int rc, float rs) = BuildCost(FgjM4Common.Recycler);
+                    (int pc, float ps) = BuildCost(pole);
+                    Spend(run, s, rc, "建造 回收站");
+                    Spend(run, s, pc * poles.Count, "建造 电塔 ×" + poles.Count);
+                    Spend(run, s, belt.Tool.ScrapPerCell * path.Count, "铺传送带 ×" + path.Count);
+                    Wait(run, s, Math.Max(rs, Math.Max(ps, HomeValleyConstruction.BeltSecondsPerCell * path.Count)) / 60.0);
+                    foreach (GridCell c in poles)
                     {
-                        throw new InvalidOperationException($"第三座回收站的传送带第 {i + 1}/{path.Count} 格 ({path[i].X},{path[i].Y}) 放不下");
+                        Register(s, pole, c);
                     }
+                    BuildingRecord r = Register(s, FgjM4Common.Recycler, rec.Pivot);
+                    for (int i = 0; i < path.Count; i++)
+                    {
+                        int dir = i + 1 < path.Count ? FgjM3Common.DirOf(path[i], path[i + 1]) : goalDir;
+                        if (!BeltNetworkService.TryPlace(s, path[i], (BeltDir)dir, belt.Tool.Tier).Ok)
+                        {
+                            throw new InvalidOperationException($"第三座回收站的传送带第 {i + 1}/{path.Count} 格 ({path[i].X},{path[i].Y}) 放不下");
+                        }
+                    }
+                    BeltPortService.Sync(s);
+                    ProductionService.Sync(s, force: true);
+                    run.RecyclerIds.Add(r.BuildingId);
+                    run.RecyclerBelts += path.Count;
+                    run.RecyclerPoles += poles.Count;
+                    run.Merged++;
+                    return;
                 }
-                BeltPortService.Sync(s);
-                ProductionService.Sync(s, force: true);
-                run.RecyclerIds.Add(r.BuildingId);
-                run.RecyclerBelts += path.Count;
-                run.RecyclerPoles += poles.Count;
-                run.Merged++;
-                return;
+                finally
+                {
+                    run.ReservedCells.Clear();
+                }
             }
             throw new InvalidOperationException($"核心 64 格内找不到能放第三座回收站、并能侧向汇入已有回收站带的位置（候选 {cands.Count} 个、汇入点 {entries.Count} 个：{string.Join("、", why.Select(kv => kv.Key + " " + kv.Value))}）");
         }
@@ -1750,6 +1973,20 @@ namespace GameLogic.EditorTools
                     if (node != null)
                     {
                         return node;
+                    }
+                }
+                if (ph == SilentMindPhase.Exposed)
+                {
+                    // 全频静默结束后，先清理仍贴身输出高热光束的伏击守卫（rh_wave_*，仅 110–180 耐久），避免全队在过热僵直中被残余伏击波集火团灭。
+                    string ambusher = Nearest(s, hall.Combat, Hall, Alive(team), (en, at) =>
+                        !skip.Contains(en.EnemyInstanceId)
+                        && en.EnemyInstanceId.StartsWith("rh_wave_", StringComparison.Ordinal)
+                        && hall.Combat.TryGetEnemyUnit(en.EnemyInstanceId, out int eu)
+                        && hall.Combat.UnitHasFlag(eu, CombatUnitFlags.Targetable)
+                        && !hall.Combat.UnitHasFlag(eu, CombatUnitFlags.Stealthed));
+                    if (ambusher != null)
+                    {
+                        return ambusher;
                     }
                 }
                 bool coreUp = hall.Combat.TryGetEnemyUnit(SilentMindBoss.CoreInstanceId, out int cu) && hall.Combat.UnitHasFlag(cu, CombatUnitFlags.Targetable)

@@ -2132,7 +2132,7 @@ namespace BinGames.Sim.Combat
         /// </summary>
         public static int FindTarget(ref CombatData d, ref CombatGrid grid, int i, float range, bool needsLos, CombatTargetMode mode, bool groundOnly = false)
         {
-            if (range <= 0f)
+            if (range <= 0f || !grid.HasUnits)
             {
                 return -1;
             }
@@ -2145,12 +2145,81 @@ namespace BinGames.Sim.Combat
             double bestDist = range;
             float bestPct = float.MaxValue;
             // 网格在步首按当时的位置建好；同一步里单位还会移动（每步至多零点几米），查询范围多放 GridSlack 米，结果仍按真实距离过滤。
+            // 夹到网格已有单位的外接格范围 [MinCx..MaxCx] × [MinCy..MaxCy]：框外格子在 grid 里必为空（TryGetCell 恒 false），100% 逐位等价。
             double reach = range + GridSlack;
-            bool obscureOn = d.EmgS.IsCreated && d.EmgS[0].PatchLive > 0; // EMG2-REACT-02（fieldrule_obscure_unit）：没有斑块时一条比较
-            int cx0 = grid.CellOf(pos.x - reach);
-            int cx1 = grid.CellOf(pos.x + reach);
-            int cy0 = grid.CellOf(pos.y - reach);
-            int cy1 = grid.CellOf(pos.y + reach);
+            int cx0 = math.max(grid.CellOf(pos.x - reach), grid.MinCx);
+            int cx1 = math.min(grid.CellOf(pos.x + reach), grid.MaxCx);
+            int cy0 = math.max(grid.CellOf(pos.y - reach), grid.MinCy);
+            int cy1 = math.min(grid.CellOf(pos.y + reach), grid.MaxCy);
+            if (cx0 > cx1 || cy0 > cy1)
+            {
+                return -1;
+            }
+            bool obscureOn = false;
+            float obscureSmokeDist = 0f, obscureSteamDist = 0f;
+            if (d.EmgS.IsCreated && d.EmgS[0].PatchLive > 0) // EMG2-REACT-02（fieldrule_obscure_unit）：没有斑块时一条比较，规则参数外提一次读
+            {
+                EmgFieldRule obsRule = FieldRule(ref d, EmgFieldConst.ObscureUnit);
+                if (FieldLive(obsRule))
+                {
+                    obscureOn = true;
+                    obscureSmokeDist = obsRule.Amount;
+                    obscureSteamDist = obsRule.Param;
+                }
+            }
+            double rangeSqLimit = ((double)range + 1e-9) * ((double)range + 1e-9);
+            if (mode == CombatTargetMode.Nearest)
+            {
+                // 最近模式：(dist 升序, k 降序) 是严格全序，与格子遍历顺序无关；从自身所在格逐环向外扫，尽早收窄 bestDistSqLimit，用一次 distancesq 挡掉绝大多数远距候选（跳过 sqrt / IsTargetableForFoe / IsAir / 遮蔽）
+                double bestDistSqLimit = rangeSqLimit;
+                int pcx = math.clamp(grid.CellOf(pos.x), cx0, cx1);
+                int pcy = math.clamp(grid.CellOf(pos.y), cy0, cy1);
+                int maxRing = math.max(math.max(pcx - cx0, cx1 - pcx), math.max(pcy - cy0, cy1 - pcy));
+                for (int r = 0; r <= maxRing; r++)
+                {
+                    if (r == 0)
+                    {
+                        ScanNearestCell(ref d, ref grid, i, pcx, pcy, want, hitsAir, blockGround, pos, range, needsLos, obscureOn, obscureSmokeDist, obscureSteamDist, ref best, ref bestDist, ref bestDistSqLimit);
+                        continue;
+                    }
+                    int rx0 = math.max(cx0, pcx - r), rx1 = math.min(cx1, pcx + r);
+                    int topY = pcy - r;
+                    if (topY >= cy0)
+                    {
+                        for (int cx = rx0; cx <= rx1; cx++)
+                        {
+                            ScanNearestCell(ref d, ref grid, i, cx, topY, want, hitsAir, blockGround, pos, range, needsLos, obscureOn, obscureSmokeDist, obscureSteamDist, ref best, ref bestDist, ref bestDistSqLimit);
+                        }
+                    }
+                    int botY = pcy + r;
+                    if (botY <= cy1)
+                    {
+                        for (int cx = rx0; cx <= rx1; cx++)
+                        {
+                            ScanNearestCell(ref d, ref grid, i, cx, botY, want, hitsAir, blockGround, pos, range, needsLos, obscureOn, obscureSmokeDist, obscureSteamDist, ref best, ref bestDist, ref bestDistSqLimit);
+                        }
+                    }
+                    int sy0 = math.max(cy0, pcy - r + 1), sy1 = math.min(cy1, pcy + r - 1);
+                    int leftX = pcx - r;
+                    if (leftX >= cx0)
+                    {
+                        for (int cy = sy0; cy <= sy1; cy++)
+                        {
+                            ScanNearestCell(ref d, ref grid, i, leftX, cy, want, hitsAir, blockGround, pos, range, needsLos, obscureOn, obscureSmokeDist, obscureSteamDist, ref best, ref bestDist, ref bestDistSqLimit);
+                        }
+                    }
+                    int rightX = pcx + r;
+                    if (rightX <= cx1)
+                    {
+                        for (int cy = sy0; cy <= sy1; cy++)
+                        {
+                            ScanNearestCell(ref d, ref grid, i, rightX, cy, want, hitsAir, blockGround, pos, range, needsLos, obscureOn, obscureSmokeDist, obscureSteamDist, ref best, ref bestDist, ref bestDistSqLimit);
+                        }
+                    }
+                }
+                return best;
+            }
+            const uint obscureMask = (1u << EmgMatterConst.Smoke) | (1u << EmgMatterConst.Steam);
             for (int cy = cy0; cy <= cy1; cy++)
             {
                 for (int cx = cx0; cx <= cx1; cx++)
@@ -2162,15 +2231,31 @@ namespace BinGames.Sim.Combat
                     for (int e = start; e < start + count; e++)
                     {
                         int k = grid.Slots[e];
-                        if (k == i || d.Faction[k] != want || !d.IsAlive(k) || !IsTargetableForFoe(ref d, k) || d.Has(k, CombatUnitFlags.Stealthed)
+                        if (d.Faction[k] != want || k == i)
+                        {
+                            continue;
+                        }
+                        if (math.distancesq(pos, d.Pos[k]) > rangeSqLimit)
+                        {
+                            continue;
+                        }
+                        if (!d.IsAlive(k) || !IsTargetableForFoe(ref d, k) || d.Has(k, CombatUnitFlags.Stealthed)
                             || d.Has(k, CombatUnitFlags.AreaOnly) || (!hitsAir && IsAir(ref d, k)) || (blockGround && !IsAir(ref d, k)))
                         {
                             continue;
                         }
                         double dist = math.distance(pos, d.Pos[k]);
-                        if (dist > range || (obscureOn && EmgObscured(ref d, k, dist)))
+                        if (dist > range)
                         {
                             continue;
+                        }
+                        if (obscureOn)
+                        {
+                            uint mm = d.EmgUnit[k].PrevMatterMask;
+                            if ((mm & obscureMask) != 0u && ((mm & (1u << EmgMatterConst.Smoke)) != 0u ? dist > obscureSmokeDist : dist > obscureSteamDist))
+                            {
+                                continue;
+                            }
                         }
                         if (mode == CombatTargetMode.LowestHealth)
                         {
@@ -2205,7 +2290,7 @@ namespace BinGames.Sim.Combat
                             bestDist = dist;
                             best = k;
                         }
-                        else if (mode == CombatTargetMode.EliteFirst || mode == CombatTargetMode.SiegeFirst)
+                        else
                         {
                             // FG6-DEF-01：带标志（精英 / 正在破坏建筑）的目标排在前面；同一类里按“最近”（bestPct 存 0 = 带标志、1 = 不带）。
                             CombatUnitFlags pref = mode == CombatTargetMode.EliteFirst ? CombatUnitFlags.Elite : CombatUnitFlags.SiegeAttack;
@@ -2223,24 +2308,63 @@ namespace BinGames.Sim.Combat
                             bestDist = dist;
                             best = k;
                         }
-                        else
-                        {
-                            bool better = best < 0 ? dist <= bestDist : (dist < bestDist || (dist == bestDist && k > best));
-                            if (!better)
-                            {
-                                continue;
-                            }
-                            if (needsLos && !LineOfSight(ref d, pos, d.Pos[k]))
-                            {
-                                continue;
-                            }
-                            bestDist = dist;
-                            best = k;
-                        }
                     }
                 }
             }
             return best;
+        }
+
+        private static void ScanNearestCell(ref CombatData d, ref CombatGrid grid, int i, int cx, int cy, byte want, bool hitsAir, bool blockGround,
+            double2 pos, float range, bool needsLos, bool obscureOn, float obscureSmokeDist, float obscureSteamDist,
+            ref int best, ref double bestDist, ref double bestDistSqLimit)
+        {
+            if (!grid.TryGetCell(cx, cy, out int start, out int count))
+            {
+                return;
+            }
+            const uint obscureMask = (1u << EmgMatterConst.Smoke) | (1u << EmgMatterConst.Steam);
+            for (int e = start; e < start + count; e++)
+            {
+                int k = grid.Slots[e];
+                if (d.Faction[k] != want || k == i)
+                {
+                    continue;
+                }
+                if (math.distancesq(pos, d.Pos[k]) > bestDistSqLimit)
+                {
+                    continue;
+                }
+                if (!d.IsAlive(k) || !IsTargetableForFoe(ref d, k) || d.Has(k, CombatUnitFlags.Stealthed)
+                    || d.Has(k, CombatUnitFlags.AreaOnly) || (!hitsAir && IsAir(ref d, k)) || (blockGround && !IsAir(ref d, k)))
+                {
+                    continue;
+                }
+                double dist = math.distance(pos, d.Pos[k]);
+                if (dist > range)
+                {
+                    continue;
+                }
+                if (obscureOn)
+                {
+                    uint mm = d.EmgUnit[k].PrevMatterMask;
+                    if ((mm & obscureMask) != 0u && ((mm & (1u << EmgMatterConst.Smoke)) != 0u ? dist > obscureSmokeDist : dist > obscureSteamDist))
+                    {
+                        continue;
+                    }
+                }
+                bool better = best < 0 ? dist <= bestDist : (dist < bestDist || (dist == bestDist && k > best));
+                if (!better)
+                {
+                    continue;
+                }
+                if (needsLos && !LineOfSight(ref d, pos, d.Pos[k]))
+                {
+                    continue;
+                }
+                bestDist = dist;
+                bestDistSqLimit = (dist + 1e-9) * (dist + 1e-9);
+                best = k;
+            }
         }
 
         /// <summary>
@@ -2362,10 +2486,10 @@ namespace BinGames.Sim.Combat
                 bool hitsNeutral = !heal && pr.Faction == CombatFaction.Player && (pr.Flags & (EmgProjFlags.Flight | EmgProjFlags.Sub)) != 0;
                 // 线段 prev→next 与单位圆（半径 = 单位半径 + 弹体半径）求最早交点。
                 double reach = pr.Radius + maxR;
-                int cx0 = grid.CellOf(math.min(pr.Prev.x, next.x) - reach);
-                int cx1 = grid.CellOf(math.max(pr.Prev.x, next.x) + reach);
-                int cy0 = grid.CellOf(math.min(pr.Prev.y, next.y) - reach);
-                int cy1 = grid.CellOf(math.max(pr.Prev.y, next.y) + reach);
+                int cx0 = math.max(grid.CellOf(math.min(pr.Prev.x, next.x) - reach), grid.MinCx);
+                int cx1 = math.min(grid.CellOf(math.max(pr.Prev.x, next.x) + reach), grid.MaxCx);
+                int cy0 = math.max(grid.CellOf(math.min(pr.Prev.y, next.y) - reach), grid.MinCy);
+                int cy1 = math.min(grid.CellOf(math.max(pr.Prev.y, next.y) + reach), grid.MaxCy);
                 int hit = -1;
                 double hitT = 2.0;
                 int ignoreUnit = pr.IgnoreUnit;
@@ -2374,7 +2498,7 @@ namespace BinGames.Sim.Combat
                 double2 a0 = pr.Prev;
                 float prR = pr.Radius;
                 double2 segLo = math.min(a0, next) - 1e-3, segHi = math.max(a0, next) + 1e-3;
-                if (airborne || EmgSkipUnits(pr))
+                if (!grid.HasUnits || airborne || EmgSkipUnits(pr) || cx0 > cx1)
                 {
                     cy1 = cy0 - 1; // EMG1-GRM-01：空中的抛射弹 / 回程已命中过的折返弹不碰单位
                 }
@@ -2449,7 +2573,7 @@ namespace BinGames.Sim.Combat
                 // EMG2-PERSIST-01（fieldrule_solid_absorb）：固化胶块 / 冷渣挡弹与残骸同一口径；两者都在线段上时先碰到的挡。
                 int solidHit = -1;
                 double solidT = 2.0;
-                if (d.EmgS[0].PatchLive > 0 && !airborne && pr.PierceLeft == 0 && ((pr.Mods & EmgProjMods.Orbit) == 0 || (pr.Flags & EmgProjFlags.Sub) != 0))
+                if (d.EmgS[0].PatchLive > 0 && (d.EmgS[0].AbsorbLive > 0 || d.EmgS[0].HashDirty != 0) && !airborne && pr.PierceLeft == 0 && ((pr.Mods & EmgProjMods.Orbit) == 0 || (pr.Flags & EmgProjFlags.Sub) != 0))
                 {
                     solidHit = EmgSolidOnProjectile(ref d, pr, next, hit >= 0 ? hitT : 1.0, out solidT);
                 }
@@ -2541,9 +2665,17 @@ namespace BinGames.Sim.Combat
                         {
                             EmgAttrFragment(ref d, pr); // EMG2-DISC-01（FGR-EMG-182 / 184）
                         }
-                        if (d.EmgFragmentHit == 0 && (owner < 0 || owner >= d.Count || d.Faction[owner] != d.Faction[hit]))
+                        if (d.Config.EmgEraBlocks > 0 && d.EmgFragmentHit == 0 && (owner < 0 || owner >= d.Count || d.Faction[owner] != d.Faction[hit]))
                         {
-                            EmgEraIntercept(ref d, hit, owner, fromSide, ref dmg, isProjectile: true);
+                            int tw = d.Weapon[hit];
+                            if (tw >= 0 && tw < d.Weapons.Length)
+                            {
+                                ref CombatWeapon targetWp = ref d.Weapons.ElementAt(tw);
+                                if (targetWp.Reading.Thorns > 0f || targetWp.Reading.ThornsFlat > 0f)
+                                {
+                                    EmgEraIntercept(ref d, hit, owner, fromSide, ref dmg, isProjectile: true);
+                                }
+                            }
                         }
                         bool landed = DamageUnit(ref d, hit, dmg, owner);
                         d.EmgAttr.On = 0;
@@ -2785,8 +2917,18 @@ namespace BinGames.Sim.Combat
         /// 一步移动的格网碰撞（只在 <see cref="CombatConfig.NavEnabled"/> 的地点）：目标格走不了时先试只沿 x、再试只沿 y（贴边滑动），都不行就不动；
         /// 斜着跨格时两侧都被挡也算撞上（不从两个障碍之间的缝里挤过去）。单位本身站在不可走的格子里（被新建筑压住）时放行，让它走出来。
         /// </summary>
-        public static double2 MoveCollide(ref CombatData d, int i, double2 from, double2 to)
+        public static double2 MoveCollide(ref CombatData d, int i, double2 from, double2 to) =>
+            MoveCollideCore(ref d, i, from, to, out _);
+
+        /// <summary>
+        /// 格网离散碰撞 + 连续半径推挤核心：
+        /// <paramref name="cellBlocked"/> 仅在离散格跃迁未直接采纳目标 <paramref name="to"/>（撞入不可走格或斜角双侧夹挡）时置 true；
+        /// 后续 <see cref="ResolveTerrainRadiusPush"/> 在可行格内执行的连续贴墙切向滑移不置 <paramref name="cellBlocked"/>，
+        /// 避免 <see cref="FollowRoute"/> 将正常擦边滑移误判为离线阻挡而触发路点回退乒乓死循环。
+        /// </summary>
+        private static double2 MoveCollideCore(ref CombatData d, int i, double2 from, double2 to, out bool cellBlocked)
         {
+            cellBlocked = false;
             if (IsStuck(ref d, i))
             {
                 return from; // EMG2-REACT-01（C06 bhv.stick）：粘住期间不能移动、不受推动
@@ -2827,6 +2969,7 @@ namespace BinGames.Sim.Combat
                 }
                 else
                 {
+                    cellBlocked = true;
                     var ax = new double2(to.x, from.y);
                     if (Walkable(ref d, CellOf(ax), cls))
                     {
@@ -3079,11 +3222,15 @@ namespace BinGames.Sim.Combat
                 }
             }
             d.RouteIdx[i] = idx;
-            double2 moved = MoveCollide(ref d, i, p0, p);
+            double2 moved = MoveCollideCore(ref d, i, p0, p, out bool cellBlocked);
             d.Pos[i] = moved; d.PosEpoch++;
             // EMGR-NAV-01 ③（FG-GAP-136，种子 42 实测）：被分离推开 / 贴边滑动离开规划的直线段后，从实际位置直奔下一个路点会穿过不可走格，
-            // 动作正好顺着格边时贴边滑动也滑不动 → 原地站桩。被挡（走出的不到应走的一半）且本机格直线到不了当前路点时，把 RouteIdx 退回上一个能直线到达的路点。
-            if (idx > 0 && idx < len && d.Config.NavEnabled != 0 && math.distancesq(p0, moved) < 0.25 * math.distancesq(p0, p))
+            // 动作正好顺着格边时贴边滑动也滑不动 → 原地站桩。仅在真正发生离散格阻挡（cellBlocked）且走出不到一半、或净位移几乎为零（顶死墙面）时回退 RouteIdx；
+            // 绝不对 ResolveTerrainRadiusPush 正常的擦边切向滑移误回退（否则与拉直线段构成无限乒乓活锁）。
+            double want2 = math.distancesq(p0, p);
+            double moved2 = math.distancesq(p0, moved);
+            if (idx > 0 && idx < len && d.Config.NavEnabled != 0 && !IsStuck(ref d, i) && want2 > 1e-12
+                && (cellBlocked ? moved2 < 0.25 * want2 : moved2 < 1e-6 * want2))
             {
                 int2 cur = CellOf(moved);
                 if (!NavSearch.LineClear(ref d.Nav, cur, CellOf(RouteTarget(ref d, i, idx)), cls))
@@ -3147,6 +3294,7 @@ namespace BinGames.Sim.Combat
                     return true;
                 }
                 EmitNavRequest(ref d, i, CellOf(cmd.Pos), 0);
+                cmd.HasLast = 0; // 新路线（含新障碍绕路）的历史最小剩余路程重新起算，不拿旧路线的短距离比对新绕路
                 st = CombatNavState.Awaiting;
             }
             if (st == CombatNavState.Awaiting)
@@ -3166,19 +3314,22 @@ namespace BinGames.Sim.Combat
             int len = d.RouteLen[i];
             int idx = d.RouteIdx[i];
             double2 end = d.RouteEnd[i];
+            int moveCls = ClassOf(ref d, i);
+            int2 endCell = CellOf(end);
             double effArrive2 = arrive2;
-            if (idx >= len - 1 && cmd.Kind != CombatCommandKind.WorkMove &&
-                HasAdjacentNaturalObstacle(ref d, CellOf(end), ClassOf(ref d, i)))
+            if (idx >= len - 1 && HasAdjacentNaturalObstacle(ref d, endCell, moveCls))
             {
                 effArrive2 = math.max(arrive2, 0.36 * 0.36);
             }
-            if (idx >= len - 1 && math.distancesq(pos, end) <= effArrive2)
+            bool arrivedEnd = idx >= len - 1 && math.distancesq(pos, end) <= effArrive2
+                              && (effArrive2 <= arrive2 || NavSearch.LineClear(ref d.Nav, CellOf(pos), endCell, moveCls));
+            if (arrivedEnd)
             {
                 if (cmd.Kind == CombatCommandKind.Guard)
                 {
                     return false; // 持久命令：到位后一直守到取消。
                 }
-                if (cmd.Kind == CombatCommandKind.WorkMove)
+                if (cmd.Kind == CombatCommandKind.WorkMove && Walkable(ref d, endCell, moveCls))
                 {
                     d.Pos[i] = end; d.PosEpoch++;
                 }
@@ -3213,19 +3364,21 @@ namespace BinGames.Sim.Combat
         private static bool NavStuckStrike(ref CombatData d, int i, ref CombatCommand cmd, double2 pos)
         {
             float distNow = (float)RemainingRouteLength(ref d, i);
-            bool first = cmd.HasLast == 0; // 第一次核对（新命令 / 重寻后的新路线）只记距离，不算进展、不清计数与重寻记号
-            bool progressed = (cmd.LastDist - distNow) >= d.Config.MinProgress || distNow <= cmd.Arrive;
-            cmd.LastDist = distNow;
-            cmd.HasLast = 1;
-            if (first)
+            if (cmd.HasLast == 0)
             {
+                // 第一次核对（新命令 / 重寻后的新路线）只记历史最小剩余路程，不算进展、不清计数与重寻记号
+                cmd.LastDist = distNow;
+                cmd.HasLast = 1;
                 return false;
             }
+            bool progressed = (cmd.LastDist - distNow) >= d.Config.MinProgress || distNow <= cmd.Arrive;
             if (progressed)
             {
+                cmd.LastDist = math.min(cmd.LastDist, distNow);
                 cmd.Stuck = 0;
                 return false;
             }
+            // 未创历史新低（含路点回退导致 distNow > cmd.LastDist）时绝不把 LastDist 改大，防止乒乓振荡清零看门狗。
             int strikes = StuckCount(cmd) + 1;
             if (strikes < d.Config.MaxStuckStrikes)
             {
@@ -3275,18 +3428,23 @@ namespace BinGames.Sim.Combat
         /// </summary>
         internal static void Separate(ref CombatData d, ref CombatGrid grid, int i, float speed, float dt)
         {
-            if (d.Config.NavEnabled == 0 || d.Config.SeparationFactor <= 0f || d.Has(i, CombatUnitFlags.Possessed))
+            if (d.Config.NavEnabled == 0 || d.Config.SeparationFactor <= 0f || d.Has(i, CombatUnitFlags.Possessed) || !grid.HasUnits)
             {
                 return;
             }
             double2 pi = d.Prev[i];
             float ri = d.Radius[i];
             double reach = ri + grid.MaxRadius;
-            int x0 = grid.CellOf(pi.x - reach);
-            int x1 = grid.CellOf(pi.x + reach);
-            int y0 = grid.CellOf(pi.y - reach);
-            int y1 = grid.CellOf(pi.y + reach);
+            int x0 = math.max(grid.CellOf(pi.x - reach), grid.MinCx);
+            int x1 = math.min(grid.CellOf(pi.x + reach), grid.MaxCx);
+            int y0 = math.max(grid.CellOf(pi.y - reach), grid.MinCy);
+            int y1 = math.min(grid.CellOf(pi.y + reach), grid.MaxCy);
+            if (x0 > x1 || y0 > y1)
+            {
+                return;
+            }
             byte faction = d.Faction[i];
+            bool myAir = IsAir(ref d, i);
             double2 push = double2.zero;
             for (int cy = y0; cy <= y1; cy++)
             {
@@ -3299,9 +3457,9 @@ namespace BinGames.Sim.Combat
                     for (int k = start; k < start + count; k++)
                     {
                         int j = grid.Slots[k];
-                        if (j == i || d.Faction[j] != faction || !d.IsAlive(j) || IsAir(ref d, j) != IsAir(ref d, i))
+                        if (j == i || d.Faction[j] != faction)
                         {
-                            continue; // FG10-FAC-01（审查修复）：只和同一层的单位分离（空中单位不挤地面单位）
+                            continue;
                         }
                         byte bj = d.Behavior[j];
                         if (bj != (byte)CombatBehavior.Raider && bj != (byte)CombatBehavior.Commanded && bj != (byte)CombatBehavior.AutoEngage)
@@ -3309,8 +3467,17 @@ namespace BinGames.Sim.Combat
                             continue;
                         }
                         double2 dv = pi - d.Prev[j];
-                        double dist = math.length(dv);
                         double min = ri + d.Radius[j];
+                        double d2 = math.lengthsq(dv);
+                        if (d2 >= min * min)
+                        {
+                            continue;
+                        }
+                        if (!d.IsAlive(j) || IsAir(ref d, j) != myAir)
+                        {
+                            continue; // FG10-FAC-01（审查修复）：只和同一层的单位分离（空中单位不挤地面单位）
+                        }
+                        double dist = math.sqrt(d2);
                         if (dist >= min)
                         {
                             continue;
@@ -3527,7 +3694,10 @@ namespace BinGames.Sim.Combat
         private readonly float _cell;
         private readonly double _inv;
         public float MaxRadius;
+        public int MinCx, MaxCx, MinCy, MaxCy;
         private bool _built;
+
+        public bool HasUnits => _built && MinCx <= MaxCx;
 
         public CombatGrid(float cell)
         {
@@ -3538,6 +3708,10 @@ namespace BinGames.Sim.Combat
             _vals = default;
             _mask = 0;
             MaxRadius = 0f;
+            MinCx = int.MaxValue;
+            MaxCx = int.MinValue;
+            MinCy = int.MaxValue;
+            MaxCy = int.MinValue;
             _built = false;
         }
 
@@ -3557,6 +3731,10 @@ namespace BinGames.Sim.Combat
             _mask = size - 1;
             _keys = new NativeArray<long>(size, Allocator.Temp, NativeArrayOptions.UninitializedMemory);
             _vals = new NativeArray<int2>(size, Allocator.Temp); // 清零：个数 0 = 空位
+            MinCx = int.MaxValue;
+            MaxCx = int.MinValue;
+            MinCy = int.MaxValue;
+            MaxCy = int.MinValue;
             int m = 0;
             for (int i = 0; i < n; i++)
             {
@@ -3566,7 +3744,13 @@ namespace BinGames.Sim.Combat
                     continue;
                 }
                 double2 p = d.Pos[i];
-                long key = Key(CellOf(p.x), CellOf(p.y));
+                int gcx = CellOf(p.x);
+                int gcy = CellOf(p.y);
+                if (gcx < MinCx) MinCx = gcx;
+                if (gcx > MaxCx) MaxCx = gcx;
+                if (gcy < MinCy) MinCy = gcy;
+                if (gcy > MaxCy) MaxCy = gcy;
+                long key = Key(gcx, gcy);
                 int h = Probe(key);
                 while (_vals[h].y != 0 && _keys[h] != key)
                 {

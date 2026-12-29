@@ -14,7 +14,7 @@ namespace GameLogic.View.Presentation.Combat
 {
     /// <summary>
     /// PL-CMB-01 / PL-VFX-02 真实运行宿主模块：
-    /// 1) 经 PresentationCombatBridge 只读访问当前观察地点非全息 CombatKernel；
+    /// 1) 经 PresentationCombatBridge 只读访问当前观察地点非全息战斗视图；
     /// 2) 同步全部存活单位到 CombatFormRenderer，按 FormId 分批 Graphics.RenderMeshInstanced 绘制立体低模；
     /// 3) 同步全部飞行弹体，绘制拉长弹体并喂入 CombatVfxTracker 生成炮口焰/命中/爆炸/震屏。
     /// 开关关闭时立即复位 CombatRenderer.PresentationHide* = false 并释放缓冲。
@@ -104,29 +104,28 @@ namespace GameLogic.View.Presentation.Combat
             {
                 return;
             }
-            if (!PresentationCombatBridge.TryGetObservedCombat(out CombatKernel kernel, out CombatRenderer combatRenderer) || combatRenderer.Hologram)
+            if (!PresentationCombatBridge.TryGetObservedCombatView(out ObservedCombatView combat))
             {
                 return;
             }
 
-            if (kernel.Revision != _lastRevision)
+            if (combat.Revision != _lastRevision)
             {
-                _lastRevision = kernel.Revision;
-                SyncUnitsFromKernel(kernel, frame.GameDt);
-                SyncProjectilesToVfx(kernel, frame.GameDt);
+                _lastRevision = combat.Revision;
+                SyncUnitsFromKernel(in combat, frame.GameDt);
+                SyncProjectilesToVfx(in combat, frame.GameDt);
             }
 
             if (!frame.Paused)
             {
                 _renderer.StepAndBuildMatrices(frame.GameDt, frame.StepAlpha);
-                TransientExplosionLightPool.Tick(frame.GameDt);
             }
 
             if (frame.Camera != null && SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null)
             {
                 GeometryUtility.CalculateFrustumPlanes(frame.Camera, _frustumPlanes);
                 DrawUnits(frame.Camera);
-                DrawProjectiles(kernel, frame.Camera, frame.StepAlpha, frame.Paused);
+                DrawProjectiles(in combat, frame.Camera, frame.StepAlpha, frame.Paused);
             }
         }
 
@@ -146,14 +145,14 @@ namespace GameLogic.View.Presentation.Combat
             ReleaseProjMaterial();
         }
 
-        private void SyncUnitsFromKernel(CombatKernel kernel, float dt)
+        private void SyncUnitsFromKernel(in ObservedCombatView combat, float dt)
         {
             _renderer.BeginFrame();
             _seenAlive.Clear();
-            int slots = kernel.SlotCount;
+            int slots = combat.SlotCount;
             for (int i = 0; i < slots; i++)
             {
-                CombatUnitView v = kernel.ViewAt(i);
+                CombatUnitView v = combat.ViewAt(i);
                 if (!v.Alive)
                 {
                     continue;
@@ -211,13 +210,13 @@ namespace GameLogic.View.Presentation.Combat
             }
         }
 
-        private void SyncProjectilesToVfx(CombatKernel kernel, float dt)
+        private void SyncProjectilesToVfx(in ObservedCombatView combat, float dt)
         {
             CombatVfxTracker.BeginStep(dt);
-            int pc = kernel.ProjectileCount;
+            int pc = combat.ProjectileCount;
             for (int i = 0; i < pc; i++)
             {
-                if (!kernel.TryGetProjectile(i, out CombatProjectile p))
+                if (!combat.TryGetProjectile(i, out CombatProjectile p))
                 {
                     continue;
                 }
@@ -395,22 +394,22 @@ namespace GameLogic.View.Presentation.Combat
             }
         }
 
-        private void DrawProjectiles(CombatKernel kernel, Camera cam, float alpha, bool paused)
+        private void DrawProjectiles(in ObservedCombatView combat, Camera cam, float alpha, bool paused)
         {
             if (_projMesh == null) return;
             EnsureMaterials();
 
             int drawn;
-            if (paused && _cachedProjCount >= 0 && _lastProjRevision == kernel.Revision)
+            if (paused && _cachedProjCount >= 0 && _lastProjRevision == combat.Revision)
             {
                 drawn = _cachedProjCount;
             }
             else
             {
-                int pc = math.min(kernel.ProjectileCount, MaxProjectilesDrawn);
+                int pc = math.min(combat.ProjectileCount, MaxProjectilesDrawn);
                 if (pc <= 0)
                 {
-                    _lastProjRevision = kernel.Revision;
+                    _lastProjRevision = combat.Revision;
                     _cachedProjCount = 0;
                     return;
                 }
@@ -418,7 +417,7 @@ namespace GameLogic.View.Presentation.Combat
                 drawn = 0;
                 for (int i = 0; i < pc; i++)
                 {
-                    if (!kernel.TryGetProjectile(i, out CombatProjectile p)) continue;
+                    if (!combat.TryGetProjectile(i, out CombatProjectile p)) continue;
                     float2 pos = math.lerp(new float2((float)p.Prev.x, (float)p.Prev.y), new float2((float)p.Pos.x, (float)p.Pos.y), a);
                     var worldPos = new Vector3(pos.x, 0.65f, pos.y);
                     if (!IsSphereVisible(worldPos, 1.5f)) continue;
@@ -426,7 +425,7 @@ namespace GameLogic.View.Presentation.Combat
                     float len = Mathf.Clamp(0.28f + math.length(p.Vel) * 0.025f, 0.28f, 1.1f);
                     _projMatrices[drawn++] = Matrix4x4.TRS(worldPos, Quaternion.Euler(0f, yaw * Mathf.Rad2Deg, 0f), new Vector3(0.14f, 0.14f, len));
                 }
-                _lastProjRevision = kernel.Revision;
+                _lastProjRevision = combat.Revision;
                 _cachedProjCount = drawn;
             }
 

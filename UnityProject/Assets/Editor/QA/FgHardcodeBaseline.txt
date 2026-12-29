@@ -212,6 +212,8 @@ Campaign/Env/EventDirectorService.cs|FrequencyOff|0
 Campaign/Env/EventDirectorService.cs|FrequencyStandard|2
 Campaign/Env/EventDirectorService.cs|StateActive|2
 Campaign/Env/EventDirectorService.cs|StateWarned|1
+Campaign/Env/FactionClashService.cs|KeyBase|215120|技术常量：阵营交战攻城组键区间（避开迎战/洗礼塔/诱饵终端）
+Campaign/Env/FactionClashService.cs|KeyCount|80|技术常量：阵营交战攻城组键区间（避开迎战/洗礼塔/诱饵终端）
 Campaign/Env/HeritageService.cs|PostgameAct|4
 Campaign/Env/HeritageService.cs|ReachFailed|3
 Campaign/Env/HeritageService.cs|ReachOk|1
@@ -259,6 +261,7 @@ Campaign/Logistics/RootCauseDiagnosis.cs|PhaseIdle|0
 Campaign/Logistics/RootCauseDiagnosis.cs|PhasePipes|5
 Campaign/Logistics/RootCauseDiagnosis.cs|PhaseSites|3
 Campaign/MachineRegistry.cs|MaxResolveAttempts|120
+Campaign/MachineScrapService.cs|DefaultRefundRatio|0.5f|读表兜底值：主值在 fg.TbHomeTuning（拆解返还比例默认 0.5）
 Campaign/Nav/NavService.cs|OwnerAnchorCheck|6
 Campaign/Nav/NavService.cs|OwnerExpedition|5
 Campaign/Nav/NavService.cs|OwnerHeritageReach|7
@@ -399,7 +402,10 @@ Campaign/Regions/WorldTerrainOverlay.cs|LocalGridRadius|4
 Campaign/Regions/WorldTerrainOverlay.cs|MaxPaintSchedulesPerFrame|8
 Campaign/Regions/WorldTerrainOverlay.cs|MaxReliefSchedulesPerFrame|6
 Campaign/Regions/WorldTerrainOverlay.cs|PixelsPerCell|6
+Campaign/Regions/WorldTerrainOverlay.cs|hatchHalfW|0.020f|渲染常量：地形叠加层贴地网格线宽/斜线宽
+Campaign/Regions/WorldTerrainOverlay.cs|lineHalfW|0.028f|渲染常量：地形叠加层贴地网格线宽/斜线宽
 Campaign/Regions/WorldTerrainOverlay.cs|n|32
+Campaign/SandboxService.cs|BaseCodeDefsCount|8|技术常量：沙盒码基础配置段固定长度
 Campaign/SandboxService.cs|RaidsHigh|3
 Campaign/SandboxService.cs|RaidsLow|1
 Campaign/SandboxService.cs|RaidsOff|0
@@ -733,16 +739,18 @@ Stage/CellStage/CellStageFlow.cs|VerifyPitchDegrees|50f
 Stage/CellStage/CellStageFlow.cs|VerifyViewDistance|18f
 Stage/CellStage/CellStageFlow.cs|baseCenter|1
 Stage/CellStage/CellStageFlow.cs|tip|0
+Terrain/TerrainV6GridSource.cs|SpeculativeRowLookahead|4|技术常量：TerrainV6 分帧流式加载预算/缓存与合并上限
+Terrain/TerrainV6ObstacleBridge.cs|DefaultMaxMergedObstacles|512|技术常量：TerrainV6 分帧流式加载预算/缓存与合并上限
+Terrain/TerrainV6WorldPresenter.cs|BucketDecalIndex|7|技术常量：TerrainV6 实例化渲染桶索引区间
+Terrain/TerrainV6WorldPresenter.cs|BucketRuinStart|16|技术常量：TerrainV6 实例化渲染桶索引区间
+Terrain/TerrainV6WorldPresenter.cs|BucketScatterStart|8|技术常量：TerrainV6 实例化渲染桶索引区间
+Terrain/TerrainV6WorldPresenter.cs|BucketTrimStart|0|技术常量：TerrainV6 实例化渲染桶索引区间
+Terrain/TerrainV6WorldPresenter.cs|MaxActiveChunksCached|512|技术常量：TerrainV6 分帧流式加载预算/缓存与合并上限
+Terrain/TerrainV6WorldPresenter.cs|MaxCampaignIntegratePerFrame|6|技术常量：TerrainV6 地形管线参数
+Terrain/TerrainV6WorldPresenter.cs|MaxIntegratePerFrame|4|技术常量：TerrainV6 分帧流式加载预算/缓存与合并上限
+Terrain/TerrainV6WorldPresenter.cs|StreamingFrameBudgetMs|2.5|技术常量：TerrainV6 分帧流式加载预算/缓存与合并上限
 UI/Analysis/AnalysisPanelUIToolkit.cs|MaxQueueRows|24
 UI/Analysis/AnalysisPanelUIToolkit.cs|RefreshIntervalSeconds|0.2f
-UI/Battle/CellDebugHud.cs|MaxLineageUnitsShown|40
-UI/BattleCarrierUIToolkit/BattleCarrierUIToolkit.cs|DragThreshold|6f
-UI/BattleCarrierUIToolkit/BattleCarrierUIToolkit.cs|NoCarrierPlaceholderSlots|3
-UI/BattleDraftUIToolkit/BattleDraftUIToolkit.cs|CardCount|3
-UI/BattleHudToolkit/BattleHudToolkit.cs|ReactionFeedbackHoldSeconds|2.5f
-UI/BattleHudToolkit/BattleHudToolkit.cs|SkillSlotCount|5
-UI/BattleOverlayUIToolkit/BattleOverlayUIToolkit.cs|CodexAutoTutorialDelay|3f
-UI/BattleOverlayUIToolkit/BattleOverlayUIToolkit.cs|CodexRefreshInterval|0.5f
 UI/Beacon/BeaconLaunchPanelUIToolkit.cs|RefreshIntervalSeconds|0.2f
 UI/CircuitBoard/CircuitBoardPanelUIToolkit.cs|MaxBlueprintRows|24
 UI/CircuitBoard/CircuitBoardPanelUIToolkit.cs|MaxIssueRows|10
@@ -753,7 +761,6 @@ UI/Common/EconomyHudToolkit.cs|RecentCount|3
 UI/Common/ImguiDragUtil.cs|MinVisibleMargin|40f
 UI/Common/PanelDragManipulator.cs|FirstFloatingOrder|32
 UI/Common/PanelDragManipulator.cs|LastFloatingOrder|30000
-UI/Common/PanelDragManipulator.cs|PanelRescanIntervalSeconds|1f
 UI/CoreBoss/CoreBossHudUIToolkit.cs|RefreshIntervalSeconds|0.2f
 UI/Expedition/ExpeditionPrepPanelUIToolkit.cs|InitialRows|8
 UI/Expedition/ExpeditionPrepPanelUIToolkit.cs|RefreshIntervalSeconds|0.2f
@@ -853,7 +860,6 @@ UI/Kit/UiTooltip.cs|WorldRefreshSeconds|0.1f
 UI/Kit/UiUndoRouter.cs|BlockedByLayer|3
 UI/Kit/WorldBarHudUIToolkit.cs|Order|3
 UI/Kit/WorldPlacesHudUIToolkit.cs|Order|30052
-UI/LineageWorkshop/LineageWorkshopUIToolkit.cs|RefreshInterval|0.15f
 UI/MainMenuUI/MainMenuUI.cs|ViewScreenMargin|24f
 UI/Objective/MissionLogUIToolkit.cs|AbandonConfirmSeconds|4f
 UI/Objective/MissionLogUIToolkit.cs|RefreshIntervalSeconds|0.5f
@@ -893,6 +899,168 @@ View/OverlayService.cs|KindCount|9
 View/OverlayService.cs|y|0.3f
 View/PowerCoverageOverlayView.cs|Height|0.14f
 View/PowerCoverageOverlayView.cs|Segments|64
+View/Presentation/Art/ArtViewFactory.cs|cornerLen|54|渲染常量：程序化角标贴图尺寸与 UV 边距
+View/Presentation/Art/ArtViewFactory.cs|cornerThick|12|渲染常量：程序化角标贴图尺寸与 UV 边距
+View/Presentation/Art/ArtViewFactory.cs|size|256|渲染常量：程序化角标贴图尺寸与 UV 边距
+View/Presentation/Art/ArtViewFactory.cs|uvBorder|0.24f|渲染常量：程序化角标贴图尺寸与 UV 边距
+View/Presentation/Art/GroundScarVisuals.cs|HeightY|0.045f|渲染常量：战痕地面抬高偏移（防 Z-fighting）
+View/Presentation/Audio/PresentationAudio.cs|CombatPoolSize|16|技术常量：表现层音频池容量/并发上限与压低曲线
+View/Presentation/Audio/PresentationAudio.cs|DefaultPerSfxCap|3|技术常量：表现层音频池容量/并发上限与压低曲线
+View/Presentation/Audio/PresentationAudio.cs|DuckMinFactor|0.45f|技术常量：表现层音频池容量/并发上限与压低曲线
+View/Presentation/Audio/PresentationAudio.cs|DuckRecoverSeconds|1.2f|技术常量：表现层音频池容量/并发上限与压低曲线
+View/Presentation/Audio/PresentationAudio.cs|UiPoolSize|6|技术常量：表现层音频池容量/并发上限与压低曲线
+View/Presentation/Building/BuildingLifecycleView.cs|BounceDuration|0.15f|视觉常量：建筑落成/拆除表现动效时长与粉尘上限
+View/Presentation/Building/BuildingLifecycleView.cs|CompleteSweepDuration|0.4f|视觉常量：建筑落成/拆除表现动效时长与粉尘上限
+View/Presentation/Building/BuildingLifecycleView.cs|DemolishDuration|0.6f|视觉常量：建筑落成/拆除表现动效时长与粉尘上限
+View/Presentation/Building/BuildingLifecycleView.cs|DropDuration|0.12f|视觉常量：建筑落成/拆除表现动效时长与粉尘上限
+View/Presentation/Building/BuildingLifecycleView.cs|DropHeight|0.6f|视觉常量：建筑落成/拆除表现动效时长与粉尘上限
+View/Presentation/Building/BuildingLifecycleView.cs|MaxDustPerFrame|8|视觉常量：建筑落成/拆除表现动效时长与粉尘上限
+View/Presentation/Building/BuildingLifecycleView.cs|SquashAmount|0.08f|视觉常量：建筑落成/拆除表现动效时长与粉尘上限
+View/Presentation/Building/BuildingWorkAnimSystem.cs|BuildingCullRadius|8f|视觉常量：建筑工作运转动画默认角速度/振幅/裁剪半径
+View/Presentation/Building/BuildingWorkAnimSystem.cs|DefaultApertureHingeDeg|55f|视觉常量：建筑工作运转动画默认角速度/振幅/裁剪半径
+View/Presentation/Building/BuildingWorkAnimSystem.cs|DefaultApertureLerpSpeed|5.0f|视觉常量：建筑工作运转动画默认角速度/振幅/裁剪半径
+View/Presentation/Building/BuildingWorkAnimSystem.cs|DefaultApertureOffsetY|0.35f|视觉常量：建筑工作运转动画默认角速度/振幅/裁剪半径
+View/Presentation/Building/BuildingWorkAnimSystem.cs|DefaultReciprocateAmplitude|0.14f|视觉常量：建筑工作运转动画默认角速度/振幅/裁剪半径
+View/Presentation/Building/BuildingWorkAnimSystem.cs|DefaultReciprocateSpeedRad|5.0f|视觉常量：建筑工作运转动画默认角速度/振幅/裁剪半径
+View/Presentation/Building/BuildingWorkAnimSystem.cs|DefaultRotateDegPerSec|140f|视觉常量：建筑工作运转动画默认角速度/振幅/裁剪半径
+View/Presentation/Building/BuildingWorkAnimSystem.cs|DefaultSwingReturnSpeedDeg|90f|视觉常量：建筑工作运转动画默认角速度/振幅/裁剪半径
+View/Presentation/Building/BuildingWorkAnimSystem.cs|DefaultSwingYawAmplitudeDeg|28f|视觉常量：建筑工作运转动画默认角速度/振幅/裁剪半径
+View/Presentation/Building/BuildingWorkAnimSystem.cs|DefaultSwingYawSpeedRad|1.8f|视觉常量：建筑工作运转动画默认角速度/振幅/裁剪半径
+View/Presentation/Camera/CameraFeel.cs|BookmarkCount|4|视觉常量：镜头缩放/平移平滑阻尼与书签上限
+View/Presentation/Camera/CameraFeel.cs|DefaultPanHalfLife|0.08f|视觉常量：镜头缩放/平移平滑阻尼与书签上限
+View/Presentation/Camera/CameraFeel.cs|DefaultZoomLambda|18f|视觉常量：镜头缩放/平移平滑阻尼与书签上限
+View/Presentation/Combat/CombatFormAdapter.cs|MaxBatchSize|1023|技术常量：战斗表现实例化批次上限与投射物绘制上限
+View/Presentation/Combat/CombatFormAdapter.cs|MaxProjectilesDrawn|1536|技术常量：战斗表现实例化批次上限与投射物绘制上限
+View/Presentation/Events/BossMegaEventVisual.cs|DefaultTelegraphSeconds|0.9f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/BossMegaEventVisual.cs|DetachChunkCount|6|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/BossMegaEventVisual.cs|GroundY|0.10f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/BossMegaEventVisual.cs|MaxBossPulseHz|2.5f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/BossMegaEventVisual.cs|MaxMegastructureStages|5|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/BossMegaEventVisual.cs|MegaPulseHz|1.6f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/BossMegaEventVisual.cs|PhasePulseHz|2.4f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/BossMegaEventVisual.cs|PhaseShockwaveSeconds|0.9f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/CampaignWorldEventsSync.cs|MaxTrackedSerials|32|技术常量：世界事件同步队列最大跟踪序号数
+View/Presentation/Events/CaravanEventVisual.cs|DefaultDockHoldSeconds|10.0f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/CaravanEventVisual.cs|DefaultTravelSeconds|2.2f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/CaravanEventVisual.cs|DockPulseHz|1.2f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/CaravanEventVisual.cs|GroundY|0.08f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/CaravanEventVisual.cs|MaxDockPulseHz|1.5f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/DecoyTerminalVisual.cs|AmbushShockwaveSeconds|0.65f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/DecoyTerminalVisual.cs|DecoyGlintPulseHz|1.8f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/DecoyTerminalVisual.cs|DefaultAmbushTelegraphSeconds|0.8f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/DecoyTerminalVisual.cs|DefaultDecoyDuration|6.0f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/DecoyTerminalVisual.cs|GroundY|0.09f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/DecoyTerminalVisual.cs|MaxDecoyPulseHz|2.0f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/FlagshipEventVisual.cs|BombardPulseHz|2.6f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/FlagshipEventVisual.cs|BombardmentImpactSeconds|0.65f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/FlagshipEventVisual.cs|DefaultBombardmentTelegraphSeconds|1.0f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/FlagshipEventVisual.cs|DisintegrateSeconds|1.4f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/FlagshipEventVisual.cs|DisintegrateShardCount|6|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/FlagshipEventVisual.cs|GroundShadowY|0.08f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/FlagshipEventVisual.cs|Phase1Altitude|14.0f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/FlagshipEventVisual.cs|Phase2Altitude|6.8f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/FlagshipEventVisual.cs|Phase3Altitude|4.2f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/FlagshipEventVisual.cs|Phase4Altitude|2.6f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/FlagshipEventVisual.cs|PhaseShockwaveSeconds|0.85f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/OrbitalDropVisual.cs|DefaultTelegraphSeconds|1.0f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/OrbitalDropVisual.cs|DescentSeconds|0.45f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/OrbitalDropVisual.cs|ImpactShakeTrauma|0.22f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/OrbitalDropVisual.cs|RingGroundY|0.09f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/OrbitalDropVisual.cs|ShockwaveSeconds|0.55f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/OrbitalDropVisual.cs|SpawnAltitude|24.0f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/OrbitalDropVisual.cs|TelegraphPulseHz|2.8f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/SignalGhostVisual.cs|DefaultPulseHz|2.4f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/SignalGhostVisual.cs|MaxGlitchOffset|0.22f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/SignalGhostVisual.cs|ShellAlphaNormal|0.85f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/SignalGhostVisual.cs|ShellAlphaReduced|0.52f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/WhiteTideDropVisual.cs|BeamHeight|20.0f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/WhiteTideDropVisual.cs|BeamPulseHz|2.2f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/WhiteTideDropVisual.cs|DefaultTelegraphSeconds|1.1f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/WhiteTideDropVisual.cs|FleetAltitude|18.5f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/WhiteTideDropVisual.cs|FleetDotPulseHz|1.2f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/WhiteTideDropVisual.cs|GroundY|0.09f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/WhiteTideDropVisual.cs|ImpactShockwaveSeconds|0.75f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/WhiteTideDropVisual.cs|MaxFleetDots|7|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/WorldEventTimeline.cs|CalmMaxAlpha|0.45f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/WorldEventTimeline.cs|MaxAftermathSeconds|6.0f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/WorldEventTimeline.cs|MaxPulseHz|3.0f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/WorldEventTimeline.cs|MinWarnSeconds|0.8f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/WorldEventVisualBase.cs|MaxPulseHz|3.0f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/WorldEventVisualBase.cs|MinThreatTelegraphSeconds|0.8f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/WorldEventVisualBase.cs|h|128|渲染常量：世界事件程序化贴图分辨率
+View/Presentation/Events/WorldEventVisualBase.cs|h|64|渲染常量：世界事件程序化贴图分辨率
+View/Presentation/Events/WorldEventVisualBase.cs|size|64|渲染常量：世界事件程序化贴图分辨率
+View/Presentation/Events/WorldEventVisualBase.cs|w|128|渲染常量：世界事件程序化贴图分辨率
+View/Presentation/Events/WorldEventVisualBase.cs|w|256|渲染常量：世界事件程序化贴图分辨率
+View/Presentation/Events/WorldEventVisualBase.cs|w|32|渲染常量：世界事件程序化贴图分辨率
+View/Presentation/Events/WormEventVisual.cs|BreachBurstSeconds|0.75f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/WormEventVisual.cs|BreachShakeTrauma|0.18f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/WormEventVisual.cs|DefaultTelegraphSeconds|1.0f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/WormEventVisual.cs|DiveSeconds|0.85f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/WormEventVisual.cs|RingGroundY|0.08f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Events/WormEventVisual.cs|TelegraphPulseHz|2.5f|视觉常量：世界事件表现层时序/脉冲频率/高度偏移/容量
+View/Presentation/Hud/ThreatIndicatorPresenter.cs|ClusterAngleDeg|20f|视觉常量：屏幕边缘威胁箭头数量/聚类角度/边距/轮询间隔
+View/Presentation/Hud/ThreatIndicatorPresenter.cs|EdgeMarginPx|24f|视觉常量：屏幕边缘威胁箭头数量/聚类角度/边距/轮询间隔
+View/Presentation/Hud/ThreatIndicatorPresenter.cs|MaxArrows|8|视觉常量：屏幕边缘威胁箭头数量/聚类角度/边距/轮询间隔
+View/Presentation/Hud/ThreatIndicatorPresenter.cs|PollIntervalSeconds|0.25f|视觉常量：屏幕边缘威胁箭头数量/聚类角度/边距/轮询间隔
+View/Presentation/Indicators/BuildGhostView.cs|SnapDurationSeconds|0.06f|视觉常量：建造虚影吸附动画时长
+View/Presentation/Indicators/SelectionDecalRenderer.cs|RippleDurationSeconds|0.35f|视觉常量：选中贴花波纹动画时长
+View/Presentation/Machine/BuildingStatusPresenter.cs|MaxRevalidatePerFrame|4|技术常量：建筑状态表现每帧重校验上限
+View/Presentation/Menu/MenuDiorama.cs|DuskHour|17.5f|视觉常量：主菜单微缩场景默认时刻与镜头环绕角速度
+View/Presentation/Menu/MenuDiorama.cs|OrbitDegPerSecond|0.6f|视觉常量：主菜单微缩场景默认时刻与镜头环绕角速度
+View/Presentation/Morph/MorphShowcase.cs|AnticipationEnd|0.2f|视觉常量：变形展示动效曲线/火花蒸汽粒子池与冷却参数
+View/Presentation/Morph/MorphShowcase.cs|AnticipationScale|0.04f|视觉常量：变形展示动效曲线/火花蒸汽粒子池与冷却参数
+View/Presentation/Morph/MorphShowcase.cs|CollapseOvershootC1|1.165f|视觉常量：变形展示动效曲线/火花蒸汽粒子池与冷却参数
+View/Presentation/Morph/MorphShowcase.cs|ExpandPeakProgress|0.8f|视觉常量：变形展示动效曲线/火花蒸汽粒子池与冷却参数
+View/Presentation/Morph/MorphShowcase.cs|ExpandPeakScale|1.15f|视觉常量：变形展示动效曲线/火花蒸汽粒子池与冷却参数
+View/Presentation/Morph/MorphShowcase.cs|LockSparkProgress|0.85f|视觉常量：变形展示动效曲线/火花蒸汽粒子池与冷却参数
+View/Presentation/Morph/MorphShowcase.cs|MaxPooledParticles|128|视觉常量：变形展示动效曲线/火花蒸汽粒子池与冷却参数
+View/Presentation/Morph/MorphShowcase.cs|MaxSparksPerLock|16|视觉常量：变形展示动效曲线/火花蒸汽粒子池与冷却参数
+View/Presentation/Morph/MorphShowcase.cs|MinVisualScale|0.02f|视觉常量：变形展示动效曲线/火花蒸汽粒子池与冷却参数
+View/Presentation/Morph/MorphShowcase.cs|SparkMaxLifetimeSeconds|0.25f|视觉常量：变形展示动效曲线/火花蒸汽粒子池与冷却参数
+View/Presentation/Morph/MorphShowcase.cs|SparksPerLock|14|视觉常量：变形展示动效曲线/火花蒸汽粒子池与冷却参数
+View/Presentation/Morph/MorphShowcase.cs|SquatDurationSeconds|0.18f|视觉常量：变形展示动效曲线/火花蒸汽粒子池与冷却参数
+View/Presentation/Morph/MorphShowcase.cs|SquatPitchDeg|3f|视觉常量：变形展示动效曲线/火花蒸汽粒子池与冷却参数
+View/Presentation/Morph/MorphShowcase.cs|SquatYOffset|-0.05f|视觉常量：变形展示动效曲线/火花蒸汽粒子池与冷却参数
+View/Presentation/Morph/MorphShowcase.cs|SteamLifetimeSeconds|0.24f|视觉常量：变形展示动效曲线/火花蒸汽粒子池与冷却参数
+View/Presentation/Morph/MorphShowcase.cs|SteamPuffsPerCollapse|6|视觉常量：变形展示动效曲线/火花蒸汽粒子池与冷却参数
+View/Presentation/Morph/MorphShowcase.cs|UplinkCooldownSeconds|1.5f|视觉常量：变形展示动效曲线/火花蒸汽粒子池与冷却参数
+View/Presentation/Morph/MorphShowcase.cs|UplinkNudgeFraction|0.04f|视觉常量：变形展示动效曲线/火花蒸汽粒子池与冷却参数
+View/Presentation/Morph/MorphShowcase.cs|UplinkNudgeSeconds|0.25f|视觉常量：变形展示动效曲线/火花蒸汽粒子池与冷却参数
+View/Presentation/Morph/MorphShowcase.cs|UplinkShakeTrauma|0.12f|视觉常量：变形展示动效曲线/火花蒸汽粒子池与冷却参数
+View/Presentation/Night/NightLightsView.cs|IdleSweepHalfDeg|40f|视觉常量：夜间探照灯待机扫射半角与周期
+View/Presentation/Night/NightLightsView.cs|IdleSweepPeriodSeconds|6.0f|视觉常量：夜间探照灯待机扫射半角与周期
+View/Presentation/Signal/SignalNetView.cs|BlackoutSecondsPerHop|0.3f|视觉常量：信号网断连黑屏逐跳传播时长
+View/Presentation/UiMotion/UiMotion.cs|HoverMs|80|视觉常量：UI 动效标准毫秒时长与错峰间隔
+View/Presentation/UiMotion/UiMotion.cs|MaxCountMs|400|视觉常量：UI 动效标准毫秒时长与错峰间隔
+View/Presentation/UiMotion/UiMotion.cs|OpenMs|150|视觉常量：UI 动效标准毫秒时长与错峰间隔
+View/Presentation/UiMotion/UiMotion.cs|PressMs|120|视觉常量：UI 动效标准毫秒时长与错峰间隔
+View/Presentation/UiMotion/UiMotion.cs|ToastInMs|200|视觉常量：UI 动效标准毫秒时长与错峰间隔
+View/Presentation/UiMotion/UiMotion.cs|ToastStaggerMs|40|视觉常量：UI 动效标准毫秒时长与错峰间隔
+View/Presentation/Vehicle/HoverBurrowLocomotionDriver.cs|DefaultBobAmplitude|0.08f|视觉常量：载具运动学表现层轮径/转向/起伏/转速参数
+View/Presentation/Vehicle/HoverBurrowLocomotionDriver.cs|DefaultBobHz|0.65f|视觉常量：载具运动学表现层轮径/转向/起伏/转速参数
+View/Presentation/Vehicle/HoverBurrowLocomotionDriver.cs|DefaultIdleSpinDegPerSec|140f|视觉常量：载具运动学表现层轮径/转向/起伏/转速参数
+View/Presentation/Vehicle/HoverBurrowLocomotionDriver.cs|DefaultMaxPitchDeg|7f|视觉常量：载具运动学表现层轮径/转向/起伏/转速参数
+View/Presentation/Vehicle/HoverBurrowLocomotionDriver.cs|DefaultPitchGainDegPerAccel|1.6f|视觉常量：载具运动学表现层轮径/转向/起伏/转速参数
+View/Presentation/Vehicle/HoverBurrowLocomotionDriver.cs|DefaultSpinDegPerMeter|180f|视觉常量：载具运动学表现层轮径/转向/起伏/转速参数
+View/Presentation/Vehicle/LeggedVatDriver.cs|DefaultNominalWalkSpeed|1.6f|视觉常量：载具运动学表现层轮径/转向/起伏/转速参数
+View/Presentation/Vehicle/LeggedVatDriver.cs|ExpectedSubMeshCount|4|技术常量：多足 VAT 网格子网格数/控制顶点数校验常量
+View/Presentation/Vehicle/LeggedVatDriver.cs|ExpectedVatControlVertexCount|27174|技术常量：多足 VAT 网格子网格数/控制顶点数校验常量
+View/Presentation/Vehicle/LeggedVatDriver.cs|StopSpeedEpsilon|0.02f|视觉常量：载具运动学表现层轮径/转向/起伏/转速参数
+View/Presentation/Vehicle/LocomotionDriverModule.cs|EstimatorWheelbase|1.1f|视觉常量：载具运动学表现层轮径/转向/起伏/转速参数
+View/Presentation/Vehicle/LocomotionDriverModule.cs|TeleportSpeedLimit|25f|视觉常量：载具运动学表现层轮径/转向/起伏/转速参数
+View/Presentation/Vehicle/TrackedLocomotionDriver.cs|DefaultTrackHalfWidth|0.56f|视觉常量：载具运动学表现层轮径/转向/起伏/转速参数
+View/Presentation/Vehicle/TrackedLocomotionDriver.cs|DefaultTrackTileLength|0.36f|视觉常量：载具运动学表现层轮径/转向/起伏/转速参数
+View/Presentation/Vehicle/TrackedLocomotionDriver.cs|DefaultWheelRadius|0.22f|视觉常量：载具运动学表现层轮径/转向/起伏/转速参数
+View/Presentation/Vehicle/TrackedLocomotionDriver.cs|MaxWheelRadius|0.45f|视觉常量：载具运动学表现层轮径/转向/起伏/转速参数
+View/Presentation/Vehicle/TrackedLocomotionDriver.cs|MinWheelRadius|0.06f|视觉常量：载具运动学表现层轮径/转向/起伏/转速参数
+View/Presentation/Vehicle/WheeledLocomotionDriver.cs|DefaultWheelRadius|0.25f|视觉常量：载具运动学表现层轮径/转向/起伏/转速参数
+View/Presentation/Vehicle/WheeledLocomotionDriver.cs|MaxSteerAngleDeg|35f|视觉常量：载具运动学表现层轮径/转向/起伏/转速参数
+View/Presentation/Vfx/VfxCueBinding.cs|ActiveMapSize|1024|技术常量：特效预制体数量校验与对象池/活跃表容量
+View/Presentation/Vfx/VfxCueBinding.cs|ExpectedPrefabCount|63|技术常量：特效预制体数量校验与对象池/活跃表容量
+View/Presentation/Vfx/VfxCueBinding.cs|MaxPooledPerBucket|32|技术常量：特效预制体数量校验与对象池/活跃表容量
+View/Presentation/Weather/WeatherFxDirector.cs|HardParticleCap|2000|技术常量：天气特效粒子硬上限与闪电最小间隔
+View/Presentation/Weather/WeatherFxDirector.cs|MinLightningInterval|8.0f|技术常量：天气特效粒子硬上限与闪电最小间隔
 View/RepairDroneViews.cs|Height|0.2f
 View/RoofView.cs|BuildAlpha|0.32f
 View/RoofView.cs|Height|3.4f

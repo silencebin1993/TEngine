@@ -173,9 +173,17 @@ namespace BinGames.Sim.Combat
             }
             int key0 = d.EmgRuleKeyNow;
             EmgOwners owners0 = d.EmgRuleOwnersNow;
+            int spawned0 = d.EmgS[0].PatchSpawnedStep;
             d.EmgRuleKeyNow = s.RuleKey;
             d.EmgRuleOwnersNow = s.Owners;
             EmgPlacePatch(ref d, s.SubForm, s.Pos, s.ZoneRadius, s.Damage, s.ZoneLife, s.Owner, s.Chain, s.Depth, s.Gen, s.Faction);
+            // 顺延请求命中合并/丢弃也消耗 1 点本步生成额度，防止单步 StepPendingPatches / StepEmgPending 对数百条软上限并入无限空转导致尖峰
+            if (d.EmgS[0].PatchSpawnedStep == spawned0)
+            {
+                EmgScalars es = d.EmgS[0];
+                es.PatchSpawnedStep++;
+                d.EmgS[0] = es;
+            }
             d.EmgRuleKeyNow = key0;
             d.EmgRuleOwnersNow = owners0;
             return true;
@@ -212,12 +220,70 @@ namespace BinGames.Sim.Combat
             double now = d.Scalars[0].Time;
             float life = seconds > 0f ? seconds : m.LifeFor(amount);
             EmgScalars es = d.EmgS[0];
+            bool checkOverlap = m.MergeOverlap > 0f && !inReserve;
+            var incoming = new CombatZone
+            {
+                Pos = pos, Radius = radius, R0 = radius, Amount = amount, Matter = matter, Layer = m.Layer, PFlags = flags, Phase = phase, Owner = ownerId,
+                Owners = EmgOwnersOfNew(ref d, ownerId), RuleKey = d.EmgRuleKeyNow, EmgChain = chain, EmgDepth = depth, Born = now, Until = world ? double.MaxValue : now + life,
+                Temp = m.TempInit, Conc = 1f, Hp = m.Solid != 0 ? m.Hp : 0f, Faction = CombatFaction.Neutral, Kind = EmgMatterConst.ZoneKindPatch,
+            };
+
+            // 快路径：哈希已干净且可重叠合并时，先经斑块格链 O(格内斑块数) 找重叠最多的同种（与全表扫同判据、同 EmgId 断平局，100% 逐位一致）；命中直接合并免 600~1024 全表扫描
+            if (checkOverlap && es.HashDirty == 0 && es.PatchLive > 0)
+            {
+                int fastOverlap = -1;
+                int fastOverlapId = int.MaxValue;
+                double fastRatio = 0;
+                int ox0 = EmgHash.CellOf(pos.x - radius), ox1 = EmgHash.CellOf(pos.x + radius);
+                int oy0 = EmgHash.CellOf(pos.y - radius), oy1 = EmgHash.CellOf(pos.y + radius);
+                for (int ocy = oy0; ocy <= oy1; ocy++)
+                {
+                    for (int ocx = ox0; ocx <= ox1; ocx++)
+                    {
+                        for (int node = d.EmgHash.PatchHead[EmgHash.PatchSlot(ocx, ocy)] - 1; node >= 0;)
+                        {
+                            int4 cell = d.EmgHash.PatchNodes[node];
+                            node = cell.w;
+                            int j = cell.z;
+                            if (cell.x != ocx || cell.y != ocy || j >= d.Patches.Length)
+                            {
+                                continue;
+                            }
+                            ref CombatZone z = ref d.Patches.ElementAt(j);
+                            if (z.Matter != matter || PatchInReserve(z) || IsLegacy(z))
+                            {
+                                continue;
+                            }
+                            double sumR = (double)z.Radius + radius;
+                            double d2 = math.distancesq(z.Pos, pos);
+                            if (d2 >= sumR * sumR)
+                            {
+                                continue;
+                            }
+                            double ratio = OverlapRatioDist(math.sqrt(d2), z.Radius, radius);
+                            if (ratio >= m.MergeOverlap && (ratio > fastRatio || (ratio == fastRatio && z.EmgId < fastOverlapId)))
+                            {
+                                fastRatio = ratio;
+                                fastOverlap = j;
+                                fastOverlapId = z.EmgId;
+                            }
+                        }
+                    }
+                }
+                if (fastOverlap >= 0 && EmgMergeInto(ref d, fastOverlap, incoming, false))
+                {
+                    return fastOverlap;
+                }
+            }
 
             // 一次扫描：同种数量 / 战斗与世界源数量 / 重叠最多的可合并同种 / 最近同种（软上限 6 米内与总上限不限距离）/ 同种最早 / 同层最早
             int sameCount = 0, combat = 0, worldN = 0, free = -1;
-            int bestOverlap = -1, nearest = -1, nearSoft = -1, oldestSame = -1, oldestLayer = -1;
-            double bestRatio = 0, nearD = double.MaxValue, nearSoftD = double.MaxValue;
+            int bestOverlap = -1, nearest = -1, oldestSame = -1, oldestLayer = -1;
+            int nearestId = int.MaxValue, bestOverlapId = int.MaxValue, oldestSameId = int.MaxValue, oldestLayerId = int.MaxValue;
+            double oldestSameBorn = double.MaxValue, oldestLayerBorn = double.MaxValue;
+            double bestRatio = 0, nearD2 = double.MaxValue;
             float soft = PatchSoftMergeOf(ref d);
+            bool persistOn = d.Config.EmgPersist != 0;
             for (int i = 0; i < d.Patches.Length; i++)
             {
                 ref CombatZone z = ref d.Patches.ElementAt(i); // 修复轮 3（FGR-EMG-200）：生成时的全表扫只读引用（满载补斑块那一步每步 32 次）
@@ -235,18 +301,22 @@ namespace BinGames.Sim.Combat
                     continue;
                 }
                 combat++;
-                if (z.Layer == m.Layer && !PatchKept(ref d, z) && (oldestLayer < 0 || Older(z, d.Patches[oldestLayer])))
+                if (z.Layer == m.Layer && (!persistOn || !PatchKept(ref d, z)) && (oldestLayer < 0 || z.Born < oldestLayerBorn || (z.Born == oldestLayerBorn && z.EmgId < oldestLayerId)))
                 {
                     oldestLayer = i; // EMG2-PERSIST-01：总上限不挤长期留存固态（它们只按 emg.persist.patch_max 崩解为碎屑）
+                    oldestLayerBorn = z.Born;
+                    oldestLayerId = z.EmgId;
                 }
                 if (z.Matter != matter)
                 {
                     continue;
                 }
                 sameCount++;
-                if (oldestSame < 0 || Older(z, d.Patches[oldestSame]))
+                if (oldestSame < 0 || z.Born < oldestSameBorn || (z.Born == oldestSameBorn && z.EmgId < oldestSameId))
                 {
                     oldestSame = i;
+                    oldestSameBorn = z.Born;
+                    oldestSameId = z.EmgId;
                 }
                 if (IsLegacy(z))
                 {
@@ -254,34 +324,30 @@ namespace BinGames.Sim.Combat
                     // shortcut: 迁入斑块带区域载荷、没法按份量合并，不当合并对象；迁入斑块改写成真物质后再并入合并
                     continue;
                 }
-                double dist = math.distance(z.Pos, pos);
-                if (dist < nearD || (dist == nearD && z.EmgId < d.Patches[nearest].EmgId))
+                double d2 = math.distancesq(z.Pos, pos);
+                if (d2 < nearD2 || (d2 == nearD2 && z.EmgId < nearestId))
                 {
-                    nearD = dist;
+                    nearD2 = d2;
                     nearest = i;
+                    nearestId = z.EmgId;
                 }
-                if (dist <= soft && (dist < nearSoftD || (dist == nearSoftD && z.EmgId < d.Patches[nearSoft].EmgId)))
+                if (checkOverlap)
                 {
-                    nearSoftD = dist;
-                    nearSoft = i;
-                }
-                if (m.MergeOverlap > 0f && !inReserve)
-                {
-                    double ratio = OverlapRatio(z.Pos, z.Radius, pos, radius);
-                    if (ratio >= m.MergeOverlap && (ratio > bestRatio || (ratio == bestRatio && z.EmgId < d.Patches[bestOverlap].EmgId)))
+                    double sumR = (double)z.Radius + radius;
+                    if (d2 < sumR * sumR)
                     {
-                        bestRatio = ratio;
-                        bestOverlap = i;
+                        double ratio = OverlapRatioDist(math.sqrt(d2), z.Radius, radius);
+                        if (ratio >= m.MergeOverlap && (ratio > bestRatio || (ratio == bestRatio && z.EmgId < bestOverlapId)))
+                        {
+                            bestRatio = ratio;
+                            bestOverlap = i;
+                            bestOverlapId = z.EmgId;
+                        }
                     }
                 }
             }
-            var incoming = new CombatZone
-            {
-                Pos = pos, Radius = radius, R0 = radius, Amount = amount, Matter = matter, Layer = m.Layer, PFlags = flags, Phase = phase, Owner = ownerId,
-                Owners = EmgOwnersOfNew(ref d, ownerId), RuleKey = d.EmgRuleKeyNow, EmgChain = chain, EmgDepth = depth, Born = now, Until = world ? double.MaxValue : now + life,
-                Temp = m.TempInit, Conc = 1f, Hp = m.Solid != 0 ? m.Hp : 0f, Faction = CombatFaction.Neutral, Kind = EmgMatterConst.ZoneKindPatch,
-            };
-            bool keepNew = m.Solid != 0 && d.Config.EmgPersist != 0; // EMG2-PERSIST-01：长期留存固态不合并（FG19B §8.2），超软上限 / 总额由 EmgPersistCap 崩解为碎屑
+            int nearSoft = nearest >= 0 && nearD2 <= (double)soft * soft ? nearest : -1;
+            bool keepNew = m.Solid != 0 && persistOn; // EMG2-PERSIST-01：长期留存固态不合并（FG19B §8.2），超软上限 / 总额由 EmgPersistCap 崩解为碎屑
             if (!inReserve)
             {
                 // 1. 与重叠的同种合并（份量相加、面积守恒）
@@ -351,7 +417,7 @@ namespace BinGames.Sim.Combat
             es.PatchesBorn++;
             es.PatchSpawnedStep++;
             es.PatchLive++;
-            es.HashDirty = 1;
+            es.HashDirty |= 2;
             d.EmgS[0] = es;
             int at;
             if (free >= 0 && free < d.Patches.Length)
@@ -399,6 +465,13 @@ namespace BinGames.Sim.Combat
             return best;
         }
 
+        /// <summary>斑块外接空间哈希格是否超出旧外接格（未超出时旧格登记仍完整覆盖新圆，所有斑块查询均直读 live d.Patches[j] 几何，免全表重建哈希）。</summary>
+        internal static bool EmgHashBoundsExpanded(double2 oldPos, float oldR, double2 newPos, float newR) =>
+            EmgHash.CellOf(newPos.x - newR) < EmgHash.CellOf(oldPos.x - oldR)
+            || EmgHash.CellOf(newPos.x + newR) > EmgHash.CellOf(oldPos.x + oldR)
+            || EmgHash.CellOf(newPos.y - newR) < EmgHash.CellOf(oldPos.y - oldR)
+            || EmgHash.CellOf(newPos.y + newR) > EmgHash.CellOf(oldPos.y + oldR);
+
         /// <summary>斑块消失（到期 / 被合并 / 被挤掉）：记墓碑，槽位留给下一块（下标稳定）。</summary>
         private static void KillPatch(ref CombatData d, int i)
         {
@@ -407,12 +480,17 @@ namespace BinGames.Sim.Combat
             {
                 return;
             }
+            bool needHash = PatchBlocks(ref d, z) || IsAbsorber(z);
             z.Matter = 0;
             d.Patches[i] = z;
             EmgScalars es = d.EmgS[0];
             es.PatchLive = math.max(0, es.PatchLive - 1);
             es.MatterFlushPending = es.PatchLive == 0 ? (byte)1 : es.MatterFlushPending; // DEBT-EMGRFIELD01-01：清空最后一块（不论在不在节拍里）下一次斑块步补 leave
-            es.HashDirty = 1;
+            // 仅当死亡斑块影响阻路/挡弹计数或斑块清空时立即重建哈希；普通斑块墓碑由所有查询按 Matter!=0 跳过，下次新分配槽位时再统一重建
+            if (needHash || es.PatchLive == 0)
+            {
+                es.HashDirty |= 2;
+            }
             d.EmgS[0] = es;
         }
 
@@ -424,6 +502,8 @@ namespace BinGames.Sim.Combat
         private static bool EmgMergeInto(ref CombatData d, int into, in CombatZone b, bool force)
         {
             CombatZone a = d.Patches[into];
+            double2 oldPos = a.Pos;
+            float oldR = a.Radius;
             float maxR = PatchMaxRadiusOf(ref d);
             float r = math.sqrt(a.Radius * a.Radius + b.Radius * b.Radius);
             if (r > maxR + 1e-4f)
@@ -460,18 +540,23 @@ namespace BinGames.Sim.Combat
                 a.Phase = b.Phase;
             }
             d.Patches[into] = a;
-            EmgScalars es = d.EmgS[0];
-            es.HashDirty = 1;
-            d.EmgS[0] = es;
+            if (EmgHashBoundsExpanded(oldPos, oldR, a.Pos, a.Radius))
+            {
+                EmgScalars es = d.EmgS[0];
+                es.HashDirty |= 2;
+                d.EmgS[0] = es;
+            }
             // EMG1-CHAIN-01 / ADR ⑨：合并记一条（Key = 斑块 Id，Other = 被并入那条链，Aux = 物质码）
             EmgChainLog(ref d, EmgChainNode.Merge, a.EmgChain, a.EmgDepth, a.EmgId, a.Owner > 0 ? a.Owner : 0, a.Pos, otherChain, a.Matter);
             return true;
         }
 
         /// <summary>两圆重叠面积 ÷ 较小圆面积（0～1）。</summary>
-        internal static double OverlapRatio(double2 pa, float ra, double2 pb, float rb)
+        internal static double OverlapRatio(double2 pa, float ra, double2 pb, float rb) => OverlapRatioDist(math.distance(pa, pb), ra, rb);
+
+        /// <summary>已知圆心距 <paramref name="dd"/> 时求两圆重叠面积 ÷ 较小圆面积（0～1），避免热循环重复开方。</summary>
+        internal static double OverlapRatioDist(double dd, float ra, float rb)
         {
-            double dd = math.distance(pa, pb);
             double r1 = ra, r2 = rb;
             if (r1 <= 0 || r2 <= 0 || dd >= r1 + r2)
             {
@@ -545,6 +630,22 @@ namespace BinGames.Sim.Combat
         private static void StepDroneMatter(ref CombatData d, bool marsh)
         {
             bool live = d.EmgS[0].PatchLive > 0 || marsh;
+            bool listens = EmgSiteListens(ref d, EmgEventKind.Enter) || EmgSiteListens(ref d, EmgEventKind.Leave);
+            if (!listens)
+            {
+                // 无人监听进/离事件时只需同步物质位掩码，走零分配、零开方、零排序快路径（逐位等价）
+                for (int i = 0; i < d.Drones.Length; i++)
+                {
+                    ref CombatDrone dr = ref d.Drones.ElementAt(i);
+                    uint prev = dr.PrevMatterMask & EmgFieldConst.MatterBits;
+                    uint mask = live ? PatchMaskAt(ref d, dr.Pos, dr.Anchored == 0) : 0u;
+                    if (mask != prev)
+                    {
+                        dr.PrevMatterMask = (dr.PrevMatterMask & EmgFieldConst.FieldBits) | mask;
+                    }
+                }
+                return;
+            }
             var hits = new NativeList<int2>(EmgMatterConst.ContactPerUnit + 1, Allocator.Temp);
             for (int i = 0; i < d.Drones.Length; i++)
             {
@@ -558,10 +659,6 @@ namespace BinGames.Sim.Combat
                 }
                 dr.PrevMatterMask = (dr.PrevMatterMask & EmgFieldConst.FieldBits) | mask;
                 d.Drones[i] = dr;
-                if (!EmgSiteListens(ref d, EmgEventKind.Enter) && !EmgSiteListens(ref d, EmgEventKind.Leave))
-                {
-                    continue;
-                }
                 uint entered = mask & ~prev, left = prev & ~mask;
                 while (entered != 0u)
                 {
@@ -579,6 +676,33 @@ namespace BinGames.Sim.Combat
                 }
             }
             hits.Dispose();
+        }
+
+        /// <summary>点 <paramref name="p"/> 所在的活斑块物质位掩码（与 <see cref="PatchesAt"/> 返回值逐位相同，不含排序与开方）。</summary>
+        private static uint PatchMaskAt(ref CombatData d, double2 p, bool airborne)
+        {
+            uint mask = !airborne && d.AcidShapes.Length > 0 && InAcid(ref d, p) ? 1u << EmgMatterConst.Acid : 0u;
+            int pcx = EmgHash.CellOf(p.x), pcy = EmgHash.CellOf(p.y);
+            for (int node = d.EmgHash.PatchHead[EmgHash.PatchSlot(pcx, pcy)] - 1; node >= 0;)
+            {
+                int4 cell = d.EmgHash.PatchNodes[node];
+                node = cell.w;
+                int j = cell.z;
+                if (cell.x != pcx || cell.y != pcy || j >= d.Patches.Length)
+                {
+                    continue;
+                }
+                ref CombatZone z = ref d.Patches.ElementAt(j);
+                if (!PatchAlive(z) || (airborne && z.Layer == EmgMatterConst.LayerGround))
+                {
+                    continue;
+                }
+                if (math.distancesq(z.Pos, p) <= (double)z.Radius * z.Radius)
+                {
+                    mask |= 1u << z.Matter;
+                }
+            }
+            return mask;
         }
 
         /// <summary>最后一块斑块消失的那一步：还记着物质掩码的单位当场发 evt.leave 并清掩码（之后没有斑块就不再走接触，O(1)）。一次 O(单位)，只在斑块层清空时。</summary>
@@ -607,10 +731,16 @@ namespace BinGames.Sim.Combat
         {
             double now = d.Scalars[0].Time;
             var due = new NativeList<PatchDue>(64, Allocator.Temp);
+            uint liveMask = 0u;
             for (int i = 0; i < d.Patches.Length; i++)
             {
                 ref CombatZone z = ref d.Patches.ElementAt(i); // EMG2-E2E-01 修复轮 3（FGR-EMG-200）：每步全表扫只读引用，不整块拷斑块结构
-                if (PatchAlive(z) && !IsLegacy(z) && z.NextTick <= now + 1e-9)
+                if (!PatchAlive(z))
+                {
+                    continue;
+                }
+                liveMask |= 1u << z.Matter;
+                if (!IsLegacy(z) && z.NextTick <= now + 1e-9)
                 {
                     due.Add(new PatchDue { T = z.NextTick, Id = z.EmgId, Index = i });
                 }
@@ -620,7 +750,10 @@ namespace BinGames.Sim.Combat
                 due.Dispose();
                 return;
             }
-            due.Sort();
+            if (due.Length > 1)
+            {
+                due.Sort();
+            }
             int n = math.min(due.Length, PatchPerStepOf(ref d));
             for (int k = 0; k < n; k++)
             {
@@ -631,7 +764,7 @@ namespace BinGames.Sim.Combat
                     continue; // 本步被合并 / 挤掉
                 }
                 float elapsed = (float)math.clamp(now - (z.NextTick - z.TickInterval), 0.0, 4.0 * math.max(z.TickInterval, 0.01f));
-                TickPatch(ref d, i, elapsed, now);
+                TickPatch(ref d, i, elapsed, now, ref liveMask);
                 z = d.Patches[i];
                 if (PatchAlive(z))
                 {
@@ -662,7 +795,7 @@ namespace BinGames.Sim.Combat
             return false;
         }
 
-        private static void TickPatch(ref CombatData d, int i, float elapsed, double now)
+        private static void TickPatch(ref CombatData d, int i, float elapsed, double now, ref uint liveMask)
         {
             CombatZone z = d.Patches[i];
             EmgMatter m = MatterOf(ref d, z.Matter);
@@ -682,6 +815,7 @@ namespace BinGames.Sim.Combat
                 ces.PatchesExpired++;
                 d.EmgS[0] = ces;
                 EmgApplyRule(ref d, cool, i, -1, now);
+                liveMask = uint.MaxValue;
                 return;
             }
             float oldR = z.Radius;
@@ -727,6 +861,7 @@ namespace BinGames.Sim.Combat
                     d.Patches[i] = z;
                     // 燃烧排烟是物质自身属性（FG19B §1.2 明火“每 2 秒向气体层排 1 份烟”），原地产物：链深不加
                     EmgRequestPatch(ref d, m.Emit, z.Pos, math.max(z.Radius, 0.5f), 1f, 0f, z.Owner, z.EmgChain, z.EmgDepth);
+                    liveMask |= 1u << m.Emit;
                     z = d.Patches[i];
                 }
             }
@@ -744,6 +879,7 @@ namespace BinGames.Sim.Combat
                 if (!(m.Solid != 0 && z.Hp <= 0f))
                 {
                     EmgExpireRules(ref d, i); // EMG2-RULE-01：event_matter（evt.expire × 本物质：V01 凝结、V02 冰化）在生产点内联求值
+                    liveMask = uint.MaxValue;
                 }
                 KillPatch(ref d, i);
                 EmgScalars es = d.EmgS[0];
@@ -755,7 +891,7 @@ namespace BinGames.Sim.Combat
                 || EmgHash.CellOf(z.Pos.y - z.Radius) < EmgHash.CellOf(z.Pos.y - oldR) || EmgHash.CellOf(z.Pos.y + z.Radius) > EmgHash.CellOf(z.Pos.y + oldR))
             {
                 EmgScalars es = d.EmgS[0];
-                es.HashDirty = 1; // 外接格变大才重建（缩小时旧登记仍覆盖，查询按真实几何判）
+                es.HashDirty |= 2; // 外接格变大才重建（缩小时旧登记仍覆盖，查询按真实几何判）
                 d.EmgS[0] = es;
             }
             d.Patches[i] = z;
@@ -764,7 +900,7 @@ namespace BinGames.Sim.Combat
                 // EMG2-MAT-02（ADR ⑤ / DEBT-EMG2MAT01-02）：建筑 / 传送带 / 管线吃斑块——按斑块聚合进设施受击脏列表（热更层按格结算，不遍历斑块）；明火另标燃烧（烧产线）
                 AddStructHit(ref d, z.EmgId, z.Pos, z.Radius, m.StructDps * elapsed, z.Matter, z.Matter == EmgMatterConst.Fire ? EmgMatterConst.HitFire : (byte)0, EmgOwnSideOwner(ref d, z.Owners));
             }
-            if (EmgPatchRules(ref d, i, now))
+            if (EmgPatchRules(ref d, i, now, ref liveMask))
             {
                 return; // EMG2-RULE-01：本块被规则转化 / 消失（同一宿主一个节拍只结算一条），本拍不再合并
             }
@@ -779,8 +915,12 @@ namespace BinGames.Sim.Combat
             {
                 return;
             }
-            EmgHashEnsure(ref d);
             CombatZone z = d.Patches[i];
+            if (!absorb && PatchInReserve(z))
+            {
+                return;
+            }
+            EmgHashEnsure(ref d);
             int cap = PatchNeighborsOf(ref d);
             var near = new NativeList<int2>(cap + 1, Allocator.Temp); // (下标, 距离 × 1000)
             int x0 = EmgHash.CellOf(z.Pos.x - z.Radius), x1 = EmgHash.CellOf(z.Pos.x + z.Radius);
@@ -804,11 +944,13 @@ namespace BinGames.Sim.Combat
                         {
                             continue; // EMG2-MAT-02：迁入斑块不合并、不被吸收（按区域载荷与时长结算）
                         }
-                        double dist = math.distance(o.Pos, z.Pos);
-                        if (dist >= o.Radius + z.Radius)
+                        double sumR = (double)o.Radius + z.Radius;
+                        double d2 = math.distancesq(o.Pos, z.Pos);
+                        if (d2 >= sumR * sumR)
                         {
                             continue;
                         }
+                        double dist = math.sqrt(d2);
                         InsertNearest(ref d, ref near, new int2(j, (int)math.min(dist * 1000.0, int.MaxValue)), cap);
                     }
                 }
@@ -996,8 +1138,9 @@ namespace BinGames.Sim.Combat
                         {
                             continue;
                         }
-                        double dist = math.distance(z.Pos, p);
-                        if (dist > z.Radius + reach)
+                        double lim = z.Radius + reach;
+                        double d2 = math.distancesq(z.Pos, p);
+                        if (d2 > lim * lim)
                         {
                             continue;
                         }
@@ -1006,6 +1149,7 @@ namespace BinGames.Sim.Combat
                         {
                             continue; // 迁入斑块只并进掩码、不占接触名额（它们的接触由区域节拍结算，占名额会挤掉真物质斑块的沾染）
                         }
+                        double dist = math.sqrt(d2);
                         InsertNearest(ref d, ref hits, new int2(j, (int)math.min(dist * 1000.0, int.MaxValue)), cap);
                     }
                 }
@@ -1069,6 +1213,10 @@ namespace BinGames.Sim.Combat
             double2 a = pr.Prev;
             int x0 = EmgHash.CellOf(math.min(a.x, next.x)), x1 = EmgHash.CellOf(math.max(a.x, next.x));
             int y0 = EmgHash.CellOf(math.min(a.y, next.y)), y1 = EmgHash.CellOf(math.max(a.y, next.y));
+            if (x0 == x1 && y0 == y1 && d.EmgHash.PatchHead[EmgHash.PatchSlot(x0, y0)] == 0 && (pr.PrevMatterMask & EmgFieldConst.MatterBits) == 0u)
+            {
+                return;
+            }
             uint mask = 0u;
             int enterPatch = -1;
             double seg = -1.0; // 修复轮 3（FGR-EMG-200）：格里真有斑块才算线段长（多数弹体所在格没有斑块）
@@ -1085,7 +1233,7 @@ namespace BinGames.Sim.Combat
                         {
                             continue;
                         }
-                        // FG-GAP-186：先用引用判断，真穿过才拷整个结构（格子里的斑块多，上千发弹体时拷贝是主要开销）
+                        // FG-GAP-186：先用引用判断，真穿过也直接传引用（避免 160 字节结构拷贝 + 3 次重复 distancesq）
                         ref CombatZone zr = ref d.Patches.ElementAt(j);
                         if (!PatchAlive(zr) || (airborne && zr.Layer == EmgMatterConst.LayerGround))
                         {
@@ -1094,23 +1242,26 @@ namespace BinGames.Sim.Combat
                         seg = seg < 0.0 ? math.distance(a, next) + 1e-3 : seg;
                         double r2 = (double)zr.Radius * zr.Radius;
                         double reach = zr.Radius + seg;
-                        bool crossed = math.distancesq(next, zr.Pos) <= reach * reach
-                            && (math.distancesq(a, zr.Pos) <= r2 || math.distancesq(next, zr.Pos) <= r2 || SegmentCircleT(a, next, zr.Pos, zr.Radius) >= 0);
-                        if (!crossed)
+                        double dn2 = math.distancesq(next, zr.Pos);
+                        if (dn2 > reach * reach)
                         {
                             continue;
                         }
-                        CombatZone z = zr;
-                        EmgMatter m = MatterOf(ref d, z.Matter);
+                        bool insideNext = dn2 <= r2;
+                        if (!insideNext && math.distancesq(a, zr.Pos) > r2 && SegmentCircleT(a, next, zr.Pos, zr.Radius) < 0)
+                        {
+                            continue;
+                        }
+                        EmgMatter m = MatterOf(ref d, zr.Matter);
                         if (m.CoatBit >= 0 && m.CoatBit < 31)
                         {
                             pr.Coat |= 1u << m.CoatBit; // EMG2-REACT-02（DEBT-EMG2MAT02-03）：迁入斑块同样给弹体沾染（预期差异，M10-BASELINE）
                         }
-                        EmgProjPatchRules(ref d, ref pr, z, next); // EMG2-FLD-01：失锁 / 去火 / 拖尾 / 玻化层与冰面反射
-                        if (math.distancesq(next, z.Pos) <= r2)
+                        EmgProjPatchRules(ref d, ref pr, in zr, next); // EMG2-FLD-01：失锁 / 去火 / 拖尾 / 玻化层与冰面反射
+                        if (insideNext)
                         {
-                            uint bit = 1u << z.Matter;
-                            if ((mask & bit) == 0u && (pr.PrevMatterMask & bit) == 0u && (enterPatch < 0 || z.EmgId < d.Patches[enterPatch].EmgId))
+                            uint bit = 1u << zr.Matter;
+                            if (pr.Prog >= 0 && (mask & bit) == 0u && (pr.PrevMatterMask & bit) == 0u && (enterPatch < 0 || zr.EmgId < d.Patches[enterPatch].EmgId))
                             {
                                 enterPatch = j;
                             }

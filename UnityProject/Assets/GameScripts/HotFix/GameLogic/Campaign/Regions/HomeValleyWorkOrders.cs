@@ -1982,8 +1982,18 @@ namespace GameLogic.Campaign.Regions
             }
             // FG4-ECO-11：库存键 = 废料 + 物品库存版本（多材料：任何一种材料的库存变了都重新分配）。
             int stock = HashCode.Combine(Mathf.FloorToInt(state.Scrap), Economy.HomeInventory.Revision);
-            _fetchTimer += dt;
-            if (!_fetchDirty && stock == _fetchLastStock && _fetchTimer < AssignIntervalSeconds)
+            bool fetchDue;
+            if (!string.IsNullOrEmpty(WorldSim.WorldSimulation.CurrentSiteId) && GameLogic.Core.GameClock.StepHz > 0)
+            {
+                long everyTicks = Math.Max(1L, GameLogic.Core.GameClock.TicksFor(AssignIntervalSeconds));
+                fetchDue = _fetchDirty || stock != _fetchLastStock || (GameLogic.Core.GameClock.Ticks % everyTicks == 0);
+            }
+            else
+            {
+                _fetchTimer += dt;
+                fetchDue = _fetchDirty || stock != _fetchLastStock || _fetchTimer >= AssignIntervalSeconds;
+            }
+            if (!fetchDue)
             {
                 return;
             }
@@ -2805,8 +2815,18 @@ namespace GameLogic.Campaign.Regions
         private static void TickAssignment(CampaignState state, float dt, Func<int, Vector2?> getMachinePosition,
             Func<int, bool> isDirectControlled, Action<WorkOrderRecord> beginAssignedMovement)
         {
-            _assignTimer += dt;
-            if (!_assignDirty && _assignTimer < AssignIntervalSeconds)
+            bool assignDue;
+            if (!string.IsNullOrEmpty(WorldSim.WorldSimulation.CurrentSiteId) && GameLogic.Core.GameClock.StepHz > 0)
+            {
+                long everyTicks = Math.Max(1L, GameLogic.Core.GameClock.TicksFor(AssignIntervalSeconds));
+                assignDue = _assignDirty || (GameLogic.Core.GameClock.Ticks % everyTicks == 0);
+            }
+            else
+            {
+                _assignTimer += dt;
+                assignDue = _assignDirty || _assignTimer >= AssignIntervalSeconds;
+            }
+            if (!assignDue)
             {
                 return;
             }
@@ -3328,13 +3348,26 @@ namespace GameLogic.Campaign.Regions
         private static void TickReturnDanger(CampaignState state, WorkOrderRecord order, float dt)
         {
             float every = Grid.GridContent.TryGetTuning("wo.return.recheck_seconds", out float r) && r > 0f ? r : 2f;
-            float waited = (WaitingWatch.TryGetValue(order.WorkOrderId, out float w) ? w : 0f) + dt;
-            if (waited < every)
+            if (!string.IsNullOrEmpty(WorldSim.WorldSimulation.CurrentSiteId) && GameLogic.Core.GameClock.StepHz > 0)
             {
-                WaitingWatch[order.WorkOrderId] = waited;
-                return;
+                // FG15-BAL-01（FGT-DEF-009 确定性）：模拟步内按统一时钟步数节拍重查，不依赖读档会清空的瞬态 WaitingWatch，
+                // 避免突袭中途任意时刻存读档后暂缓返还单的重查相位偏移、导致残骸入库早于/晚于去向检查。
+                long everyTicks = Math.Max(1L, GameLogic.Core.GameClock.TicksFor(every));
+                if (GameLogic.Core.GameClock.Ticks % everyTicks != 0)
+                {
+                    return;
+                }
             }
-            WaitingWatch.Remove(order.WorkOrderId);
+            else
+            {
+                float waited = (WaitingWatch.TryGetValue(order.WorkOrderId, out float w) ? w : 0f) + dt;
+                if (waited < every)
+                {
+                    WaitingWatch[order.WorkOrderId] = waited;
+                    return;
+                }
+                WaitingWatch.Remove(order.WorkOrderId);
+            }
             if (HomeValleyCargo.FindGroundItem(state, order.SourceId) == null)
             {
                 order.State = WorkOrderState.Cancelled;

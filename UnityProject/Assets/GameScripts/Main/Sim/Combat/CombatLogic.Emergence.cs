@@ -829,11 +829,16 @@ namespace BinGames.Sim.Combat
         {
             float prevAge = pr.Age;
             pr.Age += dt;
-            if (d.EmgListen == 0u)
+            if (d.EmgListen == 0u || pr.Prog < 0 || pr.Prog >= d.EmgPrograms.Length)
             {
                 return;
             }
-            if (EmgSiteListens(ref d, EmgEventKind.Timer) && EmgReadSlot(ref d, pr.Prog, pr.Node, EmgEventKind.Timer) >= 0)
+            uint progMask = d.EmgPrograms[pr.Prog].ListenMask;
+            if ((progMask & (EmgBit(EmgEventKind.Timer) | EmgBit(EmgEventKind.Prox))) == 0u)
+            {
+                return;
+            }
+            if ((progMask & EmgBit(EmgEventKind.Timer)) != 0u && EmgSiteListens(ref d, EmgEventKind.Timer) && EmgReadSlot(ref d, pr.Prog, pr.Node, EmgEventKind.Timer) >= 0)
             {
                 float secs = EmgReadParam(ref d, pr.Prog, pr.Node, EmgEventKind.Timer);
                 if (secs > 0f && prevAge < secs && pr.Age >= secs)
@@ -899,27 +904,24 @@ namespace BinGames.Sim.Combat
         internal static void StepEmgBus(ref CombatData d)
         {
             EmgScalars es = d.EmgS[0];
+            EmgBusStats st = d.EmgStats[0];
             int head = es.BusHead;
             int budget = d.Config.EmgBusPerStep > 0 ? d.Config.EmgBusPerStep : EmgConst.DefaultBusPerStep;
+            int maxFan = d.Config.EmgMaxFanout > 0 ? d.Config.EmgMaxFanout : EmgConst.DefaultMaxFanout;
             int done = 0;
             while (done < budget && head < d.EmgBus.Length)
             {
                 EmgEvent e = d.EmgBus[head++];
-                es = d.EmgS[0];
                 es.BusHead = head;
-                d.EmgS[0] = es;
-                EmgBusStats st = d.EmgStats[0];
                 if (st.HasLast != 0 && unchecked(e.Seq - st.LastSeq) <= 0)
                 {
                     st.OrderErrors++;
                 }
                 st.LastSeq = e.Seq;
                 st.HasLast = 1;
-                d.EmgStats[0] = st;
-                EmgDispatch(ref d, e);
+                EmgDispatch(ref d, e, maxFan, ref es, ref st);
                 done++;
             }
-            es = d.EmgS[0];
             if (head >= d.EmgBus.Length)
             {
                 d.EmgBus.Clear();
@@ -932,14 +934,13 @@ namespace BinGames.Sim.Combat
             }
             es.BusHead = head;
             d.EmgS[0] = es;
-            EmgBusStats s2 = d.EmgStats[0];
-            s2.Processed += done;
-            s2.LastStepProcessed = done;
+            st.Processed += done;
+            st.LastStepProcessed = done;
             if (d.EmgBus.Length > head)
             {
-                s2.StepsDeferred++;
+                st.StepsDeferred++;
             }
-            d.EmgStats[0] = s2;
+            d.EmgStats[0] = st;
         }
 
         /// <summary>
@@ -948,7 +949,7 @@ namespace BinGames.Sim.Combat
         /// 条件 / 感知读端：唤起，效果写端的执行在 EMG1-FW-01 / FW-02 接到这里（会生成东西的同样先过 <see cref="EmgCanGenerate"/>）。
         /// 阶段 1 没有规则表（EMG2-RULE-01）：没有宿主程序的事件（Prog = −1）只记录、不唤起。
         /// </summary>
-        private static void EmgDispatch(ref CombatData d, in EmgEvent e)
+        private static void EmgDispatch(ref CombatData d, in EmgEvent e, int maxFan, ref EmgScalars es, ref EmgBusStats st)
         {
             int kind = (int)e.Kind;
             if (kind > 0 && kind < d.EmgLastByKind.Length)
@@ -967,10 +968,9 @@ namespace BinGames.Sim.Combat
             }
             EmgNode n = d.EmgNodes[ni];
             ushort port = (ushort)(EmgConst.EventPortBase + kind);
-            int maxFan = d.Config.EmgMaxFanout > 0 ? d.Config.EmgMaxFanout : EmgConst.DefaultMaxFanout;
             int woken = 0, cut = 0;
             bool trigWoken = false;
-            EmgBusStats st = d.EmgStats[0];
+            int hostSlot = -2;
             int end = math.min(n.FirstInstr + n.InstrCount, d.EmgInstrs.Length);
             for (int i = n.FirstInstr; i < end; i++)
             {
@@ -984,11 +984,22 @@ namespace BinGames.Sim.Combat
                     cut++;
                     continue;
                 }
-                // EMG3-CHS-01（FGR-EMG-141）：同一条固件读 chs.* condition、宿主单位此刻没有这个状态 → 本次不唤起（不认底盘 ID）。
+                // EMG3-CHS-01（FGR-EMG-141）：同一条固件读 chs.* condition、宿主单位此刻没有这个状态 → 本次不唤起（先查 need，为 0 时不查 SlotOf / ChsMask）。
                 // 子载荷放不放另在入队处按出手者、按放出它的那条触发器判（EmgQueueChildren，DEBT-EMG3CHS01-02），弹体 / 区域 / 无人机宿主同样适用
-                if (e.EntKind == EmgEntKind.Unit && EmgChsBlocked(ref d, d.SlotOf(e.Ent), n.FirstInstr, end, x.Ordinal))
+                if (e.EntKind == EmgEntKind.Unit)
                 {
-                    continue;
+                    byte need = EmgChsNeed(ref d, n.FirstInstr, end, x.Ordinal);
+                    if (need != 0)
+                    {
+                        if (hostSlot == -2)
+                        {
+                            hostSlot = d.SlotOf(e.Ent);
+                        }
+                        if (hostSlot >= 0 && hostSlot < d.Count && (ChsMask(ref d, hostSlot) & need) != need)
+                        {
+                            continue;
+                        }
+                    }
                 }
                 // EMG3-TMP-01（FGR-EMG-171 / 172）：不在相位上的节拍指令、本拍没对齐时读 tmp.sync 的指令不唤起（按事件带的拍序号重算）
                 if (e.Kind == EmgEventKind.Beat && EmgBeatBlocked(ref d, n.FirstInstr, end, x.Ordinal, e))
@@ -998,13 +1009,15 @@ namespace BinGames.Sim.Combat
                 woken++;
                 if (x.Role == EmgConst.RoleTrigger)
                 {
-                    d.EmgStats[0] = st;
-                    if (!EmgCanGenerate(ref d, e))
+                    if (e.Depth >= EmgConst.MaxDepth)
                     {
+                        d.EmgS[0] = es;
+                        d.EmgStats[0] = st;
+                        EmgCanGenerate(ref d, e);
+                        es = d.EmgS[0];
                         st = d.EmgStats[0];
                         continue;
                     }
-                    st = d.EmgStats[0];
                     st.TriggerWakes++;
                     trigWoken = true;
                 }
@@ -1019,12 +1032,15 @@ namespace BinGames.Sim.Combat
                 st.FanoutCut += cut;
                 st.LastFanoutCutChain = e.Chain;
             }
-            d.EmgStats[0] = st;
             // EMG1-TRIG-01：由这条事件记下的待生成子载荷——触发读端被唤起（链深未到 3）则唤起并发 evt.split，否则作废。
             // 子节点与触发指令按程序顺序一一对应；一个节点里读同一事件的指令 ≤ 容量 4，到不了扇出 8，所以“唤起了一条触发读端”即唤起这条事件的全部子节点。
-            if (d.EmgS[0].ArmCursor < d.EmgPending.Length)
+            if (es.ArmCursor < d.EmgPending.Length)
             {
+                d.EmgS[0] = es;
+                d.EmgStats[0] = st;
                 EmgResolvePending(ref d, e, trigWoken);
+                es = d.EmgS[0];
+                st = d.EmgStats[0];
             }
         }
     }

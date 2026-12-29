@@ -246,7 +246,8 @@ namespace GameLogic.EditorTools
             int a = Spawn(s, CoreNear(s), HomeValleyLayout.Erc001ChassisId, HomeValleyLayout.BlueprintErc001Id);
             int b = Spawn(s, CoreNear(s) + new Vector2(2f, 0f), HomeValleyLayout.Erc001ChassisId, HomeValleyLayout.BlueprintErc001Id);
             s = Depart(s, a, b);
-            Vector2 field = FieldPoint(s, 90f, 3);
+            // 留足超过家园轮式搬运机（7.8 m/s）在 12 秒到期窗口内可达距离的野外落点，避免 B3 到期前被家里待命机器提前捡走
+            Vector2 field = FieldPoint(s, 140f, 3);
             MoveTo(a, field);
             MoveTo(b, field + new Vector2(40f, 0f));
             WorldSimulation.StepMany(3);
@@ -558,33 +559,39 @@ namespace GameLogic.EditorTools
 
             // D4 离家报告最前面一段“远征结算”：每一块都在、没有缺字。
             var lines = new List<AwayLine>();
-            AwayReportView.Build(s, r, lines);
-            List<AwayLine> mine = lines.Where(l => l.Section == AwayReportView.SectionSettle).ToList();
-            string head = GameText.Format("settle.head", GameText.Get("settle.via.foot"), AwayReportService.SiteName(r.RegionId), AwayReportService.Duration(r.EndTick - r.StartTick));
-            bool view = lines.Count > 0 && lines[0].Text == GameText.Get("settle.section") && mine.Any(l => l.Text == head)
-                        && mine.Count(l => l.Text.StartsWith("带回：", StringComparison.Ordinal)) == 4 && mine.Any(l => l.Text.Contains("核心保管库")) && mine.Any(l => l.Text.StartsWith("三选一（精英）", StringComparison.Ordinal))
-                        && mine.Any(l => l.Text.StartsWith("任务完成：", StringComparison.Ordinal)) && mine.Any(l => l.Text.StartsWith("熔合线索：", StringComparison.Ordinal))
-                        && mine.Any(l => l.Text.StartsWith("暴露：", StringComparison.Ordinal) && l.Text.Contains("+4")) && mine.Count(l => l.Action == AwayLineAction.Machine) == 2
-                        && !lines.Any(l => GameText.ContainsMarker(l.Text));
-            // 面板（正式界面）：自动打开的离家报告里第一行就是“远征结算”。
+            List<AwayLine> mine = new List<AwayLine>();
+            string head = string.Empty;
+            bool view = false;
             bool panel = false;
-            GameObject go = null;
-            AwayReportPanelUIToolkit.InWorldOverrideForTests = true;
-            try
+            if (r != null)
             {
-                VisualElement root = F.MountUxml(UiKitFolder + "AwayReportPanel.uxml", out go);
-                AwayReportPanelUIToolkit p = go.AddComponent<AwayReportPanelUIToolkit>();
-                p.SetRowTemplateForTests(AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(UiKitFolder + "AwayReportRow.uxml"));
-                p.BindView(root);
-                p.Refresh();
-                panel = p.VisibleRowCount == lines.Count && p.RowText(0) == GameText.Get("settle.section") && p.RowText(1) == head;
-            }
-            finally
-            {
-                AwayReportPanelUIToolkit.InWorldOverrideForTests = false;
-                if (go != null)
+                AwayReportView.Build(s, r, lines);
+                mine = lines.Where(l => l.Section == AwayReportView.SectionSettle).ToList();
+                head = GameText.Format("settle.head", GameText.Get("settle.via.foot"), AwayReportService.SiteName(r.RegionId), AwayReportService.Duration(r.EndTick - r.StartTick));
+                view = lines.Count > 0 && lines[0].Text == GameText.Get("settle.section") && mine.Any(l => l.Text == head)
+                       && mine.Count(l => l.Text.StartsWith("带回：", StringComparison.Ordinal)) == 4 && mine.Any(l => l.Text.Contains("核心保管库")) && mine.Any(l => l.Text.StartsWith("三选一（精英）", StringComparison.Ordinal))
+                       && mine.Any(l => l.Text.StartsWith("任务完成：", StringComparison.Ordinal)) && mine.Any(l => l.Text.StartsWith("熔合线索：", StringComparison.Ordinal))
+                       && mine.Any(l => l.Text.StartsWith("暴露：", StringComparison.Ordinal) && l.Text.Contains("+4")) && mine.Count(l => l.Action == AwayLineAction.Machine) == 2
+                       && !lines.Any(l => GameText.ContainsMarker(l.Text));
+                // 面板（正式界面）：自动打开的离家报告里第一行就是“远征结算”。
+                GameObject go = null;
+                AwayReportPanelUIToolkit.InWorldOverrideForTests = true;
+                try
                 {
-                    UnityEngine.Object.DestroyImmediate(go);
+                    VisualElement root = F.MountUxml(UiKitFolder + "AwayReportPanel.uxml", out go);
+                    AwayReportPanelUIToolkit p = go.AddComponent<AwayReportPanelUIToolkit>();
+                    p.SetRowTemplateForTests(AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(UiKitFolder + "AwayReportRow.uxml"));
+                    p.BindView(root);
+                    p.Refresh();
+                    panel = p.VisibleRowCount == lines.Count && p.RowText(0) == GameText.Get("settle.section") && p.RowText(1) == head;
+                }
+                finally
+                {
+                    AwayReportPanelUIToolkit.InWorldOverrideForTests = false;
+                    if (go != null)
+                    {
+                        UnityEngine.Object.DestroyImmediate(go);
+                    }
                 }
             }
             Expect(view && panel,

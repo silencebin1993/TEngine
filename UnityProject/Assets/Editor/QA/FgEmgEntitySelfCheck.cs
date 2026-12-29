@@ -264,12 +264,12 @@ namespace GameLogic.EditorTools
 
         private static void CheckData()
         {
-            Line("  · A. 数据：fg.TbEntityProfile 6 材质（EMG2-MAT-02 追加澄净） + 11 种类默认 + 7 底盘 + 9 动能系数 + 破片行；敌人 material 列；内核拿到的公共属性 = 表值（6 种实体）；调参与开关");
+            Line("  · A. 数据：fg.TbEntityProfile 6 材质（EMG2-MAT-02 追加澄净） + 11 种类默认 + 9 底盘 + 9 动能系数 + 破片行；敌人 material 列；内核拿到的公共属性 = 表值（6 种实体）；调参与开关");
             var table = ConfigSystem.Instance.Tables.TbEntityProfile.DataList;
             EmgEntityProfiles.Compiled c = EmgEntityProfiles.Current;
-            Expect(c.Ok && table.Count(r => r.Kind == "material") == EmgEntityProfiles.MaterialIds.Length && table.Count(r => r.Kind == "chassis") == 7 && table.Count(r => r.Kind == "kinetic") == 9
-                   && c.Rows.Count == EmgEntityProfiles.SlotIds.Length + 7 + 2 * EmgEntityProfiles.MaterialIds.Length && c.Rows[EmgConst.SlotFragment].Id == "entity.fragment" && c.Rows[EmgConst.SlotBoss].Id == "entity.boss",
-                $"表 {table.Count} 行编成内核档案 {c.Rows.Count} 行（11 种类默认按 EmgConst.Slot* 同序 + 7 底盘 + 敌人 / 首领 × {EmgEntityProfiles.MaterialIds.Length} 材质，EMG2-MAT-02 追加澄净），问题 {c.Problems.Count}");
+            Expect(c.Ok && table.Count(r => r.Kind == "material") == EmgEntityProfiles.MaterialIds.Length && table.Count(r => r.Kind == "chassis") == 9 && table.Count(r => r.Kind == "kinetic") == 9
+                   && c.Rows.Count == EmgEntityProfiles.SlotIds.Length + 9 + 2 * EmgEntityProfiles.MaterialIds.Length && c.Rows[EmgConst.SlotFragment].Id == "entity.fragment" && c.Rows[EmgConst.SlotBoss].Id == "entity.boss",
+                $"表 {table.Count} 行编成内核档案 {c.Rows.Count} 行（11 种类默认按 EmgConst.Slot* 同序 + 9 底盘 + 敌人 / 首领 × {EmgEntityProfiles.MaterialIds.Length} 材质，EMG2-MAT-02 追加澄净），问题 {c.Problems.Count}");
             var enemies = ConfigSystem.Instance.Tables.TbMechEnemy.DataList;
             // DEBT-EMG1ENT01-04（EMG2-MAT-01 关闭）：攻城突袭者走正式生成入口 CombatSite.SpawnSiegeRaider，按敌人表 material 列挂档案；对照：不知道种类 → 敌人默认（−1，钢）
             GameConfig.fg.MechEnemy nonSteel = enemies.FirstOrDefault(e => e.Material != "material.steel" && EmgEntityProfiles.ForEnemy(e.Material, false) >= 0);

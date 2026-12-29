@@ -92,7 +92,8 @@ namespace GameLogic.Campaign.WorldSim
         private static int _genV6CoreY;
         private static string _genV6SourceId;
         private static bool _genV6Logged;
-        private static int _syncedObstacleRev = -1;
+        private static readonly Dictionary<Combat.CombatSite, int> SyncedObstacleRevBySite = new Dictionary<Combat.CombatSite, int>();
+        private static readonly List<Combat.CombatSite> StaleObstacleSitesScratch = new List<Combat.CombatSite>();
         private static readonly List<Unity.Mathematics.float3> MergedObstacleCirclesScratch = new List<Unity.Mathematics.float3>(512);
 
         /// <summary>FG0-ARCH-06：当前画出来的据点 / 巡逻标记数（自检：迷雾外不画、休眠的也按“此刻”位置画）。</summary>
@@ -1400,7 +1401,8 @@ namespace GameLogic.Campaign.WorldSim
                 GameModule.Resource.UnloadAsset(_earthArtPack);
                 _earthArtPack = null;
             }
-            _syncedObstacleRev = -1;
+            SyncedObstacleRevBySite.Clear();
+            StaleObstacleSitesScratch.Clear();
             if (_pcgProfile != null)
             {
                 GameModule.Resource.UnloadAsset(_pcgProfile);
@@ -1512,7 +1514,7 @@ namespace GameLogic.Campaign.WorldSim
                 _genV6CoreY = core.Y;
                 _genV6SourceId = sourceId;
                 _genV6Logged = false;
-                _syncedObstacleRev = -1;
+                SyncedObstacleRevBySite.Clear();
                 if (_pcgProfile != null)
                 {
                     AttachPcgProfileToGenV6(_pcgProfile);
@@ -1545,18 +1547,50 @@ namespace GameLogic.Campaign.WorldSim
                 _ambientDust.Follow(new Vector3(focus.X, 0f, focus.Y), _genV6Presenter.Atmosphere.CurrentSnapshot.DaylightFactor01);
             }
 
-            // 同步废墟整块印章与独立巨岩碰撞圆至所有活跃战斗内核（0 GC、0 MeshCollider）
-            if (_syncedObstacleRev != _genV6Presenter.ObstacleCircleRevision)
+            // 仅在正式 GenV6 地形源战役中同步废墟整块印章与独立巨岩碰撞圆，严禁向传统 v1~v5（worldgen）战役注入未入存档的表现层碰撞圆；
+            // 同步版本按 CombatSite 实例独立记录，避免跨世界/读档重建站点后误判为已同步。
+            if (map != null && map.TerrainSource is GameLogic.Terrain.TerrainV6GridSource)
             {
-                _syncedObstacleRev = _genV6Presenter.ObstacleCircleRevision;
-                _genV6Presenter.CopyMergedTerrainCircles(MergedObstacleCirclesScratch);
-                foreach (var site in Combat.CombatSites.All)
+                int currentRev = _genV6Presenter.ObstacleCircleRevision;
+                if (SyncedObstacleRevBySite.Count > 0)
                 {
-                    if (site != null && !site.IsDisposed)
+                    StaleObstacleSitesScratch.Clear();
+                    foreach (var kv in SyncedObstacleRevBySite)
                     {
-                        site.SetTerrainCircles(MergedObstacleCirclesScratch);
+                        if (kv.Key == null || kv.Key.IsDisposed)
+                        {
+                            StaleObstacleSitesScratch.Add(kv.Key);
+                        }
+                    }
+                    for (int i = 0; i < StaleObstacleSitesScratch.Count; i++)
+                    {
+                        SyncedObstacleRevBySite.Remove(StaleObstacleSitesScratch[i]);
                     }
                 }
+
+                bool copied = false;
+                foreach (var site in Combat.CombatSites.All)
+                {
+                    if (site == null || site.IsDisposed)
+                    {
+                        continue;
+                    }
+                    if (SyncedObstacleRevBySite.TryGetValue(site, out int syncedRev) && syncedRev == currentRev)
+                    {
+                        continue;
+                    }
+                    if (!copied)
+                    {
+                        _genV6Presenter.CopyMergedTerrainCircles(MergedObstacleCirclesScratch);
+                        copied = true;
+                    }
+                    site.SetTerrainCircles(MergedObstacleCirclesScratch);
+                    SyncedObstacleRevBySite[site] = currentRev;
+                }
+            }
+            else if (SyncedObstacleRevBySite.Count > 0)
+            {
+                SyncedObstacleRevBySite.Clear();
             }
 
             if (!_genV6Logged)

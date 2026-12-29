@@ -384,13 +384,16 @@ namespace GameLogic.EditorTools
 
             string s1 = FracturedCityLayout.Scout1SpawnId;
             string s2 = FracturedCityLayout.Scout2SpawnId;
+            // func_marker 群体标记半径 6m（+ 侦察机半径 0.8m = 6.8m）与 grm.mod.chain 射弹跳距 6m 相同：
+            // 首发射击 s2 时先放 7.5m 外（只标 s2、不连带标中 s1 误自跳），量完 s2Before 再将 s2 移入 4m 跳距内打 s1 验证跳转
             PlaceEnemy(site, s1, new Vector2(-10f, -8f));
-            PlaceEnemy(site, s2, new Vector2(-6f, -8f));
+            PlaceEnemy(site, s2, new Vector2(-2.5f, -8f));
             int jump0 = FeedbackCues.CountOf(FeedbackCueId.ReactionMarkJump);
             int fired0 = SignalUplinkService.CoreFiredCount;
             FracturedCityRegion.TryAttackEnemy(s, m, s2, s.RandomSeed, isAiSource: false);
             // EMG2-REACT-01：手动开火后当场结算反应计数（与旧轨开火时发动同一时点），声明轨的跳转可能在第二发就发生——从第一发之后开始量
             float s2Before = Enemy(s, s2).Health;
+            PlaceEnemy(site, s2, new Vector2(-6f, -8f));
             FracturedCityRegion.TryAttackEnemy(s, m, s1, s.RandomSeed, isAiSource: false);
             FracturedCityRegion.TryAttackEnemy(s, m, s1, s.RandomSeed, isAiSource: false);
             WorldSimulation.StepMany(2); // 声明轨的跳转计数在步进的反馈结算里报上来（DEBT-EMG1CHAIN01-06：冷却 / 暴露 / 提示）
@@ -409,9 +412,10 @@ namespace GameLogic.EditorTools
                     site.SyncEnemyFromRecord(rec);
                 }
                 PlaceEnemy(site, s1, new Vector2(-10f, -8f));
-                PlaceEnemy(site, s2, new Vector2(-6f, -8f));
+                PlaceEnemy(site, s2, new Vector2(-2.5f, -8f));
                 FracturedCityRegion.TryAttackEnemy(s, m, s2, s.RandomSeed, isAiSource: false);
                 float afterMark = Enemy(s, s2).Health; // EMG2-REACT-01：跳转可能在第二发就发生（当场结算），从第一发之后开始量
+                PlaceEnemy(site, s2, new Vector2(-6f, -8f));
                 FracturedCityRegion.TryAttackEnemy(s, m, s1, s.RandomSeed, isAiSource: false);
                 return afterMark;
             };

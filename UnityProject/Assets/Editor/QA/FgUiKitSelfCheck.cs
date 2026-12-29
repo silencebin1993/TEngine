@@ -646,6 +646,7 @@ namespace GameLogic.EditorTools
                 "Core/InputRouter.cs", "Core/UnityInputReader.cs", "Core/KeyboardPointerReader.cs", "Core/InputDisplay.cs", "Core/IInputReader.cs",
                 "Battle/SimStressTest.cs", "Battle/StressTestToggle.cs", "Battle/Feedback/WhiteboxAiHandoffOverlay.cs",
                 "Command/SquadCommandSystem.cs", "Stage/CellStage/CellPlayerController.cs",
+                "Terrain/TerrainV6LabViewer.cs", // 仅挂载于非出包开发验收场景 TerrainLab.unity（自由飞图预览相机）
                 "UI/Battle/", "UI/Kit/UiControls.cs",
             };
             var keyRead = new Regex(@"(Input\.GetKey(Down|Up)?\s*\(\s*KeyCode\.|ConsumeKeyDown\s*\(\s*KeyCode\.|ConsumeGlobalKeyDown\s*\(\s*KeyCode\.|(Reader|InputRouter)\.GetKey\s*\(\s*KeyCode\.(?!(Left|Right)(Shift|Control|Alt)\b))");

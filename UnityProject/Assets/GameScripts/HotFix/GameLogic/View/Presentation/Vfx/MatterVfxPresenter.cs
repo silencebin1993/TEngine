@@ -57,17 +57,17 @@ namespace GameLogic.View.Presentation
                     _reactionsPlayed++;
                 }
             }
-            if (!PresentationCombatBridge.TryGetObservedCombat(out CombatKernel kernel, out _))
+            if (!PresentationCombatBridge.TryGetObservedCombatView(out ObservedCombatView combat))
             {
                 return;
             }
             _job.BeginSync();
-            int slots = kernel.PatchSlots;
+            int slots = combat.PatchSlots;
             for (int i = 0; i < slots; i++)
             {
-                if (kernel.TryGetPatch(i, out CombatZone pz) && pz.Matter > 0)
+                if (combat.TryGetPatch(i, out CombatZone pz) && pz.Matter > 0)
                 {
-                    EmgMatter row = kernel.MatterRow(pz.Matter);
+                    EmgMatter row = combat.MatterRow(pz.Matter);
                     if (row.Solid != 0)
                     {
                         _job.PushSolid(pz.EmgId, pz.Matter,

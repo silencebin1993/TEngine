@@ -1151,24 +1151,32 @@ namespace GameLogic.EditorTools
                     $"普通视角显示地貌层（{WorldPlanetView.TerrainShown}）；当前项与当前速度都有“▸”（{hud.FocusButtons[2].text} / {hud.SpeedButton(3).text}）");
 
                 // 普通视角地貌层随镜头加载 / 卸载（DEBT-FG0ARCH05-02 的 FG0-ARCH-01 份额）：窗口跟随焦点，贴图块数不增长，飞走后远处的块被回收。
-                WorldTerrainOverlay terrain = WorldPlanetView.Terrain;
-                int raidCx = terrain?.WindowChunkX ?? int.MinValue;
-                int raidCy = terrain?.WindowChunkY ?? int.MinValue;
-                int raidTiles = terrain?.TileCount ?? -1;
-                bool raidHasTile = terrain != null && terrain.HasTile(raidCx, raidCy);
+                // 战役启用 GenV6 表现时 WorldPlanetView.Tick 走 GenV6Presenter（旧 WorldTerrainOverlay 关闭），按当前激活地貌层读取窗口与块数。
+                bool useGenV6 = WorldPlanetView.GenV6Active;
+                GameLogic.Terrain.TerrainV6WorldPresenter genV6 = useGenV6 ? WorldPlanetView.GenV6Presenter : null;
+                WorldTerrainOverlay terrain = useGenV6 ? null : WorldPlanetView.Terrain;
+                int raidCx = useGenV6 ? (genV6?.WindowChunkX ?? int.MinValue) : (terrain?.WindowChunkX ?? int.MinValue);
+                int raidCy = useGenV6 ? (genV6?.WindowChunkY ?? int.MinValue) : (terrain?.WindowChunkY ?? int.MinValue);
+                int raidTiles = useGenV6 ? (genV6?.ActiveChunkCount ?? -1) : (terrain?.TileCount ?? -1);
+                bool raidHasTile = useGenV6 ? (genV6 != null && genV6.HasActiveChunk(raidCx, raidCy)) : (terrain != null && terrain.HasTile(raidCx, raidCy));
                 WorldView.FocusOn("home");
                 for (int i = 0; i < 40; i++)
                 {
                     FrameOnce(0.05f);
                 }
-                int homeCx = terrain?.WindowChunkX ?? int.MinValue;
-                int homeCy = terrain?.WindowChunkY ?? int.MinValue;
-                int homeTiles = terrain?.TileCount ?? -1;
-                int radiusChunks = terrain?.WindowRadius ?? 0;
-                bool farReleased = terrain != null && !terrain.HasTile(raidCx, raidCy);
+                if (useGenV6)
+                {
+                    genV6 = WorldPlanetView.GenV6Presenter;
+                }
+                int homeCx = useGenV6 ? (genV6?.WindowChunkX ?? int.MinValue) : (terrain?.WindowChunkX ?? int.MinValue);
+                int homeCy = useGenV6 ? (genV6?.WindowChunkY ?? int.MinValue) : (terrain?.WindowChunkY ?? int.MinValue);
+                int homeTiles = useGenV6 ? (genV6?.ActiveChunkCount ?? -1) : (terrain?.TileCount ?? -1);
+                int radiusChunks = useGenV6 ? (genV6?.WindowRadius ?? 0) : (terrain?.WindowRadius ?? 0);
+                bool farReleased = useGenV6 ? (genV6 != null && !genV6.HasActiveChunk(raidCx, raidCy)) : (terrain != null && !terrain.HasTile(raidCx, raidCy));
                 bool windowMoved = Math.Max(Math.Abs(homeCx - raidCx), Math.Abs(homeCy - raidCy)) > radiusChunks;
                 int maxTiles = (2 * radiusChunks + 1) * (2 * radiusChunks + 1);
-                Expect(terrain != null && raidHasTile && windowMoved && farReleased && raidTiles <= maxTiles && homeTiles <= maxTiles,
+                bool hasTerrainLayer = useGenV6 ? genV6 != null : terrain != null;
+                Expect(hasTerrainLayer && raidHasTile && windowMoved && farReleased && raidTiles <= maxTiles && homeTiles <= maxTiles,
                     $"普通视角地貌层随镜头加载 / 卸载：突袭处窗口 ({raidCx},{raidCy}) {raidTiles} 块 → 回家园窗口 ({homeCx},{homeCy}) {homeTiles} 块（上限 {maxTiles}），" +
                     $"突袭处的贴图块已回收（{farReleased}），块数不随飞跃增长");
 

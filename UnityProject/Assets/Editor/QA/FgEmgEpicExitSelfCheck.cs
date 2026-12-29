@@ -130,7 +130,7 @@ namespace GameLogic.EditorTools
             (3, "目标死亡 / 宿主提前结束：在结束点放出", "FgEmgMetaSelfCheck", "FgEmgMetaSelfCheck.cs", "宿主命中后继续飞、到点前已结束"),
             (3, "暂停与倍速：中继组 0.5x / 1x / 3x / 暂停哈希一致", "FgEmgSquadSelfCheck", "FgEmgSquadSelfCheck.cs", "0.5x / 1x / 3x / 暂停：哈希与计数一致"),
             (3, "存读档：中继转发中途存读档续跑一致", "FgEmgSquadSelfCheck", "FgEmgSquadSelfCheck.cs", "；续跑逐步哈希一致"),
-            (3, "坏数据：测试底盘行混进正式快照被拒", "FgEmgReservedChassisSelfCheck", "FgEmgReservedChassisSelfCheck.cs", "正式数据的内核读带多足测试行的快照"),
+            (3, "坏数据：测试底盘行混进正式快照被拒", "FgEmgReservedChassisSelfCheck", "FgEmgReservedChassisSelfCheck.cs", "受限内核读带未开放特性（多足）的快照"),
             // 阶段 4（EMG4-E2E-01 证据“负向矩阵”；FG19 第 16 节两条反向）
             (4, "永久改变堵路：熔坑算阻路、堵路警告与固态斑块同一泛洪", "FgEmgTerrainSelfCheck", "FgEmgTerrainSelfCheck.cs", "H3 熔坑进长期留存物清单且算阻路"),
             (4, "槽位封锁后程序按空槽重编", "FgEmgSeizeSelfCheck", "FgEmgSeizeSelfCheck.cs", "封锁 1 号槽：版本 +1（接入中的机器重编译）"),

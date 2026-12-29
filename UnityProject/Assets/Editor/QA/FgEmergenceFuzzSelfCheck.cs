@@ -2399,7 +2399,8 @@ namespace GameLogic.EditorTools
             (ComponentCatalog.CompGunId, new[] { "fw_pierce", "fw_piercefuse" }),
             (ComponentCatalog.CompCannonId, new[] { "fw_fork", "fw_coolant" }),
             (ComponentCatalog.CompDroneBayId, new[] { "fw_split", "fw_ricochet" }),
-            (ComponentCatalog.CompSprayerId, new[] { "fw_echo", "fw_water" }),
+            // comp_sprayer 已内置命中排油（mat.oil），不再叠加 fw_water 制造同点排油+喷水高频 M01 覆盖死循环；改配阶段 1 fw_armorpierce（不膨胀布区面积、不增发 evt.fire）保持布区代表性编队
+            (ComponentCatalog.CompSprayerId, new[] { "fw_echo", "fw_armorpierce" }),
         };
 
         private sealed class LoadStats
@@ -2503,7 +2504,13 @@ namespace GameLogic.EditorTools
             CombatBench.Spec spec = CombatBench.PerfSpec();
             CombatBench.Spec expedition = spec;
             expedition.RaiderHp *= _maxLoad != 0 ? 4.5f : 3f; // EMG4-FUZZ-01：加满（烟雾 / 蒸汽挪外环后不再遮蔽，火力更密，测量窗口里会打掉 1 个）再 ×1.5，只改耐久不改数量； 远征多了 120 台机器一起打：突袭者耐久 ×3，让“200 敌人 + ≥1,500 弹体”在测量窗口里持续同时存在（与 combat.perf.hp_scale 同一用意）
-            var sites = new[] { new CombatSite("fuzz_load_expedition", Config()), new CombatSite("fuzz_load_home", Config()), new CombatSite("fuzz_load_outpost", Config()) };
+            CombatConfig cfg = Config();
+            if (stage == 0)
+            {
+                // EMG4-CLEAN-01 后 EffectiveStage 锁死 4：stage=0 显式关闭斑块层与机器程序，还原无涌现纯基底口径
+                cfg.EmgPatchOn = 0;
+            }
+            var sites = new[] { new CombatSite("fuzz_load_expedition", cfg), new CombatSite("fuzz_load_home", cfg), new CombatSite("fuzz_load_outpost", cfg) };
             // FG15-SYS-02（DEBT-EMG2MAT01-05，FGR-EMG-202）：与正式流程同一份逐地点分摊函数（家园 → 远征 → 前哨常态；前哨常态按 ADR ⑬ 表的小额度给）
             CombatSite.ApplyEmgWorldBudgets(new[] { sites[1], sites[0], sites[2] }, new[] { CombatSite.EmgRoleHome, CombatSite.EmgRoleExpedition, CombatSite.EmgRoleMinor });
             var machines = new List<int>[sites.Length];
@@ -2513,8 +2520,8 @@ namespace GameLogic.EditorTools
                 CombatBench.SpawnPerfScenario(sites[1], Vector2.zero, 60, 30, spec);
                 CombatBench.SpawnPerfScenario(sites[2], Vector2.zero, 10, 12, spec);
                 var hosts = new[] { new List<EmgEvent>(), new List<EmgEvent>(), new List<EmgEvent>() };
-                machines[0] = SpawnLoadMachines(sites[0], 120, 18f, hosts[0]);
-                machines[1] = SpawnLoadMachines(sites[1], 20, 16f, hosts[1]);
+                machines[0] = SpawnLoadMachines(sites[0], 120, 18f, hosts[0], withPrograms: stage > 0);
+                machines[1] = SpawnLoadMachines(sites[1], 20, 16f, hosts[1], withPrograms: stage > 0);
                 machines[2] = new List<int>();
                 int cursor = 0;
                 st.Machines = machines[0].Count + machines[1].Count;
@@ -2635,11 +2642,54 @@ namespace GameLogic.EditorTools
             CombatKernel k = sites[0].Kernel;
             if ((_maxLoad & MaxPatches) == 0)
             {
-                for (int n = 1024 - k.PatchCount; n > 0; n--) // 只补缺口：SpawnPatch 是排队的（每步额度），多要只会堆“软上限并入”的空转，那不是满载而是刷生成
+                // 只补这 8 种物质各自到软上限（总和 488，与下方 Expect 及 H 段口径一致），并按种轮换交错落格：
+                // · 5 种地面非稀释物质存续 30 秒，消除无谓到期/重建；
+                // · 3 种气体（粉尘/烟雾/蒸汽）在首轮冷铺时按 1 秒整数步错开寿命（避免同生同死形成 70 块同步断崖掉到 488 以下），稳态下提前预补即将稀释的临期气体（Conc < 0.29），既守住 MinPatches ≥ 488 又控制气体半径与软上限空转
+                var have = new int[EmgMatterConst.Count + 1];
+                var expiring = new int[EmgMatterConst.Count + 1];
+                for (int i = 0; i < k.PatchSlots; i++)
                 {
+                    if (k.TryGetPatch(i, out CombatZone z) && z.Matter <= EmgMatterConst.Count)
+                    {
+                        have[z.Matter]++;
+                        if (z.Layer == EmgMatterConst.LayerGas && z.Conc < 0.29f)
+                        {
+                            expiring[z.Matter]++;
+                        }
+                    }
+                }
+                var need = new int[mats.Length];
+                var initialGas = new bool[mats.Length];
+                var spawnedOf = new int[mats.Length];
+                int totalNeed = 0;
+                for (int mi = 0; mi < mats.Length; mi++)
+                {
+                    byte m = mats[mi];
+                    int quota = k.MatterRow(m).Quota;
+                    bool isGas = m == EmgMatterConst.Dust || m == EmgMatterConst.Smoke || m == EmgMatterConst.Steam;
+                    initialGas[mi] = isGas && have[m] == 0;
+                    int miss = Math.Max(0, quota - have[m]) + (isGas ? expiring[m] : 0);
+                    need[mi] = miss;
+                    totalNeed += miss;
+                }
+                int cursor = 0;
+                while (totalNeed > 0)
+                {
+                    int mi = cursor++ % mats.Length;
+                    if (need[mi] <= 0)
+                    {
+                        continue;
+                    }
+                    need[mi]--;
+                    totalNeed--;
+                    int nth = spawnedOf[mi]++;
+                    byte m = mats[mi];
+                    float life = initialGas[mi]
+                        ? (m == EmgMatterConst.Steam ? 1.5f + (nth % 3) * 1.0f : 1.5f + (nth % 4) * 1.0f)
+                        : 30f;
                     int cell = seq++ % (side * side);
                     var at = new double2((cell % side - side / 2) * 2.6, (cell / side - side / 2) * 2.6);
-                    k.SpawnPatch(mats[seq % mats.Length], at, 1f, 1f, 8f);
+                    k.SpawnPatch(m, at, 1f, 1f, life);
                 }
             }
             else
@@ -2786,7 +2836,7 @@ namespace GameLogic.EditorTools
         }
 
         /// <summary>按满载装配轮流编出机器（真实蓝图 → 接入编译 → CombatSite.WithProgram），放在炮塔圈内侧，接玩家的攻击命令（Commanded，FGR-BASE-020）。</summary>
-        private static List<int> SpawnLoadMachines(CombatSite site, int count, float radius, List<EmgEvent> hosts)
+        private static List<int> SpawnLoadMachines(CombatSite site, int count, float radius, List<EmgEvent> hosts, bool withPrograms = true)
         {
             var weapons = new int[LoadLoadouts.Length];
             var progs = new int[LoadLoadouts.Length];
@@ -2796,7 +2846,8 @@ namespace GameLogic.EditorTools
                 BlueprintCircuitBoard board = BlueprintCircuitBoard.CreateDefault(ChassisCatalog.ChassisWheelId, LoadLoadouts[i].Comp, null, null, Array.Empty<string>());
                 board.TrySetUplink(UplinkSlot);
                 BlueprintCircuitPreview p = UplinkCompiler.CompileUplinked(board, LoadLoadouts[i].Uplink);
-                CombatWeapon w = site.WithProgram(p, CombatSite.MachineWeaponFrom(p));
+                CombatWeapon baseW = CombatSite.MachineWeaponFrom(p);
+                CombatWeapon w = withPrograms ? site.WithProgram(p, baseW) : baseW;
                 weapons[i] = site.WeaponIndex(w);
                 loadW[i] = w;
                 progs[i] = w.Program;

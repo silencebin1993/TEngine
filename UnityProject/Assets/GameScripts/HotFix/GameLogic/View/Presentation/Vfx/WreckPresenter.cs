@@ -43,7 +43,7 @@ namespace GameLogic.View.Presentation
         public void Tick(in PresentationFrame frame)
         {
             if (_snapshot == null) return;
-            if (!PresentationCombatBridge.TryGetObservedCombat(out CombatKernel kernel, out _))
+            if (!PresentationCombatBridge.TryGetObservedCombatView(out ObservedCombatView combat))
             {
                 _snapshot.Clear();
                 return;
@@ -51,11 +51,11 @@ namespace GameLogic.View.Presentation
             int orbitalId = OrbitalDropService.LastWreckId;
             _lastOrbitalWreckId = orbitalId;
             _snapshot.BeginFrame();
-            int count = kernel.WreckCount;
-            double now = kernel.Time;
+            int count = combat.WreckCount;
+            double now = combat.Time;
             for (int i = 0; i < count; i++)
             {
-                if (kernel.TryGetWreck(i, out EmgWreck w))
+                if (combat.TryGetWreck(i, out EmgWreck w))
                 {
                     _snapshot.PushWreck(
                         w.Id,

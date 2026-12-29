@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using BinGames.Sim.Combat;
+using GameLogic.Campaign.Combat;
 using Unity.Mathematics;
 
 namespace GameLogic.Terrain
@@ -27,8 +27,8 @@ namespace GameLogic.Terrain
 
     /// <summary>
     /// GenV6 连续障碍圆桥接接口：
-    /// 供未来正式 3D 岩石/悬崖资产或手工剧情地标将精细碰撞圆直接合成注入 <see cref="CombatKernel.SetObstacles"/>，
-    /// 由底层 <see cref="CombatLogic.MoveCollide"/> 执行零穿模圆弧滑移。
+    /// 供未来正式 3D 岩石/悬崖资产或手工剧情地标将精细碰撞圆经桥接层 <see cref="CombatSite.SetTerrainCircles"/> 合成注入，
+    /// 由底层 <see cref="BinGames.Sim.Combat.CombatLogic.MoveCollide"/> 执行零穿模圆弧滑移。
     /// </summary>
     public static class TerrainV6ObstacleBridge
     {
@@ -100,16 +100,16 @@ namespace GameLogic.Terrain
             }
         }
 
-        public static void ApplyToCombatKernel(
-            CombatKernel kernel,
+        public static void ApplyToCombatSite(
+            CombatSite site,
             IReadOnlyList<float3> baseObstacles,
             IReadOnlyList<float3> propObstacles,
             int maxCount = DefaultMaxMergedObstacles)
         {
-            if (kernel == null) return;
+            if (site == null) return;
             var merged = new List<float3>((baseObstacles?.Count ?? 0) + (propObstacles?.Count ?? 0));
             MergeTerrainObstacles(baseObstacles, propObstacles, merged, maxCount);
-            kernel.SetTerrainCircles(merged);
+            site.SetTerrainCircles(merged);
         }
     }
 }

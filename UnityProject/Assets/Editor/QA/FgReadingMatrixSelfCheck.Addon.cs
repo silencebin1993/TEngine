@@ -6,6 +6,7 @@ using System.Text;
 using BinGames.Sim.Combat;
 using GameLogic.Campaign.Blueprint;
 using GameLogic.Campaign.Combat;
+using GameLogic.Campaign.Content;
 using GameLogic.Campaign.Emergence;
 using GameLogic.Campaign.Regions;
 using GameLogic.Campaign.Signal;
@@ -63,7 +64,9 @@ namespace GameLogic.EditorTools
 
         private static Arena BuildAddon(string comp, string[] fws, AddonCond cond, out CombatWeapon w, string[] local = null)
         {
-            BlueprintCircuitBoard board = BlueprintCircuitBoard.CreateDefault(HomeValleyLayout.Erc003ChassisId, comp, null, null, local ?? Array.Empty<string>());
+            // comp_ram 内置命中注热（en.heat 30），在冷却条件场会触发 C02 高温蒸汽 / 熔融回灌使武器无法冷却；格斗热条件改用不注热的 comp_shovel 且不预置浸湿
+            string buildComp = cond == AddonCond.Heat && comp == ComponentCatalog.CompRamId ? ComponentCatalog.CompShovelId : comp;
+            BlueprintCircuitBoard board = BlueprintCircuitBoard.CreateDefault(HomeValleyLayout.Erc003ChassisId, buildComp, null, null, local ?? Array.Empty<string>());
             board.TrySetUplink(UplinkSlot);
             BlueprintCircuitPreview p = UplinkCompiler.CompileUplinked(board, fws);
             w = CombatSite.MachineWeaponFrom(p);
@@ -72,7 +75,7 @@ namespace GameLogic.EditorTools
             {
                 w.Reading = CombatSite.ProgramReading(p, w.Reading, program);
             }
-            Arena a = Arena.Build(w, prepared: true, null, program, comp, conditions: cond == AddonCond.Bounce || cond == AddonCond.Pierce);
+            Arena a = Arena.Build(w, prepared: cond != AddonCond.Heat, null, program, buildComp, conditions: cond == AddonCond.Bounce || cond == AddonCond.Pierce);
             a.Trace = true;
             CombatKernel k = a.K;
             int me = a.Ids[ArenaAttacker];

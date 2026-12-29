@@ -412,7 +412,7 @@ namespace GameLogic.Campaign.Env
                 return;
             }
             int unitId = site.FindNearestHostile(centroid, ZoneRadius * 2f);
-            if (unitId > 0 && site.Kernel.Kill(unitId, 0))
+            if (unitId > 0 && site.KillUnit(unitId, 0))
             {
                 // 冲刷内核事件队列，让 SiegeKilled 立即落账到 OnGroupLoss，确保步内计数完全同步。
                 site.FlushPendingEvents();

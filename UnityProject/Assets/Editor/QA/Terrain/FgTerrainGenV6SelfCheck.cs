@@ -700,7 +700,7 @@ namespace BinGames.Editor.QA.Terrain
                 TerrainV6ObstacleBridge.MergeTerrainObstacles(null, propCircles, mergedObs);
                 using (var tmpKernel = new CombatKernel(cCfg, 4))
                 {
-                    TerrainV6ObstacleBridge.ApplyToCombatKernel(tmpKernel, null, mergedObs);
+                    tmpKernel.SetTerrainCircles(mergedObs);
                 }
                 cData.TerrainCircles.Clear();
                 cData.TerrainCircles.Add(mergedObs[0]);

@@ -1513,19 +1513,33 @@ namespace GameLogic.EditorTools
             ProductionService.TrySetRecipe(s, l.Furnace.BuildingId, "alloy_ore", out _);
             Seconds(20f);
             ProductionService.Producer fp = P(s, l.Furnace);
-            int buffered = ProductionService.Total(fp.Rec.In) + ProductionService.Total(fp.Rec.Out) + (fp.Rec.Running ? 2 : 0);
+            // alloy_ore 配方为 2 metal_ore -> 1 alloy；拆除工单赶路期间精炼炉仍会继续完工并把成品推上 l.OutBelt，
+            // 因此按金属矿当量（1 metal_ore = 1、1 alloy = 2）对“精炼炉控制体（缓存+在制+端口）”做严格守恒核对。
+            int bufferedOreEq = ProductionService.Count(fp.Rec.In, "metal_ore")
+                                + (fp.Rec.Running ? 2 : 0)
+                                + PortPending(s, l.Furnace, "refinery_furnace.in0")
+                                + (ProductionService.Count(fp.Rec.Out, "alloy") + PortPending(s, l.Furnace, "refinery_furnace.out0")) * 2;
+            int outBeltBefore = OnBelts(l.OutBelt, BeltDir.East, 4);
             int consumersBefore = PipeNetworkService.Kernel.ConsumerCount;
             int producersBefore = PipeNetworkService.Kernel.ProducerCount;
-            int oreBefore = HomeInventory.Stock(s, "metal_ore") + HomeInventory.Stock(s, "alloy");
+            int oreBefore = HomeInventory.Stock(s, "metal_ore")
+                            + (s.GroundItems ?? Array.Empty<GroundItemRecord>()).Where(g => g.ResourceType == "metal_ore").Sum(g => g.Amount);
+            int alloyBefore = HomeInventory.Stock(s, "alloy")
+                              + (s.GroundItems ?? Array.Empty<GroundItemRecord>()).Where(g => g.ResourceType == "alloy").Sum(g => g.Amount);
             GridOpResult r1 = PlanHistory.ToggleDemolish(s, l.Furnace.BuildingId);
             GridOpResult r2 = PlanHistory.ToggleDemolish(s, tw.Building.BuildingId);
             bool gone = StepUntil(() => HomeGridService.FindBuilding(s, l.Furnace.BuildingId) == null && HomeGridService.FindBuilding(s, tw.Building.BuildingId) == null, 300);
-            int returned = HomeInventory.Stock(s, "metal_ore") + HomeInventory.Stock(s, "alloy") - oreBefore
-                           + (s.GroundItems ?? Array.Empty<GroundItemRecord>()).Where(g => g.ResourceType == "metal_ore" || g.ResourceType == "alloy").Sum(g => g.Amount);
+            int returnedOre = HomeInventory.Stock(s, "metal_ore")
+                              + (s.GroundItems ?? Array.Empty<GroundItemRecord>()).Where(g => g.ResourceType == "metal_ore").Sum(g => g.Amount) - oreBefore;
+            int returnedAlloy = HomeInventory.Stock(s, "alloy")
+                                + (s.GroundItems ?? Array.Empty<GroundItemRecord>()).Where(g => g.ResourceType == "alloy").Sum(g => g.Amount) - alloyBefore;
+            int pushedBeltAlloy = OnBelts(l.OutBelt, BeltDir.East, 4) - outBeltBefore;
+            int returnedDirect = returnedOre + returnedAlloy;
+            int returnedOreEq = returnedOre + (returnedAlloy + pushedBeltAlloy) * 2;
             bool cleaned = !s.Economy.Producers.Any(r => r.BuildingId == l.Furnace.BuildingId || r.BuildingId == tw.Building.BuildingId)
                            && PipeNetworkService.Kernel.ConsumerCount == consumersBefore - 1 && PipeNetworkService.Kernel.ProducerCount == producersBefore - 2;
-            Expect(r1.Success && r2.Success && gone && cleaned && buffered > 0 && returned >= buffered,
-                $"M1 拆除生产建筑（真实拆除工单）：精炼炉缓存与正在做的那份里的 {buffered} 件退回仓库 / 地上（实收 {returned}，含拆除前后继续进来的料），记录删掉；精炼塔的 3 个流体口从管线内核撤掉（流体随拆除排空）");
+            Expect(r1.Success && r2.Success && gone && cleaned && bufferedOreEq > 0 && returnedDirect > 0 && pushedBeltAlloy >= 0 && returnedOreEq >= bufferedOreEq,
+                $"M1 拆除生产建筑（真实拆除工单）：精炼炉缓存、端口与正在做的那份（折合 {bufferedOreEq} 矿当量）严格守恒（实退仓库/地上 {returnedOre} 矿 + {returnedAlloy} 合金，拆前推上输出带 {pushedBeltAlloy} 合金，合计 {returnedOreEq} 矿当量，含拆除前后继续进来的料），记录删掉；精炼塔的 3 个流体口从管线内核撤掉（流体随拆除排空）");
         }
 
         // ── N 建造菜单真实入口 ─────────────────────────────────────────────────────────

@@ -908,7 +908,9 @@ namespace GameLogic.EditorTools
             {
                 using var site = new CombatSite(SiteId, SiteCfg());
                 CombatKernel k = site.Kernel;
-                CombatWeapon w = Formal(site, comp, "fw_spread");
+                // comp_ram 内置命中注热（en.heat 30），会把测试污泥加热触发 E06 烧成明火；蔓延 × 格斗改用不注热的 comp_shovel
+                string spreadComp = comp == ComponentCatalog.CompRamId ? ComponentCatalog.CompShovelId : comp;
+                CombatWeapon w = Formal(site, spreadComp, "fw_spread");
                 int me = Unit(k, CombatFaction.Player, new double2(0, 0), site.WeaponIndex(w));
                 double2 at = FoeAt(comp);
                 int foe = Unit(k, CombatFaction.Hostile, at, -1, 5000f, 5000f);

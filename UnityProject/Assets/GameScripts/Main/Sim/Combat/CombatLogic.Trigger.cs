@@ -1430,9 +1430,17 @@ namespace BinGames.Sim.Combat
             bool wasMarked = d.MarkedUntil[hit] > now;
             float pierce = 0f; // EMG2-REACT-01：熔穿过载旧穿甲退役（FG19B P03）
             float dealt = StrikeDamage(ref d, owner, hit, pr.Damage, r, fromSide, !viaDrone, pierce);
-            if (owner < 0 || owner >= d.Count || d.Faction[owner] != d.Faction[hit])
+            if (d.Config.EmgEraBlocks > 0 && (owner < 0 || owner >= d.Count || d.Faction[owner] != d.Faction[hit]))
             {
-                EmgEraIntercept(ref d, hit, owner, fromSide, ref dealt, isProjectile: true);
+                int tw = d.Weapon[hit];
+                if (tw >= 0 && tw < d.Weapons.Length)
+                {
+                    ref CombatWeapon targetWp = ref d.Weapons.ElementAt(tw);
+                    if (targetWp.Reading.Thorns > 0f || targetWp.Reading.ThornsFlat > 0f)
+                    {
+                        EmgEraIntercept(ref d, hit, owner, fromSide, ref dealt, isProjectile: true);
+                    }
+                }
             }
             if (!DamageUnit(ref d, hit, dealt, owner))
             {
@@ -1544,35 +1552,157 @@ namespace BinGames.Sim.Combat
 
         private static void EmgHashEnsure(ref CombatData d)
         {
-            if (d.EmgS[0].HashDirty == 0)
+            byte dirty = d.EmgS[0].HashDirty;
+            if (dirty == 0)
             {
                 return;
             }
-            d.EmgHash.Entries.Clear();
-            d.EmgHash.Refs.Clear();
-            d.EmgHash.Cells.Clear();
-            d.EmgHash.ClearWreckCells();
-            d.EmgHash.ClearPatchCells();
-            for (int k = 0; k < d.Obstacles.Length; k++)
+            // HashDirty 位掩码：bit 0 (1) = 全量重建（障碍 / 残骸 / 读档 / 首次）；bit 1 (2) = 仅斑块变化（障碍、残骸及 WreckHead / WreckFine 未动，免重跑 256 残骸 MarkWreckFine）
+            bool full = (dirty & 1) != 0 || (d.EmgHash.Entries.Length == 0 && (d.Obstacles.Length > 0 || d.Wrecks.Length > 0));
+            int patchCount = d.Patches.Length;
+            int estCells = (d.Obstacles.Length + patchCount) * 4;
+            if (full)
             {
-                float3 o = d.Obstacles[k];
-                EmgHashAdd(ref d, new double2(o.x, o.y), o.z, EmgHash.KindObstacle, k);
+                d.EmgHash.Entries.Clear();
+                d.EmgHash.Refs.Clear();
+                d.EmgHash.Cells.Clear();
+                d.EmgHash.ClearWreckCells();
+                d.EmgHash.ClearPatchCells();
+                int estEntries = d.Obstacles.Length + d.Wrecks.Length + patchCount;
+                if (d.EmgHash.Entries.Capacity < estEntries)
+                {
+                    d.EmgHash.Entries.Capacity = estEntries;
+                }
+                if (d.EmgHash.Refs.Capacity < estEntries)
+                {
+                    d.EmgHash.Refs.Capacity = estEntries;
+                }
+                int estWreckNodes = d.Wrecks.Length * 2;
+                if (d.EmgHash.WreckNodes.Capacity < estWreckNodes)
+                {
+                    d.EmgHash.WreckNodes.Capacity = estWreckNodes;
+                }
+                if (d.EmgHash.Cells.Capacity < estCells)
+                {
+                    d.EmgHash.Cells.Capacity = estCells;
+                }
+                for (int k = 0; k < d.Obstacles.Length; k++)
+                {
+                    float3 o = d.Obstacles[k];
+                    if (!(o.z > 0f))
+                    {
+                        continue;
+                    }
+                    int e = d.EmgHash.Entries.Length;
+                    d.EmgHash.Entries.Add(new float4(o.x, o.y, o.z, EmgHash.KindObstacle));
+                    d.EmgHash.Refs.Add(k);
+                    int x0 = EmgHash.CellOf((double)o.x - o.z), x1 = EmgHash.CellOf((double)o.x + o.z);
+                    int y0 = EmgHash.CellOf((double)o.y - o.z), y1 = EmgHash.CellOf((double)o.y + o.z);
+                    for (int cy = y0; cy <= y1; cy++)
+                    {
+                        for (int cx = x0; cx <= x1; cx++)
+                        {
+                            d.EmgHash.Cells.Add(EmgHash.Key(cx, cy), e);
+                        }
+                    }
+                }
+                for (int k = 0; k < d.Wrecks.Length; k++)
+                {
+                    ref EmgWreck w = ref d.Wrecks.ElementAt(k);
+                    float r = w.Radius;
+                    if (!(r > 0f))
+                    {
+                        continue;
+                    }
+                    int e = d.EmgHash.Entries.Length;
+                    var entry = new float4((float)w.Pos.x, (float)w.Pos.y, r, EmgHash.KindWreck);
+                    d.EmgHash.Entries.Add(entry);
+                    d.EmgHash.Refs.Add(k);
+                    d.EmgHash.MarkWreckFine(entry);
+                    int x0 = EmgHash.CellOf(w.Pos.x - r), x1 = EmgHash.CellOf(w.Pos.x + r);
+                    int y0 = EmgHash.CellOf(w.Pos.y - r), y1 = EmgHash.CellOf(w.Pos.y + r);
+                    for (int cy = y0; cy <= y1; cy++)
+                    {
+                        for (int cx = x0; cx <= x1; cx++)
+                        {
+                            d.EmgHash.AddWreckCell(cx, cy, e); // 残骸查询全走 WreckHead / WreckFine，不写通用 Cells（同时为 StepWreckDwell / EmgWreckContact 减少同格过滤）
+                        }
+                    }
+                }
             }
-            for (int k = 0; k < d.Wrecks.Length; k++)
+            else
             {
-                EmgWreck w = d.Wrecks[k];
-                EmgHashAdd(ref d, w.Pos, w.Radius, EmgHash.KindWreck, k);
+                int patchStart = d.EmgHash.Entries.Length;
+                while (patchStart > 0 && (byte)d.EmgHash.Entries[patchStart - 1].w == EmgHash.KindPatch)
+                {
+                    patchStart--;
+                }
+                d.EmgHash.Entries.ResizeUninitialized(patchStart);
+                d.EmgHash.Refs.ResizeUninitialized(patchStart);
+                d.EmgHash.Cells.Clear();
+                d.EmgHash.ClearPatchCells();
+                int estEntries = patchStart + patchCount;
+                if (d.EmgHash.Entries.Capacity < estEntries)
+                {
+                    d.EmgHash.Entries.Capacity = estEntries;
+                }
+                if (d.EmgHash.Refs.Capacity < estEntries)
+                {
+                    d.EmgHash.Refs.Capacity = estEntries;
+                }
+                if (d.EmgHash.Cells.Capacity < estCells)
+                {
+                    d.EmgHash.Cells.Capacity = estCells;
+                }
+                for (int e = 0; e < patchStart; e++)
+                {
+                    float4 c = d.EmgHash.Entries[e];
+                    if ((byte)c.w != EmgHash.KindObstacle)
+                    {
+                        break; // 障碍固定排在残骸之前
+                    }
+                    int x0 = EmgHash.CellOf((double)c.x - c.z), x1 = EmgHash.CellOf((double)c.x + c.z);
+                    int y0 = EmgHash.CellOf((double)c.y - c.z), y1 = EmgHash.CellOf((double)c.y + c.z);
+                    for (int cy = y0; cy <= y1; cy++)
+                    {
+                        for (int cx = x0; cx <= x1; cx++)
+                        {
+                            d.EmgHash.Cells.Add(EmgHash.Key(cx, cy), e);
+                        }
+                    }
+                }
+            }
+            int estPatchNodes = patchCount * 4;
+            if (d.EmgHash.PatchNodes.Capacity < estPatchNodes)
+            {
+                d.EmgHash.PatchNodes.Capacity = estPatchNodes;
             }
             // EMG2-MAT-01（FGR-EMG-081）：斑块 × 单位 / 斑块 × 斑块 / 弹体 × 斑块都查这一张哈希（不做全表两两扫描，顺带偿还 DEBT-FG2FW02-06 的斑块那一半）。
             int blocks = 0;
             uint blockSig = 0u;
             int absorbers = 0;
-            for (int k = 0; k < d.Patches.Length; k++)
+            for (int k = 0; k < patchCount; k++)
             {
-                CombatZone z = d.Patches[k];
+                ref CombatZone z = ref d.Patches.ElementAt(k);
                 if (z.Matter != 0)
                 {
-                    EmgHashAdd(ref d, z.Pos, z.Radius, EmgHash.KindPatch, k);
+                    float r = z.Radius;
+                    if (r > 0f)
+                    {
+                        int e = d.EmgHash.Entries.Length;
+                        d.EmgHash.Entries.Add(new float4((float)z.Pos.x, (float)z.Pos.y, r, EmgHash.KindPatch));
+                        d.EmgHash.Refs.Add(k);
+                        int x0 = EmgHash.CellOf(z.Pos.x - r), x1 = EmgHash.CellOf(z.Pos.x + r);
+                        int y0 = EmgHash.CellOf(z.Pos.y - r), y1 = EmgHash.CellOf(z.Pos.y + r);
+                        for (int cy = y0; cy <= y1; cy++)
+                        {
+                            for (int cx = x0; cx <= x1; cx++)
+                            {
+                                d.EmgHash.Cells.Add(EmgHash.Key(cx, cy), e);
+                                d.EmgHash.AddPatchCell(cx, cy, k);
+                            }
+                        }
+                    }
                     absorbers += IsAbsorber(z) ? 1 : 0;
                     if (PatchBlocks(ref d, z))
                     {
@@ -1587,37 +1717,6 @@ namespace BinGames.Sim.Combat
             es.AbsorbLive = absorbers;
             es.HashDirty = 0;
             d.EmgS[0] = es;
-        }
-
-        private static void EmgHashAdd(ref CombatData d, double2 p, float r, byte kind, int index)
-        {
-            if (!(r > 0f))
-            {
-                return;
-            }
-            int e = d.EmgHash.Entries.Length;
-            d.EmgHash.Entries.Add(new float4((float)p.x, (float)p.y, r, kind));
-            d.EmgHash.Refs.Add(index);
-            if (kind == EmgHash.KindWreck)
-            {
-                d.EmgHash.MarkWreckFine(d.EmgHash.Entries[e]);
-            }
-            int x0 = EmgHash.CellOf(p.x - r), x1 = EmgHash.CellOf(p.x + r), y0 = EmgHash.CellOf(p.y - r), y1 = EmgHash.CellOf(p.y + r);
-            for (int cy = y0; cy <= y1; cy++)
-            {
-                for (int cx = x0; cx <= x1; cx++)
-                {
-                    d.EmgHash.Cells.Add(EmgHash.Key(cx, cy), e);
-                    if (kind == EmgHash.KindWreck)
-                    {
-                        d.EmgHash.AddWreckCell(cx, cy, e);
-                    }
-                    else if (kind == EmgHash.KindPatch)
-                    {
-                        d.EmgHash.AddPatchCell(cx, cy, index);
-                    }
-                }
-            }
         }
 
         /// <summary>线段 a→b 与某种圆（障碍 / 有耐久的残骸）的最早交点：返回圆在原表里的下标（没有 −1），<paramref name="tHit"/> ∈ [0, 1]。
