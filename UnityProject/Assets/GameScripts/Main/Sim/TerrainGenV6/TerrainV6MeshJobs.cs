@@ -939,14 +939,16 @@ namespace BinGames.Sim.TerrainGenV6
                     byte code = TerrainCode36[hIdx];
                     ChunkSemanticCell sem = Semantic36[hIdx];
 
-                    // 严守道路、核心保护区、废墟地基、广场与水体避让
-                    if (code == TerrainCodeV6.Road || code == TerrainCodeV6.Water || code == TerrainCodeV6.DeepWater || code == TerrainCodeV6.Ramp) continue;
+                    // 严守道路、核心保护区、废墟地基与广场避让（水际浅岸允许点缀自然半埋河岸鹅卵石与海岸礁石）
+                    if (code == TerrainCodeV6.Road || code == TerrainCodeV6.DeepWater || code == TerrainCodeV6.Ramp) continue;
                     if ((sem.TacticalFlags & (TacticalFlagBits.NoPropScatter | TacticalFlagBits.MainCorridor | TacticalFlagBits.LandmarkFootprint | TacticalFlagBits.ArenaFloor)) != 0) continue;
 
                     float groundH;
                     float3 normalWS;
                     float slopeGrade;
                     float erosion;
+                    float waterDepth = -2.0f;
+                    byte isOcean = 0;
                     byte biomeId = sem.BiomeId;
 
                     if (UseContinuousField != 0)
@@ -954,31 +956,48 @@ namespace BinGames.Sim.TerrainGenV6
                         ContinuousTerrainSample s = TerrainV6ContinuousField.SampleWithLocalZones(
                             in Planet, PlanetSeed, HasOceanZone, in OceanZone, in Zones, in sortedArr, in RuntimeOverrides,
                             pt.x, pt.y, 0.75f);
-                        if (s.WaterDepth > -0.15f || s.RoadMask > 0.12f || s.FlatPadMask > 0.30f) continue;
+                        if (s.WaterDepth > 0.22f || s.RoadMask > 0.10f || s.FlatPadMask > 0.28f) continue;
                         groundH = s.Height;
                         normalWS = s.Normal;
                         slopeGrade = s.SlopeGrade;
                         erosion = s.Erosion;
+                        waterDepth = s.WaterDepth;
+                        isOcean = s.IsOcean;
                         biomeId = s.DominantBiome;
                     }
                     else
                     {
+                        if (code == TerrainCodeV6.Water) continue;
                         EstimateSyntheticSlope(lx + Margin, ly + Margin, Halo, out groundH, out normalWS, out slopeGrade);
                         erosion = 0.25f;
                     }
 
                     uint roll = (h >> 16) & 0xFFu;
-                    bool isSteep = slopeGrade > 0.42f;
-                    bool isTalus = !isSteep && (slopeGrade > 0.22f || (sem.TacticalFlags & TacticalFlagBits.CoverEdge) != 0);
+                    bool isShoreBand = UseContinuousField != 0 && waterDepth >= -0.95f && waterDepth <= 0.20f;
+                    bool isSteep = !isShoreBand && slopeGrade > 0.42f;
+                    bool isTalus = !isShoreBand && !isSteep && (slopeGrade > 0.22f || (sem.TacticalFlags & TacticalFlagBits.CoverEdge) != 0);
 
-                    if (Lod == TerrainV6LodLevel.Lod1_Half16 && !isSteep) continue;
+                    if (Lod == TerrainV6LodLevel.Lod1_Half16 && !isSteep && !isShoreBand) continue;
 
                     ushort arch;
                     float baseScale;
                     float sinkFactor;
                     float tiltAmount;
 
-                    if (isSteep)
+                    if (isShoreBand)
+                    {
+                        // 自然河岸/湖岸鹅卵石与海岸海岬礁石簇（打破光滑岸线与直坑感；缩放严守 [0.65, 1.08] 满足 N3）
+                        bool rockyCape = isOcean != 0 && slopeGrade > 0.16f;
+                        uint shoreRollMax = rockyCape ? 52u : (isOcean != 0 ? 16u : 38u);
+                        if (Lod == TerrainV6LodLevel.Lod1_Half16) shoreRollMax /= 2u;
+                        if (roll > shoreRollMax) continue;
+                        uint pick = (h >> 8) % 3u;
+                        arch = pick == 0 ? (ushort)6 : (pick == 1 ? (ushort)3 : (ushort)5);
+                        baseScale = 0.68f + ((h >> 24) & 0x3Fu) * (0.36f / 63.0f); // [0.68 .. 1.04]
+                        sinkFactor = 0.56f;
+                        tiltAmount = 0.16f;
+                    }
+                    else if (isSteep)
                     {
                         bool verySteepCliff = slopeGrade > 0.85f;
                         uint maxRoll = Lod == TerrainV6LodLevel.Lod0_Full32
@@ -1000,7 +1019,7 @@ namespace BinGames.Sim.TerrainGenV6
                             arch = pick < 3 ? (ushort)0 : (pick < 5 ? (ushort)2 : (pick < 8 ? (ushort)4 : (ushort)5));
                         }
                         baseScale = 0.76f + ((h >> 24) & 0x3Fu) * (0.72f / 63.0f); // [0.76 .. 1.48]
-                        sinkFactor = 0.62f;
+                        sinkFactor = 0.68f;
                         tiltAmount = 0.08f;
                     }
                     else if (isTalus)
@@ -1010,7 +1029,7 @@ namespace BinGames.Sim.TerrainGenV6
                         uint pick = (h >> 8) % 3u;
                         arch = pick == 0 ? (ushort)3 : (pick == 1 ? (ushort)5 : (ushort)6);
                         baseScale = 0.65f + ((h >> 24) & 0x3Fu) * (0.58f / 63.0f); // [0.65 .. 1.23]
-                        sinkFactor = 0.34f;
+                        sinkFactor = 0.36f;
                         tiltAmount = 0.12f;
                     }
                     else
@@ -1048,9 +1067,21 @@ namespace BinGames.Sim.TerrainGenV6
                     float rollAng = ((((h >> 18) & 0x3Fu) * (1.0f / 63.0f)) - 0.5f) * 0.12f;
                     quaternion qFinal = math.mul(qTilt, math.mul(quaternion.RotateY(yawRad), quaternion.EulerXYZ(pitch, 0f, rollAng)));
 
-                    // 深埋入坡（随坡度加深埋入深度，保证 50°~64° 陡坡底边稳稳扎进山体零悬空）
-                    float embedY = OriginOffset.y + groundH - sinkFactor * sy - 0.48f * math.min(slopeGrade, 1.5f);
-                    float3 posWS = new float3(OriginOffset.x + pt.x, embedY, OriginOffset.z + pt.y);
+                    // 陡坡强化下坡侧探头防护：采样下坡 1.4m 高度并向山体内缩 0.52*sx，确保 50°~64° 悬崖底边 0 悬空
+                    float2 placeXZ = pt;
+                    float refGroundH = groundH;
+                    if (isSteep && UseContinuousField != 0)
+                    {
+                        float2 downDir = math.normalizesafe(new float2(normalWS.x, normalWS.z), float2.zero);
+                        float downhillH = TerrainV6ContinuousField.EvaluatePointCore(
+                            in Planet, PlanetSeed, HasOceanZone, in OceanZone, in Zones, in sortedArr, in RuntimeOverrides,
+                            pt.x + downDir.x * (1.20f * sx), pt.y + downDir.y * (1.20f * sx),
+                            out _, out _, out _, out _, out _, out _, out _);
+                        refGroundH = math.min(groundH, downhillH + 0.28f);
+                        placeXZ -= downDir * (0.52f * sx);
+                    }
+                    float embedY = OriginOffset.y + refGroundH - sinkFactor * sy - 0.68f * math.min(slopeGrade, 1.5f);
+                    float3 posWS = new float3(OriginOffset.x + placeXZ.x, embedY, OriginOffset.z + placeXZ.y);
                     byte wear = (byte)math.clamp((int)math.round((erosion * 0.6f + ((h >> 20) & 0x3Fu) * (0.4f / 63.0f)) * 255f), 0, 255);
 
                     OutTrims.Add(new TerrainPropInstance
@@ -1187,6 +1218,8 @@ namespace BinGames.Sim.TerrainGenV6
                     float roadMask = code == TerrainCodeV6.Road ? 1.0f : 0f;
                     float2 roadTan = new float2(0f, 1f);
                     float erosion = 0f;
+                    float waterDepth = -2.0f;
+                    byte isOcean = 0;
 
                     if (UseContinuousField != 0)
                     {
@@ -1200,6 +1233,8 @@ namespace BinGames.Sim.TerrainGenV6
                         roadMask = s.RoadMask;
                         roadTan = s.RoadTangent;
                         erosion = s.Erosion;
+                        waterDepth = s.WaterDepth;
+                        isOcean = s.IsOcean;
                         biomeId = s.DominantBiome;
                     }
                     else
@@ -1218,7 +1253,7 @@ namespace BinGames.Sim.TerrainGenV6
 
                     if (OutScatter.Length < cap)
                     {
-                        EmitCellScatter(hx, hy, Halo, code, biomeId, flags, Hazard32[idx32], cellX, y, cellZ, slopeGrade, roadMask, h, wear);
+                        EmitCellScatter(hx, hy, Halo, code, biomeId, flags, Hazard32[idx32], cellX, y, cellZ, slopeGrade, roadMask, waterDepth, isOcean, h, wear);
                     }
                 }
             }
@@ -1250,14 +1285,9 @@ namespace BinGames.Sim.TerrainGenV6
                               (flags & (TacticalFlagBits.CoverEdge | TacticalFlagBits.LandmarkFootprint | TacticalFlagBits.MainCorridor)) != 0;
             byte decalFlag = (byte)(TerrainPropPackV6.KindFlagDecal | (flatGround ? 1 : 0));
 
-            // (a) 弯曲道路双轨车辙：严格沿 Catmull-Rom 切线 roadTan 贴合起伏路面（0..360° 任意角 + 曲面法线对齐）
-            if ((code == TerrainCodeV6.Road || roadMask >= 0.68f) && (flags & TacticalFlagBits.LandmarkFootprint) == 0)
+            // (a) 弯曲道路双轨车辙已升级至 PlanetGroundV6.shader 沿连续 blendW.r 无缝程序生成（彻底消灭断开黑杠补丁与路外溢出）
+            if (code == TerrainCodeV6.Road || roadMask >= 0.55f)
             {
-                if (roll > 30u) return;
-                float3 fwd = new float3(roadTan.x, 0f, roadTan.y);
-                fwd = math.normalizesafe(fwd - normalWS * math.dot(fwd, normalWS), new float3(0f, 0f, 1f));
-                quaternion qSurface = quaternion.LookRotationSafe(fwd, normalWS);
-                AddInstanceQuat(ref OutDecals, new float3(x, y + 0.02f, z), qSurface, 2.0f, 1f, 5.2f, TerrainDecalArchetypeV6.TireRutStraight, biomeId, 0, wear, decalFlag);
                 return;
             }
 
@@ -1305,8 +1335,8 @@ namespace BinGames.Sim.TerrainGenV6
                 return;
             }
 
-            // (f) 开阔荒原极稀疏碎石(4)；温带大草原与丛林不再铺规则深色圆斑印花，保持草地丝滑洁净
-            if (!isJungleOrTemp && (flags & TacticalFlagBits.LandmarkFootprint) == 0 && roll <= 10u)
+            // (f) 仅在崖脚/坡脚/路肩边缘点缀暖砂碎石(4)，平地沙面不再铺孤立黑点圆饼
+            if (!isJungleOrTemp && (flags & TacticalFlagBits.LandmarkFootprint) == 0 && (slopeGrade >= 0.12f || roadMask >= 0.10f) && roll <= 16u)
             {
                 float yaw = ((h >> 8) & 0xFFu) * (6.2831853f / 256.0f);
                 float sz = 1.9f + ((h >> 20) & 0x0Fu) * 0.08f;
@@ -1327,6 +1357,8 @@ namespace BinGames.Sim.TerrainGenV6
             float z,
             float slopeGrade,
             float roadMask,
+            float waterDepth,
+            byte isOcean,
             uint h,
             byte wear)
         {
@@ -1392,6 +1424,21 @@ namespace BinGames.Sim.TerrainGenV6
                 float yaw = ((h >> 12) & 0xFFu) * (360f / 256f);
                 ushort arch = (adjRoad && (roll & 1u) == 0u) ? TerrainScatterArchetypeV6.TiltedLamp : TerrainScatterArchetypeV6.BarrelCrate;
                 AddInstanceYaw(ref OutScatter, new float3(x, y, z), yaw, 1f, 1f, 1f, arch, biomeId, hazard, wear, TerrainPropPackV6.KindFlagScatter);
+                return;
+            }
+
+            // (c2) 自然河岸/湖岸水际草灌带（打破直坡岸缘，避开海滩开阔湿沙）
+            bool onFreshShore = isOcean == 0 && waterDepth >= -1.45f && waterDepth <= -0.10f && slopeGrade < 0.42f;
+            if (onFreshShore && (code == TerrainCodeV6.Coast || code == TerrainCodeV6.Buildable) && roll <= 44u)
+            {
+                float jx = (((h >> 12) & 0x3Fu) / 63f - 0.5f) * 0.60f;
+                float jz = (((h >> 18) & 0x3Fu) / 63f - 0.5f) * 0.60f;
+                float yaw = ((h >> 8) & 0xFFu) * (360f / 256f);
+                float sc = 0.72f + ((h >> 24) & 0x0Fu) * 0.026f;
+                ushort arch = (isJungle || isTemp || (roll & 1u) == 0u)
+                    ? TerrainScatterArchetypeV6.JungleShrub
+                    : TerrainScatterArchetypeV6.DryScrub;
+                AddInstanceYaw(ref OutScatter, new float3(x + jx, y - 0.05f, z + jz), yaw, sc, sc, sc, arch, biomeId, hazard, wear, TerrainPropPackV6.KindFlagScatter);
                 return;
             }
 

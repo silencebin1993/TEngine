@@ -1,4 +1,6 @@
+using System;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace BinGames.TerrainVisual.GenV6
 {
@@ -19,15 +21,34 @@ namespace BinGames.TerrainVisual.GenV6
         public float FogLinearStart;
         public float FogLinearEnd;
         public float DaylightFactor01;
+        public float BrightDay01;
         public float EmissionPreservation; // >= 0.90（红线：严禁压暗 Emission）
     }
 
     /// <summary>
-    /// 星球六时刻暖金斜射太阳角度 / 色温 / 三色环境光 / 地平线雾联动与跨生态 >=2s 平滑过渡驱动器。
-    /// 严守：任何昼夜与雾效绝不压暗单位与地标 Emission（MinEmissionRatioAtNight >= 0.90）。
+    /// 星球六时刻暖金斜射太阳角度 / 色温 / 三色环境光 / 地平线雾与程序天空盒（BinGames/PL_ProceduralSky）统一驱动器。
+    /// 严守：
+    /// - 任何昼夜与雾效绝不压暗单位与地标 Emission（MinEmissionRatioAtNight >= 0.90）；
+    /// - 晴天使用匹配 FarRing 的线性地平线雾（115~420m），恶劣天气时自动让位给 WeatherView 指数雾且天空盒地平线色无缝跟踪当前雾色；
+    /// - 同步推送 _TerrainSkyZenithColor / _TerrainSkyHorizonColor 供 PlanetWaterV6 物理天空反射消费。
     /// </summary>
-    public sealed class TerrainV6AtmosphereDriver
+    public sealed class TerrainV6AtmosphereDriver : IDisposable
     {
+        public const string ProceduralSkyShaderName = "BinGames/PL_ProceduralSky";
+
+        private static readonly int PropSkyZenithGlobal = Shader.PropertyToID("_TerrainSkyZenithColor");
+        private static readonly int PropSkyHorizonGlobal = Shader.PropertyToID("_TerrainSkyHorizonColor");
+        private static readonly int PropZenithColor = Shader.PropertyToID("_ZenithColor");
+        private static readonly int PropMidSkyColor = Shader.PropertyToID("_MidSkyColor");
+        private static readonly int PropHorizonColor = Shader.PropertyToID("_HorizonColor");
+        private static readonly int PropGroundColor = Shader.PropertyToID("_GroundColor");
+        private static readonly int PropSunDir = Shader.PropertyToID("_SunDir");
+        private static readonly int PropSunColor = Shader.PropertyToID("_SunColor");
+        private static readonly int PropMieStrength = Shader.PropertyToID("_MieStrength");
+        private static readonly int PropCloudColor = Shader.PropertyToID("_CloudColor");
+        private static readonly int PropCloudCoverage = Shader.PropertyToID("_CloudCoverage");
+        private static readonly int PropStarFade = Shader.PropertyToID("_StarFade");
+
         private static readonly PlanetLightingPreset BrightGoldenDefault = new PlanetLightingPreset
         {
             SunDayColor = new Color(1.0f, 0.90f, 0.74f, 1.0f),
@@ -40,12 +61,12 @@ namespace BinGames.TerrainVisual.GenV6
             AmbientSkyColor = new Color(0.58f, 0.64f, 0.70f, 1.0f),
             AmbientEquatorColor = new Color(0.64f, 0.56f, 0.46f, 1.0f),
             AmbientGroundColor = new Color(0.36f, 0.30f, 0.24f, 1.0f),
-            FogLinearStart = 145f,
-            FogLinearEnd = 335f,
+            FogLinearStart = 115f,
+            FogLinearEnd = 420f,
             AmbientDustAlpha = 0.14f,
         };
 
-        private Color _currentFogColor = new Color(0.85f, 0.77f, 0.65f, 1f);
+        private Color _currentFogColor = new Color(0.84f, 0.77f, 0.66f, 1f);
         private float _currentSunElevDeg = 33f;
         private float _currentSunAzimDeg = 136f;
         private byte _lastBiomeId = 255;
@@ -53,6 +74,8 @@ namespace BinGames.TerrainVisual.GenV6
         private BiomeAtmosphereOverride _fromOverride;
         private BiomeAtmosphereOverride _toOverride;
         private AtmosphereLightingSnapshot _snapshot;
+        private Material _ownedSkyboxMat;
+        private bool _disposed;
 
         public float EffectiveEmissionPreservation { get; private set; } = 0.92f;
         public Color CurrentFogColor => _currentFogColor;
@@ -103,7 +126,7 @@ namespace BinGames.TerrainVisual.GenV6
 
             Color dayFogFallback = (profile.DayFogColor.a > 0.001f && profile.DayFogColor.r >= 0.80f)
                 ? profile.DayFogColor
-                : new Color(0.85f, 0.77f, 0.65f, 1f);
+                : new Color(0.84f, 0.77f, 0.66f, 1f);
             Color nightFogFallback = profile.NightFogColor.a > 0.001f
                 ? profile.NightFogColor
                 : new Color(0.10f, 0.14f, 0.22f, 1f);
@@ -138,7 +161,6 @@ namespace BinGames.TerrainVisual.GenV6
             _currentSunElevDeg = Mathf.Lerp(_currentSunElevDeg, targetElev, lerpK);
             _currentSunAzimDeg = Mathf.Lerp(_currentSunAzimDeg, targetAzim, lerpK);
 
-            // 计算明快暖金日光与冷蓝深夜曲线（黄金时段 0.72 保持 2.05f 亮暖光照，深夜严格守住冷蓝与 Emission >= 90%）
             float twilightBand = Mathf.Clamp01(1f - Mathf.Abs(dayFactor - 0.35f) * 2.8f);
             Color daySun = Color.Lerp(lighting.SunDayColor, lighting.SunDuskColor, twilightBand * 0.45f);
             Color sunCol = Color.Lerp(lighting.SunNightColor, daySun, brightDay);
@@ -157,6 +179,10 @@ namespace BinGames.TerrainVisual.GenV6
             Color ambGnd = Color.Lerp(new Color(0.08f, 0.10f, 0.15f), lighting.AmbientGroundColor, brightDay);
             Quaternion sunRot = Quaternion.Euler(_currentSunElevDeg, _currentSunAzimDeg, 0f);
 
+            // 晴天雾距默认匹配 FarRing（115~420m），保证 144m 外远山逐层隐入天际无截断
+            float fogStart = (lighting.FogLinearStart > 1f && lighting.FogLinearStart <= 135f) ? lighting.FogLinearStart : 115f;
+            float fogEnd = (lighting.FogLinearEnd >= 380f) ? lighting.FogLinearEnd : 420f;
+
             _snapshot = new AtmosphereLightingSnapshot
             {
                 SunRotation = sunRot,
@@ -168,15 +194,111 @@ namespace BinGames.TerrainVisual.GenV6
                 AmbientEquator = ambEq,
                 AmbientGround = ambGnd,
                 FogColor = _currentFogColor,
-                FogLinearStart = lighting.FogLinearStart > 1f ? lighting.FogLinearStart : 145f,
-                FogLinearEnd = lighting.FogLinearEnd > 10f ? lighting.FogLinearEnd : 335f,
+                FogLinearStart = fogStart,
+                FogLinearEnd = fogEnd,
                 DaylightFactor01 = dayFactor,
+                BrightDay01 = brightDay,
                 EmissionPreservation = EffectiveEmissionPreservation,
             };
 
             if (directionalSun != null)
             {
                 directionalSun.transform.rotation = sunRot;
+            }
+        }
+
+        /// <summary>
+        /// 统一同步程序天空盒（BinGames/PL_ProceduralSky）、水体天空反射全局色、三色环境光与晴天线性雾。
+        /// - 正式战役：传 overrideFog = (WeatherView.FogDensity <= 1e-5f)、overrideSun = false（不与 DayNightLighting 抢太阳光强）；
+        /// - 自由验收场 / 截图器：传 overrideFog = true、overrideSun = true。
+        /// </summary>
+        public void ApplyToScene(
+            Light directionalSun,
+            Camera cam,
+            bool overrideFog,
+            bool overrideSun,
+            float ambientScale = 1.0f)
+        {
+            if (_disposed) return;
+
+            float bright = _snapshot.BrightDay01;
+            if (overrideSun && directionalSun != null)
+            {
+                directionalSun.transform.rotation = _snapshot.SunRotation;
+                directionalSun.color = _snapshot.SunColor;
+                directionalSun.intensity = _snapshot.SunIntensity;
+                directionalSun.shadowStrength = Mathf.Lerp(0.72f, 0.62f, bright);
+            }
+
+            float aScale = Mathf.Clamp(ambientScale, 0.15f, 1.5f);
+            RenderSettings.ambientMode = AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = _snapshot.AmbientSky * aScale;
+            RenderSettings.ambientEquatorColor = _snapshot.AmbientEquator * aScale;
+            RenderSettings.ambientGroundColor = _snapshot.AmbientGround * aScale;
+
+            if (overrideFog)
+            {
+                RenderSettings.fog = true;
+                RenderSettings.fogMode = FogMode.Linear;
+                RenderSettings.fogColor = _snapshot.FogColor;
+                RenderSettings.fogStartDistance = _snapshot.FogLinearStart;
+                RenderSettings.fogEndDistance = _snapshot.FogLinearEnd;
+            }
+
+            // 天空地平线始终严格追踪当前生效的 RenderSettings.fogColor（晴天跟大气雾，沙暴/酸雨/寒潮无缝跟天气雾）
+            Color activeHorizon = RenderSettings.fog ? RenderSettings.fogColor : _snapshot.FogColor;
+            Color zenithCol = Color.Lerp(new Color(0.04f, 0.07f, 0.14f, 1f), new Color(0.25f, 0.45f, 0.69f, 1f), bright);
+            Color midSkyCol = Color.Lerp(new Color(0.08f, 0.12f, 0.21f, 1f), new Color(0.56f, 0.67f, 0.78f, 1f), bright);
+            Color cloudCol = Color.Lerp(new Color(0.16f, 0.20f, 0.28f, 1f), new Color(0.96f, 0.91f, 0.84f, 1f), bright);
+            Color groundCol = Color.Lerp(activeHorizon * 0.78f, activeHorizon * 0.90f, bright);
+            Vector3 sunDir = -(_snapshot.SunRotation * Vector3.forward);
+            if (sunDir.sqrMagnitude < 1e-4f) sunDir = new Vector3(-0.58f, 0.52f, 0.62f).normalized;
+
+            // 推送给 PlanetWaterV6 物理天空梯度反射，告别发白 SampleSH
+            Shader.SetGlobalColor(PropSkyZenithGlobal, zenithCol.linear);
+            Shader.SetGlobalColor(PropSkyHorizonGlobal, activeHorizon.linear);
+
+            EnsureSkyboxMaterial();
+            if (_ownedSkyboxMat != null)
+            {
+                _ownedSkyboxMat.SetColor(PropZenithColor, zenithCol);
+                _ownedSkyboxMat.SetColor(PropMidSkyColor, midSkyCol);
+                _ownedSkyboxMat.SetColor(PropHorizonColor, activeHorizon);
+                _ownedSkyboxMat.SetColor(PropGroundColor, groundCol);
+                _ownedSkyboxMat.SetVector(PropSunDir, new Vector4(sunDir.x, sunDir.y, sunDir.z, 0f));
+                _ownedSkyboxMat.SetColor(PropSunColor, _snapshot.SunColor);
+                _ownedSkyboxMat.SetFloat(PropMieStrength, Mathf.Lerp(0.18f, 0.58f, bright));
+                _ownedSkyboxMat.SetColor(PropCloudColor, cloudCol);
+                _ownedSkyboxMat.SetFloat(PropCloudCoverage, Mathf.Lerp(0.22f, 0.38f, bright));
+                _ownedSkyboxMat.SetFloat(PropStarFade, Mathf.Clamp01(1.0f - bright * 1.45f));
+
+                if (RenderSettings.skybox != _ownedSkyboxMat)
+                {
+                    RenderSettings.skybox = _ownedSkyboxMat;
+                }
+            }
+
+            if (cam != null)
+            {
+                cam.backgroundColor = activeHorizon;
+                if (_ownedSkyboxMat != null && cam.clearFlags != CameraClearFlags.Skybox)
+                {
+                    cam.clearFlags = CameraClearFlags.Skybox;
+                }
+            }
+        }
+
+        private void EnsureSkyboxMaterial()
+        {
+            if (_ownedSkyboxMat != null) return;
+            Shader skyShader = Shader.Find(ProceduralSkyShaderName);
+            if (skyShader != null)
+            {
+                _ownedSkyboxMat = new Material(skyShader)
+                {
+                    name = "TerrainV6_ProceduralSkyMat",
+                    hideFlags = HideFlags.DontSave,
+                };
             }
         }
 
@@ -205,6 +327,22 @@ namespace BinGames.TerrainVisual.GenV6
                 FogTint = Color.white,
                 BlendDurationSeconds = 2.0f,
             };
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            if (_ownedSkyboxMat != null)
+            {
+                if (RenderSettings.skybox == _ownedSkyboxMat)
+                {
+                    RenderSettings.skybox = null;
+                }
+                if (Application.isPlaying) UnityEngine.Object.Destroy(_ownedSkyboxMat);
+                else UnityEngine.Object.DestroyImmediate(_ownedSkyboxMat);
+                _ownedSkyboxMat = null;
+            }
         }
     }
 }

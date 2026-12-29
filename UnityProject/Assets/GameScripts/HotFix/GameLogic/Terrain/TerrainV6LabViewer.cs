@@ -208,9 +208,10 @@ namespace GameLogic.Terrain
             if (_cam == null) _cam = Camera.main;
             if (_cam != null)
             {
+                _cam.clearFlags = CameraClearFlags.Skybox;
                 _cam.fieldOfView = 40f;
                 _cam.nearClipPlane = 0.5f;
-                _cam.farClipPlane = 650f;
+                _cam.farClipPlane = 720f;
                 var uacd = _cam.GetUniversalAdditionalCameraData();
                 if (uacd != null)
                 {
@@ -663,60 +664,20 @@ namespace GameLogic.Terrain
 
         private void ApplyAtmosphereToScene()
         {
-            float t = Mathf.Repeat(_timeOfDay01, 1f);
-            float dayFactor = GetDayFactor();
-            // brightDay 在默认黄昏 0.72f (dayFactor=0.77) 达到 1.0，而在深夜 0.02f (dayFactor=0.06) 保持 0.0
-            float brightDay = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.08f, 0.68f, dayFactor));
-            float noonBlend = Mathf.Clamp01((dayFactor - 0.88f) / 0.12f);
-
-            float elev = Mathf.Lerp(28f, Mathf.Lerp(31f, 50f, noonBlend), brightDay);
-            float azim = Mathf.Lerp(136f, 146f, t);
-
-            Color nightSun = new Color(0.55f, 0.65f, 0.92f, 1f);
-            Color warmGoldSun = new Color(1.0f, 0.90f, 0.74f, 1f);
-            Color noonSun = new Color(1.0f, 0.95f, 0.86f, 1f);
-            Color daySun = Color.Lerp(warmGoldSun, noonSun, noonBlend * 0.65f);
-            Color finalSun = Color.Lerp(nightSun, daySun, brightDay);
-            float finalIntensity = Mathf.Lerp(0.42f, Mathf.Lerp(2.05f, 2.12f, noonBlend), brightDay);
-
-            if (SunLight != null)
-            {
-                SunLight.transform.rotation = Quaternion.Euler(elev, azim, 0f);
-                SunLight.color = finalSun;
-                SunLight.intensity = finalIntensity;
-                SunLight.shadowStrength = Mathf.Lerp(0.72f, 0.62f, brightDay);
-            }
-
-            Color ambSky = Color.Lerp(new Color(0.16f, 0.21f, 0.30f), new Color(0.58f, 0.64f, 0.70f), brightDay);
-            Color ambEq = Color.Lerp(new Color(0.12f, 0.16f, 0.24f), new Color(0.64f, 0.56f, 0.46f), brightDay);
-            Color ambGnd = Color.Lerp(new Color(0.08f, 0.10f, 0.15f), new Color(0.36f, 0.30f, 0.24f), brightDay);
-            Color fogCol = Color.Lerp(new Color(0.10f, 0.14f, 0.22f, 1f), new Color(0.85f, 0.77f, 0.65f, 1f), brightDay);
-
             if (_presenter != null)
             {
-                var snap = _presenter.Atmosphere.CurrentSnapshot;
-                if (snap.FogColor.a > 0.001f && brightDay > 0.25f)
+                byte focusBiome = 0;
+                if (_context?.Source?.Plan != null)
                 {
-                    fogCol = Color.Lerp(fogCol, snap.FogColor, 0.22f);
+                    focusBiome = TerrainV6ContinuousField.Sample(_context.Source.Plan, _currentFocusPos.x, _currentFocusPos.z).DominantBiome;
                 }
-            }
-
-            RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = ambSky;
-            RenderSettings.ambientEquatorColor = ambEq;
-            RenderSettings.ambientGroundColor = ambGnd;
-            RenderSettings.fog = true;
-            RenderSettings.fogMode = FogMode.Linear;
-            RenderSettings.fogColor = fogCol;
-            RenderSettings.fogStartDistance = 145f;
-            RenderSettings.fogEndDistance = 335f;
-
-            if (_cam != null)
-            {
-                _cam.backgroundColor = fogCol;
+                _presenter.Atmosphere.Update(_context.VisualTheme.Atmosphere, _context.VisualTheme, focusBiome, _timeOfDay01, 0f, SunLight);
+                _presenter.Atmosphere.ApplyToScene(SunLight, _cam, overrideFog: true, overrideSun: true, ambientScale: 1.0f);
             }
 
             Shader.SetGlobalFloat("_GlobalWetness", 0f);
+            Shader.SetGlobalFloat("_PL_Wetness", 0f);
+            Shader.SetGlobalFloat("_PL_Frost", 0f);
             Shader.SetGlobalFloat("_GlobalSilenceDesaturation", 0f);
             Shader.SetGlobalVector("_TerrainViewOriginOffset", Vector4.zero);
         }

@@ -110,8 +110,43 @@ namespace GameLogic.Terrain
     {
         private static readonly Dictionary<string, PlanetRuntimeContext> _contexts =
             new Dictionary<string, PlanetRuntimeContext>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, ITerrainVisualTheme> _pendingThemes =
+            new Dictionary<string, ITerrainVisualTheme>(StringComparer.OrdinalIgnoreCase);
 
         public static string ActivePlanetId { get; private set; } = "earth";
+
+        public static bool TryGet(string planetId, out PlanetRuntimeContext ctx)
+        {
+            string pid = string.IsNullOrEmpty(planetId) ? "earth" : planetId;
+            return _contexts.TryGetValue(pid, out ctx);
+        }
+
+        /// <summary>
+        /// 绑定星球视觉主题：若上下文已存在则就地更新主题（绝不修改种子/核心或触发 Rebuild）；
+        /// 若尚未创建则缓存为待绑定主题，待该星上下文首次创建时自动应用。
+        /// </summary>
+        public static void BindVisualTheme(string planetId, ITerrainVisualTheme theme)
+        {
+            string pid = string.IsNullOrEmpty(planetId) ? "earth" : planetId;
+            if (theme == null)
+            {
+                _pendingThemes.Remove(pid);
+            }
+            else
+            {
+                _pendingThemes[pid] = theme;
+            }
+            if (_contexts.TryGetValue(pid, out PlanetRuntimeContext ctx))
+            {
+                ctx.BindVisualTheme(theme);
+            }
+        }
+
+        /// <summary>清除已卸载的视觉主题引用，防止重进战役时持有悬空美术包。</summary>
+        public static void ClearVisualTheme(string planetId)
+        {
+            BindVisualTheme(planetId, null);
+        }
 
         public static PlanetRuntimeContext GetOrCreate(string planetId, uint worldSeed, int coreX = 0, int coreY = 0, bool startGuarantee = true)
         {
@@ -130,7 +165,8 @@ namespace GameLogic.Terrain
             }
 
             CompiledPlanetGenData data = TerrainV6Config.LoadOrBuildDefault(pid, worldSeed, coreX, coreY, startGuarantee);
-            ctx = new PlanetRuntimeContext(data);
+            _pendingThemes.TryGetValue(pid, out ITerrainVisualTheme pendingTheme);
+            ctx = new PlanetRuntimeContext(data, pendingTheme);
             _contexts[pid] = ctx;
             return ctx;
         }

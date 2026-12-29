@@ -156,6 +156,8 @@ namespace BinGames.TerrainVisual.GenV6
         public Mesh[] RuinStampMeshes = Array.Empty<Mesh>();
 
         public Material PropIndirectMaterial;
+        /// <summary>草/灌木/藤蔓/树木专用风动与逆光透光材质（BinGames/Terrain/PlanetFoliageV6，未配置时回退 PropIndirectMaterial）。</summary>
+        public Material FoliageIndirectMaterial;
         /// <summary>0=iron_sheet, 1=wood_frame, 2=barrel_crate, 3=tilted_lamp, 4=dry_scrub, 5=jungle_vine, 6=jungle_shrub, 7=jungle_tree。</summary>
         public Mesh[] ScatterArchetypeMeshes = Array.Empty<Mesh>();
 
@@ -324,18 +326,24 @@ namespace BinGames.TerrainVisual.GenV6
             return false;
         }
 
-        /// <summary>按 AuxMeta 生态/崖脚散点下标 (0..7) 解析间接合批网格与材质。</summary>
+        /// <summary>按 AuxMeta 生态/崖脚散点下标 (0..7) 解析间接合批网格与材质（4..7 植被类优先走 FoliageIndirectMaterial）。</summary>
         public bool TryResolveScatterArchetype(int archetypeId, out Mesh mesh, out Material material)
         {
             if (Mode != TerrainVisualMode.Whitebox && _pack != null &&
                 _pack.ScatterArchetypeMeshes != null &&
                 archetypeId >= 0 && archetypeId < _pack.ScatterArchetypeMeshes.Length &&
-                _pack.ScatterArchetypeMeshes[archetypeId] != null &&
-                IsUrpCompatibleMaterial(_pack.PropIndirectMaterial))
+                _pack.ScatterArchetypeMeshes[archetypeId] != null)
             {
-                mesh = _pack.ScatterArchetypeMeshes[archetypeId];
-                material = _pack.PropIndirectMaterial;
-                return true;
+                bool isFoliage = archetypeId >= 4;
+                Material resolvedMat = (isFoliage && IsUrpCompatibleMaterial(_pack.FoliageIndirectMaterial))
+                    ? _pack.FoliageIndirectMaterial
+                    : _pack.PropIndirectMaterial;
+                if (IsUrpCompatibleMaterial(resolvedMat))
+                {
+                    mesh = _pack.ScatterArchetypeMeshes[archetypeId];
+                    material = resolvedMat;
+                    return true;
+                }
             }
             mesh = _pack?.Whitebox?.WhiteboxDebrisMesh;
             material = _pack?.Whitebox?.WhiteboxTrimMaterial;

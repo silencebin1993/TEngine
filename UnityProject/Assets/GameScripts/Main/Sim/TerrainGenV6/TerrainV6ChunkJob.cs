@@ -154,6 +154,7 @@ namespace BinGames.Sim.TerrainGenV6
 
             // ── Pass S2: 基于连续高度与真实斜率推导逻辑码 TerrainCodeV6、有机矿斑 featureSoft 与五级起始保障 ──
             // 最外 1 环仅作 heights 中心差分边界，不入 U1/U2 判定
+            bool anyFeatureSoft = false;
             for (int ly = 1; ly < W - 1; ly++)
             {
                 int wy = minWy + ly;
@@ -277,13 +278,13 @@ namespace BinGames.Sim.TerrainGenV6
                             float2 wRes = TerrainV6FastNoise.DomainWarp2D(seedMetal, wxF, wzF, 1.0f / 29.0f, 5.4f, 1);
 
                             float vM = TerrainV6FastNoise.OpenSimplex2S(seedMetal + 17, wRes.x * (1.0f / 18.5f), wRes.y * (1.0f / 18.5f));
-                            float sM = TerrainV6FastNoise.Smoothstep(0.50f, 0.78f, vM);
+                            float sM = TerrainV6FastNoise.Smoothstep(0.42f, 0.78f, vM);
 
                             float vR = TerrainV6FastNoise.OpenSimplex2S(seedRare + 31, (wRes.x + 137.3f) * (1.0f / 20.0f), (wRes.y - 89.7f) * (1.0f / 20.0f));
-                            float sR = TerrainV6FastNoise.Smoothstep(0.54f, 0.82f, vR);
+                            float sR = TerrainV6FastNoise.Smoothstep(0.46f, 0.82f, vR);
 
                             float vO = TerrainV6FastNoise.OpenSimplex2S(seedOil + 53, (wRes.x - 211.9f) * (1.0f / 19.5f), (wRes.y + 173.1f) * (1.0f / 19.5f));
-                            float sO = TerrainV6FastNoise.Smoothstep(0.55f, 0.82f, vO);
+                            float sO = TerrainV6FastNoise.Smoothstep(0.48f, 0.82f, vO);
 
                             if (vM > 0.65f)
                             {
@@ -302,15 +303,15 @@ namespace BinGames.Sim.TerrainGenV6
                             }
                             else
                             {
-                                // 矿斑边缘 2.5~3.5m 渐隐柔化权重
-                                featSoft = math.max(featSoft, math.max(sM, math.max(sR, sO)) * 0.45f);
+                                // 矿斑边缘宽柔渐隐权重（消除原 *0.45 边界断崖跳变，完全不改变逻辑地形码）
+                                featSoft = math.max(featSoft, math.max(sM, math.max(sR, sO)) * 0.82f);
                                 if (rule.RuinMeltablePermille > 120)
                                 {
                                     float vU = TerrainV6FastNoise.OpenSimplex2S(seedRuin, wxF * (1.0f / 22.0f), wzF * (1.0f / 22.0f));
                                     if (vU > 0.68f)
                                     {
                                         cCode = TerrainCodeV6.Ruin;
-                                        featSoft = math.max(featSoft, TerrainV6FastNoise.Smoothstep(0.52f, 0.80f, vU));
+                                        featSoft = math.max(featSoft, TerrainV6FastNoise.Smoothstep(0.46f, 0.80f, vU));
                                     }
                                 }
                             }
@@ -513,7 +514,9 @@ namespace BinGames.Sim.TerrainGenV6
                     relief[idx] = cRelief;
                     flags[idx] = cFlags;
                     prot[idx] = pMask;
-                    featureSofts[idx] = math.saturate(featSoft);
+                    float clampedSoft = math.saturate(featSoft);
+                    featureSofts[idx] = clampedSoft;
+                    if (clampedSoft > 0f) anyFeatureSoft = true;
                     tempCode[idx] = cCode;
                 }
             }
@@ -625,40 +628,96 @@ namespace BinGames.Sim.TerrainGenV6
                 }
             }
 
-            // ── 输出 34x34 RGBA8 点采样控制图 + 34x34 RGBA8 双线性连续权重图（[IntHalo-1 .. IntHalo+32] = [4..37]）──
+            // ── Pass U2.5: 对纯视觉 featureSofts 做 1 遍对称 3x3 高斯平滑（无矿脉/废墟块零成本直通，跳过全 0 邻域，跨块 100% 逐字节一致）──
             const int Ctrl = TerrainV6Const.ControlSize; // 34
-            for (int cy = 0; cy < Ctrl; cy++)
+            if (anyFeatureSoft)
             {
-                int wy = cy + (IntHalo - 1); // [4..37]
-                for (int cx = 0; cx < Ctrl; cx++)
+                var smoothFeat = new NativeArray<float>(N, Allocator.Temp);
+                for (int y = 3; y < W - 3; y++)
                 {
-                    int wx = cx + (IntHalo - 1); // [4..37]
-                    int wIdx = wy * W + wx;
-                    int cIdx = cy * Ctrl + cx;
+                    int r0 = (y - 1) * W;
+                    int r1 = y * W;
+                    int r2 = (y + 1) * W;
+                    for (int x = 3; x < W - 3; x++)
+                    {
+                        float f0 = featureSofts[r0 + x - 1] + featureSofts[r0 + x] * 2f + featureSofts[r0 + x + 1];
+                        float f1 = featureSofts[r1 + x - 1] * 2f + featureSofts[r1 + x] * 4f + featureSofts[r1 + x + 1] * 2f;
+                        float f2 = featureSofts[r2 + x - 1] + featureSofts[r2 + x] * 2f + featureSofts[r2 + x + 1];
+                        float sum = f0 + f1 + f2;
+                        if (sum > 0f) smoothFeat[r1 + x] = math.saturate(sum * (1.0f / 16.0f));
+                    }
+                }
+                for (int cy = 0; cy < Ctrl; cy++)
+                {
+                    int wy = cy + (IntHalo - 1); // [4..37]
+                    for (int cx = 0; cx < Ctrl; cx++)
+                    {
+                        int wx = cx + (IntHalo - 1); // [4..37]
+                        int wIdx = wy * W + wx;
+                        int cIdx = cy * Ctrl + cx;
 
-                    byte c = code[wIdx];
-                    byte edge4 = ComputeEdgeMask4(code, tier, wx, wy, W, c, tier[wIdx]);
-                    byte erBlend = (byte)math.clamp((int)math.round(erosions[wIdx] * 15.0f), 0, 15);
-                    byte blend4 = (byte)math.max(edge4 != 0 ? 12 : 0, (int)erBlend);
-                    byte bId = (byte)(biome[wIdx] & 0x0F);
-                    byte haz2 = (byte)(hazard[wIdx] & 0x03);
-                    byte f = flags[wIdx];
-                    byte tac4 = (byte)(
-                        ((f & TacticalFlagBits.MainCorridor) != 0 ? 1 : 0) |
-                        ((f & TacticalFlagBits.CoverEdge) != 0 ? 2 : 0) |
-                        ((f & TacticalFlagBits.LandmarkFootprint) != 0 ? 4 : 0));
+                        byte c = code[wIdx];
+                        byte edge4 = ComputeEdgeMask4(code, tier, wx, wy, W, c, tier[wIdx]);
+                        byte erBlend = (byte)math.clamp((int)math.round(erosions[wIdx] * 15.0f), 0, 15);
+                        byte blend4 = (byte)math.max(edge4 != 0 ? 12 : 0, (int)erBlend);
+                        byte bId = (byte)(biome[wIdx] & 0x0F);
+                        byte haz2 = (byte)(hazard[wIdx] & 0x03);
+                        byte f = flags[wIdx];
+                        byte tac4 = (byte)(
+                            ((f & TacticalFlagBits.MainCorridor) != 0 ? 1 : 0) |
+                            ((f & TacticalFlagBits.CoverEdge) != 0 ? 2 : 0) |
+                            ((f & TacticalFlagBits.LandmarkFootprint) != 0 ? 4 : 0));
 
-                    OutControlPixels34[cIdx] = new Color32(
-                        c,
-                        (byte)(bId | (blend4 << 4)),
-                        (byte)(haz2 | (tac4 << 4)),
-                        255);
+                        OutControlPixels34[cIdx] = new Color32(
+                            c,
+                            (byte)(bId | (blend4 << 4)),
+                            (byte)(haz2 | (tac4 << 4)),
+                            255);
 
-                    OutBlendPixels34[cIdx] = new Color32(
-                        (byte)math.clamp((int)math.round(roadMasks[wIdx] * 255.0f), 0, 255),
-                        (byte)math.clamp((int)math.round(jungleWs[wIdx] * 255.0f), 0, 255),
-                        (byte)math.clamp((int)math.round(meadowWs[wIdx] * 255.0f), 0, 255),
-                        (byte)math.clamp((int)math.round(featureSofts[wIdx] * 255.0f), 0, 255));
+                        OutBlendPixels34[cIdx] = new Color32(
+                            (byte)math.clamp((int)math.round(roadMasks[wIdx] * 255.0f), 0, 255),
+                            (byte)math.clamp((int)math.round(jungleWs[wIdx] * 255.0f), 0, 255),
+                            (byte)math.clamp((int)math.round(meadowWs[wIdx] * 255.0f), 0, 255),
+                            (byte)math.clamp((int)math.round(smoothFeat[wIdx] * 255.0f), 0, 255));
+                    }
+                }
+                smoothFeat.Dispose();
+            }
+            else
+            {
+                for (int cy = 0; cy < Ctrl; cy++)
+                {
+                    int wy = cy + (IntHalo - 1);
+                    for (int cx = 0; cx < Ctrl; cx++)
+                    {
+                        int wx = cx + (IntHalo - 1);
+                        int wIdx = wy * W + wx;
+                        int cIdx = cy * Ctrl + cx;
+
+                        byte c = code[wIdx];
+                        byte edge4 = ComputeEdgeMask4(code, tier, wx, wy, W, c, tier[wIdx]);
+                        byte erBlend = (byte)math.clamp((int)math.round(erosions[wIdx] * 15.0f), 0, 15);
+                        byte blend4 = (byte)math.max(edge4 != 0 ? 12 : 0, (int)erBlend);
+                        byte bId = (byte)(biome[wIdx] & 0x0F);
+                        byte haz2 = (byte)(hazard[wIdx] & 0x03);
+                        byte f = flags[wIdx];
+                        byte tac4 = (byte)(
+                            ((f & TacticalFlagBits.MainCorridor) != 0 ? 1 : 0) |
+                            ((f & TacticalFlagBits.CoverEdge) != 0 ? 2 : 0) |
+                            ((f & TacticalFlagBits.LandmarkFootprint) != 0 ? 4 : 0));
+
+                        OutControlPixels34[cIdx] = new Color32(
+                            c,
+                            (byte)(bId | (blend4 << 4)),
+                            (byte)(haz2 | (tac4 << 4)),
+                            255);
+
+                        OutBlendPixels34[cIdx] = new Color32(
+                            (byte)math.clamp((int)math.round(roadMasks[wIdx] * 255.0f), 0, 255),
+                            (byte)math.clamp((int)math.round(jungleWs[wIdx] * 255.0f), 0, 255),
+                            (byte)math.clamp((int)math.round(meadowWs[wIdx] * 255.0f), 0, 255),
+                            0);
+                    }
                 }
             }
 

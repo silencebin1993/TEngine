@@ -26,11 +26,13 @@ namespace GameLogic.Campaign.WorldSim
     public static class WorldPlanetView
     {
         private static GameObject _root;
+        private static GameObject _poolRoot;
         private static GameObject _terrainRoot;
         private static WorldTerrainOverlay _terrain;
         private static readonly Dictionary<string, GameObject> Markers = new Dictionary<string, GameObject>(StringComparer.Ordinal);
         private static readonly List<string> GoneScratch = new List<string>(4);
-        private static readonly List<Renderer> RendererScratch = new List<Renderer>(2);
+        private static readonly List<Renderer> RendererScratch = new List<Renderer>(4);
+        private static readonly List<Collider> ColliderScratch = new List<Collider>(4);
         private static readonly HashSet<string> LiveScratch = new HashSet<string>(StringComparer.Ordinal);
         private static Material _raidMaterial;
         private static Material _arrivedMaterial;
@@ -44,9 +46,41 @@ namespace GameLogic.Campaign.WorldSim
         private static Material _anchorMaterial;
         private static Material _gateMaterial;
         private static Material _protectMaterial;
+        private static Material _decoyScorchMaterial;
+        private static Texture2D _decoyScorchTexture;
+        private static Material _protectRingMaterial;
+        private static Texture2D _protectRingTexture;
+        private static Material _patrolRingMaterial;
+        private static MaterialPropertyBlock _doneMpb;
         private static bool _placeholderLogged;
         private static TerrainProfile _pcgProfile;
         private static int _pcgLoadEpoch;
+
+        // 正式 3D 地标 Prefab 单例缓存、异步加载防泄漏与轻量对象池（按 Key 成对卸载）
+        private static readonly Dictionary<string, GameObject> MarkerPrefabCache = new Dictionary<string, GameObject>(StringComparer.Ordinal);
+        private static readonly HashSet<string> OwnedYooMarkerPrefabs = new HashSet<string>(StringComparer.Ordinal);
+        private static readonly HashSet<string> MarkerPrefabInFlight = new HashSet<string>(StringComparer.Ordinal);
+        private static readonly HashSet<string> MarkerPrefabFailed = new HashSet<string>(StringComparer.Ordinal);
+        private static readonly Dictionary<string, string> MarkerPendingKey = new Dictionary<string, string>(StringComparer.Ordinal);
+        private static readonly Dictionary<string, string> MarkerAttachedKey = new Dictionary<string, string>(StringComparer.Ordinal);
+        private static readonly Dictionary<string, Stack<GameObject>> MarkerModelPool = new Dictionary<string, Stack<GameObject>>(StringComparer.Ordinal);
+        private static readonly Dictionary<GameObject, string> ModelPoolKey = new Dictionary<GameObject, string>();
+        private static readonly List<Transform> ChildrenScratch = new List<Transform>(8);
+
+        /// <summary>编辑模式采集/专项自检专用 Prefab 解析钩子（默认 null，仅用于绕开未初始化的 YooAsset）。</summary>
+        public static Func<string, GameObject> EditorPrefabResolver;
+
+        private const string PrefabRelic = "env_prop_relic_base";
+        private const string PrefabCache = "env_prop_resource_cache_base";
+        private const string PrefabTerminal = "env_prop_data_terminal_base";
+        private const string PrefabDecoyTerminal = "enm_neutral_decoy_terminal_base";
+        private const string PrefabAntiAirSite = "env_prop_antiair_site_base";
+        private const string PrefabAnchorGate = "env_landmark_foundry_armored_gate_base";
+        private const string PrefabAnchorCore = "env_landmark_foundry_blast_furnace_base";
+        private const string PrefabAnchorFallback = "env_landmark_foundry_bunker_base";
+        private const string PrefabAnchorEntryPad = "env_prop_slab_steel_base";
+        private const string PrefabRelayEntrance = "env_landmark_silent_relay_entrance_base";
+        private const string PrefabDataCenterEntrance = "env_landmark_overclocked_datacenter_entrance_base";
 
         // GenV6 正式战役 3D URP 独立渲染器挂载（受 TerrainV6CampaignBridge.EnableGenV6VisualInCampaign 控制）
         private static GameObject _genV6Root;
@@ -68,9 +102,30 @@ namespace GameLogic.Campaign.WorldSim
         public static WorldTerrainOverlay Terrain => _terrain;
         public static bool GenV6Active => _genV6Presenter != null && _genV6Root != null && _genV6Root.activeInHierarchy;
         public static GameLogic.Terrain.TerrainV6WorldPresenter GenV6Presenter => _genV6Presenter;
+        public static bool HasBoundEarthArtPack => _earthArtPack != null;
+        public static bool HasAmbientDust => _ambientDust != null && _ambientDust.GameObject != null;
+        public static int LoadedMarkerPrefabCount => MarkerPrefabCache.Count;
+        public static int OwnedYooMarkerPrefabCount => OwnedYooMarkerPrefabs.Count;
         public static bool PcgReady => (_pcgProfile != null && _terrain != null && _terrain.PcgEnabled) || GenV6Active;
         public static bool TerrainShown => (_genV6Root != null && _genV6Root.activeInHierarchy) || (_terrainRoot != null && _terrainRoot.activeInHierarchy);
         public static int MarkerCount => Markers.Count;
+
+        public static string MarkerKeyOf(string markerId)
+        {
+            if (string.IsNullOrEmpty(markerId)) return string.Empty;
+            if (MarkerAttachedKey.TryGetValue(markerId, out string k)) return k;
+            return MarkerPendingKey.TryGetValue(markerId, out string pk) ? pk : string.Empty;
+        }
+
+        /// <summary>统一贴地高度采样：GenV6 激活时严格对齐连续自然地形表面 + OriginOffset.y（-0.04m）。</summary>
+        public static float SampleGroundY(float wx, float wz)
+        {
+            if (GenV6Active && _genV6Presenter != null && _genV6Presenter.Renderer != null)
+            {
+                return _genV6Presenter.SampleContinuousHeight(wx, wz) + _genV6Presenter.Renderer.OriginOffset.y;
+            }
+            return 0f;
+        }
         public static int VisibleMarkerCount
         {
             get
@@ -193,7 +248,8 @@ namespace GameLogic.Campaign.WorldSim
                 {
                     go.SetActive(true);
                 }
-                go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3((float)g.PosX, 0f, (float)g.PosY));
+                float gy = SampleGroundY((float)g.PosX, (float)g.PosY);
+                go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3((float)g.PosX, gy, (float)g.PosY));
                 // 菱形与立柱一起变色（到达态整个标记换色）；只对镜头附近的少数标记做，列表复用不分配。
                 Material want = g.State == TransitGroupState.Arrived ? _arrivedMaterial : _raidMaterial;
                 go.GetComponentsInChildren(RendererScratch);
@@ -219,8 +275,12 @@ namespace GameLogic.Campaign.WorldSim
             }
             foreach (string id in GoneScratch)
             {
-                UnityObjects.Release(Markers[id]);
+                ReleaseMarkerObject(id, Markers[id]);
                 Markers.Remove(id);
+                MarkerPendingKey.Remove(id);
+                MarkerAttachedKey.Remove(id);
+                AnchorMarkerEntry.Remove(id);
+                AnchorMarkerGenV6.Remove(id);
             }
         }
 
@@ -244,7 +304,8 @@ namespace GameLogic.Campaign.WorldSim
             {
                 if (Math.Abs(o.CellX - focus.X) <= radius && Math.Abs(o.CellY - focus.Y) <= radius)
                 {
-                    PlaceOutpostMarker(o.OutpostId, o.CellX, o.CellY, focus, radius, map, isPatrol: false);
+                    string outpostKey = ResolveOutpostPrefabKey(o);
+                    PlaceOutpostMarker(o.OutpostId, o.CellX, o.CellY, focus, radius, map, isPatrol: false, formalKey: outpostKey);
                 }
                 // 巡逻按据点索引取（与巡逻总数无关，审查 P2）。
                 PatrolScratch.Clear();
@@ -256,7 +317,7 @@ namespace GameLogic.Campaign.WorldSim
                         continue;
                     }
                     Vector2 at = WorldOutpostSystem.PeekPatrolPosition(state, p);
-                    PlaceOutpostMarker(p.PatrolId, at.x, at.y, focus, radius, map, isPatrol: true);
+                    PlaceOutpostMarker(p.PatrolId, at.x, at.y, focus, radius, map, isPatrol: true, formalKey: null);
                 }
             }
             PatrolScratch.Clear();
@@ -273,7 +334,21 @@ namespace GameLogic.Campaign.WorldSim
         private static readonly List<string> RelicIds = new List<string>(8);
         private static GridCell _relicFocus = new GridCell(int.MinValue, int.MinValue);
         private static int _relicExploredRevision = -1;
+        private static bool _relicGenV6Active;
         private static CampaignState _relicState;
+
+        private static bool HasReadyPendingRelic()
+        {
+            for (int i = 0; i < RelicIds.Count; i++)
+            {
+                string id = RelicIds[i];
+                if (MarkerPendingKey.TryGetValue(id, out string pk) && MarkerPrefabCache.ContainsKey(pk))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
 
         private static void TickRelicMarkers(CampaignState state, GridCell focus, float radius)
         {
@@ -283,9 +358,13 @@ namespace GameLogic.Campaign.WorldSim
                 VisibleRelicMarkerCount = 0;
                 return;
             }
-            // 只在镜头移动超过 8 格、探索范围变化或换战役时重查（点位查询按分布格缓存；这里连查询本身也不每帧做）。
-            if (ReferenceEquals(state, _relicState) && map.ExploredRevision == _relicExploredRevision && Env.HomeExplorationService.Revision == _relicStatusRevision
-                && Math.Abs(focus.X - _relicFocus.X) < 8 && Math.Abs(focus.Y - _relicFocus.Y) < 8)
+            bool genV6Now = GenV6Active;
+            // 只在镜头移动超过 8 格、探索/状态/地形模式变化、或异步正式模型就绪时重查。
+            if (ReferenceEquals(state, _relicState) && map.ExploredRevision == _relicExploredRevision
+                && Env.HomeExplorationService.Revision == _relicStatusRevision
+                && genV6Now == _relicGenV6Active
+                && Math.Abs(focus.X - _relicFocus.X) < 8 && Math.Abs(focus.Y - _relicFocus.Y) < 8
+                && !HasReadyPendingRelic())
             {
                 foreach (string id in RelicIds)
                 {
@@ -297,6 +376,7 @@ namespace GameLogic.Campaign.WorldSim
             _relicFocus = focus;
             _relicExploredRevision = map.ExploredRevision;
             _relicStatusRevision = Env.HomeExplorationService.Revision;
+            _relicGenV6Active = genV6Now;
             RelicIds.Clear();
             VisibleRelicMarkerCount = 0;
             RecoveredRelicMarkerCount = 0;
@@ -309,7 +389,7 @@ namespace GameLogic.Campaign.WorldSim
             WorldGen.WorldGenQuery.FeaturesIn(state, focus.X - r, focus.Y - r, focus.X + r, focus.Y + r, FeatureScratch);
             foreach (WorldGen.WorldFeature f in FeatureScratch)
             {
-                // FG8-GEN-02：资源缓存（矮宽箱）/ 旧终端（细高柱）与遗迹点（方尖碑）同一套标记：迷雾外不画、完工后变矮变灰（形状 + 颜色，B15）。
+                // FG8-GEN-02：遗迹点 / 资源缓存 / 旧终端优先挂载正式 3D 模型（异步到位前用简洁占位），迷雾外不画、完工后缩放+灰化区分（B15）。
                 if (f.Kind != WorldGen.WorldFeatureKind.Relic && f.Kind != WorldGen.WorldFeatureKind.Cache && f.Kind != WorldGen.WorldFeatureKind.Terminal)
                 {
                     continue;
@@ -326,48 +406,42 @@ namespace GameLogic.Campaign.WorldSim
                     }
                     continue;
                 }
+                string wantKey = ResolveRelicPrefabKey(state, f);
+                float baseScale = ResolveRelicScale(f.Kind);
+                float gy = SampleGroundY(f.X, f.Y);
                 if (go == null)
                 {
                     go = new GameObject("RelicMarker_" + f.Id);
                     go.transform.SetParent(_root.transform, false);
-                    GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                    UnityObjects.Release(body.GetComponent<Collider>());
-                    body.name = "Obelisk";
-                    body.transform.SetParent(go.transform, false);
-                    body.transform.localPosition = new Vector3(0f, 2f, 0f);
-                    body.transform.localRotation = Quaternion.Euler(0f, 45f, 0f);
-                    body.transform.localScale = new Vector3(0.9f, 4f, 0.9f);
-                    body.GetComponent<Renderer>().sharedMaterial = f.Kind == WorldGen.WorldFeatureKind.Cache ? _cacheMaterial
-                        : f.Kind == WorldGen.WorldFeatureKind.Terminal ? _terminalMaterial : _relicMaterial;
-                    if (Env.DecoyTerminalService.IsDecoy(state, f) && !Env.DecoyTerminalService.IsStaleRead(state, f.Id))
-                    {
-                        AddDecoyTell(go.transform, Env.DecoyTerminalService.VariantOf(state, f)); // FGR-EVT-040“细看有破绽”：焦痕 / 半埋的地雷
-                    }
                     Markers[f.Id] = go;
                 }
                 if (!go.activeSelf)
                 {
                     go.SetActive(true);
                 }
-                go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(f.X, 0f, f.Y));
-                // FG7-ENV-05：回收过的遗迹点换成矮一截的灰色方尖碑（形状 + 颜色两种区分，B15）。
-                bool done = Env.HomeExplorationService.IsRecovered(state, f.Id);
-                Transform obelisk = go.transform.childCount > 0 ? go.transform.GetChild(0) : null;
-                if (obelisk != null)
+                go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(f.X, gy, f.Y));
+
+                // 保证主体视觉节点存在，且异步模型到达（或诱饵识破切换模型）时平滑原地替换。
+                EnsureRelicBodyVisual(f, go.transform, wantKey, baseScale);
+
+                // 破绽子组独立管理，防止主体换模误删；严格沿用 IsDecoy && !IsStaleRead 防穿帮。
+                bool wantDecoyTell = Env.DecoyTerminalService.IsDecoy(state, f) && !Env.DecoyTerminalService.IsStaleRead(state, f.Id);
+                Transform tellRoot = go.transform.Find("DecoyTellRoot");
+                if (wantDecoyTell && tellRoot == null)
                 {
-                    Vector3 full = f.Kind == WorldGen.WorldFeatureKind.Cache ? new Vector3(2.2f, 1.2f, 1.6f)
-                        : f.Kind == WorldGen.WorldFeatureKind.Terminal ? new Vector3(0.6f, 3f, 0.6f) : new Vector3(0.9f, 4f, 0.9f);
-                    Vector3 low = new Vector3(full.x, Mathf.Min(full.y, 1.6f) * 0.5f, full.z);
-                    obelisk.localScale = done ? low : full;
-                    obelisk.localPosition = new Vector3(0f, (done ? low.y : full.y) * 0.5f, 0f);
-                    Renderer rr = obelisk.GetComponent<Renderer>();
-                    Material want = done ? _relicDoneMaterial : f.Kind == WorldGen.WorldFeatureKind.Cache ? _cacheMaterial
-                        : f.Kind == WorldGen.WorldFeatureKind.Terminal ? _terminalMaterial : _relicMaterial;
-                    if (rr != null && want != null && rr.sharedMaterial != want)
-                    {
-                        rr.sharedMaterial = want;
-                    }
+                    var tr = new GameObject("DecoyTellRoot");
+                    tr.transform.SetParent(go.transform, false);
+                    AddDecoyTell(tr.transform, Env.DecoyTerminalService.VariantOf(state, f), f.X, f.Y, gy);
                 }
+                else if (!wantDecoyTell && tellRoot != null)
+                {
+                    UnityObjects.Release(tellRoot.gameObject);
+                }
+
+                // FG7-ENV-05：回收过的标记换成矮一截/灰化无发光态（形状 + 颜色双区分，B15）。
+                bool done = Env.HomeExplorationService.IsRecovered(state, f.Id);
+                ApplyRelicDoneAppearance(f, go.transform, baseScale, done);
+
                 if (done)
                 {
                     RecoveredRelicMarkerCount++;
@@ -376,21 +450,140 @@ namespace GameLogic.Campaign.WorldSim
             }
         }
 
-        /// <summary>FG12-EVT-05 占位外形：诱饵终端脚下的焦痕（扁黑圆盘）或三颗半埋的地雷（压扁的黑球）。只在标记创建时加一次，纯表现。</summary>
-        private static void AddDecoyTell(Transform parent, int variant)
+        private static string ResolveRelicPrefabKey(CampaignState state, WorldGen.WorldFeature f)
         {
-            int n = variant == Env.DecoyTerminalService.VariantMines ? 3 : 1;
-            for (int i = 0; i < n; i++)
+            if (f.Kind == WorldGen.WorldFeatureKind.Cache) return PrefabCache;
+            if (f.Kind == WorldGen.WorldFeatureKind.Terminal)
             {
-                GameObject t = GameObject.CreatePrimitive(n == 1 ? PrimitiveType.Cylinder : PrimitiveType.Sphere);
-                UnityObjects.Release(t.GetComponent<Collider>());
-                t.name = n == 1 ? "DecoyScorch" : "DecoyMine";
-                t.transform.SetParent(parent, false);
-                float a = i * 2.1f;
-                t.transform.localPosition = n == 1 ? new Vector3(0f, 0.02f, 0f) : new Vector3(Mathf.Cos(a) * 1.6f, 0.05f, Mathf.Sin(a) * 1.6f);
-                t.transform.localScale = n == 1 ? new Vector3(3.2f, 0.02f, 3.2f) : new Vector3(0.5f, 0.2f, 0.5f);
-                t.GetComponent<Renderer>().sharedMaterial = _decoyTellMaterial;
+                // 诱饵终端未识破前必须用普通终端外观，绝不提前穿帮！
+                if (Env.DecoyTerminalService.IsDecoy(state, f) && Env.DecoyTerminalService.IsIdentified(state, f.Id))
+                {
+                    return PrefabDecoyTerminal;
+                }
+                return PrefabTerminal;
             }
+            return PrefabRelic;
+        }
+
+        private static float ResolveRelicScale(WorldGen.WorldFeatureKind kind)
+        {
+            if (kind == WorldGen.WorldFeatureKind.Cache) return 1.35f;
+            if (kind == WorldGen.WorldFeatureKind.Terminal) return 1.45f;
+            return 1.50f;
+        }
+
+        private static void EnsureRelicBodyVisual(WorldGen.WorldFeature f, Transform parent, string wantKey, float baseScale)
+        {
+            bool hasAttached = MarkerAttachedKey.TryGetValue(f.Id, out string attachedKey) && string.Equals(attachedKey, wantKey, StringComparison.Ordinal);
+            Transform existingBody = parent.Find("Obelisk");
+            if (hasAttached && existingBody != null)
+            {
+                return;
+            }
+            if (TryAcquireMarkerModel(wantKey, out GameObject model, castShadows: true))
+            {
+                if (existingBody != null)
+                {
+                    RecycleOrReleaseModel(existingBody.gameObject);
+                }
+                model.name = "Obelisk";
+                model.transform.SetParent(parent, false);
+                model.transform.localPosition = Vector3.zero;
+                model.transform.localRotation = Quaternion.Euler(0f, ((f.X * 37 + f.Y * 17) & 3) * 90f, 0f);
+                model.transform.localScale = Vector3.one * baseScale;
+                MarkerAttachedKey[f.Id] = wantKey;
+                MarkerPendingKey.Remove(f.Id);
+                return;
+            }
+            MarkerPendingKey[f.Id] = wantKey;
+            if (existingBody == null)
+            {
+                GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                UnityObjects.Release(body.GetComponent<Collider>());
+                body.name = "Obelisk";
+                body.transform.SetParent(parent, false);
+                body.transform.localPosition = new Vector3(0f, 2f, 0f);
+                body.transform.localRotation = Quaternion.Euler(0f, 45f, 0f);
+                body.transform.localScale = new Vector3(0.9f, 4f, 0.9f);
+                body.GetComponent<Renderer>().sharedMaterial = f.Kind == WorldGen.WorldFeatureKind.Cache ? _cacheMaterial
+                    : f.Kind == WorldGen.WorldFeatureKind.Terminal ? _terminalMaterial : _relicMaterial;
+            }
+        }
+
+        private static void ApplyRelicDoneAppearance(WorldGen.WorldFeature f, Transform parent, float baseScale, bool done)
+        {
+            Transform obelisk = parent.Find("Obelisk");
+            if (obelisk == null) return;
+            bool isFormal = MarkerAttachedKey.ContainsKey(f.Id);
+            if (isFormal)
+            {
+                if (f.Kind == WorldGen.WorldFeatureKind.Relic)
+                {
+                    obelisk.localScale = Vector3.one * (done ? baseScale * 0.75f : baseScale);
+                }
+                else if (f.Kind == WorldGen.WorldFeatureKind.Cache)
+                {
+                    obelisk.localScale = new Vector3(baseScale, done ? baseScale * 0.55f : baseScale, baseScale);
+                }
+                else
+                {
+                    obelisk.localScale = new Vector3(baseScale, done ? baseScale * 0.72f : baseScale, baseScale);
+                }
+                obelisk.localPosition = Vector3.zero;
+                ApplyDonePropertyBlock(obelisk.gameObject, done);
+                return;
+            }
+
+            Vector3 full = f.Kind == WorldGen.WorldFeatureKind.Cache ? new Vector3(2.2f, 1.2f, 1.6f)
+                : f.Kind == WorldGen.WorldFeatureKind.Terminal ? new Vector3(0.6f, 3f, 0.6f) : new Vector3(0.9f, 4f, 0.9f);
+            Vector3 low = new Vector3(full.x, Mathf.Min(full.y, 1.6f) * 0.5f, full.z);
+            obelisk.localScale = done ? low : full;
+            obelisk.localPosition = new Vector3(0f, (done ? low.y : full.y) * 0.5f, 0f);
+            Renderer rr = obelisk.GetComponent<Renderer>();
+            Material want = done ? _relicDoneMaterial : f.Kind == WorldGen.WorldFeatureKind.Cache ? _cacheMaterial
+                : f.Kind == WorldGen.WorldFeatureKind.Terminal ? _terminalMaterial : _relicMaterial;
+            if (rr != null && want != null && rr.sharedMaterial != want)
+            {
+                rr.sharedMaterial = want;
+            }
+        }
+
+        /// <summary>FG12-EVT-05：诱饵终端破绽——焦痕改为贴地羽化 Quad 贴花（去黑圆柱饼）；雷区为三枚贴地半埋金属盘。</summary>
+        private static void AddDecoyTell(Transform parent, int variant, float wx, float wz, float baseGroundY)
+        {
+            if (variant == Env.DecoyTerminalService.VariantMines)
+            {
+                for (int i = 0; i < 3; i++)
+                {
+                    float a = i * 2.1f;
+                    float dx = Mathf.Cos(a) * 1.6f;
+                    float dz = Mathf.Sin(a) * 1.6f;
+                    float ly = SampleGroundY(wx + dx, wz + dz) - baseGroundY + 0.04f;
+                    GameObject mine = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                    UnityObjects.Release(mine.GetComponent<Collider>());
+                    mine.name = "DecoyMine";
+                    mine.transform.SetParent(parent, false);
+                    mine.transform.localPosition = new Vector3(dx, ly, dz);
+                    mine.transform.localScale = new Vector3(0.55f, 0.16f, 0.55f);
+                    var mr = mine.GetComponent<Renderer>();
+                    mr.sharedMaterial = _decoyTellMaterial;
+                    mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    mr.receiveShadows = true;
+                }
+                return;
+            }
+
+            GameObject scorch = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            UnityObjects.Release(scorch.GetComponent<Collider>());
+            scorch.name = "DecoyScorch";
+            scorch.transform.SetParent(parent, false);
+            scorch.transform.localPosition = new Vector3(0f, 0.03f, 0f);
+            scorch.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            scorch.transform.localScale = new Vector3(3.4f, 3.4f, 1f);
+            var sr = scorch.GetComponent<Renderer>();
+            sr.sharedMaterial = _decoyScorchMaterial != null ? _decoyScorchMaterial : _decoyTellMaterial;
+            sr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            sr.receiveShadows = false;
         }
 
         /// <summary>FG8-GEN-02：当前画出来的锚点标记数（自检读：迷雾外不画、预留区永不画）。</summary>
@@ -424,19 +617,26 @@ namespace GameLogic.Campaign.WorldSim
                 }
                 string id = "anchor:" + a.Id;
                 LiveScratch.Add(id);
-                // 入口挪过位（可达校验之后）就按新位置重建门框与保护圈：画出来的禁建圈与建造校验 / 点入口用的是同一个点（审查 P2）。
+                bool genV6Now = GenV6Active;
+                // 入口挪过位、GenV6 贴地高度刚激活、或异步正式模型就绪时重建锚点。
+                bool pendingReady = MarkerPendingKey.TryGetValue(id, out string pk) && MarkerPrefabCache.ContainsKey(pk);
                 bool stale = Markers.TryGetValue(id, out GameObject go) && go != null
-                             && (!AnchorMarkerEntry.TryGetValue(id, out Vector2 builtAt) || (builtAt - entry).sqrMagnitude > 0.01f);
+                             && ((!AnchorMarkerEntry.TryGetValue(id, out Vector2 builtAt) || (builtAt - entry).sqrMagnitude > 0.01f)
+                                 || (!AnchorMarkerGenV6.TryGetValue(id, out bool builtV6) || builtV6 != genV6Now)
+                                 || pendingReady);
                 if (stale)
                 {
-                    UnityObjects.Release(go);
+                    ReleaseMarkerObject(id, go);
+                    MarkerPendingKey.Remove(id);
+                    MarkerAttachedKey.Remove(id);
                     go = null;
                 }
                 if (go == null)
                 {
-                    go = BuildAnchorMarker(a, entry);
+                    go = BuildAnchorMarker(id, a, entry);
                     Markers[id] = go;
                     AnchorMarkerEntry[id] = entry;
+                    AnchorMarkerGenV6[id] = genV6Now;
                 }
                 if (!go.activeSelf)
                 {
@@ -446,72 +646,175 @@ namespace GameLogic.Campaign.WorldSim
             }
         }
 
-        /// <summary>每个锚点标记建好时用的入口位置（入口挪位后据此重建）。</summary>
+        /// <summary>每个锚点标记建好时用的入口位置与贴地模式（变化后据此重建）。</summary>
         private static readonly Dictionary<string, Vector2> AnchorMarkerEntry = new Dictionary<string, Vector2>(StringComparer.Ordinal);
+        private static readonly Dictionary<string, bool> AnchorMarkerGenV6 = new Dictionary<string, bool>(StringComparer.Ordinal);
 
-        private static GameObject BuildAnchorMarker(WorldGen.PlannedAnchor a, Vector2 entry)
+        private static string ResolveAnchorPointKey(string pointKind)
+        {
+            if (pointKind == "gate") return PrefabAnchorGate;
+            if (pointKind == "core") return PrefabAnchorCore;
+            if (pointKind == "node" || pointKind == "terminal") return PrefabTerminal;
+            if (pointKind == "entry") return PrefabAnchorEntryPad;
+            return PrefabAnchorFallback;
+        }
+
+        private static float NormalizeAnchorScale(string key, float targetDiameter)
+        {
+            float baseWidth = 4.0f;
+            if (key == PrefabTerminal) baseWidth = 1.11f;
+            else if (key == PrefabAnchorEntryPad) baseWidth = 1.60f;
+            else if (key == PrefabAntiAirSite) baseWidth = 1.60f;
+            return Mathf.Clamp(targetDiameter / baseWidth, 0.55f, 2.5f);
+        }
+
+        private static string ResolveIndoorEntranceKey(WorldGen.PlannedAnchor a)
+        {
+            string s = (a.SurfaceId ?? a.Id ?? string.Empty).ToLowerInvariant();
+            if (s.Contains("data_center") || s.Contains("datacenter"))
+            {
+                return PrefabDataCenterEntrance;
+            }
+            return PrefabRelayEntrance;
+        }
+
+        private static GameObject BuildAnchorMarker(string markerId, WorldGen.PlannedAnchor a, Vector2 entry)
         {
             var go = new GameObject("AnchorMarker_" + a.Id);
             go.transform.SetParent(_root.transform, false);
             go.transform.position = BinGames.Sim.ViewOrigin.ToView(Vector3.zero);
+            string firstPending = null;
+            bool anyAttached = false;
+
             foreach (WorldGen.PlannedAnchorPoint p in a.Points)
             {
-                GameObject part = GameObject.CreatePrimitive(p.Kind == "entry" ? PrimitiveType.Cylinder : PrimitiveType.Cube);
-                UnityObjects.Release(part.GetComponent<Collider>());
-                part.name = "Point_" + p.PointId;
-                part.transform.SetParent(go.transform, false);
                 Vector2 at = p.Kind == "entry" ? entry : new Vector2(p.X, p.Y);
-                float size = Mathf.Max(1f, p.Radius * 1.4f);
-                float h = p.Kind == "gate" ? 4f : p.Kind == "core" ? 3f : p.Kind == "entry" ? 0.05f : 1.4f;
-                part.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(at.x, h * 0.5f, at.y));
-                part.transform.localScale = p.Kind == "entry" ? new Vector3(size * 2f, 0.05f, size * 2f) : new Vector3(size, h, size);
-                part.GetComponent<Renderer>().sharedMaterial = a.IsIndoorEntrance && p.Kind == "entry" ? _gateMaterial : _anchorMaterial;
+                float gy = SampleGroundY(at.x, at.y);
+                float targetSpan = Mathf.Max(2.4f, p.Radius * 1.6f);
+                string key = ResolveAnchorPointKey(p.Kind);
+                if (a.IsIndoorEntrance && p.Kind == "entry")
+                {
+                    // 室内入口主体由下方正式入口门框承载，此处不重复摆平台。
+                    continue;
+                }
+                if (TryAcquireMarkerModel(key, out GameObject model, castShadows: true))
+                {
+                    model.name = "Point_" + p.PointId;
+                    model.transform.SetParent(go.transform, false);
+                    model.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(at.x, gy, at.y));
+                    model.transform.localRotation = Quaternion.Euler(0f, -a.ForwardDeg + 90f, 0f);
+                    model.transform.localScale = Vector3.one * NormalizeAnchorScale(key, targetSpan);
+                    anyAttached = true;
+                }
+                else
+                {
+                    if (firstPending == null && !MarkerPrefabFailed.Contains(key))
+                    {
+                        firstPending = key;
+                    }
+                    GameObject part = GameObject.CreatePrimitive(p.Kind == "entry" ? PrimitiveType.Cylinder : PrimitiveType.Cube);
+                    UnityObjects.Release(part.GetComponent<Collider>());
+                    part.name = "Point_" + p.PointId;
+                    part.transform.SetParent(go.transform, false);
+                    float size = Mathf.Max(1f, p.Radius * 1.4f);
+                    float h = p.Kind == "gate" ? 4f : p.Kind == "core" ? 3f : p.Kind == "entry" ? 0.05f : 1.4f;
+                    part.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(at.x, gy + h * 0.5f, at.y));
+                    part.transform.localScale = p.Kind == "entry" ? new Vector3(size * 2f, 0.05f, size * 2f) : new Vector3(size, h, size);
+                    part.GetComponent<Renderer>().sharedMaterial = _anchorMaterial;
+                }
             }
-            // FG9-FAC-02（FG17 FGR-GEN-024 手工锚点：铸造的对空阵地）：铸造前哨核心区的对空炮位（fg.TbSitePoint，不是生成输入）——星球上画出朝天的炮管，
-            // 揭示前就能看到“炮口朝天的阵地”（伏笔）；防空覆盖同一位置（DropPodService.FoundryBattery）。
+
+            // FG9-FAC-02：铸造前哨核心区对空阵地（每炮位 1 座 env_prop_antiair_site_base，替代双圆柱）
             if (a.Id == Regions.FoundryOutpostLayout.RegionId)
             {
                 foreach (Regions.FoundryOutpostLayout.Anchor g in Regions.FoundryOutpostLayout.BatteryPoints())
                 {
-                    WorldGen.TerritoryPlanner.ToWorld(a, g.Position.x, g.Position.y, out int gx, out int gy);
-                    for (int k = -1; k <= 1; k += 2)
+                    WorldGen.TerritoryPlanner.ToWorld(a, g.Position.x, g.Position.y, out int gx, out int gyCell);
+                    float gy = SampleGroundY(gx, gyCell);
+                    if (TryAcquireMarkerModel(PrefabAntiAirSite, out GameObject aa, castShadows: true))
                     {
+                        aa.name = "AaSite_" + g.Id;
+                        aa.transform.SetParent(go.transform, false);
+                        aa.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(gx, gy, gyCell));
+                        aa.transform.localRotation = Quaternion.Euler(0f, -a.ForwardDeg + 90f, 0f);
+                        aa.transform.localScale = Vector3.one * 1.5f;
+                        anyAttached = true;
+                    }
+                    else
+                    {
+                        if (firstPending == null && !MarkerPrefabFailed.Contains(PrefabAntiAirSite))
+                        {
+                            firstPending = PrefabAntiAirSite;
+                        }
                         GameObject barrel = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
                         UnityObjects.Release(barrel.GetComponent<Collider>());
                         barrel.name = "AaBarrel_" + g.Id;
                         barrel.transform.SetParent(go.transform, false);
-                        barrel.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(gx + k * 0.6f, 3f, gy));
-                        barrel.transform.localScale = new Vector3(0.4f, 3f, 0.4f);
+                        barrel.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(gx, gy + 2f, gyCell));
+                        barrel.transform.localScale = new Vector3(0.5f, 2f, 0.5f);
                         barrel.GetComponent<Renderer>().sharedMaterial = _anchorMaterial;
                     }
                 }
             }
+
             if (a.IsIndoorEntrance)
             {
-                // 门框（两根立柱 + 门楣），朝向背离家园的一侧。
-                float rad = a.ForwardDeg * Mathf.Deg2Rad;
-                var side = new Vector2(Mathf.Sin(rad), -Mathf.Cos(rad));
-                for (int k = -1; k <= 1; k += 2)
+                float entryGy = SampleGroundY(entry.x, entry.y);
+                string entranceKey = ResolveIndoorEntranceKey(a);
+                if (TryAcquireMarkerModel(entranceKey, out GameObject gate, castShadows: true))
                 {
-                    GameObject post = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                    UnityObjects.Release(post.GetComponent<Collider>());
-                    post.name = "GatePost";
-                    post.transform.SetParent(go.transform, false);
-                    Vector2 pp = entry + side * (2.2f * k);
-                    post.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(pp.x, 2f, pp.y));
-                    post.transform.localScale = new Vector3(0.8f, 4f, 0.8f);
-                    post.GetComponent<Renderer>().sharedMaterial = _gateMaterial;
+                    gate.name = "GatePost";
+                    gate.transform.SetParent(go.transform, false);
+                    gate.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(entry.x, entryGy, entry.y));
+                    gate.transform.localRotation = Quaternion.Euler(0f, -a.ForwardDeg + 90f, 0f);
+                    gate.transform.localScale = Vector3.one * 1.35f;
+                    anyAttached = true;
+                }
+                else
+                {
+                    if (firstPending == null && !MarkerPrefabFailed.Contains(entranceKey))
+                    {
+                        firstPending = entranceKey;
+                    }
+                    float rad = a.ForwardDeg * Mathf.Deg2Rad;
+                    var side = new Vector2(Mathf.Sin(rad), -Mathf.Cos(rad));
+                    for (int k = -1; k <= 1; k += 2)
+                    {
+                        GameObject post = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                        UnityObjects.Release(post.GetComponent<Collider>());
+                        post.name = "GatePost";
+                        post.transform.SetParent(go.transform, false);
+                        Vector2 pp = entry + side * (2.2f * k);
+                        float pgy = SampleGroundY(pp.x, pp.y);
+                        post.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(pp.x, pgy + 2f, pp.y));
+                        post.transform.localScale = new Vector3(0.8f, 4f, 0.8f);
+                        post.GetComponent<Renderer>().sharedMaterial = _gateMaterial;
+                    }
                 }
                 if (a.ProtectRadius > 0)
                 {
-                    GameObject ring = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                    GameObject ring = GameObject.CreatePrimitive(PrimitiveType.Quad);
                     UnityObjects.Release(ring.GetComponent<Collider>());
                     ring.name = "ProtectRing";
                     ring.transform.SetParent(go.transform, false);
-                    ring.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(entry.x, 0.02f, entry.y));
-                    ring.transform.localScale = new Vector3(a.ProtectRadius * 2f, 0.01f, a.ProtectRadius * 2f);
-                    ring.GetComponent<Renderer>().sharedMaterial = _protectMaterial;
+                    ring.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(entry.x, entryGy + 0.04f, entry.y));
+                    ring.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                    ring.transform.localScale = new Vector3(a.ProtectRadius * 2f, a.ProtectRadius * 2f, 1f);
+                    var rr = ring.GetComponent<Renderer>();
+                    rr.sharedMaterial = _protectRingMaterial != null ? _protectRingMaterial : _protectMaterial;
+                    rr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    rr.receiveShadows = false;
                 }
+            }
+
+            if (firstPending != null)
+            {
+                MarkerPendingKey[markerId] = firstPending;
+            }
+            else if (anyAttached)
+            {
+                MarkerAttachedKey[markerId] = a.IsIndoorEntrance ? ResolveIndoorEntranceKey(a) : PrefabAnchorCore;
+                MarkerPendingKey.Remove(markerId);
             }
             return go;
         }
@@ -524,7 +827,26 @@ namespace GameLogic.Campaign.WorldSim
         /// <summary>FG3-GEN-01：当前画出来的遗迹点标记数（自检：迷雾外不画）。</summary>
         public static int VisibleRelicMarkerCount { get; private set; }
 
-        private static void PlaceOutpostMarker(string id, float x, float y, GridCell focus, float radius, HomeGridMap map, bool isPatrol)
+        private static string FactionVariantSuffix(string territoryId)
+        {
+            if (string.IsNullOrEmpty(territoryId)) return "base";
+            string lower = territoryId.ToLowerInvariant();
+            if (lower.Contains("foundry")) return "foundry";
+            if (lower.Contains("silent")) return "silent";
+            if (lower.Contains("clarity") || lower.Contains("chemical") || lower.Contains("pristine")) return "pristine";
+            if (lower.Contains("overclock")) return "overclocked";
+            if (lower.Contains("fleet") || lower.Contains("whitetide") || lower.Contains("baptism")) return "whitetide";
+            return "base";
+        }
+
+        private static string ResolveOutpostPrefabKey(OutpostRecord o)
+        {
+            bool isNest = o != null && string.Equals(o.Kind, WorldOutpostSystem.KindScoutNest, StringComparison.Ordinal);
+            string suffix = FactionVariantSuffix(o?.TerritoryId);
+            return (isNest ? "env_prop_scout_nest_" : "env_prop_outpost_") + suffix;
+        }
+
+        private static void PlaceOutpostMarker(string id, float x, float y, GridCell focus, float radius, HomeGridMap map, bool isPatrol, string formalKey)
         {
             LiveScratch.Add(id);
             Markers.TryGetValue(id, out GameObject go);
@@ -540,7 +862,7 @@ namespace GameLogic.Campaign.WorldSim
             }
             if (go == null)
             {
-                go = CreateOutpostMarker(id, isPatrol);
+                go = CreateOutpostMarker(id, isPatrol, formalKey);
                 Markers[id] = go;
                 if (!_placeholderLogged)
                 {
@@ -548,16 +870,33 @@ namespace GameLogic.Campaign.WorldSim
                     TEngine.Log.Info("[WorldPlanetView] " + GameLogic.Localization.GameText.Get("outpost.placeholder"));
                 }
             }
+            else if (!isPatrol && !string.IsNullOrEmpty(formalKey))
+            {
+                // 若此前为占位或需要升级到正式据点模型，就地无损替换子视觉节点
+                bool attached = MarkerAttachedKey.TryGetValue(id, out string curKey) && string.Equals(curKey, formalKey, StringComparison.Ordinal);
+                if (!attached && TryAcquireMarkerModel(formalKey, out GameObject model, castShadows: true))
+                {
+                    Transform old = go.transform.Find("Tower");
+                    if (old != null) RecycleOrReleaseModel(old.gameObject);
+                    model.name = "Tower";
+                    model.transform.SetParent(go.transform, false);
+                    model.transform.localPosition = Vector3.zero;
+                    model.transform.localRotation = Quaternion.identity;
+                    model.transform.localScale = Vector3.one * 1.20f;
+                    MarkerAttachedKey[id] = formalKey;
+                    MarkerPendingKey.Remove(id);
+                }
+            }
             bool wasActive = go.activeSelf;
             if (!wasActive)
             {
                 go.SetActive(true);
             }
-            // FG8-EXP-03（DEBT-FG8GEN02-07）：巡逻标记按最快 outpost.patrol_view_catchup 格/秒追上逻辑位置——据点刚醒来、路线交回后巡逻跳到折返位置时，
-            // 画面上是快速滑过去而不是瞬移；相差超过 outpost.patrol_view_snap（读档 / 镜头跳到别处）才直接放过去。只改表现，不改模拟。
+            // FG8-EXP-03（DEBT-FG8GEN02-07）：巡逻标记平滑追上逻辑位置；相差超过 snap 才瞬移。
             Vector3 shown = BinGames.Sim.ViewOrigin.ToWorld(go.transform.position);
             Vector2 placed = isPatrol && wasActive ? SmoothPatrol(new Vector2(shown.x, shown.z), new Vector2(x, y), View.CameraDirector.RealDeltaTime()) : new Vector2(x, y);
-            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(placed.x, 0f, placed.y));
+            float gy = SampleGroundY(placed.x, placed.y);
+            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(placed.x, gy, placed.y));
             VisibleOutpostMarkerCount++;
         }
 
@@ -575,18 +914,55 @@ namespace GameLogic.Campaign.WorldSim
             return shown + (target - shown) / d * step;
         }
 
-        private static GameObject CreateOutpostMarker(string id, bool isPatrol)
+        private static GameObject CreateOutpostMarker(string id, bool isPatrol, string formalKey)
         {
             var go = new GameObject((isPatrol ? "PatrolMarker_" : "OutpostMarker_") + id);
             go.transform.SetParent(_root.transform, false);
-            GameObject body = GameObject.CreatePrimitive(isPatrol ? PrimitiveType.Sphere : PrimitiveType.Cube);
+            if (isPatrol)
+            {
+                // 巡逻保留轻量战术标记：低矮信标体 + 贴地柔和光环（避免塞入 30k 面敌机影响大地图性能）
+                GameObject disc = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                UnityObjects.Release(disc.GetComponent<Collider>());
+                disc.name = "Disc";
+                disc.transform.SetParent(go.transform, false);
+                disc.transform.localPosition = new Vector3(0f, 0.25f, 0f);
+                disc.transform.localScale = new Vector3(1.6f, 0.35f, 1.6f);
+                disc.GetComponent<Renderer>().sharedMaterial = _patrolMaterial;
+                GameObject ring = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                UnityObjects.Release(ring.GetComponent<Collider>());
+                ring.name = "PatrolRing";
+                ring.transform.SetParent(go.transform, false);
+                ring.transform.localPosition = new Vector3(0f, 0.05f, 0f);
+                ring.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                ring.transform.localScale = new Vector3(2.8f, 2.8f, 1f);
+                var rr = ring.GetComponent<Renderer>();
+                rr.sharedMaterial = _patrolRingMaterial != null ? _patrolRingMaterial : _patrolMaterial;
+                rr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                rr.receiveShadows = false;
+                return go;
+            }
+
+            if (!string.IsNullOrEmpty(formalKey) && TryAcquireMarkerModel(formalKey, out GameObject model, castShadows: true))
+            {
+                model.name = "Tower";
+                model.transform.SetParent(go.transform, false);
+                model.transform.localPosition = Vector3.zero;
+                model.transform.localRotation = Quaternion.identity;
+                model.transform.localScale = Vector3.one * 1.20f;
+                MarkerAttachedKey[id] = formalKey;
+                return go;
+            }
+            if (!string.IsNullOrEmpty(formalKey))
+            {
+                MarkerPendingKey[id] = formalKey;
+            }
+            GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cube);
             UnityObjects.Release(body.GetComponent<Collider>());
-            body.name = isPatrol ? "Disc" : "Tower";
+            body.name = "Tower";
             body.transform.SetParent(go.transform, false);
-            // 形状区分（不只靠颜色，B15）：据点 = 高方柱，巡逻 = 扁球。
-            body.transform.localPosition = isPatrol ? new Vector3(0f, 0.6f, 0f) : new Vector3(0f, 2.5f, 0f);
-            body.transform.localScale = isPatrol ? new Vector3(2.2f, 0.8f, 2.2f) : new Vector3(2.5f, 5f, 2.5f);
-            body.GetComponent<Renderer>().sharedMaterial = isPatrol ? _patrolMaterial : _outpostMaterial;
+            body.transform.localPosition = new Vector3(0f, 2.5f, 0f);
+            body.transform.localScale = new Vector3(2.5f, 5f, 2.5f);
+            body.GetComponent<Renderer>().sharedMaterial = _outpostMaterial;
             return go;
         }
 
@@ -624,6 +1000,9 @@ namespace GameLogic.Campaign.WorldSim
             {
                 Object.DontDestroyOnLoad(_root);
             }
+            _poolRoot = new GameObject("MarkerPool");
+            _poolRoot.transform.SetParent(_root.transform, false);
+            _poolRoot.SetActive(false);
             _terrainRoot = new GameObject("Terrain");
             _terrainRoot.transform.SetParent(_root.transform, false);
             _terrain = new WorldTerrainOverlay(_terrainRoot.transform, alpha: 0.4f, height: -0.05f, terrainView: true);
@@ -649,10 +1028,283 @@ namespace GameLogic.Campaign.WorldSim
             _relicDoneMaterial = new Material(shader) { color = new Color(0.42f, 0.44f, 0.46f) };
             _cacheMaterial = new Material(shader) { color = new Color(0.78f, 0.58f, 0.3f) };
             _terminalMaterial = new Material(shader) { color = new Color(0.5f, 0.8f, 0.85f) };
-            _decoyTellMaterial = new Material(shader) { color = new Color(0.12f, 0.1f, 0.09f) }; // FG12-EVT-05 占位：焦痕 / 半埋地雷（美术阶段替换，DEBT-FG12EVT05-01）
+            _decoyTellMaterial = new Material(shader) { color = new Color(0.18f, 0.17f, 0.16f) };
             _anchorMaterial = new Material(shader) { color = new Color(0.55f, 0.55f, 0.58f) };
             _gateMaterial = new Material(shader) { color = new Color(0.16f, 0.14f, 0.22f) };
             _protectMaterial = new Material(shader) { color = new Color(0.95f, 0.85f, 0.4f, 0.35f) };
+            _doneMpb = new MaterialPropertyBlock();
+            InitOverlayDecalMaterials();
+        }
+
+        private static void InitOverlayDecalMaterials()
+        {
+            Shader unlitTrans = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Sprites/Default");
+            if (unlitTrans == null) return;
+
+            _decoyScorchTexture = BuildSoftScorchTexture(64);
+            _decoyScorchMaterial = CreateTransparentUnlitMaterial("PlanetMarker_DecoyScorch", unlitTrans, _decoyScorchTexture, new Color(0.11f, 0.08f, 0.06f, 0.82f), 3001);
+
+            _protectRingTexture = BuildSoftRingTexture(64, 0.84f, 0.96f, 0.06f);
+            _protectRingMaterial = CreateTransparentUnlitMaterial("PlanetMarker_ProtectRing", unlitTrans, _protectRingTexture, new Color(0.96f, 0.82f, 0.34f, 0.62f), 3002);
+            _patrolRingMaterial = CreateTransparentUnlitMaterial("PlanetMarker_PatrolRing", unlitTrans, _protectRingTexture, new Color(0.86f, 0.28f, 0.62f, 0.58f), 3003);
+        }
+
+        private static Material CreateTransparentUnlitMaterial(string name, Shader shader, Texture2D tex, Color tint, int queue)
+        {
+            var m = new Material(shader) { name = name, renderQueue = queue };
+            if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", tex);
+            if (m.HasProperty("_MainTex")) m.SetTexture("_MainTex", tex);
+            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", tint);
+            if (m.HasProperty("_Color")) m.SetColor("_Color", tint);
+            if (m.HasProperty("_Surface")) m.SetFloat("_Surface", 1f);
+            if (m.HasProperty("_Blend")) m.SetFloat("_Blend", 0f);
+            if (m.HasProperty("_ZWrite")) m.SetFloat("_ZWrite", 0f);
+            if (m.HasProperty("_Cull")) m.SetFloat("_Cull", 0f);
+            if (m.HasProperty("_SrcBlend")) m.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            if (m.HasProperty("_DstBlend")) m.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            return m;
+        }
+
+        private static float SmoothStep01(float edge0, float edge1, float x)
+        {
+            float t = Mathf.Clamp01((x - edge0) / Mathf.Max(1e-5f, edge1 - edge0));
+            return t * t * (3f - 2f * t);
+        }
+
+        private static Texture2D BuildSoftScorchTexture(int size)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false) { name = "DecoyScorchTex", wrapMode = TextureWrapMode.Clamp };
+            var px = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                float ny = (y + 0.5f) / size * 2f - 1f;
+                for (int x = 0; x < size; x++)
+                {
+                    float nx = (x + 0.5f) / size * 2f - 1f;
+                    float angle = Mathf.Atan2(ny, nx);
+                    float lobe = 1f + 0.14f * Mathf.Sin(angle * 5f + 0.7f) + 0.08f * Mathf.Cos(angle * 9f - 1.2f);
+                    float r = Mathf.Sqrt(nx * nx + ny * ny) / lobe;
+                    float a = Mathf.Clamp01(1f - SmoothStep01(0.22f, 0.96f, r));
+                    a = a * a;
+                    px[y * size + x] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(a * 255f));
+                }
+            }
+            tex.SetPixels32(px);
+            tex.Apply(false, true);
+            return tex;
+        }
+
+        private static Texture2D BuildSoftRingTexture(int size, float innerR, float outerR, float innerFillAlpha)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false) { name = "SoftRingTex", wrapMode = TextureWrapMode.Clamp };
+            var px = new Color32[size * size];
+            float mid = (innerR + outerR) * 0.5f;
+            float halfW = (outerR - innerR) * 0.5f;
+            for (int y = 0; y < size; y++)
+            {
+                float ny = (y + 0.5f) / size * 2f - 1f;
+                for (int x = 0; x < size; x++)
+                {
+                    float nx = (x + 0.5f) / size * 2f - 1f;
+                    float r = Mathf.Sqrt(nx * nx + ny * ny);
+                    float ring = 1f - SmoothStep01(halfW * 0.3f, halfW, Mathf.Abs(r - mid));
+                    float fill = r < innerR ? innerFillAlpha : 0f;
+                    float edgeFade = r > outerR ? 0f : 1f;
+                    float a = Mathf.Clamp01(Mathf.Max(ring, fill) * edgeFade);
+                    px[y * size + x] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(a * 255f));
+                }
+            }
+            tex.SetPixels32(px);
+            tex.Apply(false, true);
+            return tex;
+        }
+
+        private static bool TryAcquireMarkerModel(string key, out GameObject model, bool castShadows)
+        {
+            model = null;
+            if (string.IsNullOrEmpty(key)) return false;
+
+            if (MarkerModelPool.TryGetValue(key, out Stack<GameObject> pool))
+            {
+                while (pool.Count > 0)
+                {
+                    GameObject pooled = pool.Pop();
+                    if (pooled != null)
+                    {
+                        ApplyDonePropertyBlock(pooled, done: false);
+                        pooled.SetActive(true);
+                        model = pooled;
+                        return true;
+                    }
+                }
+            }
+
+            if (!MarkerPrefabCache.TryGetValue(key, out GameObject prefab) || prefab == null)
+            {
+                if (EditorPrefabResolver != null)
+                {
+                    GameObject resolved = EditorPrefabResolver(key);
+                    if (resolved != null)
+                    {
+                        MarkerPrefabCache[key] = resolved;
+                        prefab = resolved;
+                    }
+                }
+                else if (Application.isPlaying)
+                {
+                    RequestMarkerPrefabLoad(key);
+                }
+            }
+            if (prefab == null) return false;
+
+            GameObject inst = Object.Instantiate(prefab);
+            StripCollidersAndConfigureShadows(inst, castShadows);
+            ModelPoolKey[inst] = key;
+            model = inst;
+            return true;
+        }
+
+        private static void StripCollidersAndConfigureShadows(GameObject go, bool castShadows)
+        {
+            if (go == null) return;
+            ColliderScratch.Clear();
+            go.GetComponentsInChildren(true, ColliderScratch);
+            for (int i = 0; i < ColliderScratch.Count; i++)
+            {
+                if (ColliderScratch[i] != null) UnityObjects.Release(ColliderScratch[i]);
+            }
+            ColliderScratch.Clear();
+
+            var mode = castShadows ? UnityEngine.Rendering.ShadowCastingMode.On : UnityEngine.Rendering.ShadowCastingMode.Off;
+            RendererScratch.Clear();
+            go.GetComponentsInChildren(true, RendererScratch);
+            for (int i = 0; i < RendererScratch.Count; i++)
+            {
+                Renderer rr = RendererScratch[i];
+                if (rr != null)
+                {
+                    rr.shadowCastingMode = mode;
+                    rr.receiveShadows = true;
+                }
+            }
+            RendererScratch.Clear();
+        }
+
+        private static void ApplyDonePropertyBlock(GameObject go, bool done)
+        {
+            if (go == null) return;
+            RendererScratch.Clear();
+            go.GetComponentsInChildren(true, RendererScratch);
+            for (int i = 0; i < RendererScratch.Count; i++)
+            {
+                Renderer rr = RendererScratch[i];
+                if (rr == null) continue;
+                if (!done)
+                {
+                    rr.SetPropertyBlock(null);
+                }
+                else
+                {
+                    _doneMpb ??= new MaterialPropertyBlock();
+                    _doneMpb.Clear();
+                    Color dim = new Color(0.42f, 0.44f, 0.46f, 1f);
+                    _doneMpb.SetColor("_BaseColor", dim);
+                    _doneMpb.SetColor("_Color", dim);
+                    _doneMpb.SetColor("_EmissionColor", Color.black);
+                    rr.SetPropertyBlock(_doneMpb);
+                }
+            }
+            RendererScratch.Clear();
+        }
+
+        private static void RecycleOrReleaseModel(GameObject model)
+        {
+            if (model == null) return;
+            if (_poolRoot != null && ModelPoolKey.TryGetValue(model, out string key))
+            {
+                if (!MarkerModelPool.TryGetValue(key, out Stack<GameObject> pool))
+                {
+                    pool = new Stack<GameObject>(4);
+                    MarkerModelPool[key] = pool;
+                }
+                if (pool.Count < 16)
+                {
+                    ApplyDonePropertyBlock(model, done: false);
+                    model.SetActive(false);
+                    model.transform.SetParent(_poolRoot.transform, false);
+                    pool.Push(model);
+                    return;
+                }
+            }
+            ModelPoolKey.Remove(model);
+            UnityObjects.Release(model);
+        }
+
+        private static void ReleaseMarkerObject(string markerId, GameObject go)
+        {
+            if (go == null) return;
+            ChildrenScratch.Clear();
+            for (int i = 0; i < go.transform.childCount; i++)
+            {
+                ChildrenScratch.Add(go.transform.GetChild(i));
+            }
+            for (int i = 0; i < ChildrenScratch.Count; i++)
+            {
+                Transform ch = ChildrenScratch[i];
+                if (ch != null && ModelPoolKey.ContainsKey(ch.gameObject))
+                {
+                    RecycleOrReleaseModel(ch.gameObject);
+                }
+            }
+            ChildrenScratch.Clear();
+            UnityObjects.Release(go);
+        }
+
+        private static void RequestMarkerPrefabLoad(string key)
+        {
+            if (string.IsNullOrEmpty(key) || MarkerPrefabCache.ContainsKey(key) || MarkerPrefabFailed.Contains(key) || !MarkerPrefabInFlight.Add(key))
+            {
+                return;
+            }
+            LoadMarkerPrefabAsync(_pcgLoadEpoch, key).Forget();
+        }
+
+        private static async UniTask LoadMarkerPrefabAsync(int epoch, string key)
+        {
+            GameObject loaded = null;
+            try
+            {
+                loaded = await GameModule.Resource.LoadAssetAsync<GameObject>(key);
+                if (epoch != _pcgLoadEpoch || _root == null) return;
+                if (loaded == null)
+                {
+                    MarkerPrefabFailed.Add(key);
+                    return;
+                }
+                MarkerPrefabCache[key] = loaded;
+                OwnedYooMarkerPrefabs.Add(key);
+                loaded = null; // 所有权转交 Shutdown 成对卸载
+            }
+            catch (Exception e)
+            {
+                if (epoch == _pcgLoadEpoch)
+                {
+                    MarkerPrefabFailed.Add(key);
+                    TEngine.Log.Warning($"[WorldPlanetView] 地标模型异步加载回退占位 ({key}): {e.Message}");
+                }
+            }
+            finally
+            {
+                if (epoch == _pcgLoadEpoch)
+                {
+                    MarkerPrefabInFlight.Remove(key);
+                }
+                if (loaded != null)
+                {
+                    GameModule.Resource.UnloadAsset(loaded);
+                }
+            }
         }
 
         private static async UniTask LoadPcgProfileAsync(int epoch)
@@ -725,7 +1377,7 @@ namespace GameLogic.Campaign.WorldSim
                 profile.PropMaterial);
         }
 
-        /// <summary>离开世界：销毁全部表现对象与材质、释放贴图任务（成对释放）。</summary>
+        /// <summary>离开世界：销毁全部表现对象与材质、成对释放美术包与缓存模型、清除注册表悬空引用。</summary>
         public static void Shutdown()
         {
             _pcgLoadEpoch++;
@@ -734,9 +1386,15 @@ namespace GameLogic.Campaign.WorldSim
             _genV6Presenter?.Dispose();
             _genV6Presenter = null;
             _genV6Root = null;
+            _genV6Seed = 0;
+            _genV6CoreX = 0;
+            _genV6CoreY = 0;
+            _genV6SourceId = null;
             _genV6Logged = false;
             _terrain?.Dispose();
             _terrain = null;
+            // 先清除注册表主题引用，再卸载美术包，避免重进同种子战役持有悬空对象。
+            GameLogic.Terrain.TerrainV6CampaignBridge.ClearPlanetArtPack("earth");
             if (_earthArtPack != null)
             {
                 GameModule.Resource.UnloadAsset(_earthArtPack);
@@ -748,7 +1406,26 @@ namespace GameLogic.Campaign.WorldSim
                 GameModule.Resource.UnloadAsset(_pcgProfile);
                 _pcgProfile = null;
             }
+            // 成对卸载所有通过 YooAsset 异步加载的地标 Prefab（不误卸 EditorPrefabResolver 返回的工程资产）。
+            foreach (string key in OwnedYooMarkerPrefabs)
+            {
+                if (MarkerPrefabCache.TryGetValue(key, out GameObject pf) && pf != null)
+                {
+                    GameModule.Resource.UnloadAsset(pf);
+                }
+            }
+            OwnedYooMarkerPrefabs.Clear();
+            MarkerPrefabCache.Clear();
+            MarkerPrefabInFlight.Clear();
+            MarkerPrefabFailed.Clear();
+            MarkerPendingKey.Clear();
+            MarkerAttachedKey.Clear();
+            MarkerModelPool.Clear();
+            ModelPoolKey.Clear();
+            AnchorMarkerEntry.Clear();
+            AnchorMarkerGenV6.Clear();
             _terrainRoot = null;
+            _poolRoot = null;
             Markers.Clear();
             if (_root != null)
             {
@@ -785,8 +1462,8 @@ namespace GameLogic.Campaign.WorldSim
                 UnityObjects.Release(_relicDoneMaterial);
                 _relicDoneMaterial = null;
             }
-            // FG8-GEN-02：缓存 / 终端 / 锚点 / 室内入口的材质成对释放。
-            foreach (Material m in new[] { _cacheMaterial, _terminalMaterial, _decoyTellMaterial, _anchorMaterial, _gateMaterial, _protectMaterial })
+            // FG8-GEN-02：缓存 / 终端 / 锚点 / 室内入口 / 贴花材质成对释放。
+            foreach (Material m in new[] { _cacheMaterial, _terminalMaterial, _decoyTellMaterial, _anchorMaterial, _gateMaterial, _protectMaterial, _decoyScorchMaterial, _protectRingMaterial, _patrolRingMaterial })
             {
                 if (m != null)
                 {
@@ -794,10 +1471,23 @@ namespace GameLogic.Campaign.WorldSim
                 }
             }
             _cacheMaterial = _terminalMaterial = _decoyTellMaterial = _anchorMaterial = _gateMaterial = _protectMaterial = null;
+            _decoyScorchMaterial = _protectRingMaterial = _patrolRingMaterial = null;
+            if (_decoyScorchTexture != null)
+            {
+                UnityObjects.Release(_decoyScorchTexture);
+                _decoyScorchTexture = null;
+            }
+            if (_protectRingTexture != null)
+            {
+                UnityObjects.Release(_protectRingTexture);
+                _protectRingTexture = null;
+            }
+            _doneMpb?.Clear();
             VisibleAnchorMarkerCount = 0;
             VisibleRelicMarkerCount = 0;
             RecoveredRelicMarkerCount = 0;
             _relicStatusRevision = -1;
+            _relicGenV6Active = false;
             RelicIds.Clear();
             _relicState = null;
             VisibleOutpostMarkerCount = 0;
@@ -814,9 +1504,7 @@ namespace GameLogic.Campaign.WorldSim
             if (_genV6Presenter == null || _genV6Seed != seed || _genV6CoreX != core.X || _genV6CoreY != core.Y ||
                 !string.Equals(_genV6SourceId, sourceId, StringComparison.Ordinal))
             {
-                _ambientDust?.Dispose();
-            _ambientDust = null;
-            _genV6Presenter?.Dispose();
+                _genV6Presenter?.Dispose();
                 var ctx = GameLogic.Terrain.TerrainV6CampaignBridge.GetOrCreateCampaignContext(state);
                 _genV6Presenter = new GameLogic.Terrain.TerrainV6WorldPresenter(ctx, _genV6Root.transform);
                 _genV6Seed = seed;
@@ -824,17 +1512,14 @@ namespace GameLogic.Campaign.WorldSim
                 _genV6CoreY = core.Y;
                 _genV6SourceId = sourceId;
                 _genV6Logged = false;
-                if (_earthArtPack != null)
-            {
-                GameModule.Resource.UnloadAsset(_earthArtPack);
-                _earthArtPack = null;
-            }
-            _syncedObstacleRev = -1;
-            if (_pcgProfile != null)
+                _syncedObstacleRev = -1;
+                if (_pcgProfile != null)
                 {
                     AttachPcgProfileToGenV6(_pcgProfile);
                 }
             }
+            // 环境风沙仅在 Shutdown 释放；若缺失则按需懒创建，绝不在首帧或重建 Presenter 时误删。
+            _ambientDust ??= new BinGames.TerrainVisual.GenV6.TerrainV6AmbientDust(_genV6Root.transform);
 
             int radius = Math.Max(1, GridContent.TuningInt("world.view_radius_chunks"));
             double gameSec = state.Clock != null ? state.Clock.GameSeconds : GameClock.GameSeconds;

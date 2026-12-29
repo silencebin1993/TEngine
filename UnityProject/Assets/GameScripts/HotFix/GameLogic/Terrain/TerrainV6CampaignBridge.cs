@@ -66,9 +66,18 @@ namespace GameLogic.Terrain
         public static void BindPlanetArtPack(string planetId, PlanetArtPack pack, TerrainVisualMode mode = TerrainVisualMode.Formal)
         {
             if (string.IsNullOrEmpty(planetId)) planetId = "earth";
+            if (pack == null)
+            {
+                PlanetRuntimeRegistry.ClearVisualTheme(planetId);
+                return;
+            }
             var resolver = new TerrainVisualThemeResolver(planetId, pack, mode);
-            PlanetRuntimeContext ctx = PlanetRuntimeRegistry.GetOrCreate(planetId, 1u);
-            ctx.BindVisualTheme(resolver);
+            PlanetRuntimeRegistry.BindVisualTheme(planetId, resolver);
+        }
+
+        public static void ClearPlanetArtPack(string planetId = "earth")
+        {
+            PlanetRuntimeRegistry.ClearVisualTheme(string.IsNullOrEmpty(planetId) ? "earth" : planetId);
         }
     }
 }

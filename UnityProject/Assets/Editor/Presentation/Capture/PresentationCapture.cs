@@ -8,8 +8,10 @@ using System.Reflection;
 using System.Text;
 using BinGames.Presentation;
 using BinGames.PresentationLab;
+using BinGames.TerrainVisual.GenV6;
 using GameLogic.Campaign.WorldSim;
 using GameLogic.Core;
+using GameLogic.Terrain;
 using GameLogic.View.Presentation;
 using Unity.Collections;
 using UnityEditor;
@@ -56,16 +58,69 @@ namespace GameLogic.EditorTools
         /// <summary>目标在 10 帧短片里应当在动（AddTarget 置 true；静止目标如建筑、地物保持 false）：pl_metrics 只对它判“动画冻结”。</summary>
         public bool TargetMoves;
         public int Seed { get; private set; }
-        internal bool Evidence;
+        public bool Evidence;
+        internal bool BoundEditorEarthArtPack;
         /// <summary>世界内采集帧里“本帧模拟推进的游戏秒（Ticks 增量 × StepSeconds）≠ 未冻结时传给宿主的 GameDt”的帧数。应为 0。</summary>
         internal int ClockMismatchFrames;
         /// <summary>最近一帧模拟推进的游戏秒。</summary>
         internal double LastSimSeconds;
 
+        private const string EarthArtPackAssetPath = "Assets/GameRes/Raw/Terrain/Planets/earth/planet_earth_artpack.asset";
+        private static readonly Dictionary<string, GameObject> EditorPrefabCache = new Dictionary<string, GameObject>(StringComparer.Ordinal);
+
+        private static GameObject ResolveEditorMarkerPrefab(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return null;
+            if (EditorPrefabCache.TryGetValue(key, out GameObject cached) && cached != null) return cached;
+            string[] searchFolders = { "Assets/GameRes/Raw/Scenes/Environment", "Assets/GameRes/Raw/Actor/Enemy" };
+            string[] guids = AssetDatabase.FindAssets($"{key} t:Prefab", searchFolders);
+            for (int i = 0; i < guids.Length; i++)
+            {
+                string path = AssetDatabase.GUIDToAssetPath(guids[i]);
+                if (string.Equals(Path.GetFileNameWithoutExtension(path), key, StringComparison.Ordinal))
+                {
+                    var pf = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                    if (pf != null)
+                    {
+                        EditorPrefabCache[key] = pf;
+                        return pf;
+                    }
+                }
+            }
+            return null;
+        }
+
+        private static void SubmitGenV6Indirect(Camera cam)
+        {
+            WorldPlanetView.GenV6Presenter?.Renderer?.SubmitAllIndirectBuckets(cam);
+        }
+
+        internal void ReleaseEditorEarthArtPack()
+        {
+            if (!BoundEditorEarthArtPack) return;
+            BoundEditorEarthArtPack = false;
+            PresentationCapture.BeforeRender -= SubmitGenV6Indirect;
+            WorldPlanetView.EditorPrefabResolver = null;
+            TerrainV6CampaignBridge.ClearPlanetArtPack("earth");
+            EditorPrefabCache.Clear();
+        }
+
         /// <summary>真战役：打开正式启动场景 main.unity，固定种子新开局、家园载入并被游戏镜头观察（入口同 MorphEvidenceCapture / FgMachineMorphSelfCheck.NewHome）。</summary>
         public void OpenHome(int seed = PresentationCapture.DefaultSeed)
         {
             EditorSceneManager.OpenScene(PresentationCapture.MainScene, OpenSceneMode.Single);
+            if (!Application.isPlaying)
+            {
+                var earthPack = AssetDatabase.LoadAssetAtPath<PlanetArtPack>(EarthArtPackAssetPath);
+                if (earthPack != null)
+                {
+                    TerrainV6CampaignBridge.BindPlanetArtPack("earth", earthPack, TerrainVisualMode.Formal);
+                    WorldPlanetView.EditorPrefabResolver = ResolveEditorMarkerPrefab;
+                    PresentationCapture.BeforeRender -= SubmitGenV6Indirect;
+                    PresentationCapture.BeforeRender += SubmitGenV6Indirect;
+                    BoundEditorEarthArtPack = true;
+                }
+            }
             var prep = new StringBuilder();
             FgMachineMorphSelfCheck.EvidenceBegin(prep);
             Evidence = true;
@@ -484,6 +539,7 @@ namespace GameLogic.EditorTools
                 {
                     FgMachineMorphSelfCheck.EvidenceEnd();
                 }
+                c.ReleaseEditorEarthArtPack();
                 if (PresentationHost.ModuleCount == 0)
                 {
                     PresentationHost.DestroyRoot();
@@ -781,6 +837,7 @@ namespace GameLogic.EditorTools
                     {
                         FgMachineMorphSelfCheck.EvidenceEnd();
                     }
+                    c.ReleaseEditorEarthArtPack();
                     if (PresentationHost.ModuleCount == 0)
                     {
                         PresentationHost.DestroyRoot();

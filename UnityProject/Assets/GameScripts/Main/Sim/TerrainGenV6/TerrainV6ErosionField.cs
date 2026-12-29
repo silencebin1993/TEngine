@@ -206,6 +206,68 @@ namespace BinGames.Sim.TerrainGenV6
         }
 
         /// <summary>
+        /// 远景环 FarRing 极速宏观地貌采样（供 TerrainV6FarRingRenderer 零托管原生容器暴露调用）：
+        /// 仅扫描 NaturalBiomePatch 宏观生态斑块与 OceanSector，保留真实山脉轮廓、海湾岸线与大尺度生态色带，单环 864 点耗时 &lt; 1ms。
+        /// </summary>
+        public static void SampleFarHorizon(
+            TerrainV6MacroPlan plan,
+            float wx,
+            float wz,
+            out float heightY,
+            out float meadowW,
+            out float jungleW,
+            out float oceanW)
+        {
+            if (plan == null || !plan.IsCreated)
+            {
+                heightY = 0f;
+                meadowW = 0f;
+                jungleW = 0f;
+                oceanW = 0f;
+                return;
+            }
+
+            GetOceanZone(plan, out int hasOcean, out MacroZoneV6 oceanZone);
+            var patchZones = new NativeList<int>(16, Allocator.Temp);
+            NativeArray<MacroZoneV6> allZones = plan.Zones;
+            for (int i = 0; i < allZones.Length; i++)
+            {
+                MacroZoneV6 z = allZones[i];
+                if (z.Kind == MacroZoneKind.NaturalBiomePatch || z.Kind == MacroZoneKind.Territory || z.Kind == MacroZoneKind.LakeBasin)
+                {
+                    if (wx >= z.MinX && wx <= z.MaxX && wz >= z.MinY && wz <= z.MaxY)
+                    {
+                        patchZones.Add(i);
+                    }
+                }
+            }
+
+            heightY = EvaluatePointCore(
+                in plan.Planet,
+                plan.PlanetSeed,
+                hasOcean,
+                in oceanZone,
+                plan.Zones,
+                patchZones.AsArray(),
+                plan.RuntimeBiomeOverrides.AsArray(),
+                wx,
+                wz,
+                out _,
+                out _,
+                out _,
+                out _,
+                out _,
+                out _,
+                out byte isOcean,
+                out jungleW,
+                out meadowW,
+                out _);
+
+            oceanW = (isOcean != 0 || heightY <= TerrainV6Const.DefaultWaterLevelY - 0.02f) ? 1.0f : 0.0f;
+            patchZones.Dispose();
+        }
+
+        /// <summary>
         /// 供 MacroPlanner 规划期快速评估无道路/无城镇时的自然基底平原高程（用于给城镇/建筑基底定天然高度与绕坡弯路选址）。
         /// </summary>
         public static float EvaluateRawPlainHeight(in PlanetGenConfigBlittable planet, uint planetSeed, float wx, float wz)
@@ -266,18 +328,21 @@ namespace BinGames.Sim.TerrainGenV6
                 if (lakeN < -0.44f) cost += (-0.44f - lakeN) * 260f;
             }
 
-            // 山丘高耸脊线惩罚（轻量采样引导弯路沿山谷/缓坡迂回）
+            // 河谷/山丘高耸脊线惩罚（ridge <= 0.375 时 massif 最高 1.0 也推不到 0.60，100% 等价剪枝）
             float hillSuppress = TerrainV6FastNoise.Smoothstep(36f, 76f, distCore);
             if (hillSuppress > 0.05f)
             {
                 float rn = TerrainV6FastNoise.OpenSimplex2S(seed + 103, wx * (1.0f / 78.0f), wz * (1.0f / 78.0f));
                 float ridge = 1.0f - math.abs(rn);
-                float massif = TerrainV6FastNoise.OpenSimplex2S(seed + 149, wx * (1.0f / 140.0f), wz * (1.0f / 140.0f));
-                float sig = ridge * 0.64f + (massif * 0.5f + 0.5f) * 0.36f;
-                if (sig > 0.60f)
+                if (ridge > 0.375f)
                 {
-                    float excess = sig - 0.60f;
-                    cost += excess * excess * 520f * hillSuppress;
+                    float massif = TerrainV6FastNoise.OpenSimplex2S(seed + 149, wx * (1.0f / 140.0f), wz * (1.0f / 140.0f));
+                    float sig = ridge * 0.64f + (massif * 0.5f + 0.5f) * 0.36f;
+                    if (sig > 0.60f)
+                    {
+                        float excess = sig - 0.60f;
+                        cost += excess * excess * 520f * hillSuppress;
+                    }
                 }
             }
 
@@ -482,10 +547,11 @@ namespace BinGames.Sim.TerrainGenV6
             float2 warp = TerrainV6FastNoise.DomainWarp2D(seed ^ 0x57415250, wx, wz, 1.0f / 135.0f, 24.0f, 2);
 
             float oceanBlend = 0f;
+            float oceanHeadland01 = 0f;
             bool isOcean = false;
             if (hasOceanZone != 0)
             {
-                oceanBlend = EvaluateOceanBlend(in planet, planetSeed, in oceanZone, wx, wz, warp, distCore);
+                oceanBlend = EvaluateOceanBlend(in planet, planetSeed, in oceanZone, wx, wz, warp, distCore, out oceanHeadland01);
                 if (oceanBlend >= 0.5f)
                 {
                     isOcean = true;
@@ -601,14 +667,19 @@ namespace BinGames.Sim.TerrainGenV6
                             if (z.BiomeId == BiomeIdV6.SedimentLake) sedimentLakeW = math.max(sedimentLakeW, tw);
                             else if (z.BiomeId == BiomeIdV6.FoundryOutpost) foundryOutpostW = math.max(foundryOutpostW, tw);
                         }
+                        // 领地排海经 44m Quintic 平滑渐变（严禁 d==z.Radius 硬归零导致海岬与海面水下阶跃直线！）
+                        float terrDry = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(z.Radius - 12.0f, z.Radius + 32.0f, d);
+                        if (terrDry > 0f)
+                        {
+                            oceanBlend *= (1.0f - terrDry);
+                            landMask = 1.0f - oceanBlend;
+                            if (oceanBlend < 0.5f) isOcean = false;
+                        }
                         if (d <= z.Radius && d < bestTerrDist)
                         {
                             bestTerrDist = d;
                             if (z.BiomeId != BiomeIdV6.WhiteTideBeachhead) biome = z.BiomeId;
                             hazard = (byte)math.max((int)hazard, (int)z.HazardLevel);
-                            isOcean = false;
-                            oceanBlend = 0f;
-                            landMask = 1.0f;
                         }
                         break;
                     }
@@ -637,27 +708,43 @@ namespace BinGames.Sim.TerrainGenV6
                     case MacroZoneKind.LakeBasin:
                     {
                         float d = math.length(new float2(warp.x - z.Ax, warp.y - z.Ay));
-                        float outerR = math.max(z.Radius + 10.0f, z.OuterRadius);
-                        if (d < outerR + 14.0f)
+                        float coarseLim = math.max(z.Radius + 37.0f, (float)z.OuterRadius + 20.5f);
+                        if (d < coarseLim)
                         {
-                            float w = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(z.Radius - 6.0f, z.Radius + 10.0f, d);
-                            lakeZoneDepthMax = math.max(lakeZoneDepthMax, w);
-                            hillSuppress *= TerrainV6FastNoise.Smoothstep(z.Radius * 0.85f, outerR + 12.0f, d);
+                            float lakeScallop = TerrainV6FastNoise.OpenSimplex2S(seed + 373, wx * 0.048f, wz * 0.048f) * 6.5f
+                                                + TerrainV6FastNoise.OpenSimplex2S(seed + 379, wx * 0.125f, wz * 0.125f) * 2.2f;
+                            float effR = math.max(12.0f, z.Radius + lakeScallop);
+                            float outerR = math.max(effR + 14.0f, (float)z.OuterRadius + 6.0f);
+                            if (d < outerR + 14.0f)
+                            {
+                                float w = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(effR - 8.0f, effR + 14.0f, d);
+                                lakeZoneDepthMax = math.max(lakeZoneDepthMax, w);
+                                hillSuppress *= TerrainV6FastNoise.Smoothstep(effR * 0.80f, outerR + 12.0f, d);
+                            }
                         }
                         break;
                     }
                     case MacroZoneKind.RiverChannel:
                     {
-                        float d = DistToSegment2D(wx, wz, z.Ax, z.Ay, z.Bx, z.By, out _, out _);
-                        // 叠加低频河道自然摆动（±2.2m），保证河宽始终 >= 4.8m、3~7m 缓坡河岸
-                        float meander = TerrainV6FastNoise.OpenSimplex2S(seed + 401, wx * 0.042f, wz * 0.042f) * 2.1f;
-                        float effHalfW = math.max(2.6f, z.Radius) + meander * 0.35f;
-                        float bankW = 5.5f;
-                        if (d < effHalfW + bankW + 8.0f)
+                        float d = DistToSegment2D(wx, wz, z.Ax, z.Ay, z.Bx, z.By, out float2 rClosest, out float2 rTan);
+                        float baseHalfW = math.max(2.6f, z.Radius);
+                        // 粗距剪枝跳过 3 次噪声；sideSign 使用 C∞ 光滑归一化彻底消除河心/段接缝处 sign() 跳变
+                        if (d < baseHalfW + 18.2f)
                         {
-                            float w = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(effHalfW - 0.8f, effHalfW + bankW, d);
-                            riverDepthMax = math.max(riverDepthMax, w);
-                            hillSuppress *= TerrainV6FastNoise.Smoothstep(effHalfW + 1.0f, effHalfW + bankW + 6.0f, d);
+                            float meander = TerrainV6FastNoise.OpenSimplex2S(seed + 401, wx * 0.042f, wz * 0.042f) * 2.2f;
+                            float bankScallop = TerrainV6FastNoise.OpenSimplex2S(seed + 433, wx * 0.095f, wz * 0.095f) * 1.45f;
+                            float sideSign = (wx - rClosest.x) * (-rTan.y) + (wz - rClosest.y) * rTan.x;
+                            float smoothSide = sideSign * math.rsqrt(sideSign * sideSign + 6.25f);
+                            float asymBias = TerrainV6FastNoise.OpenSimplex2S(seed + 419, wx * 0.024f, wz * 0.024f);
+                            float gentleSide01 = math.saturate(0.5f + 0.5f * smoothSide * asymBias);
+                            float effHalfW = baseHalfW + meander * 0.42f + bankScallop * 0.45f;
+                            float bankW = math.lerp(6.8f, 11.8f, gentleSide01);
+                            if (d < effHalfW + bankW + 4.5f)
+                            {
+                                float w = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(effHalfW - 0.9f, effHalfW + bankW, d);
+                                riverDepthMax = math.max(riverDepthMax, w);
+                                hillSuppress *= TerrainV6FastNoise.Smoothstep(effHalfW + 1.0f, effHalfW + bankW + 4.0f, d);
+                            }
                         }
                         break;
                     }
@@ -714,10 +801,17 @@ namespace BinGames.Sim.TerrainGenV6
                     {
                         float d = DistToSegment2D(wx, wz, z.Ax, z.Ay, z.Bx, z.By, out float2 closestPt, out float2 segTan);
                         float halfW = math.max(2.5f, (float)z.Radius);
-                        float shoulder = 5.5f;
+                        float shoulder = 7.2f;
                         if (d < halfW + shoulder + 3.0f)
                         {
-                            float blend = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(halfW, halfW + shoulder, d);
+                            // 仅路肩外侧 (d > halfW) 采样微摆动（路面内免采样 0 耗时），避免邻水路段切出笔直梯形沟壁
+                            float dSoft = d;
+                            if (d > halfW)
+                            {
+                                float edgeWobble = TerrainV6FastNoise.OpenSimplex2S(seed + 467, wx * 0.11f, wz * 0.11f) * 1.15f;
+                                dSoft = d + edgeWobble * TerrainV6FastNoise.Smoothstep(halfW, halfW + 2.5f, d);
+                            }
+                            float blend = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(halfW, halfW + shoulder, dSoft);
                             // 展宽连续道路权重带 [halfW-1.4 .. halfW+1.8] 供双线性 _BlendTexArray 彻底消灭 1m 锯齿（逻辑 Road 仍严格 rMask >= 0.48）
                             float mask = 1.0f - TerrainV6FastNoise.Smoothstep(halfW - 1.4f, halfW + 1.8f, d);
                             if (blend > roadBlendMax) roadBlendMax = blend;
@@ -867,33 +961,53 @@ namespace BinGames.Sim.TerrainGenV6
             h += er.HeightDelta;
             outErosion = er.ErosionFlow01;
 
-            // 4. 层 C：连续天然湖泊、宏观河道、R24 绿洲水塘与外海海湾（lakeStart 连续插值，绝无跨块湖泊错位！）
+            // 4. 层 C：自然不规则湖泊、非对称侵蚀河岸、R24 绿洲与宽缓海滩/礁岩海岬（彻底消除圆弧海湾、水下陡坎硬线与挖土坑直壁）
             float naturalLakeDepth = 0f;
             if (lakeSuppress > 0.01f && landMask > 0.05f)
             {
                 float lakeStart = math.lerp(-0.34f, -0.26f, lushW);
-                float lakeFull = lakeStart - 0.30f;
-                float lakeN = TerrainV6FastNoise.FbmOpenSimplex2S(seed + 307, warp.x, warp.y, 1.0f / 138.0f, 2, 2.0f, 0.45f);
-                if (lakeN < lakeStart)
+                // 半强度域翘曲避免 24m 强折皱奇点把湖岸压缩成水下垂直壁，同时保持完全有机曲折湖形
+                float lakeWarpX = math.lerp(wx, warp.x, 0.50f);
+                float lakeWarpZ = math.lerp(wz, warp.y, 0.50f);
+                float lakeBase = TerrainV6FastNoise.FbmOpenSimplex2S(seed + 307, lakeWarpX, lakeWarpZ, 1.0f / 138.0f, 2, 2.0f, 0.45f);
+                // 100% 等价热路径剪枝：|lakeCove| <= 0.090，仅在 lakeBase < lakeStart + 0.095 时求值中高频岸湾扰动
+                if (lakeBase < lakeStart + 0.095f)
                 {
-                    naturalLakeDepth = (1.0f - TerrainV6FastNoise.QuinticSmoothstep(lakeFull, lakeStart, lakeN)) * lakeSuppress * landMask;
+                    float lakeCove = TerrainV6FastNoise.OpenSimplex2S(seed + 317, wx * (1.0f / 34.0f), wz * (1.0f / 34.0f)) * 0.065f
+                                     + TerrainV6FastNoise.OpenSimplex2S(seed + 331, wx * (1.0f / 13.0f), wz * (1.0f / 13.0f)) * 0.025f;
+                    float lakeN = lakeBase + lakeCove;
+                    if (lakeN < lakeStart)
+                    {
+                        // 单级线性宽渐变坡（消除 QuinticSmoothstep + Smoothstep 双 S 曲线 4.4x 陡崖放大，与河口自然汇流零水下硬线）
+                        naturalLakeDepth = math.saturate((lakeStart - lakeN) * (1.0f / 0.48f)) * lakeSuppress * landMask;
+                    }
                 }
             }
 
+            const float waterY = TerrainV6Const.DefaultWaterLevelY;
             if (naturalLakeDepth > 0f)
             {
-                float targetLakeBed = -1.85f - naturalLakeDepth * 0.45f;
-                h = math.lerp(h, math.min(h, targetLakeBed), naturalLakeDepth);
+                // 宽缓自然湖岸与河口浅滩：外滩缓坡 (+0.22m) -> 宽浅绿松石过渡架 -> 湖心深盆 (-1.98m)
+                float shelfT = TerrainV6FastNoise.Smoothstep(0.0f, 0.44f, naturalLakeDepth);
+                float basinT = TerrainV6FastNoise.Smoothstep(0.22f, 1.0f, naturalLakeDepth);
+                float targetLakeBed = math.lerp(waterY + 0.22f, -1.78f - naturalLakeDepth * 0.22f, basinT);
+                h = math.lerp(h, math.min(h, targetLakeBed), math.max(shelfT * 0.72f, basinT));
             }
             if (lakeZoneDepthMax > 0f)
             {
-                float targetBasin = -2.10f;
-                h = math.lerp(h, math.min(h, targetBasin), lakeZoneDepthMax);
+                float shelfT = TerrainV6FastNoise.Smoothstep(0.0f, 0.40f, lakeZoneDepthMax);
+                float basinT = TerrainV6FastNoise.Smoothstep(0.34f, 1.0f, lakeZoneDepthMax);
+                float targetBasin = math.lerp(waterY + 0.26f, -2.08f, basinT);
+                h = math.lerp(h, math.min(h, targetBasin), math.max(shelfT * 0.72f, basinT));
             }
             if (riverDepthMax > 0f)
             {
-                float targetRiverBed = -1.65f;
-                h = math.lerp(h, math.min(h, targetRiverBed), riverDepthMax);
+                // 二段冲刷河滩：缓漫滩鹅卵石台地 + 平滑入水河床，叠加微量卵石沙洲起伏
+                float shelfT = TerrainV6FastNoise.Smoothstep(0.0f, 0.44f, riverDepthMax);
+                float chanT = TerrainV6FastNoise.Smoothstep(0.38f, 1.0f, riverDepthMax);
+                float barRipple = TerrainV6FastNoise.OpenSimplex2S(seed + 449, wx * 0.14f, wz * 0.14f) * 0.12f;
+                float targetRiverBed = math.lerp(waterY + 0.26f + barRipple, -1.58f, chanT);
+                h = math.lerp(h, math.min(h, targetRiverBed), math.max(shelfT * 0.74f, chanT));
             }
             if (startOasisDepth > 0f)
             {
@@ -901,9 +1015,20 @@ namespace BinGames.Sim.TerrainGenV6
             }
             if (oceanBlend > 0f)
             {
-                // 外海海湾平滑沙滩坡降（32m 宽温柔金沙滩入海）
-                float targetSeaBed = math.lerp(TerrainV6Const.DefaultWaterLevelY + 0.25f, -3.75f, oceanBlend);
-                h = math.lerp(h, math.min(h, targetSeaBed), oceanBlend);
+                // 三段真实海滩/海岬剖面：内凹海湾形成宽缓金色沙滩与清浅踏浪浅滩，突出海岬保留微高礁石岩岸
+                float beachBack = TerrainV6FastNoise.Smoothstep(0.0f, 0.38f, oceanBlend);
+                float swashZone = TerrainV6FastNoise.Smoothstep(0.30f, 0.72f, oceanBlend);
+                float deepDrop = TerrainV6FastNoise.Smoothstep(0.54f, 1.0f, oceanBlend);
+
+                float beachMicro = oceanBlend < 0.72f
+                    ? TerrainV6FastNoise.OpenSimplex2S(seed + 521, wx * 0.08f, wz * 0.08f) * 0.14f
+                    : 0f;
+                float coveTarget = math.lerp(waterY + 0.52f + beachMicro, waterY - 0.68f, swashZone);
+                coveTarget = math.lerp(coveTarget, -3.85f, deepDrop);
+                float headlandTarget = math.lerp(waterY + 0.85f, -3.85f, TerrainV6FastNoise.Smoothstep(0.28f, 0.92f, oceanBlend));
+                float targetSeaBed = math.lerp(coveTarget, headlandTarget, oceanHeadland01 * 0.75f);
+                float blendStrength = math.max(beachBack * math.lerp(0.86f, 0.55f, oceanHeadland01), swashZone);
+                h = math.lerp(h, math.min(h, targetSeaBed), math.saturate(blendStrength));
             }
 
             // 5. 层 D：废墟城镇柔化、建筑基底压平与竞技场（保持局部自然高度，建筑零悬空）
@@ -968,19 +1093,37 @@ namespace BinGames.Sim.TerrainGenV6
             float wx,
             float wz,
             float2 warp,
-            float distCore)
+            float distCore,
+            out float outHeadland01)
         {
+            outHeadland01 = 0f;
+            // 100% 等价热路径早退：|coastWave| <= 55.3m、beachSpan <= 28m，distCore < Radius - 88m 必为纯内陆 0
+            if (distCore < oceanZone.Radius - 88.0f) return 0f;
+
+            int iSeed = unchecked((int)planetSeed);
             float oceanMid = (float)oceanZone.SubSeed;
             float halfSpan = math.max(20.0f, oceanZone.OuterRadius * 0.5f);
-            float angDeg = math.degrees(math.atan2(warp.y - planet.CoreY, warp.x - planet.CoreX));
+            float angWarp = TerrainV6FastNoise.OpenSimplex2S(iSeed ^ 0x414E4757, wx * (1.0f / 160.0f), wz * (1.0f / 160.0f)) * 7.5f;
+            float angDeg = math.degrees(math.atan2(warp.y - planet.CoreY, warp.x - planet.CoreX)) + angWarp;
             if (angDeg < 0f) angDeg += 360.0f;
             float diff = math.abs((angDeg - oceanMid + 540.0f) % 360.0f - 180.0f);
-            float angMask = 1.0f - TerrainV6FastNoise.Smoothstep(halfSpan - 8.0f, halfSpan + 8.0f, diff);
+            float angMask = 1.0f - TerrainV6FastNoise.Smoothstep(halfSpan - 10.0f, halfSpan + 10.0f, diff);
             if (angMask <= 0f) return 0f;
 
-            float coastWave = TerrainV6FastNoise.FbmOpenSimplex2S(unchecked((int)planetSeed) ^ 0x434F5354, wx, wz, 1.0f / 145.0f, 3, 2.0f, 0.5f) * 32.0f;
+            // 远海深水区 (distCore > Radius + 88m) 必满足 distMask == 1，跳过三频海岸线噪声
+            if (distCore > oceanZone.Radius + 88.0f) return angMask;
+
+            // 三频自然海岸线：宏观海岬/海湾(±38m) + 中观弧湾/沙嘴(±13.5m) + 微观礁岩缺口(±3.8m)，彻底打破圆规圆弧！
+            float macroWave = TerrainV6FastNoise.FbmOpenSimplex2S(iSeed ^ 0x434F5354, wx, wz, 1.0f / 138.0f, 3, 2.0f, 0.5f) * 38.0f;
+            float mesoCove = TerrainV6FastNoise.OpenSimplex2S(iSeed ^ 0x434F5645, wx * (1.0f / 48.0f), wz * (1.0f / 48.0f)) * 13.5f;
+            float microInlet = TerrainV6FastNoise.OpenSimplex2S(iSeed ^ 0x494E4C54, wx * (1.0f / 18.0f), wz * (1.0f / 18.0f)) * 3.8f;
+            float coastWave = macroWave + mesoCove + microInlet;
+
+            // 正值向陆地凹进为宽缓金沙滩海湾，负值向海突出为礁岩海岬
+            outHeadland01 = TerrainV6FastNoise.Smoothstep(4.0f, -26.0f, macroWave + mesoCove * 0.65f);
             float edgeCoast = oceanZone.Radius + coastWave;
-            float distMask = TerrainV6FastNoise.QuinticSmoothstep(edgeCoast - 18.0f, edgeCoast + 18.0f, distCore);
+            float beachSpan = math.lerp(28.0f, 16.0f, outHeadland01);
+            float distMask = TerrainV6FastNoise.QuinticSmoothstep(edgeCoast - beachSpan, edgeCoast + beachSpan, distCore);
             return angMask * distMask;
         }
 

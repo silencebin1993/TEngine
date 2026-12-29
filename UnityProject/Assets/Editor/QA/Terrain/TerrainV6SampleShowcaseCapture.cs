@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using BinGames.Sim.TerrainGenV6;
 using BinGames.TerrainVisual.GenV6;
+using GameLogic.Campaign.Grid;
+using GameLogic.Campaign.Regions;
 using GameLogic.Terrain;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -68,11 +70,11 @@ namespace BinGames.Editor.QA.Terrain
             TerrainV6WorldPresenter presenter = null;
             var camGo = new GameObject("ShowcaseCam");
             var cam = camGo.AddComponent<Camera>();
-            cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = new Color(0.85f, 0.77f, 0.65f, 1f);
+            cam.clearFlags = CameraClearFlags.Skybox;
+            cam.backgroundColor = new Color(0.84f, 0.77f, 0.66f, 1f);
             cam.fieldOfView = 38f;
             cam.nearClipPlane = 0.5f;
-            cam.farClipPlane = 650f;
+            cam.farClipPlane = 720f;
             var uacd = cam.GetUniversalAdditionalCameraData();
             uacd.renderPostProcessing = true;
             uacd.renderShadows = true;
@@ -211,12 +213,39 @@ namespace BinGames.Editor.QA.Terrain
                 totalMagenta += CaptureViewSafe(cam, rt, readTex, bayLook, bayLook + bayCamOffset,
                     Path.Combine(OutputDir, "11_ocean_bay.png"), presenter, out _);
 
+                // ── 12：起伏坡地 9×9 贴地建造格线验证（含不可建 45° 警示斜纹） ──
+                Vector3 gridLook = LocateSlopedBuildGridSpot(plan, presenter);
+                SyncAndApplyDay(presenter, sun, cam, gridLook, true);
+                var prevHeightSampler = WorldTerrainOverlay.GenV6HeightSampler;
+                var prevBuildSampler = WorldTerrainOverlay.GenV6BuildableSampler;
+                WorldTerrainOverlay buildGridOverlay = null;
+                try
+                {
+                    WorldTerrainOverlay.GenV6HeightSampler = (wx, wz) => SampleRenderGroundY(presenter, wx, wz);
+                    WorldTerrainOverlay.GenV6BuildableSampler = (gx, gz) =>
+                    {
+                        ctx.Source.Sample(gx, gz, out byte tc, out _);
+                        return TerrainV6NavMeta.IsBuildable(tc);
+                    };
+                    buildGridOverlay = new WorldTerrainOverlay(root.transform, 0.55f, 0.03f, terrainView: false, localGrid: true);
+                    buildGridOverlay.GridLines = true;
+                    buildGridOverlay.UpdateLocalGridStandalone(new GridCell(Mathf.RoundToInt(gridLook.x), Mathf.RoundToInt(gridLook.z)));
+                    totalMagenta += CaptureViewSafe(cam, rt, readTex, gridLook, gridLook + new Vector3(-11f, 12.5f, -12f),
+                        Path.Combine(OutputDir, "12_build_grid_slope.png"), presenter, out _);
+                }
+                finally
+                {
+                    buildGridOverlay?.Dispose();
+                    WorldTerrainOverlay.GenV6HeightSampler = prevHeightSampler;
+                    WorldTerrainOverlay.GenV6BuildableSampler = prevBuildSampler;
+                }
+
                 // 切回原点汇总基准统计
                 SyncAndApplyDay(presenter, sun, cam, startLook, true);
 
                 string json = "{\n" +
                               $"  \"seed\": {ShowcaseSeed},\n" +
-                              $"  \"shots_count\": 11,\n" +
+                              $"  \"shots_count\": 12,\n" +
                               $"  \"active_chunks\": {presenter.ActiveChunkCount},\n" +
                               $"  \"active_buckets\": {presenter.Renderer.ActiveBucketCount},\n" +
                               $"  \"trim_instances\": {presenter.LastTrimInstanceCount},\n" +
@@ -237,7 +266,7 @@ namespace BinGames.Editor.QA.Terrain
                               "}\n";
                 File.WriteAllText(Path.Combine(OutputDir, "showcase_metrics.json"), json);
 
-                report = $"[Showcase] 完成 11 视角 1080p 截图至 {OutputDir} | chunks={presenter.ActiveChunkCount} | buckets={presenter.Renderer.ActiveBucketCount} | " +
+                report = $"[Showcase] 完成 12 视角 1080p 截图至 {OutputDir} | chunks={presenter.ActiveChunkCount} | buckets={presenter.Renderer.ActiveBucketCount} | " +
                          $"trims={presenter.LastTrimInstanceCount}, decals={presenter.LastDecalInstanceCount}, scatter={presenter.LastScatterInstanceCount}, ruins={presenter.LastRuinInstanceCount} | " +
                          $"magenta={totalMagenta} | dayLuma={lumDay:F3} | nightLuma={lumNight:F3} | nightEmissiveRatio={emissiveRatio:F3}";
                 return totalMagenta == 0;
@@ -257,27 +286,37 @@ namespace BinGames.Editor.QA.Terrain
         private static void SyncAndApplyDay(TerrainV6WorldPresenter presenter, Light sun, Camera cam, Vector3 focus, bool isDay)
         {
             presenter.SyncWindow(focus, 4, isDay ? 0.72f : 0.02f, 0.016f, true, sun);
-            ApplyAtmosphere(sun, cam, isDay);
+            presenter.Atmosphere.ApplyToScene(sun, cam, overrideFog: true, overrideSun: true, ambientScale: 1.0f);
+            Shader.SetGlobalFloat("_GlobalWetness", 0f);
+            Shader.SetGlobalFloat("_PL_Wetness", 0f);
+            Shader.SetGlobalFloat("_PL_Frost", 0f);
+            Shader.SetGlobalFloat("_GlobalSilenceDesaturation", 0f);
             Shader.SetGlobalVector("_TerrainViewOriginOffset", Vector4.zero);
         }
 
-        private static void ApplyAtmosphere(Light sun, Camera cam, bool isDay)
+        private static Vector3 LocateSlopedBuildGridSpot(TerrainV6MacroPlan plan, TerrainV6WorldPresenter presenter)
         {
-            sun.transform.rotation = isDay ? Quaternion.Euler(31f, 136f, 0f) : Quaternion.Euler(28f, 136f, 0f);
-            sun.color = isDay ? new Color(1.0f, 0.90f, 0.74f, 1f) : new Color(0.55f, 0.65f, 0.92f, 1f);
-            sun.intensity = isDay ? 2.05f : 0.42f;
-            sun.shadowStrength = isDay ? 0.62f : 0.72f;
-
-            RenderSettings.ambientSkyColor = isDay ? new Color(0.58f, 0.64f, 0.70f) : new Color(0.16f, 0.21f, 0.30f);
-            RenderSettings.ambientEquatorColor = isDay ? new Color(0.64f, 0.56f, 0.46f) : new Color(0.12f, 0.16f, 0.24f);
-            RenderSettings.ambientGroundColor = isDay ? new Color(0.36f, 0.30f, 0.24f) : new Color(0.08f, 0.10f, 0.15f);
-            RenderSettings.fogColor = isDay ? new Color(0.85f, 0.77f, 0.65f, 1f) : new Color(0.10f, 0.14f, 0.22f, 1f);
-            RenderSettings.fogStartDistance = 145f;
-            RenderSettings.fogEndDistance = 335f;
-
-            if (cam != null) cam.backgroundColor = RenderSettings.fogColor;
-            Shader.SetGlobalFloat("_GlobalWetness", 0f);
-            Shader.SetGlobalFloat("_GlobalSilenceDesaturation", 0f);
+            float bestScore = -1e6f;
+            float bx = 36f, bz = 24f;
+            for (int z = -90; z <= 90; z += 4)
+            {
+                for (int x = -90; x <= 90; x += 4)
+                {
+                    float dist = Mathf.Sqrt(x * x + z * z);
+                    if (dist < 24f || dist > 90f) continue;
+                    ContinuousTerrainSample s = TerrainV6ContinuousField.Sample(plan, x, z);
+                    if (s.WaterDepth > -0.25f || s.RoadMask > 0.25f) continue;
+                    if (s.SlopeGrade < 0.14f || s.SlopeGrade > 0.42f) continue;
+                    float score = 20f - Mathf.Abs(s.SlopeGrade - 0.26f) * 40f - dist * 0.05f;
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        bx = x;
+                        bz = z;
+                    }
+                }
+            }
+            return new Vector3(bx, SampleRenderGroundY(presenter, bx, bz), bz);
         }
 
         private static float SampleRenderGroundY(TerrainV6WorldPresenter presenter, float wx, float wz)

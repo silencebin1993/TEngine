@@ -21,11 +21,45 @@ namespace BinGames.Editor.TerrainVisual
     {
         public const string EarthRoot = "Assets/GameRes/Raw/Terrain/Planets/earth";
         public const string SlicesSourceDir = "Assets/GameRes/Art/Production~/terrain-v6-build/earth-slices";
+        public const string CatalogJsonPath = "Assets/GameRes/Art/Production~/terrain-v6-build/terrain_catalog.json";
         public const string ArtPackPath = EarthRoot + "/planet_earth_artpack.asset";
         public const string GroundShader = "BinGames/Terrain/PlanetGroundV6";
         public const string WaterShader = "BinGames/Terrain/PlanetWaterV6";
         public const string PropShader = "BinGames/Terrain/PlanetPropIndirectV6";
+        public const string FoliageShader = "BinGames/Terrain/PlanetFoliageV6";
         public const string DecalShader = "BinGames/Terrain/PlanetDecalV6";
+
+        [Serializable]
+        private sealed class CatalogColliderCircle
+        {
+            public float dx;
+            public float dz;
+            public float radius;
+        }
+
+        [Serializable]
+        private sealed class CatalogGeometry
+        {
+            public CatalogColliderCircle[] collider_circles;
+        }
+
+        [Serializable]
+        private sealed class CatalogItem
+        {
+            public string id;
+            public string slot_group;
+            public int archetype_index;
+            public string fbx_path;
+            public CatalogGeometry geometry;
+        }
+
+        [Serializable]
+        private sealed class TerrainCatalogData
+        {
+            public int schema_version;
+            public string planet_id;
+            public CatalogItem[] items;
+        }
 
         private static readonly string[] CliffFiles =
         {
@@ -101,7 +135,7 @@ namespace BinGames.Editor.TerrainVisual
             // 3. 烘焙 256x16 Point BiomeTerrainLut（raw byte 0..15 双层主/副切片混合）
             Texture2D lut = BuildEarthBiomeLut(EarthRoot + "/ter_earth_lut.asset");
 
-            // 4. 创建/更新 6 个 URP 材质（全部 enableInstancing=true）
+            // 4. 创建/更新 7 个 URP 材质（含草/植被专用 PlanetFoliageV6，全部 enableInstancing=true）
             Material groundMat = CreateOrUpdateMat(EarthRoot + "/ter_earth_ground_mat.mat", GroundShader, mat =>
             {
                 mat.SetTexture("_BiomeTerrainLut", lut);
@@ -126,37 +160,86 @@ namespace BinGames.Editor.TerrainVisual
                 mat.SetColor("_CliffAlbedoColor", new Color(0.640f, 0.515f, 0.405f, 1.0f));
                 mat.SetFloat("_MicroReliefAmplitude", 0.03f);
                 mat.SetFloat("_WaterLevelY", -0.45f);
+                // 新增粗砂颗粒、海滩拍岸潮湿带与连续程序化路肩车辙参数（对齐 PlanetGroundV6）
+                mat.SetFloat("_MicroGrainStrength", 1.05f);
+                mat.SetFloat("_MicroGrainScale", 13.5f);
+                mat.SetFloat("_BeachWetSwashWidth", 1.45f);
+                mat.SetFloat("_RoadShoulderWidth", 0.42f);
+                mat.SetFloat("_RoadRutStrength", 0.14f);
             });
 
             Material waterMat = CreateOrUpdateMat(EarthRoot + "/ter_earth_water_mat.mat", WaterShader, mat =>
             {
                 mat.SetFloat("_WaterLevelY", -0.45f);
-                mat.SetColor("_ShallowColor", new Color(0.22f, 0.52f, 0.60f, 0.72f));
-                mat.SetColor("_DeepColor", new Color(0.05f, 0.22f, 0.36f, 0.96f));
-                mat.SetColor("_ShoreFoamColor", new Color(0.84f, 0.86f, 0.84f, 0.40f));
-                mat.SetFloat("_ShoreTransparentDepth", 0.42f);
-                mat.SetFloat("_ShoreFoamStrength", 0.28f);
-                mat.SetFloat("_AbsorptionCoeff", 1.35f);
-                mat.SetFloat("_WaveScale", 0.62f);
-                mat.SetFloat("_WaveSpeed", 0.42f);
-                mat.SetFloat("_WaveNormalStrength", 0.24f);
-                mat.SetFloat("_SpecularPower", 48.0f);
+                mat.SetColor("_ShallowColor", new Color(0.14f, 0.37f, 0.43f, 0.66f));
+                mat.SetColor("_DeepColor", new Color(0.04f, 0.14f, 0.25f, 0.96f));
+                mat.SetFloat("_AbsorptionCoeff", 1.62f);
+                mat.SetFloat("_ShoreTransparentDepth", 0.46f);
+                mat.SetColor("_ShoreFoamColor", new Color(0.68f, 0.74f, 0.74f, 0.42f));
+                mat.SetFloat("_ShoreFoamWidth", 0.34f);
+                mat.SetFloat("_ShoreFoamStrength", 0.15f);
+                mat.SetFloat("_SwashWaveSpeed", 1.35f);
+                mat.SetFloat("_SwashFoamIntensity", 0.34f);
+                mat.SetFloat("_WetBandWidth", 0.58f);
+                mat.SetFloat("_WetBandDarken", 0.20f);
+                mat.SetFloat("_WaveScale", 0.52f);
+                mat.SetFloat("_WaveSpeed", 0.44f);
+                mat.SetFloat("_WaveNormalStrength", 0.18f);
+                mat.SetFloat("_WaveMicroScale", 2.85f);
+                mat.SetFloat("_WaveMicroStrength", 0.24f);
+                mat.SetFloat("_SpecRoughness", 0.055f);
+                mat.SetFloat("_SpecIntensity", 0.95f);
             });
 
             Texture2D cliffAlb = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Cliffs/ter_earth_cliff_trim_albedo.png");
             Texture2D cliffNrm = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Cliffs/ter_earth_cliff_trim_nrm.png");
             Texture2D cliffMs = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Cliffs/ter_earth_cliff_trim_ms_ao.png");
-            Material cliffMat = CreateOrUpdatePropMat(EarthRoot + "/ter_earth_cliff_trim_mat.mat", cliffAlb, cliffNrm, cliffMs, 0.14f, 0.01f, false, 0.78f);
+            Material cliffMat = CreateOrUpdatePropMat(
+                EarthRoot + "/ter_earth_cliff_trim_mat.mat", cliffAlb, cliffNrm, cliffMs,
+                0.14f, 0.01f, false, 0.78f, 0.95f, 0.85f, 0.06f);
 
             Texture2D ruinAlb = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Ruins/ter_earth_ruin_atlas_albedo.png");
             Texture2D ruinNrm = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Ruins/ter_earth_ruin_atlas_nrm.png");
             Texture2D ruinMs = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Ruins/ter_earth_ruin_atlas_ms_ao.png");
-            Material ruinMat = CreateOrUpdatePropMat(EarthRoot + "/ter_earth_ruin_mat.mat", ruinAlb, ruinNrm, ruinMs, 0.10f, 0.02f, false, 0.95f);
+            Material ruinMat = CreateOrUpdatePropMat(
+                EarthRoot + "/ter_earth_ruin_mat.mat", ruinAlb, ruinNrm, ruinMs,
+                0.10f, 0.02f, false, 0.90f, 0.65f, 0.72f, 0.06f);
 
             Texture2D propAlb = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Props/env_earth_props_albedo.png");
             Texture2D propNrm = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Props/env_earth_props_nrm.png");
             Texture2D propMs = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Props/env_earth_props_ms_ao.png");
-            Material propMat = CreateOrUpdatePropMat(EarthRoot + "/ter_earth_props_mat.mat", propAlb, propNrm, propMs, 0.16f, 0.03f, false, 0.35f);
+            Material propMat = CreateOrUpdatePropMat(
+                EarthRoot + "/ter_earth_props_mat.mat", propAlb, propNrm, propMs,
+                0.16f, 0.03f, false, 0.32f, 0.22f, 0.28f, 0.04f);
+
+            Material foliageMat = CreateOrUpdateMat(EarthRoot + "/ter_earth_foliage_mat.mat", FoliageShader, mat =>
+            {
+                if (propAlb != null) mat.SetTexture("_BaseMap", propAlb);
+                mat.SetColor("_BaseColor", new Color(0.98f, 1.0f, 0.94f, 1.0f));
+                if (propNrm != null) mat.SetTexture("_BumpMap", propNrm);
+                if (propMs != null) mat.SetTexture("_MetallicGlossMap", propMs);
+                mat.SetFloat("_UseMetallicGlossMap", propMs != null ? 1.0f : 0.0f);
+                mat.SetFloat("_Smoothness", 0.22f);
+                mat.SetFloat("_Metallic", 0.0f);
+                mat.SetFloat("_BumpScale", 0.85f);
+                mat.SetFloat("_AlphaClip", 0.0f);
+                mat.SetVector("_WindDirection", new Vector4(0.82f, 0.57f, 0.14f, 0.0f));
+                mat.SetFloat("_WindSpeed", 1.45f);
+                mat.SetFloat("_WindStrength", 0.14f);
+                mat.SetFloat("_FlutterSpeed", 4.2f);
+                mat.SetFloat("_FlutterStrength", 0.028f);
+                mat.SetFloat("_WindAnchorHeight", 0.12f);
+                mat.SetColor("_TranslucencyColor", new Color(0.64f, 0.78f, 0.24f, 1.0f));
+                mat.SetFloat("_TranslucencyStrength", 0.58f);
+                mat.SetFloat("_TranslucencyPower", 2.8f);
+                mat.SetColor("_CanopyTipTint", new Color(1.10f, 1.12f, 0.96f, 1.0f));
+                mat.SetFloat("_CanopyBaseShade", 0.78f);
+                mat.SetFloat("_VariationStrength", 0.16f);
+                mat.SetFloat("_GroundBlendHeight", 0.28f);
+                mat.SetFloat("_GroundBlendStrength", 0.34f);
+                mat.SetFloat("_WaterLevelY", -0.45f);
+                mat.EnableKeyword("_TERRAIN_INDIRECT_BUFFER");
+            });
 
             Texture2D decalAlb = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Decals/dcl_earth_atlas_albedo.png");
             Texture2D decalNrm = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Decals/dcl_earth_atlas_nrm.png");
@@ -182,20 +265,24 @@ namespace BinGames.Editor.TerrainVisual
             // 5. 生成 3x3 细分贴地 Decal Quad
             Mesh decalQuad = BuildSubdividedDecalQuad(EarthRoot + "/dcl_earth_quad_mesh.asset");
 
-            // 6. 载入 FBX 网格（7 断崖 + 4 废墟 + 8 散点）
-            Mesh[] cliffMeshes = LoadFirstMeshes(EarthRoot + "/Cliffs/", CliffFiles, log);
-            Mesh[] ruinMeshes = LoadFirstMeshes(EarthRoot + "/Ruins/", RuinFiles, log);
-            Mesh[] propMeshes = LoadFirstMeshes(EarthRoot + "/Props/", PropFiles, log);
+            // 6. 优先读取 terrain_catalog.json 装配 FBX 列表与碰撞圆（按 archetype_index 严格排序，失败时兜底旧硬编码）
+            TerrainCatalogData catalogData = TryLoadTerrainCatalog(CatalogJsonPath);
+            string[] cliffPaths = ResolveAssetPaths(catalogData, "cliff_rock", EarthRoot + "/Cliffs/", CliffFiles);
+            string[] ruinPaths = ResolveAssetPaths(catalogData, "ruin_stamp", EarthRoot + "/Ruins/", RuinFiles);
+            string[] propPaths = ResolveAssetPaths(catalogData, "scatter_prop", EarthRoot + "/Props/", PropFiles);
+            Mesh[] cliffMeshes = LoadFirstMeshesFromPaths(cliffPaths, log);
+            Mesh[] ruinMeshes = LoadFirstMeshesFromPaths(ruinPaths, log);
+            Mesh[] propMeshes = LoadFirstMeshesFromPaths(propPaths, log);
 
-            // 7. 读取废墟碰撞圆 JSON
-            Dictionary<string, Vector3[]> ruinCircles = LoadRuinColliders(EarthRoot + "/Ruins/env_earth_ruin_colliders.json");
+            // 7. 读取废墟碰撞圆（优先 terrain_catalog.json，其次 env_earth_ruin_colliders.json，最后硬编码兜底）
+            Dictionary<string, Vector3[]> ruinCircles = LoadRuinColliders(EarthRoot + "/Ruins/env_earth_ruin_colliders.json", catalogData);
 
             // 8. 装配 PlanetArtPack 与 LandmarkVisualCatalog
             var lmCatalog = LoadOrCreate<LandmarkVisualCatalog>(EarthRoot + "/ter_earth_landmarks.asset");
             lmCatalog.Entries = new LandmarkCatalogEntry[ruinMeshes.Length];
             for (int i = 0; i < ruinMeshes.Length; i++)
             {
-                string key = Path.GetFileNameWithoutExtension(RuinFiles[i]);
+                string key = Path.GetFileNameWithoutExtension(ruinPaths[i]);
                 ruinCircles.TryGetValue(key, out Vector3[] circles);
                 lmCatalog.Entries[i] = new LandmarkCatalogEntry
                 {
@@ -237,8 +324,8 @@ namespace BinGames.Editor.TerrainVisual
                 AmbientSkyColor = new Color(0.58f, 0.64f, 0.70f, 1.0f),
                 AmbientEquatorColor = new Color(0.64f, 0.56f, 0.46f, 1.0f),
                 AmbientGroundColor = new Color(0.36f, 0.30f, 0.24f, 1.0f),
-                FogLinearStart = 145f,
-                FogLinearEnd = 340f,
+                FogLinearStart = 115f,
+                FogLinearEnd = 420f,
                 AmbientDustAlpha = 0.10f,
             };
             pack.CliffTrimMaterial = cliffMat;
@@ -246,6 +333,7 @@ namespace BinGames.Editor.TerrainVisual
             pack.RuinStampMaterial = ruinMat;
             pack.RuinStampMeshes = ruinMeshes;
             pack.PropIndirectMaterial = propMat;
+            pack.FoliageIndirectMaterial = foliageMat;
             pack.ScatterArchetypeMeshes = propMeshes;
             pack.DecalAtlasMaterial = decalMat;
             pack.DecalQuadMesh = decalQuad;
@@ -363,16 +451,36 @@ namespace BinGames.Editor.TerrainVisual
             }
             arr.Apply(false, false);
 
-            // 若已有旧格式资产先删除重建，避免 CopySerialized 保留旧未压缩格式头
-            if (AssetDatabase.LoadAssetAtPath<Texture2DArray>(outPath) != null)
+            // 优先原地覆写现有 Texture2DArray 像素以保留 Unity .meta GUID；仅格式/尺寸/层数变化时重建
+            Texture2DArray existingArr = AssetDatabase.LoadAssetAtPath<Texture2DArray>(outPath);
+            Texture2DArray finalArr;
+            if (existingArr != null &&
+                existingArr.width == Size &&
+                existingArr.height == Size &&
+                existingArr.depth == Count &&
+                existingArr.graphicsFormat == arrFmt &&
+                existingArr.mipmapCount == mipCount)
             {
-                AssetDatabase.DeleteAsset(outPath);
+                EditorUtility.CopySerialized(arr, existingArr);
+                UnityEngine.Object.DestroyImmediate(arr);
+                EditorUtility.SetDirty(existingArr);
+                AssetDatabase.SaveAssetIfDirty(existingArr);
+                finalArr = existingArr;
             }
-            AssetDatabase.CreateAsset(arr, outPath);
-            AssetDatabase.ImportAsset(outPath, ImportAssetOptions.ForceUpdate);
+            else
+            {
+                if (existingArr != null)
+                {
+                    Debug.LogWarning($"[TerrainEarthArtPackBuilder] 切片阵列规格变化，执行重建: {outPath}");
+                    AssetDatabase.DeleteAsset(outPath);
+                }
+                AssetDatabase.CreateAsset(arr, outPath);
+                AssetDatabase.ImportAsset(outPath, ImportAssetOptions.ForceUpdate);
+                finalArr = AssetDatabase.LoadAssetAtPath<Texture2DArray>(outPath);
+            }
             long diskBytes = File.Exists(outPath) ? new FileInfo(outPath).Length : 0;
-            Debug.Log($"[TerrainEarthArtPackBuilder] BC7 Array saved: {outPath} | fmt={arr.graphicsFormat} | mips={mipCount} | built={built} | fileMB={diskBytes / (1024.0 * 1024.0):F2}");
-            return AssetDatabase.LoadAssetAtPath<Texture2DArray>(outPath);
+            Debug.Log($"[TerrainEarthArtPackBuilder] BC7 Array saved: {outPath} | fmt={finalArr.graphicsFormat} | mips={mipCount} | built={built} | fileMB={diskBytes / (1024.0 * 1024.0):F2}");
+            return finalArr;
         }
 
         private static Texture2D BuildEarthBiomeLut(string outPath)
@@ -445,7 +553,8 @@ namespace BinGames.Editor.TerrainVisual
 
         private static Material CreateOrUpdatePropMat(
             string path, Texture2D alb, Texture2D nrm, Texture2D msAo,
-            float smoothness, float metallic, bool alphaClip, float biomeOverlay)
+            float smoothness, float metallic, bool alphaClip, float biomeOverlay,
+            float groundBlendHeight, float groundBlendStrength, float groundContactAo)
         {
             return CreateOrUpdateMat(path, PropShader, mat =>
             {
@@ -462,9 +571,9 @@ namespace BinGames.Editor.TerrainVisual
                 mat.SetColor("_DesertDustColor", new Color(0.68f, 0.58f, 0.45f, 1.0f));
                 mat.SetColor("_TemperateMossColor", new Color(0.46f, 0.50f, 0.35f, 1.0f));
                 mat.SetColor("_JungleMossColor", new Color(0.32f, 0.40f, 0.25f, 1.0f));
-                mat.SetFloat("_GroundBlendHeight", 1.15f);
-                mat.SetFloat("_GroundBlendStrength", 0.92f);
-                mat.SetFloat("_GroundContactAO", 0.06f);
+                mat.SetFloat("_GroundBlendHeight", groundBlendHeight);
+                mat.SetFloat("_GroundBlendStrength", groundBlendStrength);
+                mat.SetFloat("_GroundContactAO", groundContactAo);
                 mat.SetFloat("_WaterLevelY", -0.45f);
                 mat.EnableKeyword("_TERRAIN_INDIRECT_BUFFER");
             });
@@ -544,12 +653,62 @@ namespace BinGames.Editor.TerrainVisual
             return m;
         }
 
-        private static Mesh[] LoadFirstMeshes(string dir, string[] files, List<string> log)
+        private static TerrainCatalogData TryLoadTerrainCatalog(string path)
         {
-            var res = new Mesh[files.Length];
-            for (int i = 0; i < files.Length; i++)
+            try
             {
-                string path = dir + files[i];
+                if (!File.Exists(path)) return null;
+                string raw = File.ReadAllText(path);
+                if (string.IsNullOrWhiteSpace(raw)) return null;
+                var data = JsonUtility.FromJson<TerrainCatalogData>(raw);
+                if (data == null || data.items == null || data.items.Length == 0) return null;
+                Debug.Log($"[TerrainEarthArtPackBuilder] 已加载 terrain_catalog.json（共 {data.items.Length} 项）");
+                return data;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[TerrainEarthArtPackBuilder] 解析 terrain_catalog.json 失败，回退硬编码兜底: {ex.Message}");
+                return null;
+            }
+        }
+
+        private static string[] ResolveAssetPaths(TerrainCatalogData catalog, string slotGroup, string fallbackDir, string[] fallbackFiles)
+        {
+            if (catalog != null && catalog.items != null)
+            {
+                var matched = new List<CatalogItem>();
+                foreach (var it in catalog.items)
+                {
+                    if (it != null && it.slot_group == slotGroup && !string.IsNullOrWhiteSpace(it.fbx_path))
+                    {
+                        matched.Add(it);
+                    }
+                }
+                if (matched.Count > 0)
+                {
+                    matched.Sort((a, b) => a.archetype_index.CompareTo(b.archetype_index));
+                    var res = new string[matched.Count];
+                    for (int i = 0; i < matched.Count; i++)
+                    {
+                        string rel = matched[i].fbx_path.Replace('\\', '/').TrimStart('/');
+                        res[i] = rel.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase)
+                            ? rel
+                            : "Assets/GameRes/" + rel;
+                    }
+                    return res;
+                }
+            }
+            var fb = new string[fallbackFiles.Length];
+            for (int i = 0; i < fallbackFiles.Length; i++) fb[i] = fallbackDir + fallbackFiles[i];
+            return fb;
+        }
+
+        private static Mesh[] LoadFirstMeshesFromPaths(string[] assetPaths, List<string> log)
+        {
+            var res = new Mesh[assetPaths.Length];
+            for (int i = 0; i < assetPaths.Length; i++)
+            {
+                string path = assetPaths[i];
                 UnityEngine.Object[] objs = AssetDatabase.LoadAllAssetsAtPath(path);
                 Mesh found = null;
                 foreach (UnityEngine.Object o in objs)
@@ -566,10 +725,32 @@ namespace BinGames.Editor.TerrainVisual
             return res;
         }
 
-        private static Dictionary<string, Vector3[]> LoadRuinColliders(string assetPath)
+        private static Dictionary<string, Vector3[]> LoadRuinColliders(string assetPath, TerrainCatalogData catalog = null)
         {
             var dict = new Dictionary<string, Vector3[]>(StringComparer.Ordinal);
-            // 直接使用精确核验过的 env_earth_ruin_colliders.json 数值（零外部 JSON 依赖）
+            // 1. 优先从 terrain_catalog.json 读取
+            if (catalog != null && catalog.items != null)
+            {
+                foreach (var it in catalog.items)
+                {
+                    if (it == null || it.slot_group != "ruin_stamp" || string.IsNullOrWhiteSpace(it.id)) continue;
+                    var list = it.geometry?.collider_circles;
+                    if (list == null || list.Length == 0) continue;
+                    var arr = new Vector3[list.Length];
+                    for (int i = 0; i < list.Length; i++)
+                    {
+                        arr[i] = new Vector3(list[i].dx, list[i].dz, list[i].radius);
+                    }
+                    dict[it.id] = arr;
+                }
+                if (dict.Count > 0)
+                {
+                    Debug.Log($"[TerrainEarthArtPackBuilder] 已从 terrain_catalog.json 读取 {dict.Count} 组废墟碰撞圆");
+                    return dict;
+                }
+            }
+            // 2. 兜底硬编码（当 JSON 缺失或解析失败时保证旧流程不崩）
+            Debug.LogWarning($"[TerrainEarthArtPackBuilder] 未从 catalog 读取到废墟碰撞圆，回退默认数值（参考 {assetPath}）");
             dict["env_earth_ruin_corner_shell_a"] = new[]
             {
                 new Vector3(-1.75f, 2.05f, 2.25f),

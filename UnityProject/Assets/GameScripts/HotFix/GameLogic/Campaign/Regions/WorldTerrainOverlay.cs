@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using BinGames.Presentation;
 using BinGames.Sim.WorldGen;
 using BinGames.TerrainVisual;
 using GameConfig.fg;
@@ -81,6 +82,29 @@ namespace GameLogic.Campaign.Regions
         private Texture2D _localGridTexture;
         private GridCell _localGridFocus;
         public const int LocalGridRadius = 4;
+
+        // GenV6 贴地 9x9 起伏建造格线零 GC 复用缓冲（遵循 BinGames.Presentation.BuildGridMesh 契约）
+        private GameObject _conformingGridGo;
+        private Mesh _conformingGridMesh;
+        private Material _conformingGridMat;
+        private readonly List<Vector3> _gridVerts = new List<Vector3>(4096);
+        private readonly List<Color32> _gridColors = new List<Color32>(4096);
+        private readonly List<int> _gridTris = new List<int>(6144);
+        private GridCell _conformingGridFocus;
+        private bool _hasConformingGridFocus;
+        private int _conformingGridMapRev = -1;
+
+        /// <summary>GenV6 运行时连续地形高度采样回调（由 TerrainV6WorldPresenter 挂接并在 Dispose 时归 null；独立于 S-40 PlLocalGridHook）。</summary>
+        public static Func<float, float, float> GenV6HeightSampler;
+        /// <summary>可选可建性查询回调（无 CampaignState 时供预览/验收场查询不可建斜纹）。</summary>
+        public static Func<int, int, bool> GenV6BuildableSampler;
+
+        /// <summary>供预览/验收场直接刷新贴地 9×9 建造格线（不依赖完整 CampaignState）。</summary>
+        public void UpdateLocalGridStandalone(GridCell focus)
+        {
+            if (_disposed || !_localGrid) return;
+            UpdateLocalGrid(null, focus);
+        }
 
         /// <summary>FG3-LOG-01：画不画格线；局部参考模式关闭时隐藏面片。普通视角恒不画。</summary>
         public bool GridLines { get; set; } = true;
@@ -240,12 +264,13 @@ namespace GameLogic.Campaign.Regions
         /// <summary>S-40 PL-TER-05：建造局部格线贴合微地形钩子（默认 null；返回 true 时隐藏原平面格线）。</summary>
         public static System.Func<GridCell, bool, bool> PlLocalGridHook;
 
-        /// <summary>建造参考只画鼠标附近的透明格线，不绘制地形底色、不加载区块。</summary>
-        private void UpdateLocalGrid(GridCell focus)
+        /// <summary>建造参考只画鼠标附近的透明格线，不绘制地形底色、不加载区块；GenV6 激活时自动切换 9×9 贴地起伏网格。</summary>
+        private void UpdateLocalGrid(CampaignState state, GridCell focus)
         {
             if (PlLocalGridHook != null && PlLocalGridHook(focus, GridLines))
             {
                 if (_localGridGo != null && _localGridGo.activeSelf) _localGridGo.SetActive(false);
+                if (_conformingGridGo != null && _conformingGridGo.activeSelf) _conformingGridGo.SetActive(false);
                 return;
             } // S-40 PL-TER-05
             if (!GridLines)
@@ -255,7 +280,23 @@ namespace GameLogic.Campaign.Regions
                     _localGridGo.SetActive(false);
                     Revision++;
                 }
+                if (_conformingGridGo != null && _conformingGridGo.activeSelf)
+                {
+                    _conformingGridGo.SetActive(false);
+                    Revision++;
+                }
                 return;
+            }
+
+            if (GenV6HeightSampler != null)
+            {
+                if (_localGridGo != null && _localGridGo.activeSelf) _localGridGo.SetActive(false);
+                UpdateConformingLocalGrid(state, focus);
+                return;
+            }
+            if (_conformingGridGo != null && _conformingGridGo.activeSelf)
+            {
+                _conformingGridGo.SetActive(false);
             }
             if (_localGridGo == null)
             {
@@ -298,6 +339,162 @@ namespace GameLogic.Campaign.Regions
                 Revision++;
             }
             _localGridGo.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(focus.X, _height, focus.Y));
+        }
+
+        /// <summary>
+        /// 按 PL-TER-05 BuildGridMesh 规范构建 9×9 贴地起伏建造格线（每格细分 4 段、y = 地表 + 0.025m、
+        /// 不可建格透明度 <= 0.20 并叠加 45° 警示斜纹，0 GC 复用缓冲，随 ViewOrigin 平移）。
+        /// </summary>
+        private void UpdateConformingLocalGrid(CampaignState state, GridCell focus)
+        {
+            if (_conformingGridGo == null)
+            {
+                _conformingGridGo = new GameObject("BuildLocalGridConforming");
+                _conformingGridGo.transform.SetParent(_parent, false);
+                var mf = _conformingGridGo.AddComponent<MeshFilter>();
+                var mr = _conformingGridGo.AddComponent<MeshRenderer>();
+                _conformingGridMesh = new Mesh { name = "BuildLocalGridConformingMesh" };
+                _conformingGridMesh.MarkDynamic();
+                mf.sharedMesh = _conformingGridMesh;
+                _conformingGridMat = new Material(Shader.Find("Sprites/Default")) { color = Color.white, name = "BuildLocalGridConformingMat" };
+                mr.sharedMaterial = _conformingGridMat;
+                mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                mr.receiveShadows = false;
+            }
+
+            HomeGridMap map = state != null ? HomeGridService.BoundMap(state) : null;
+            int mapRev = 0;
+            if (map != null)
+            {
+                ChunkAddress ca = GridMath.Address(focus, map.ChunkSize);
+                HomeGridMap.Chunk ch = map.TryGetLoaded(ca.ChunkX, ca.ChunkY);
+                if (ch != null) mapRev = ch.ContentRevision;
+            }
+
+            bool needRebuild = !_hasConformingGridFocus || _conformingGridFocus != focus || _conformingGridMapRev != mapRev;
+            if (!_conformingGridGo.activeSelf)
+            {
+                _conformingGridGo.SetActive(true);
+                Revision++;
+            }
+            _conformingGridGo.transform.position = BinGames.Sim.ViewOrigin.ToView(Vector3.zero);
+            if (!needRebuild) return;
+
+            _hasConformingGridFocus = true;
+            _conformingGridFocus = focus;
+            _conformingGridMapRev = mapRev;
+            Revision++;
+
+            const int rad = BuildGridMesh.GridRadius; // 4 -> 9x9
+            const int cells = BuildGridMesh.GridCells; // 9
+            const int segs = BuildGridMesh.SubSegments; // 4
+            const float yBias = BuildGridMesh.HeightOffset + 0.01f; // 0.03m 贴合连续起伏地表防穿模
+            const float lineHalfW = 0.028f;
+            const float hatchHalfW = 0.020f;
+
+            _gridVerts.Clear();
+            _gridColors.Clear();
+            _gridTris.Clear();
+
+            int minX = focus.X - rad;
+            int minZ = focus.Y - rad;
+            float invHalfSpan = 1.0f / (rad + 0.5f);
+
+            // 1. 逐格绘制贴合起伏地表的四边网格细带（每格细分 4 段，边缘平滑淡出，不可建格降透至 <= 0.20）
+            for (int dz = 0; dz < cells; dz++)
+            {
+                int cz = minZ + dz;
+                for (int dx = 0; dx < cells; dx++)
+                {
+                    int cx = minX + dx;
+                    bool buildable = IsCellBuildableForGrid(map, cx, cz);
+                    float normDist = Mathf.Max(Mathf.Abs(dx - rad), Mathf.Abs(dz - rad)) * invHalfSpan;
+                    float edgeFade = 1.0f - Mathf.SmoothStep(0.55f, 1.05f, normDist);
+                    float maxAlpha = buildable ? 0.78f : BuildGridMesh.UnbuildableMaxAlpha;
+                    byte a = (byte)Mathf.Clamp(Mathf.RoundToInt(maxAlpha * edgeFade * 255f), 0, 255);
+                    if (a < 4) continue;
+
+                    Color32 lineCol = buildable
+                        ? new Color32(195, 232, 244, a)
+                        : new Color32(236, 132, 118, a);
+
+                    float x0 = cx - 0.5f;
+                    float z0 = cz - 0.5f;
+                    EmitConformingStrip(x0, z0, x0 + 1f, z0, segs, lineHalfW, yBias, lineCol);
+                    EmitConformingStrip(x0, z0, x0, z0 + 1f, segs, lineHalfW, yBias, lineCol);
+                    if (dz == cells - 1) EmitConformingStrip(x0, z0 + 1f, x0 + 1f, z0 + 1f, segs, lineHalfW, yBias, lineCol);
+                    if (dx == cells - 1) EmitConformingStrip(x0 + 1f, z0, x0 + 1f, z0 + 1f, segs, lineHalfW, yBias, lineCol);
+
+                    // 不可建格叠加 45° 斜纹提示（遵循 PL-TER-05 BuildGridMesh 规范）
+                    if (!buildable)
+                    {
+                        byte ha = (byte)Mathf.Clamp(Mathf.RoundToInt(BuildGridMesh.UnbuildableMaxAlpha * 0.92f * edgeFade * 255f), 0, 255);
+                        var hatchCol = new Color32(242, 128, 112, ha);
+                        EmitConformingStrip(x0 + 0.14f, z0 + 0.14f, x0 + 0.86f, z0 + 0.86f, 2, hatchHalfW, yBias + 0.004f, hatchCol);
+                        EmitConformingStrip(x0 + 0.52f, z0 + 0.12f, x0 + 0.88f, z0 + 0.48f, 2, hatchHalfW, yBias + 0.004f, hatchCol);
+                        EmitConformingStrip(x0 + 0.12f, z0 + 0.52f, x0 + 0.48f, z0 + 0.88f, 2, hatchHalfW, yBias + 0.004f, hatchCol);
+                    }
+                }
+            }
+
+            _conformingGridMesh.Clear();
+            if (_gridVerts.Count > 0)
+            {
+                _conformingGridMesh.SetVertices(_gridVerts);
+                _conformingGridMesh.SetColors(_gridColors);
+                _conformingGridMesh.SetTriangles(_gridTris, 0, true);
+                _conformingGridMesh.RecalculateBounds();
+            }
+        }
+
+        private void EmitConformingStrip(float ax, float az, float bx, float bz, int segs, float halfW, float yBias, Color32 col)
+        {
+            Func<float, float, float> sampler = GenV6HeightSampler;
+            if (sampler == null) return;
+            float dx = bx - ax;
+            float dz = bz - az;
+            float len = Mathf.Sqrt(dx * dx + dz * dz);
+            if (len < 1e-4f) return;
+            float px = -dz / len * halfW;
+            float pz = dx / len * halfW;
+
+            int baseVert = _gridVerts.Count;
+            for (int i = 0; i <= segs; i++)
+            {
+                float t = i / (float)segs;
+                float x = ax + dx * t;
+                float z = az + dz * t;
+                float y = sampler(x, z) + yBias;
+                _gridVerts.Add(new Vector3(x - px, y, z - pz));
+                _gridVerts.Add(new Vector3(x + px, y, z + pz));
+                _gridColors.Add(col);
+                _gridColors.Add(col);
+            }
+            for (int i = 0; i < segs; i++)
+            {
+                int v0 = baseVert + i * 2;
+                _gridTris.Add(v0);
+                _gridTris.Add(v0 + 2);
+                _gridTris.Add(v0 + 3);
+                _gridTris.Add(v0);
+                _gridTris.Add(v0 + 3);
+                _gridTris.Add(v0 + 1);
+            }
+        }
+
+        private static bool IsCellBuildableForGrid(HomeGridMap map, int x, int z)
+        {
+            if (map == null)
+            {
+                return GenV6BuildableSampler == null || GenV6BuildableSampler(x, z);
+            }
+            ChunkAddress ca = GridMath.Address(new GridCell(x, z), map.ChunkSize);
+            HomeGridMap.Chunk chunk = map.TryGetLoaded(ca.ChunkX, ca.ChunkY);
+            if (chunk == null) return true;
+            int idx = ca.LocalY * map.ChunkSize + ca.LocalX;
+            if (chunk.Occupancy[idx] != 0) return false;
+            byte code = chunk.Terrain[idx];
+            return BinGames.Sim.TerrainGenV6.TerrainV6NavMeta.IsBuildable(code);
         }
 
         /// <summary>占位用的平面网格（区块边长 × 区块边长，原点在区块左下角格的左下角，与起伏网格同一坐标系）。</summary>
@@ -348,7 +545,7 @@ namespace GameLogic.Campaign.Regions
             }
             if (_localGrid)
             {
-                UpdateLocalGrid(focus);
+                UpdateLocalGrid(state, focus);
                 return;
             }
             HomeGridMap map = HomeGridService.MapFor(state);
@@ -934,6 +1131,12 @@ namespace GameLogic.Campaign.Regions
             _localGridGo = null;
             SafeDestroy(_localGridTexture);
             _localGridTexture = null;
+            SafeDestroy(_conformingGridGo);
+            _conformingGridGo = null;
+            SafeDestroy(_conformingGridMesh);
+            _conformingGridMesh = null;
+            SafeDestroy(_conformingGridMat);
+            _conformingGridMat = null;
             ReleaseRetired(all: true);
             foreach (Tile t in _tiles.Values)
             {

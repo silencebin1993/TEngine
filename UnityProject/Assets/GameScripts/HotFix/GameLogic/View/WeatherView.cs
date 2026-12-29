@@ -30,6 +30,11 @@ namespace GameLogic.View
         private static bool _fogApplied;
         private static float _lastDensity = -1f;
         private static float _lastRate = -1f;
+        private static readonly int PropGlobalWetness = Shader.PropertyToID("_GlobalWetness");
+        private static readonly int PropPlWetness = Shader.PropertyToID("_PL_Wetness");
+        private static readonly int PropPlFrost = Shader.PropertyToID("_PL_Frost");
+        private static float _lastWetness = -1f;
+        private static float _lastFrost = -1f;
 
         /// <summary>当前画面强度（0～1：设置 × 淡入淡出；晴 / 不在家园 = 0）。自检读。</summary>
         public static float Strength { get; private set; }
@@ -37,6 +42,10 @@ namespace GameLogic.View
         public static string Kind { get; private set; } = WeatherService.Clear;
         /// <summary>当前写进场景的雾浓度（自检读：沙暴最浓，强度设置会改变它）。</summary>
         public static float FogDensity { get; private set; }
+        /// <summary>当前写进 Shader 的天气地表湿润度（酸雨 > 0，供 GenV6/PL 统一消费）。</summary>
+        public static float AppliedWetness { get; private set; }
+        /// <summary>当前写进 Shader 的寒潮朝上面白霜强度（寒潮 > 0，供 GenV6/PL 统一消费）。</summary>
+        public static float AppliedFrost { get; private set; }
         /// <summary>当前粒子发射率（每秒；自检读）。</summary>
         public static float EmissionRate { get; private set; }
         public static int ApplyCount { get; private set; }
@@ -74,14 +83,34 @@ namespace GameLogic.View
             return (float)Math.Max(0.0, Math.Min(1.0, Math.Min(inF, outF)));
         }
 
-        /// <summary>按天气与强度写雾与粒子（自检直接调）。</summary>
+        /// <summary>按天气与强度写雾、粒子与统一干湿/寒霜全局着色器参数（自检直接调）。</summary>
         public static void Apply(string kind, float strength)
         {
             strength = Mathf.Clamp01(strength);
             Kind = kind ?? WeatherService.Clear;
             Strength = Kind == WeatherService.Clear ? 0f : strength;
             ApplyFog();
+            ApplySurfaceWeatherGlobals();
             ApplyParticles();
+        }
+
+        private static void ApplySurfaceWeatherGlobals()
+        {
+            float wet = Kind == WeatherService.AcidRain ? Mathf.Clamp01(Strength * 0.85f) : 0f;
+            float frost = Kind == WeatherService.ColdSnap ? Mathf.Clamp01(Strength * 0.85f) : 0f;
+            if (Mathf.Abs(wet - _lastWetness) > 1e-4f)
+            {
+                _lastWetness = wet;
+                AppliedWetness = wet;
+                Shader.SetGlobalFloat(PropGlobalWetness, wet);
+                Shader.SetGlobalFloat(PropPlWetness, wet);
+            }
+            if (Mathf.Abs(frost - _lastFrost) > 1e-4f)
+            {
+                _lastFrost = frost;
+                AppliedFrost = frost;
+                Shader.SetGlobalFloat(PropPlFrost, frost);
+            }
         }
 
         private static void ApplyFog()
@@ -295,6 +324,13 @@ namespace GameLogic.View
         public static void ResetForTests()
         {
             Apply(WeatherService.Clear, 0f);
+            _lastWetness = -1f;
+            _lastFrost = -1f;
+            AppliedWetness = 0f;
+            AppliedFrost = 0f;
+            Shader.SetGlobalFloat(PropGlobalWetness, 0f);
+            Shader.SetGlobalFloat(PropPlWetness, 0f);
+            Shader.SetGlobalFloat(PropPlFrost, 0f);
             if (_root != null)
             {
                 UnityEngine.Object.DestroyImmediate(_root);

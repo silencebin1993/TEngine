@@ -79,9 +79,9 @@ namespace BinGames.Editor.QA.Terrain
             RenderSettings.ambientGroundColor = new Color(0.36f, 0.30f, 0.24f);
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Linear;
-            RenderSettings.fogColor = new Color(0.85f, 0.77f, 0.65f, 1f);
-            RenderSettings.fogStartDistance = 145f;
-            RenderSettings.fogEndDistance = 335f;
+            RenderSettings.fogColor = new Color(0.84f, 0.77f, 0.66f, 1f);
+            RenderSettings.fogStartDistance = 115f;
+            RenderSettings.fogEndDistance = 420f;
 
             var sunGo = new GameObject("下午日光");
             var sun = sunGo.AddComponent<Light>();
@@ -98,11 +98,11 @@ namespace BinGames.Editor.QA.Terrain
             var camGo = new GameObject("Main Camera");
             camGo.tag = "MainCamera";
             var cam = camGo.AddComponent<Camera>();
-            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.clearFlags = CameraClearFlags.Skybox;
             cam.backgroundColor = RenderSettings.fogColor;
             cam.fieldOfView = 40f;
             cam.nearClipPlane = 0.5f;
-            cam.farClipPlane = 650f;
+            cam.farClipPlane = 720f;
             var uacd = cam.GetUniversalAdditionalCameraData();
             uacd.renderPostProcessing = true;
             uacd.renderShadows = true;
