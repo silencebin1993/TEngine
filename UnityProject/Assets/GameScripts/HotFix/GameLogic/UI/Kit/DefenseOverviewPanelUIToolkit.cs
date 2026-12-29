@@ -73,6 +73,7 @@ namespace GameLogic.UI.Kit
 
         protected override string UxmlLocation => "DefenseOverviewPanel";
         protected override int SortingOrder => Order;
+        protected override bool LazyLoad => true;
 
         // ── 自检读点 ──
         public bool PanelVisible => _root != null && !_root.ClassListContains("uk-hidden");
@@ -128,6 +129,7 @@ namespace GameLogic.UI.Kit
             if (Instance == null || Instance._root == null)
             {
                 _pendingOpen = true;
+                Instance?.EnsureLoaded();
                 return;
             }
             Instance.SetOpen(true);
@@ -136,7 +138,14 @@ namespace GameLogic.UI.Kit
         public static void Close()
         {
             _pendingOpen = false;
-            Instance?.SetOpen(false);
+            if (Instance != null)
+            {
+                Instance.ClearPendingChildParent();
+                if (IsOpen || Instance.IsReady)
+                {
+                    Instance.SetOpen(false);
+                }
+            }
         }
 
         public static void Toggle()
@@ -573,14 +582,14 @@ namespace GameLogic.UI.Kit
             switch (r.Kind)
             {
                 case DefenseRowKind.Turret:
-                    UiEscapeStack.OpenChild(this, () => TurretPanelUIToolkit.Open(r.Id));
+                    UiKitPanelHost.OpenChildPanel(this, TurretPanelUIToolkit.Instance, () => TurretPanelUIToolkit.Open(r.Id));
                     return true;
                 case DefenseRowKind.Trap:
                 case DefenseRowKind.Shield:
-                    UiEscapeStack.OpenChild(this, () => DefensePanelUIToolkit.Open(r.Id));
+                    UiKitPanelHost.OpenChildPanel(this, DefensePanelUIToolkit.Instance, () => DefensePanelUIToolkit.Open(r.Id));
                     return true;
                 default:
-                    UiEscapeStack.OpenChild(this, () => RosterPanelUIToolkit.OpenDetail(r.LogicId));
+                    UiKitPanelHost.OpenChildPanel(this, RosterPanelUIToolkit.Instance, () => RosterPanelUIToolkit.OpenDetail(r.LogicId));
                     return true;
             }
         }

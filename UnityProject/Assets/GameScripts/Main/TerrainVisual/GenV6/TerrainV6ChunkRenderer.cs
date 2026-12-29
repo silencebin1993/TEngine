@@ -110,6 +110,7 @@ namespace BinGames.TerrainVisual.GenV6
         private ITerrainVisualTheme _theme;
         private string _planetId = "earth";
         private bool _whiteTideRevealed;
+        private Vector3 _viewOriginOffset;
         private bool _disposed;
 
         // 现成细节贴图与悬崖 3D 岩石实例化资源（向后兼容旧链路）
@@ -123,6 +124,7 @@ namespace BinGames.TerrainVisual.GenV6
 
         /// <summary>区块原点相对格心整数坐标的全局对齐偏移（与现网格角 ±0.5m 及地表基准略低于 y=0 对齐）。</summary>
         public Vector3 OriginOffset { get; set; } = new Vector3(-0.5f, -0.04f, -0.5f);
+        public Vector3 ViewOriginOffset => _viewOriginOffset;
 
         public int ActiveChunkCount => _active.Count;
         public int ActivePropCount => _buckets[0].ActiveCount;
@@ -249,6 +251,12 @@ namespace BinGames.TerrainVisual.GenV6
             return slot;
         }
 
+        /// <summary>开启控制图池批上传作用域（与 FlushControlBatch 成对使用，每帧最多触发 1 次 Texture2DArray.Apply）。</summary>
+        public void BeginControlBatch() => _controlPool.BeginBatch();
+
+        /// <summary>提交本帧所有已变更切片的控制图与权重图至 GPU。</summary>
+        public void FlushControlBatch() => _controlPool.FlushDirty();
+
         public void SetSlotWaterVisible(RenderSlot slot, bool visible)
         {
             if (slot == null) return;
@@ -256,6 +264,17 @@ namespace BinGames.TerrainVisual.GenV6
             if (slot.WaterGo != null && slot.WaterGo.activeSelf != visible)
             {
                 slot.WaterGo.SetActive(visible);
+            }
+        }
+
+        /// <summary>按区块是否含陡崖/高地障碍动态切换地表投射阴影（平地纯平面免除冗余 ShadowCaster Pass）。</summary>
+        public void SetSlotGroundShadowCasting(RenderSlot slot, bool castShadows)
+        {
+            if (slot?.GroundRenderer == null) return;
+            ShadowCastingMode want = castShadows ? ShadowCastingMode.On : ShadowCastingMode.Off;
+            if (slot.GroundRenderer.shadowCastingMode != want)
+            {
+                slot.GroundRenderer.shadowCastingMode = want;
             }
         }
 
@@ -273,6 +292,7 @@ namespace BinGames.TerrainVisual.GenV6
         /// <summary>每帧 O(1) 同步浮动原点偏移至所有间接实例化 Shader（避免 ViewOrigin 漂移重传 GPU 缓冲）。</summary>
         public void SetViewOriginOffset(Vector3 viewOriginOffset)
         {
+            _viewOriginOffset = viewOriginOffset;
             Shader.SetGlobalVector(PropViewOriginOffset, new Vector4(viewOriginOffset.x, viewOriginOffset.y, viewOriginOffset.z, 0f));
         }
 
@@ -391,6 +411,19 @@ namespace BinGames.TerrainVisual.GenV6
             for (int i = 0; i < MaxIndirectBuckets; i++)
             {
                 _buckets[i].Clear();
+            }
+        }
+
+        /// <summary>仅刷新所有活跃间接桶的视锥包围盒（零 GPU SetData 上传，适配相机/ViewOrigin 平移）。</summary>
+        public void UpdateAllActiveBucketBounds(Bounds bounds)
+        {
+            if (_disposed) return;
+            for (int i = 0; i < MaxIndirectBuckets; i++)
+            {
+                if (_buckets[i].ActiveCount > 0)
+                {
+                    _buckets[i].Bounds = bounds;
+                }
             }
         }
 

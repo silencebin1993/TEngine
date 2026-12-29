@@ -73,6 +73,7 @@ namespace GameLogic.View.Presentation.Audio
         private static float _userMusicVolume = 1f;
         private static float _userSfxVolume = 1f;
         private static Transform _root;
+        private static Camera _cachedCamera;
 
         public static int DroppedCount { get; private set; }
         public static int StolenCount { get; private set; }
@@ -173,13 +174,26 @@ namespace GameLogic.View.Presentation.Audio
             return Mathf.Clamp(centered, -1f, 1f);
         }
 
+        internal static void SetCamera(Camera cam)
+        {
+            if (cam != null)
+            {
+                _cachedCamera = cam;
+            }
+        }
+
         public static float ComputePanForWorld(Vector3? worldPos)
         {
             if (!worldPos.HasValue)
             {
                 return 0f;
             }
-            Camera cam = Camera.main;
+            Camera cam = _cachedCamera;
+            if (cam == null)
+            {
+                cam = Camera.main;
+                _cachedCamera = cam;
+            }
             if (cam == null)
             {
                 return 0f;
@@ -440,6 +454,7 @@ namespace GameLogic.View.Presentation.Audio
 
         public void Tick(in PresentationFrame frame)
         {
+            PresentationAudio.SetCamera(frame.Camera);
             if (frame.Paused) return;
             PresentationAudio.Tick(frame.GameDt);
         }

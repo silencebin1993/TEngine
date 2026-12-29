@@ -16,6 +16,7 @@ namespace Procedure
     public class ProcedurePreload : ProcedureBase
     {
         private float _progress = 0f;
+        private int _lastReportedPercent = -1;
 
         private readonly Dictionary<string, bool> _loadedFlag = new Dictionary<string, bool>();
 
@@ -43,6 +44,7 @@ namespace Procedure
             base.OnEnter(procedureOwner);
 
             _loadedFlag.Clear();
+            _lastReportedPercent = -1;
 
             LauncherMgr.ShowUI<LoadUpdateUI>(LaunchText.Format("launch.preload.progress_0", 0));
 
@@ -73,21 +75,35 @@ namespace Procedure
 
             if (_loadedFlag.Count != 0)
             {
-                LauncherMgr.ShowUI<LoadUpdateUI>(LaunchText.Format("launch.preload.progress_0", (float)loadCount / totalCount * 100));
+                float ratio = (float)loadCount / totalCount;
+                int percentInt = Mathf.FloorToInt(ratio * 100f);
+                if (percentInt != _lastReportedPercent)
+                {
+                    _lastReportedPercent = percentInt;
+                    LauncherMgr.ShowUI<LoadUpdateUI>(LaunchText.Format("launch.preload.progress_0", ratio * 100f));
+                }
             }
             else
             {
                 LauncherMgr.RefreshProgress(_progress);
 
-                string progressStr = $"{_progress * 100:f1}";
-
                 if (Math.Abs(_progress - 1f) < 0.001f)
                 {
-                    LauncherMgr.ShowUI<LoadUpdateUI>(LaunchText.Get("launch.preload.done"));
+                    if (_lastReportedPercent != 100)
+                    {
+                        _lastReportedPercent = 100;
+                        LauncherMgr.ShowUI<LoadUpdateUI>(LaunchText.Get("launch.preload.done"));
+                    }
                 }
                 else
                 {
-                    LauncherMgr.ShowUI<LoadUpdateUI>(LaunchText.Format("launch.preload.progress_0", progressStr));
+                    int percentInt = Mathf.FloorToInt(_progress * 100f);
+                    if (percentInt != _lastReportedPercent)
+                    {
+                        _lastReportedPercent = percentInt;
+                        string progressStr = $"{_progress * 100:f1}";
+                        LauncherMgr.ShowUI<LoadUpdateUI>(LaunchText.Format("launch.preload.progress_0", progressStr));
+                    }
                 }
             }
 

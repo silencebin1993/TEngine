@@ -516,30 +516,31 @@ namespace GameLogic.Stage
             // FG0-ARCH-01：先推进世界模拟并更新当前帧 (Ticks, StepAlpha)，再驱动视图/FrameRender 与 PL 表现，消除 1 帧位置-信号错位导致的 IK/Rig 抖动。
             WorldSimulation.Frame(Time.unscaledDeltaTime);
             _director.Update(dt);
+            bool inWorld = Campaign.CampaignSession.Current != null && AnyRegionActive;
             // FG7-ENV-01（FGR-ENV-003）：昼夜光照（只改场景光照，不碰界面；O(1)，亮度不变的帧不写）。不在世界里时恢复场景原光照。
-            View.DayNightLighting.Tick(AnyRegionActive && Campaign.CampaignSession.Current != null);
+            View.DayNightLighting.Tick(inWorld);
             // FG7-ENV-03：天气画面（雨 / 沙 / 雪粒子、沙暴雾）与顶棚（建造视图半透明、可隐藏）。纯表现，每帧 O(1)，顶棚网格只在变化时重建。
-            View.WeatherView.Tick(AnyRegionActive && Campaign.CampaignSession.Current != null);
-            View.RoofView.Tick(AnyRegionActive && Campaign.CampaignSession.Current != null);
+            View.WeatherView.Tick(inWorld);
+            View.RoofView.Tick(inWorld);
             // PL-INF-01：PL 表现宿主（总开关 pl.host，合主线默认关）。先判 Current：主菜单里 AnyRegionActive 会枚举 SortedDictionary（每次分配）。
-            View.Presentation.PresentationHostBridge.Tick(Campaign.CampaignSession.Current != null && AnyRegionActive);
+            View.Presentation.PresentationHostBridge.Tick(inWorld);
             // FG6-DEF-08（FGR-DEF-053）：突袭预警请求的自动存档在帧末执行（不在模拟步中间写盘）；核心被摧毁后不再存。
             Campaign.Defense.RaidResultService.FrameUpdate();
             // FG15-SYS-01（FGR-SYS-002）：静默夜开始时的自动存档同样在帧末；后台写盘的结果（失败提示）每帧取一次；真实游玩时长按真实时间累计。
             Campaign.Env.SilentNightService.FrameUpdate();
             Campaign.CampaignSaveService.PumpBackgroundResults();
-            Campaign.CampaignSaveService.TickRealPlay(Time.unscaledDeltaTime, AnyRegionActive && Campaign.CampaignSession.Current != null, IsWorldPaused);
+            Campaign.CampaignSaveService.TickRealPlay(Time.unscaledDeltaTime, inWorld, IsWorldPaused);
             // ER8-CONTENT-01：音量设置同步、音效预加载、字幕条过期；UI 缩放设置作用到界面。
             // 主菜单里也要跑（设置面板在那里）。
             Campaign.Feedback.FeedbackCues.Tick();
             // FG15-UX-01：失焦暂停 / 静音（FG00 B09）、显示设置 15 秒确认倒数（真实时间）、自动存档间隔（真实时间，世界运行且未暂停时累计）。
             // FG15-SYS-04：Steam 覆盖层打开时按失焦处理（失焦暂停 / 静音同一套设置）。
             Settings.FocusPolicy.Tick(Application.isFocused && !Campaign.Platform.PlatformServices.OverlayActive);
-            Campaign.Platform.PlatformServices.Tick(Time.unscaledDeltaTime, Campaign.CampaignSession.Current, AnyRegionActive);
+            Campaign.Platform.PlatformServices.Tick(Time.unscaledDeltaTime, Campaign.CampaignSession.Current, inWorld);
             Settings.DisplayModeService.Tick();
-            Campaign.IntervalAutoSave.Tick(Time.unscaledDeltaTime, AnyRegionActive && Campaign.CampaignSession.Current != null, IsWorldPaused);
+            Campaign.IntervalAutoSave.Tick(Time.unscaledDeltaTime, inWorld, IsWorldPaused);
             // FG6-DEF-06：预警 / 突袭的音乐层与提示音（只在阶段变化时调音频模块；离开世界时回到平静）。
-            Campaign.Feedback.RaidAudioDirector.Tick(Campaign.CampaignSession.Current, AnyRegionActive, Time.unscaledDeltaTime);
+            Campaign.Feedback.RaidAudioDirector.Tick(Campaign.CampaignSession.Current, inWorld, Time.unscaledDeltaTime);
             // FG0-UX-01：通知中心——弹出条过期、跟随战役切换重新绑定历史（主菜单里也要跑：回菜单时清空）。
             GameLogic.Notifications.NotificationCenter.Tick();
             Settings.UiScaleApplier.Tick();

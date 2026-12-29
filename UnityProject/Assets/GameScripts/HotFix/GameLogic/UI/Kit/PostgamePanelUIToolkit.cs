@@ -46,6 +46,7 @@ namespace GameLogic.UI.Kit
 
         protected override string UxmlLocation => "PostgamePanel";
         protected override int SortingOrder => Order;
+        protected override bool LazyLoad => true;
 
         // ── 自检 / 冒烟读点 ──
         public bool PanelVisible => _root != null && !_root.ClassListContains("uk-hidden");
@@ -97,6 +98,7 @@ namespace GameLogic.UI.Kit
             {
                 _pendingOpen = true;
                 _pendingIntro = intro;
+                Instance?.EnsureLoaded();
                 return;
             }
             if (IsOpen)
@@ -110,7 +112,14 @@ namespace GameLogic.UI.Kit
         public static void Close()
         {
             _pendingOpen = false;
-            Instance?.SetOpen(false, false);
+            if (Instance != null)
+            {
+                Instance.ClearPendingChildParent();
+                if (IsOpen || Instance.IsReady)
+                {
+                    Instance.SetOpen(false, false);
+                }
+            }
         }
 
         protected override void OnReady(VisualElement root)

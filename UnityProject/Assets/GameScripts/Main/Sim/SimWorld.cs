@@ -63,6 +63,7 @@ namespace BinGames.Sim
 
         // ── 槽位管理 ──
         private NativeList<int> _freeSlots;
+        private NativeParallelHashMap<SimEntityId, int> _entityToSlot;
         private int _unitCount;
         private int _projectileCursor;
         private ulong _nextEntityId;
@@ -203,6 +204,7 @@ namespace BinGames.Sim
             _zoneCursor = 0;
 
             _freeSlots = new NativeList<int>(cap, A);
+            _entityToSlot = new NativeParallelHashMap<SimEntityId, int>(cap, A);
             _pendingDeaths = new NativeList<int>(256, A);
             _hitEvents = new NativeList<HitEvent>(math.max(64, cfg.MaxHitEventsPerFrame), A);
             _deathEvents = new NativeArray<DeathEvent>(math.max(64, cfg.MaxDeathEventsPerFrame), A);
@@ -247,6 +249,7 @@ namespace BinGames.Sim
             _logicId[SimConst.PlayerIndex] = 0;
             _visualId[SimConst.PlayerIndex] = 0;
             _entityId[SimConst.PlayerIndex] = AllocateEntityId();
+            _entityToSlot[_entityId[SimConst.PlayerIndex]] = SimConst.PlayerIndex;
             _intentSource[SimConst.PlayerIndex] = (byte)IntentSource.Player;
             _intentSourceBeforePlayer[SimConst.PlayerIndex] = (byte)IntentSource.AI;
             _unitIntents[SimConst.PlayerIndex] = UnitIntent.Idle(
@@ -788,15 +791,12 @@ namespace BinGames.Sim
 
         private bool TryFindUnit(SimEntityId entityId, out int unitIndex)
         {
-            if (_created && entityId.IsValid)
+            if (_created && entityId.IsValid && _entityToSlot.IsCreated &&
+                _entityToSlot.TryGetValue(entityId, out unitIndex))
             {
-                for (int i = 0; i < _unitCount; i++)
+                if (unitIndex >= 0 && unitIndex < _unitCount && _entityId[unitIndex] == entityId)
                 {
-                    if (_entityId[i] == entityId)
-                    {
-                        unitIndex = i;
-                        return true;
-                    }
+                    return true;
                 }
             }
 
@@ -1233,7 +1233,22 @@ namespace BinGames.Sim
                 ArenaHalf = _cfg.ArenaHalfExtent,
                 OwnerPos = controlledPos,
             };
-            proj.Schedule(_projectiles.Length, 32, default).Complete();
+            // 投射物与持续区域互无写入冲突，并行调度并合并为一个等待屏障。
+            JobHandle projHandle = proj.Schedule(_projectiles.Length, 32, default);
+
+            // 持续区域：跟随宿主 / 外扩 / 到点跳伤。产出的伤害与弹体伤害并入同一批
+            // DamageRequest，走既有 JobDamage 结算——区域杀敌同样会走击杀奖励与卡牌 OnKill。
+            var zone = new JobZone
+            {
+                Zones = _zones,
+                Position = _position,
+                Alive = _alive,
+                UnitCount = _unitCount,
+                DamageOut = _zoneDamage.AsParallelWriter(),
+                Dt = dt,
+            };
+            JobHandle zoneHandle = zone.Schedule(_zones.Length, 32, default);
+            JobHandle.CombineDependencies(projHandle, zoneHandle).Complete();
 
             // combat-primitive-overhaul：Job 产出的二级弹体（分裂/回旋）在主线程落槽。
             // 本帧生成、下一帧才推进——与命令缓冲里的弹体同一时序，不需要额外补偿。
@@ -1252,19 +1267,6 @@ namespace BinGames.Sim
                 }
             }
 
-            // 持续区域：跟随宿主 / 外扩 / 到点跳伤。产出的伤害与弹体伤害并入同一批
-            // DamageRequest，走既有 JobDamage 结算——区域杀敌同样会走击杀奖励与卡牌 OnKill。
-            var zone = new JobZone
-            {
-                Zones = _zones,
-                Position = _position,
-                Alive = _alive,
-                UnitCount = _unitCount,
-                DamageOut = _zoneDamage.AsParallelWriter(),
-                Dt = dt,
-            };
-            zone.Schedule(_zones.Length, 32, default).Complete();
-
             // 汇总伤害请求：命令缓冲里的 + 投射物产生的 + 持续区域产生的
             for (int i = 0; i < cmds.Damages.Length; i++)
             {
@@ -1279,6 +1281,7 @@ namespace BinGames.Sim
                 _damageScratch.Add(zr);
             }
 
+            JobHandle dmgHandle = default;
             if (_damageScratch.Length > 0)
             {
                 var dmg = new JobDamage
@@ -1307,9 +1310,11 @@ namespace BinGames.Sim
                     VulnerableMul = 1.35f,
                     HardenedMul = 0.6f,
                 };
-                dmg.Schedule().Complete();
+                dmgHandle = dmg.Schedule();
             }
 
+            // JobContactDamage 与 JobDevourScan 均只读 JobDamage 写过的 Alive/Status 且各自写入不相交的容器，
+            // 通过 JobHandle 串联并将 3 次屏障合并为 1 次。
             var contact = new JobContactDamage
             {
                 Position = _position,
@@ -1328,25 +1333,7 @@ namespace BinGames.Sim
                 Count = _unitCount,
                 Dt = dt,
             };
-            contact.Schedule().Complete();
-
-            // ── 受控实体受伤：内核统一结算 ────────────────────────────────────
-            // 本帧所有打到当前受控实体的伤害都累加进 _controlledDamage[0]。
-            // 内核直接扣血，热更层只负责推减伤倍率（PlayerDamageTakenMul）与播受伤反馈。
-            // 快照里回报的是**已减伤后的最终值**，热更层照它记账即可，不要再扣一次。
-            if (hasControlledUnit && _alive[controlledIndex] != 0 && _controlledDamage[0] > 0f)
-            {
-                float taken = _controlledDamage[0] * _playerDamageTakenMul;
-                if ((_status[controlledIndex] & (uint)SimStatus.Invulnerable) != 0u)
-                {
-                    taken = 0f;
-                }
-                _controlledDamage[0] = taken;
-                if (taken > 0f)
-                {
-                    _health[controlledIndex] -= taken;
-                }
-            }
+            JobHandle contactHandle = contact.Schedule(dmgHandle);
 
             var devour = new JobDevourScan
             {
@@ -1367,7 +1354,26 @@ namespace BinGames.Sim
                 CorrodedDiscount = _cfg.CorrodedDiscount,
                 ContactSlack = 0.35f,
             };
-            devour.Schedule().Complete();
+            JobHandle devourHandle = devour.Schedule(dmgHandle);
+            JobHandle.CombineDependencies(contactHandle, devourHandle).Complete();
+
+            // ── 受控实体受伤：内核统一结算 ────────────────────────────────────
+            // 本帧所有打到当前受控实体的伤害都累加进 _controlledDamage[0]。
+            // 内核直接扣血，热更层只负责推减伤倍率（PlayerDamageTakenMul）与播受伤反馈。
+            // 快照里回报的是**已减伤后的最终值**，热更层照它记账即可，不要再扣一次。
+            if (hasControlledUnit && _alive[controlledIndex] != 0 && _controlledDamage[0] > 0f)
+            {
+                float taken = _controlledDamage[0] * _playerDamageTakenMul;
+                if ((_status[controlledIndex] & (uint)SimStatus.Invulnerable) != 0u)
+                {
+                    taken = 0f;
+                }
+                _controlledDamage[0] = taken;
+                if (taken > 0f)
+                {
+                    _health[controlledIndex] -= taken;
+                }
+            }
 
             var collect = new JobCollectDeaths
             {
@@ -2006,7 +2012,17 @@ namespace BinGames.Sim
             _status[idx] = (uint)req.InitialStatus;
             _faction[idx] = (byte)req.Faction;
             _alive[idx] = 1;
-            _entityId[idx] = AllocateEntityId();
+            if (_entityId[idx].IsValid)
+            {
+                _entityToSlot.Remove(_entityId[idx]);
+            }
+            SimEntityId newEntityId = AllocateEntityId();
+            _entityId[idx] = newEntityId;
+            if (!_entityToSlot.TryAdd(newEntityId, idx))
+            {
+                _entityToSlot.Capacity = math.max(_entityToSlot.Capacity * 2, _position.Length);
+                _entityToSlot[newEntityId] = idx;
+            }
             // 槽位复用前必须清：否则新占用者死亡时会读到上一任的击杀者记录（串体）。
             _lastHitSourceEntityId[idx] = SimEntityId.None;
             _lastHitSourceLogicId[idx] = 0;
@@ -2456,6 +2472,21 @@ namespace BinGames.Sim
 
         public NativeArray<ProjectileState> Projectiles => _projectiles;
 
+        /// <summary>弹体槽位容量，供热更层调试镜像只读遍历而无需直接引用 NativeArray。</summary>
+        public int ProjectileCapacity => _created && _projectiles.IsCreated ? _projectiles.Length : 0;
+
+        /// <summary>按槽位只读读取存活弹体；越界或未存活返回 false。</summary>
+        public bool TryGetProjectile(int index, out ProjectileState state)
+        {
+            if (_created && _projectiles.IsCreated && index >= 0 && index < _projectiles.Length)
+            {
+                state = _projectiles[index];
+                return state.Alive != 0;
+            }
+            state = default;
+            return false;
+        }
+
         /// <summary>enemy-mechanics-parity：持续区域数组（渲染与验收探针读，写入走命令缓冲）。</summary>
         public NativeArray<ZoneState> Zones => _zones;
 
@@ -2576,6 +2607,7 @@ namespace BinGames.Sim
             if (_obstaclePos.IsCreated) { _obstaclePos.Dispose(); }
             if (_obstacleRadius.IsCreated) { _obstacleRadius.Dispose(); }
             if (_freeSlots.IsCreated) { _freeSlots.Dispose(); }
+            if (_entityToSlot.IsCreated) { _entityToSlot.Dispose(); }
             if (_pendingDeaths.IsCreated) { _pendingDeaths.Dispose(); }
             if (_hitEvents.IsCreated) { _hitEvents.Dispose(); }
             if (_deathEvents.IsCreated) { _deathEvents.Dispose(); }

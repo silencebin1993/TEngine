@@ -404,6 +404,7 @@ namespace BinGames.Presentation
             public Vector3 RecoilLocalAxis;
             public Transform[] BarrelNodes;
             public Vector3[] BarrelBasePos;
+            public float[] BarrelLastOffset;
             public Transform[] MuzzleSockets;
             public Renderer[] Renderers;
             public Color[] BaseColors;
@@ -413,6 +414,8 @@ namespace BinGames.Presentation
             public float LastChassisFactor;
             public float LastChassisPitch;
             public float LastChassisY;
+            public float LastYawDeg;
+            public float LastPitchJitterDeg;
         }
 
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
@@ -426,6 +429,7 @@ namespace BinGames.Presentation
         private static readonly Dictionary<int, int> IndexOfKey = new Dictionary<int, int>(32);
         private static readonly List<Transform> ScratchBarrels = new List<Transform>(TurretRigKinematics.MaxBarrels);
         private static readonly List<Transform> ScratchMuzzles = new List<Transform>(TurretRigKinematics.MaxBarrels);
+        private static readonly Plane[] FrustumPlanes = new Plane[6];
         private static MaterialPropertyBlock s_mpb;
 
         public static int Count { get; private set; }
@@ -503,11 +507,13 @@ namespace BinGames.Presentation
             int barrelCount = math.min(ScratchBarrels.Count, TurretRigKinematics.MaxBarrels);
             Transform[] barrelNodes = new Transform[barrelCount];
             Vector3[] barrelBasePos = new Vector3[barrelCount];
+            float[] barrelLastOffset = new float[barrelCount];
             for (int b = 0; b < barrelCount; b++)
             {
                 Transform bt = ScratchBarrels[b];
                 barrelNodes[b] = bt;
                 barrelBasePos[b] = bt.localPosition;
+                barrelLastOffset[b] = float.NaN;
                 Transform muzzle = FindDeepByPrefix(bt, "skt_muzzle");
                 if (muzzle != null)
                 {
@@ -565,12 +571,15 @@ namespace BinGames.Presentation
                 RecoilLocalAxis = recoilLocalAxis,
                 BarrelNodes = barrelNodes,
                 BarrelBasePos = barrelBasePos,
+                BarrelLastOffset = barrelLastOffset,
                 MuzzleSockets = muzzles,
                 Renderers = renderers,
                 BaseColors = baseColors,
                 BarrelCount = barrelCount,
                 SeenKernelRevision = -1,
                 FlashWasApplied = 0,
+                LastYawDeg = float.NaN,
+                LastPitchJitterDeg = float.NaN,
             };
 
             Inputs[i] = new TurretInput
@@ -876,8 +885,14 @@ namespace BinGames.Presentation
             }
         }
 
-        internal static void ApplyAllOutputs(TurretRigProfileFile pf)
+        internal static void ApplyAllOutputs(TurretRigProfileFile pf, Camera cam = null)
         {
+            bool useFrustum = cam != null && Count > 0;
+            if (useFrustum)
+            {
+                GeometryUtility.CalculateFrustumPlanes(cam, FrustumPlanes);
+            }
+
             for (int i = 0; i < Count; i++)
             {
                 ref Entry e = ref Entries[i];
@@ -904,23 +919,50 @@ namespace BinGames.Presentation
                     }
                 }
 
-                if (e.YawNode != null)
+                if (useFrustum && e.Root != null)
                 {
+                    Vector3 pos = e.Root.position;
+                    bool visible = true;
+                    for (int p = 0; p < 6; p++)
+                    {
+                        if (FrustumPlanes[p].GetDistanceToPoint(pos) < -6f)
+                        {
+                            visible = false;
+                            break;
+                        }
+                    }
+                    if (!visible)
+                    {
+                        continue;
+                    }
+                }
+
+                if (e.YawNode != null && (float.IsNaN(e.LastYawDeg) || Mathf.Abs(s.YawDeg - e.LastYawDeg) > 1e-3f))
+                {
+                    e.LastYawDeg = s.YawDeg;
                     e.YawNode.localRotation = e.BaseYawRot * Quaternion.Euler(0f, s.YawDeg, 0f);
                 }
-                if (e.PitchNode != null)
+                float pitchJitter = s.PitchDeg - s.JitterDeg;
+                if (e.PitchNode != null && (float.IsNaN(e.LastPitchJitterDeg) || Mathf.Abs(pitchJitter - e.LastPitchJitterDeg) > 1e-3f))
                 {
-                    e.PitchNode.localRotation = e.BasePitchRot * Quaternion.AngleAxis(s.PitchDeg - s.JitterDeg, e.PitchLocalAxis);
+                    e.LastPitchJitterDeg = pitchJitter;
+                    e.PitchNode.localRotation = e.BasePitchRot * Quaternion.AngleAxis(pitchJitter, e.PitchLocalAxis);
                 }
 
                 int bBase = i * TurretRigKinematics.MaxBarrels;
+                float[] lastOffsets = e.BarrelLastOffset;
                 for (int b = 0; b < e.BarrelCount; b++)
                 {
                     Transform bt = e.BarrelNodes[b];
                     if (bt != null)
                     {
-                        Vector3 basePos = e.BarrelBasePos[b];
-                        bt.localPosition = basePos + e.RecoilLocalAxis * Barrels[bBase + b].Offset;
+                        float off = Barrels[bBase + b].Offset;
+                        if (lastOffsets == null || float.IsNaN(lastOffsets[b]) || Mathf.Abs(off - lastOffsets[b]) > 1e-4f)
+                        {
+                            if (lastOffsets != null) lastOffsets[b] = off;
+                            Vector3 basePos = e.BarrelBasePos[b];
+                            bt.localPosition = basePos + e.RecoilLocalAxis * off;
+                        }
                     }
                 }
 
@@ -977,6 +1019,8 @@ namespace BinGames.Presentation
                 return;
             }
             ref Entry e = ref Entries[i];
+            e.LastYawDeg = float.NaN;
+            e.LastPitchJitterDeg = float.NaN;
             if (e.YawNode != null)
             {
                 e.YawNode.localRotation = e.BaseYawRot;
@@ -989,6 +1033,10 @@ namespace BinGames.Presentation
             {
                 for (int b = 0; b < e.BarrelCount; b++)
                 {
+                    if (e.BarrelLastOffset != null)
+                    {
+                        e.BarrelLastOffset[b] = float.NaN;
+                    }
                     if (e.BarrelNodes[b] != null)
                     {
                         e.BarrelNodes[b].localPosition = e.BarrelBasePos[b];
@@ -1284,7 +1332,7 @@ namespace BinGames.Presentation
             NativeArray<TurretState>.Copy(_states, 0, TurretRigSystem.States, 0, count);
             NativeArray<TurretBarrelState>.Copy(_barrels, 0, TurretRigSystem.Barrels, 0, barrelLen);
 
-            TurretRigSystem.ApplyAllOutputs(pf);
+            TurretRigSystem.ApplyAllOutputs(pf, frame.Camera);
             LastJobCount = count;
         }
 

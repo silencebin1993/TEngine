@@ -64,6 +64,9 @@ namespace GameLogic.Campaign
         public const string ResourceTechData = "TechData";
         public const string ResourcePower = "PowerCapacity";
 
+        /// <summary>账本版本号：每次登记 / 预留 / 推进 / 结算 / 取消 / 失败 / 裁剪流水时递增，供 HUD 做 O(1) 脏检查。</summary>
+        public static int Revision { get; private set; }
+
         /// <summary>玩家可见的资源名。未知类型回退“资源”，绝不把内部键直接显示给玩家（AC-THEME-001）。</summary>
         public static string ResourceDisplayName(string resourceType)
         {
@@ -140,6 +143,44 @@ namespace GameLogic.Campaign
             return null;
         }
 
+        /// <summary>无 LINQ 零 GC 摘要填充：算出可用余额与未终结锁定总额，并把最近若干条流水（按登记顺序倒序、最新在前）
+        /// 写入调用方复用的 <paramref name="recentBuffer"/>，返回实际写入条数。</summary>
+        public static int FillSummary(CampaignState state, string resourceType,
+            out float available, out float openReserved,
+            ResourceTransactionRecord[] recentBuffer, int maxRecent)
+        {
+            available = 0f;
+            openReserved = 0f;
+            if (state == null || !TryGetPool(state, resourceType, out available))
+            {
+                return 0;
+            }
+            ResourceTransactionRecord[] txs = state.ResourceTransactions;
+            if (txs == null || txs.Length == 0)
+            {
+                return 0;
+            }
+            int limit = recentBuffer != null ? Math.Min(recentBuffer.Length, Math.Max(0, maxRecent)) : 0;
+            int written = 0;
+            for (int i = txs.Length - 1; i >= 0; i--)
+            {
+                ResourceTransactionRecord r = txs[i];
+                if (r == null || !string.Equals(r.ResourceType, resourceType, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                if (r.State == ResourceTransactionState.Reserved || r.State == ResourceTransactionState.Running)
+                {
+                    openReserved += r.Reserved;
+                }
+                if (written < limit)
+                {
+                    recentBuffer[written++] = r;
+                }
+            }
+            return written;
+        }
+
         /// <summary>当前可用余额 + 仍未终结（Reserved/Running）的锁定总额 + 最近若干条流水
         /// （按登记顺序倒序，供 UI 展示最近收支；不做时间戳排序——本 Story 的记录本身没有时间字段，
         /// 追加顺序即时间顺序）。</summary>
@@ -150,18 +191,23 @@ namespace GameLogic.Campaign
                 return new ResourceSummary(0f, 0f, Array.Empty<ResourceTransactionRecord>());
             }
 
-            List<ResourceTransactionRecord> matching = (state.ResourceTransactions ?? Array.Empty<ResourceTransactionRecord>())
-                .Where(r => r != null && string.Equals(r.ResourceType, resourceType, StringComparison.Ordinal))
-                .ToList();
-
-            float openReserved = matching
-                .Where(r => r.State == ResourceTransactionState.Reserved || r.State == ResourceTransactionState.Running)
-                .Sum(r => r.Reserved);
-
-            ResourceTransactionRecord[] recent = matching
-                .Skip(Math.Max(0, matching.Count - Math.Max(0, recentCount)))
-                .Reverse()
-                .ToArray();
+            int cap = Math.Max(0, recentCount);
+            ResourceTransactionRecord[] buf = cap > 0 ? new ResourceTransactionRecord[cap] : Array.Empty<ResourceTransactionRecord>();
+            int count = FillSummary(state, resourceType, out available, out float openReserved, buf, cap);
+            ResourceTransactionRecord[] recent;
+            if (count == 0)
+            {
+                recent = Array.Empty<ResourceTransactionRecord>();
+            }
+            else if (count == buf.Length)
+            {
+                recent = buf;
+            }
+            else
+            {
+                recent = new ResourceTransactionRecord[count];
+                Array.Copy(buf, 0, recent, 0, count);
+            }
 
             return new ResourceSummary(available, openReserved, recent);
         }
@@ -252,6 +298,7 @@ namespace GameLogic.Campaign
                 record.Reserved = 0f;
                 record.Refundable = 0f;
                 record.State = ResourceTransactionState.Reserved;
+                Revision++;
                 return LedgerResult.Ok();
             }
 
@@ -265,6 +312,7 @@ namespace GameLogic.Campaign
                 record.Reserved = record.Requested;
                 record.Refundable = 0f;
                 record.State = ResourceTransactionState.Reserved;
+                Revision++;
                 return LedgerResult.Ok();
             }
             if (available < record.Requested)
@@ -276,6 +324,7 @@ namespace GameLogic.Campaign
             record.Reserved = record.Requested;
             record.Refundable = record.Requested;
             record.State = ResourceTransactionState.Reserved;
+            Revision++;
             return LedgerResult.Ok();
         }
 
@@ -298,6 +347,7 @@ namespace GameLogic.Campaign
             }
 
             record.State = ResourceTransactionState.Running;
+            Revision++;
             return LedgerResult.Ok();
         }
 
@@ -370,6 +420,7 @@ namespace GameLogic.Campaign
             }
 
             record.State = ResourceTransactionState.Committed;
+            Revision++;
             return LedgerResult.Ok();
         }
 
@@ -410,6 +461,7 @@ namespace GameLogic.Campaign
             record.Refundable = 0f;
             record.State = target;
             record.FailureReason = reason;
+            Revision++;
             return LedgerResult.Ok();
         }
 
@@ -452,6 +504,7 @@ namespace GameLogic.Campaign
             if (removed > 0)
             {
                 state.ResourceTransactions = kept.ToArray();
+                Revision++;
             }
             return removed;
         }
@@ -467,6 +520,7 @@ namespace GameLogic.Campaign
                 record,
             };
             state.ResourceTransactions = list.ToArray();
+            Revision++;
         }
 
         private static bool TryGetPool(CampaignState state, string resourceType, out float value)

@@ -57,6 +57,7 @@ namespace GameLogic.UI.Kit
 
         protected override string UxmlLocation => "AwayReportPanel";
         protected override int SortingOrder => Order;
+        protected override bool LazyLoad => true;
 
         // ── 当前视图（自检读写）──
         /// <summary>选中的报告序号（0 = 默认：最新一份；没有已结算的报告时取进行中的那份）。</summary>
@@ -133,6 +134,7 @@ namespace GameLogic.UI.Kit
             {
                 _pendingOpen = true;
                 _pendingSerial = serial;
+                Instance?.EnsureLoaded();
                 return;
             }
             Instance.SelectedSerial = serial;
@@ -149,7 +151,14 @@ namespace GameLogic.UI.Kit
         {
             _pendingOpen = false;
             _pendingAuto = false;
-            Instance?.SetOpen(false);
+            if (Instance != null)
+            {
+                Instance.ClearPendingChildParent();
+                if (IsOpen || Instance.IsReady)
+                {
+                    Instance.SetOpen(false);
+                }
+            }
         }
 
         public static void Toggle()

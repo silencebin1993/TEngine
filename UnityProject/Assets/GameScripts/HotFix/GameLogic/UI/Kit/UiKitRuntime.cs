@@ -1,15 +1,18 @@
+using System.Collections.Generic;
+using Cysharp.Threading.Tasks;
 using UnityEngine;
 
 namespace GameLogic.UI.Kit
 {
     /// <summary>
     /// FG0-UX-01：UI 基础件的挂载入口（由 <c>GameRoot.Startup</c> 调用，进程内只挂一次）。
-    /// 每个面板一个 DontDestroyOnLoad 宿主、一个 UIDocument；分层（sortingOrder）见各面板的 Order 常量与
+    /// 每个面板一个 DontDestroyOnLoad 宿主、按需或常驻挂一个 UIDocument；分层（sortingOrder）见各面板的 Order 常量与
     /// UI_WORKFLOW_GUIDE.md 第 4 节：反应弹字 -1（所有 HUD 之下）&lt; 建造栏 30030 &lt; 信号核 30035 &lt; 通知 30040 &lt; 施工队列 30045 &lt; 端口面板 30046 &lt; 节点面板 30047 &lt; 暂停菜单 30070 &lt; 固件库 30072 &lt; 物资 30074 &lt; 图鉴 30075 &lt; 统计 30076 &lt; 反应记录 30077 &lt; 按键面板 30080 &lt; 样例页 30090 &lt; 浮层 30200。
     /// </summary>
     public static class UiKitRuntime
     {
         private static bool _mounted;
+        private static readonly List<UiKitPanelHost> RegisteredHosts = new List<UiKitPanelHost>(64);
 
         public static bool Mounted => _mounted;
 
@@ -168,6 +171,46 @@ namespace GameLogic.UI.Kit
             return was;
         }
 
+        /// <summary>自检专用：预热加载全部已挂载的懒加载 <see cref="UiKitPanelHost"/>（供需要扫描全量视觉树的测试调用）。</summary>
+        public static async UniTask WarmupAllPanelsForTestsAsync()
+        {
+            for (int i = RegisteredHosts.Count - 1; i >= 0; i--)
+            {
+                if (RegisteredHosts[i] == null)
+                {
+                    RegisteredHosts.RemoveAt(i);
+                }
+            }
+            for (int i = 0; i < RegisteredHosts.Count; i++)
+            {
+                UiKitPanelHost host = RegisteredHosts[i];
+                if (host != null && !host.IsReady)
+                {
+                    await host.EnsureLoadedAsync();
+                }
+            }
+        }
+
+        /// <summary>自检专用：同步尝试预热加载全部已挂载的 <see cref="UiKitPanelHost"/>。</summary>
+        public static void WarmupAllPanelsForTests()
+        {
+            for (int i = RegisteredHosts.Count - 1; i >= 0; i--)
+            {
+                if (RegisteredHosts[i] == null)
+                {
+                    RegisteredHosts.RemoveAt(i);
+                }
+            }
+            for (int i = 0; i < RegisteredHosts.Count; i++)
+            {
+                UiKitPanelHost host = RegisteredHosts[i];
+                if (host != null && !host.IsReady)
+                {
+                    host.EnsureLoaded();
+                }
+            }
+        }
+
         private static GameObject Create<T>(string name) where T : Component
         {
             var go = new GameObject(name);
@@ -175,7 +218,11 @@ namespace GameLogic.UI.Kit
             {
                 Object.DontDestroyOnLoad(go); // 编辑模式（自检）下不能调，否则抛异常
             }
-            go.AddComponent<T>();
+            T component = go.AddComponent<T>();
+            if (component is UiKitPanelHost host)
+            {
+                RegisteredHosts.Add(host);
+            }
             return go;
         }
     }

@@ -56,6 +56,7 @@ namespace GameLogic.UI.Kit
 
         protected override string UxmlLocation => "MechanicCodexPanel";
         protected override int SortingOrder => Order;
+        protected override bool LazyLoad => true;
 
         // ── 自检读点 ──
         public bool PanelVisible => _root != null && !_root.ClassListContains("uk-hidden");
@@ -107,6 +108,7 @@ namespace GameLogic.UI.Kit
             {
                 _pendingOpen = true;
                 _pendingOpenId = id;
+                Instance?.EnsureLoaded();
                 return;
             }
             Instance.OpenAt(id);
@@ -115,7 +117,14 @@ namespace GameLogic.UI.Kit
         public static void Close()
         {
             _pendingOpen = false;
-            Instance?.SetOpen(false);
+            if (Instance != null)
+            {
+                Instance.ClearPendingChildParent();
+                if (IsOpen || Instance.IsReady)
+                {
+                    Instance.SetOpen(false);
+                }
+            }
         }
 
         /// <summary>图鉴键：开着就关，关着就打开（有悬停条目时由 <see cref="CodexHoverLink.TryJump"/> 先处理）。</summary>
@@ -433,10 +442,14 @@ namespace GameLogic.UI.Kit
         {
             if (Instance == null || Instance._root == null)
             {
-                MechanicCodex.Open(null, unlock: false);
                 if (Instance != null)
                 {
                     Instance._tab = tab;
+                }
+                MechanicCodex.Open(null, unlock: false);
+                if (Instance != null && Instance._root != null)
+                {
+                    Instance.SelectTab(tab);
                 }
                 return;
             }

@@ -26,6 +26,7 @@ namespace GameLogic.View.Presentation.Vehicle
             public bool IsLeft;
             public float TileLengthMeters;
             public float Scroll;
+            public float LastAppliedScroll;
         }
 
         private struct RollerSlot
@@ -34,6 +35,7 @@ namespace GameLogic.View.Presentation.Vehicle
             public Quaternion BaseLocalRotation;
             public float Radius;
             public float RollDeg;
+            public float LastAppliedRollDeg;
             public bool IsLeft;
         }
 
@@ -41,6 +43,7 @@ namespace GameLogic.View.Presentation.Vehicle
         {
             public Transform Node;
             public Vector3 BaseLocalPosition;
+            public float LastAppliedVib;
             public bool IsLeft;
         }
 
@@ -158,6 +161,7 @@ namespace GameLogic.View.Presentation.Vehicle
                         IsLeft = isLeft,
                         TileLengthMeters = tileLen,
                         Scroll = 0f,
+                        LastAppliedScroll = 0f,
                     });
                     ApplyBeltScroll(renderer, 0f);
                     continue;
@@ -258,16 +262,17 @@ namespace GameLogic.View.Presentation.Vehicle
             }
         }
 
-        public void Update(float dt, in VehicleRigSignals signals)
+        public void Update(float dt, in VehicleRigSignals signals, bool applyTransforms = true)
         {
-            Update(dt, signals.MoveSpeed, signals.TurnRate);
+            Update(dt, signals.MoveSpeed, signals.TurnRate, applyTransforms);
         }
 
-        public void Update(float dt, float moveSpeed, float turnRateDegPerSec)
+        public void Update(float dt, float moveSpeed, float turnRateDegPerSec, bool applyTransforms = true)
         {
             ComputeDifferentialSpeeds(moveSpeed, turnRateDegPerSec, _trackHalfWidth, out _leftSpeed, out _rightSpeed);
 
-            if (dt > 0f)
+            bool moving = Mathf.Abs(_leftSpeed) > 1e-4f || Mathf.Abs(_rightSpeed) > 1e-4f;
+            if (dt > 0f && moving)
             {
                 float radToDegInvR = Mathf.Rad2Deg / _wheelRadius;
                 // 前进 +X 对应绕 +Z 负向滚动
@@ -289,14 +294,28 @@ namespace GameLogic.View.Presentation.Vehicle
                         continue;
                     }
 
+                    bool changed = false;
                     if (dt > 0f)
                     {
                         float sideSpeed = belt.IsLeft ? _leftSpeed : _rightSpeed;
-                        belt.Scroll = Mathf.Repeat(belt.Scroll + (sideSpeed * dt) / belt.TileLengthMeters, 1f);
-                        _belts[i] = belt;
+                        if (Mathf.Abs(sideSpeed) > 1e-4f)
+                        {
+                            belt.Scroll = Mathf.Repeat(belt.Scroll + (sideSpeed * dt) / belt.TileLengthMeters, 1f);
+                            changed = true;
+                        }
                     }
 
-                    ApplyBeltScroll(belt.Renderer, belt.Scroll);
+                    if (applyTransforms && Mathf.Abs(belt.Scroll - belt.LastAppliedScroll) > 1e-4f)
+                    {
+                        belt.LastAppliedScroll = belt.Scroll;
+                        ApplyBeltScroll(belt.Renderer, belt.Scroll);
+                        changed = true;
+                    }
+
+                    if (changed)
+                    {
+                        _belts[i] = belt;
+                    }
                 }
             }
 
@@ -311,17 +330,31 @@ namespace GameLogic.View.Presentation.Vehicle
                         continue;
                     }
 
+                    bool changed = false;
                     if (dt > 0f)
                     {
                         float sideSpeed = slot.IsLeft ? _leftSpeed : _rightSpeed;
-                        slot.RollDeg = Mathf.Repeat(slot.RollDeg - (sideSpeed * dt * Mathf.Rad2Deg) / slot.Radius, 360f);
-                        _rollers[i] = slot;
+                        if (Mathf.Abs(sideSpeed) > 1e-4f)
+                        {
+                            slot.RollDeg = Mathf.Repeat(slot.RollDeg - (sideSpeed * dt * Mathf.Rad2Deg) / slot.Radius, 360f);
+                            changed = true;
+                        }
                     }
 
-                    slot.Node.localRotation = Quaternion.AngleAxis(slot.RollDeg, Vector3.forward) * slot.BaseLocalRotation;
+                    if (applyTransforms && Mathf.Abs(slot.RollDeg - slot.LastAppliedRollDeg) > 1e-3f)
+                    {
+                        slot.LastAppliedRollDeg = slot.RollDeg;
+                        slot.Node.localRotation = Quaternion.AngleAxis(slot.RollDeg, Vector3.forward) * slot.BaseLocalRotation;
+                        changed = true;
+                    }
+
+                    if (changed)
+                    {
+                        _rollers[i] = slot;
+                    }
                 }
             }
-            else if (beltCount == 0 && _trackShells.Count > 0)
+            else if (beltCount == 0 && _trackShells.Count > 0 && applyTransforms)
             {
                 // 兜底：无带面且无轮子节点时，对整体履带总成节点输出细微履带节拍机械微振（≤ 4mm）
                 for (int i = 0; i < _trackShells.Count; i++)
@@ -337,7 +370,12 @@ namespace GameLogic.View.Presentation.Vehicle
                     float vib = Mathf.Abs(sideSpeed) > 0.05f
                         ? Mathf.Sin(sidePhase) * 0.004f * Mathf.Clamp01(Mathf.Abs(sideSpeed) / 1.5f)
                         : 0f;
-                    shell.Node.localPosition = shell.BaseLocalPosition + new Vector3(0f, vib, 0f);
+                    if (Mathf.Abs(vib - shell.LastAppliedVib) > 1e-5f)
+                    {
+                        shell.LastAppliedVib = vib;
+                        shell.Node.localPosition = shell.BaseLocalPosition + new Vector3(0f, vib, 0f);
+                        _trackShells[i] = shell;
+                    }
                 }
             }
         }
@@ -355,6 +393,7 @@ namespace GameLogic.View.Presentation.Vehicle
             {
                 TrackBeltSlot belt = _belts[i];
                 belt.Scroll = 0f;
+                belt.LastAppliedScroll = 0f;
                 _belts[i] = belt;
                 if (belt.Renderer != null)
                 {
@@ -366,6 +405,7 @@ namespace GameLogic.View.Presentation.Vehicle
             {
                 RollerSlot slot = _rollers[i];
                 slot.RollDeg = 0f;
+                slot.LastAppliedRollDeg = 0f;
                 _rollers[i] = slot;
                 if (slot.Node != null)
                 {
@@ -376,6 +416,8 @@ namespace GameLogic.View.Presentation.Vehicle
             for (int i = 0; i < _trackShells.Count; i++)
             {
                 TrackShellSlot shell = _trackShells[i];
+                shell.LastAppliedVib = 0f;
+                _trackShells[i] = shell;
                 if (shell.Node != null)
                 {
                     shell.Node.localPosition = shell.BaseLocalPosition;
@@ -385,7 +427,7 @@ namespace GameLogic.View.Presentation.Vehicle
 
         private static void ApplyBeltScroll(Renderer renderer, float scroll)
         {
-            renderer.GetPropertyBlock(SharedMpb);
+            SharedMpb.Clear();
             SharedMpb.SetFloat(PresentationMaterials.TrackScrollPropId, scroll);
             renderer.SetPropertyBlock(SharedMpb);
         }

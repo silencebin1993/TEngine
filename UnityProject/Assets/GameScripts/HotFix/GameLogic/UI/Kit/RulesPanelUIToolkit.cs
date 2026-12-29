@@ -103,6 +103,7 @@ namespace GameLogic.UI.Kit
 
         protected override string UxmlLocation => "RulesPanel";
         protected override int SortingOrder => Order;
+        protected override bool LazyLoad => true;
 
         /// <summary>编辑区当前的规则（0 = 没有选中）。</summary>
         public int SelectedSerial { get; private set; }
@@ -182,6 +183,7 @@ namespace GameLogic.UI.Kit
             if (Instance == null || Instance._root == null)
             {
                 _pendingOpen = true;
+                Instance?.EnsureLoaded();
                 return;
             }
             Instance.SetOpen(true);
@@ -190,7 +192,14 @@ namespace GameLogic.UI.Kit
         public static void Close()
         {
             _pendingOpen = false;
-            Instance?.SetOpen(false);
+            if (Instance != null)
+            {
+                Instance.ClearPendingChildParent();
+                if (IsOpen || Instance.IsReady)
+                {
+                    Instance.SetOpen(false);
+                }
+            }
         }
 
         public static void Toggle()

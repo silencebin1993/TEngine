@@ -30,6 +30,7 @@ namespace GameLogic.UI.Kit
         private VisualElement _static;
         private Label _staticLabel;
         private readonly List<VisualElement> _staticBars = new List<VisualElement>(6);
+        private Camera _cachedCamera;
 
         /// <summary>FG12-EVT-03 自检读点：信号杂波层是否显示、提示文字。</summary>
         public bool StaticVisible => _static != null && !_static.ClassListContains("uk-hidden");
@@ -91,9 +92,34 @@ namespace GameLogic.UI.Kit
             }
         }
 
+        private Camera ResolveCamera()
+        {
+            if (_cachedCamera != null && _cachedCamera.isActiveAndEnabled && _cachedCamera.CompareTag("MainCamera"))
+            {
+                return _cachedCamera;
+            }
+            _cachedCamera = Camera.main;
+            return _cachedCamera;
+        }
+
         private void Update()
         {
-            Tick(Camera.main, ReactionFeedback.RealTime());
+            if (_layer == null)
+            {
+                return;
+            }
+            bool inWorld = InWorldOverrideForTests || (CampaignSession.Current != null && GameRoot.AnyRegionActive);
+            if (!inWorld)
+            {
+                if (StaticVisible || VisibleCount > 0 || DamageVisibleCount > 0
+                    || ReactionPopups.Active.Count > 0 || ReactionPopups.PendingCount > 0 || DamageNumbers.Active.Count > 0)
+                {
+                    Tick(null, ReactionFeedback.RealTime());
+                }
+                return;
+            }
+            bool needCamera = ReactionPopups.Active.Count > 0 || ReactionPopups.PendingCount > 0 || DamageNumbers.Active.Count > 0;
+            Tick(needCamera ? ResolveCamera() : null, ReactionFeedback.RealTime());
         }
 
         /// <summary>FG12-EVT-03（FGR-EVT-021）：信号幽灵预警中显示全屏杂波，横向噪点带每帧换位置与透明度（真实时间驱动，纯表现；暂停时照样闪，预警计时本身是游戏时间）。</summary>

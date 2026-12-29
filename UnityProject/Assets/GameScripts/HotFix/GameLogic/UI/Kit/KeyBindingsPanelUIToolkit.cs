@@ -60,6 +60,7 @@ namespace GameLogic.UI.Kit
 
         protected override string UxmlLocation => "KeyBindingsPanel";
         protected override int SortingOrder => Order;
+        protected override bool LazyLoad => true;
 
         private void Awake()
         {
@@ -71,6 +72,7 @@ namespace GameLogic.UI.Kit
             if (Instance == null || !Instance.IsReady)
             {
                 _openRequested = true;
+                Instance?.EnsureLoaded();
                 return;
             }
             Instance.SetOpen(true);
@@ -79,7 +81,14 @@ namespace GameLogic.UI.Kit
         public static void Close()
         {
             _openRequested = false;
-            Instance?.SetOpen(false);
+            if (Instance != null)
+            {
+                Instance.ClearPendingChildParent();
+                if (IsOpen || Instance.IsReady)
+                {
+                    Instance.SetOpen(false);
+                }
+            }
         }
 
         protected override void OnReady(VisualElement root)

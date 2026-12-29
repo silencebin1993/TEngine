@@ -20,6 +20,7 @@ namespace GameLogic.View.Presentation.Events
         private readonly CampaignWorldEventsSync _campaignSync = new CampaignWorldEventsSync();
         private double _lastSmoothSeconds = double.NaN;
         private bool _enabled;
+        private bool _prefabsPreloadStarted;
 
         public WorldEventsPresentationModule()
         {
@@ -147,19 +148,17 @@ namespace GameLogic.View.Presentation.Events
         public void OnEnable()
         {
             _enabled = true;
+            _prefabsPreloadStarted = false;
             _lastSmoothSeconds = double.NaN;
             ActiveInstance = this;
             _campaignSync.Reset();
             SyncAllVisualEnabledStates();
-            if (UnityEngine.Application.isPlaying)
-            {
-                WorldEventVisualBase.PreloadFormalPrefabsAsync().Forget();
-            }
         }
 
         public void OnDisable()
         {
             _enabled = false;
+            _prefabsPreloadStarted = false;
             _lastSmoothSeconds = double.NaN;
             ClearAll();
             if (ReferenceEquals(ActiveInstance, this))
@@ -185,10 +184,16 @@ namespace GameLogic.View.Presentation.Events
 
         public void Tick(in PresentationFrame frame)
         {
-            if (!_enabled || frame.Paused)
+            if (!_enabled || !frame.InWorld || frame.Paused)
             {
                 _lastSmoothSeconds = frame.SmoothGameSeconds;
                 return;
+            }
+
+            if (!_prefabsPreloadStarted && UnityEngine.Application.isPlaying)
+            {
+                _prefabsPreloadStarted = true;
+                WorldEventVisualBase.PreloadFormalPrefabsAsync().Forget();
             }
 
             double now = frame.SmoothGameSeconds;
@@ -203,7 +208,7 @@ namespace GameLogic.View.Presentation.Events
             }
             _lastSmoothSeconds = now;
 
-            if (frame.InWorld && CampaignSession.Current != null)
+            if (CampaignSession.Current != null)
             {
                 _campaignSync.Sync(this, CampaignSession.Current, now);
             }

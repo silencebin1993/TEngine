@@ -42,11 +42,13 @@ namespace GameLogic.UI.Kit
         private Button _next;
         private Button _skip;
         private NarrativeCutscene _cutscene;
+        private NarrativeCutscene _pendingCutscene;
         private bool _confirming;
         private bool _escapePending;
 
         protected override string UxmlLocation => "NarrativeCutscene";
         protected override int SortingOrder => Order;
+        protected override bool LazyLoad => true;
 
         // ── 自检读点 ──
         public bool PanelVisible => _root != null && !_root.ClassListContains("uk-hidden");
@@ -80,7 +82,16 @@ namespace GameLogic.UI.Kit
             base.OnDestroy();
         }
 
-        protected override void OnReady(VisualElement root) => BindView(root);
+        protected override void OnReady(VisualElement root)
+        {
+            BindView(root);
+            if (_pendingCutscene != null)
+            {
+                NarrativeCutscene pending = _pendingCutscene;
+                _pendingCutscene = null;
+                Show(pending);
+            }
+        }
 
         public void BindView(VisualElement root)
         {
@@ -109,7 +120,17 @@ namespace GameLogic.UI.Kit
         {
             if (_root == null)
             {
-                return;
+                CampaignState s = CampaignSession.Current;
+                bool worldReady = InWorldOverrideForTests || (s != null && GameRoot.AnyRegionActive);
+                if (worldReady && s?.Progress != null && !string.IsNullOrEmpty(s.Progress.PendingCutscene)
+                    && NarrativeService.Playing == null && !UiConfirmDialog.IsOpen && !InputRouter.PanelModalOpen)
+                {
+                    EnsureLoaded();
+                }
+                if (_root == null)
+                {
+                    return;
+                }
             }
             Tick(Time.unscaledDeltaTime);
         }
@@ -164,10 +185,17 @@ namespace GameLogic.UI.Kit
         /// <summary>显示一段已经开始的演出（首次播放由 <see cref="Tick"/> 自动调用；资料库“重看”直接调用）。</summary>
         public void Show(NarrativeCutscene c)
         {
-            if (_root == null || c == null)
+            if (c == null)
             {
                 return;
             }
+            if (_root == null)
+            {
+                _pendingCutscene = c;
+                EnsureLoaded();
+                return;
+            }
+            _pendingCutscene = null;
             _cutscene = c;
             _confirming = false;
             _escapePending = false;

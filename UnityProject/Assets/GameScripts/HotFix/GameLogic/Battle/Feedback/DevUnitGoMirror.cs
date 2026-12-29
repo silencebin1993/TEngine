@@ -1,6 +1,5 @@
 using BinGames.Sim;
 using GameLogic.Core;
-using Unity.Collections;
 using Unity.Mathematics;
 using UnityEngine;
 
@@ -22,17 +21,22 @@ namespace GameLogic.Battle.Feedback
         public static bool SuppressInstancedDraw => Enabled && _instanceActive;
 
         static bool _instanceActive;
+        static bool _enabledInitialized;
+        static bool _enabledCached;
 
         public static bool Enabled
         {
             get
             {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-                // 2026-09-14：开发期**默认开**（默认值 1）。玩家的原话是「我现在是开发阶段，
-                // 不要再给我走 gpu 实例化，我要的是在 hierarchy 能看到是谁、UID 是多少」。
-                // GPU 实例化不建 GameObject，Hierarchy 里没有东西可点，整个开发期都没法定位单位。
-                // 正式包不受影响：外层 #else 恒 false。仍可用菜单/试玩面板按钮临时关掉比对性能。
-                return PlayerPrefs.GetInt(PrefsKey, 1) != 0;
+                // 默认关闭（0），避免编辑器/开发构建关闭 GPU Instancing 并产生每帧 O(N²) + 字符串 GC。
+                // 需要 Hierarchy 点选单位调试时，经菜单或显式 setter 手动开启。
+                if (!_enabledInitialized)
+                {
+                    _enabledCached = PlayerPrefs.GetInt(PrefsKey, 0) != 0;
+                    _enabledInitialized = true;
+                }
+                return _enabledCached;
 #else
                 return false;
 #endif
@@ -40,6 +44,8 @@ namespace GameLogic.Battle.Feedback
             set
             {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
+                _enabledCached = value;
+                _enabledInitialized = true;
                 PlayerPrefs.SetInt(PrefsKey, value ? 1 : 0);
                 PlayerPrefs.Save();
 #endif
@@ -73,6 +79,15 @@ namespace GameLogic.Battle.Feedback
             public MeshFilter Filter;
             public MeshRenderer Renderer;
             public int LastKey;
+            public ulong LastUid;
+            public int LastSlotIndex;
+            public int LastLogicId;
+            public int LastArchetypeId;
+            public byte LastFaction;
+            public byte LastIntentSource;
+            public UnitCommandKind LastCommandKind;
+            public int LastProjSourceLogicId;
+            public bool NameInitialized;
             /// <summary>2026-09-14：单位镜像才挂，弹体镜像为 null。</summary>
             public DevUnitProbe Probe;
         }
@@ -171,7 +186,6 @@ namespace GameLogic.Battle.Feedback
                     e.Filter.sharedMesh = visual.Mesh;
                     e.Renderer.sharedMaterial = visual.Material;
                     e.LastKey = visualId;
-                    _unitPool[_unitActive] = e;
                 }
 
                 int logicId = snap.LogicId[i];
@@ -179,12 +193,16 @@ namespace GameLogic.Battle.Feedback
                 // 而玩家在 Hierarchy 里点中一个东西要能直接报给我"#7 这只不对"——那必须是稳定的那个号。
                 // UID 与屏幕上的 `#7` 标签、以及 SquadCommandSystem 的选择集用的是同一个值。
                 ulong uid = snap.EntityId[i].Value;
-                string label = i == 0
-                    ? $"#{uid}_player_L{logicId}_V{visualId}"
-                    : $"#{uid}_unit_L{logicId}_V{visualId}";
-                if (e.Go.name != label)
+                bool uidChanged = !e.NameInitialized || e.LastUid != uid;
+                bool labelChanged = uidChanged || e.LastSlotIndex != i || e.LastLogicId != logicId || e.LastKey != visualId;
+                if (labelChanged)
                 {
-                    e.Go.name = label;
+                    e.Go.name = i == 0
+                        ? $"#{uid}_player_L{logicId}_V{visualId}"
+                        : $"#{uid}_unit_L{logicId}_V{visualId}";
+                    e.LastSlotIndex = i;
+                    e.LastLogicId = logicId;
+                    e.NameInitialized = true;
                 }
 
                 if (!e.Go.activeSelf)
@@ -196,22 +214,41 @@ namespace GameLogic.Battle.Feedback
                 // 不必在 game 窗口糊测试 UI。纯只读快照，不回写模拟。
                 if (e.Probe != null)
                 {
-                    e.Probe.UID = $"#{uid}";
+                    if (uidChanged)
+                    {
+                        e.Probe.UID = $"#{uid}";
+                    }
                     e.Probe.LogicId = logicId;
                     e.Probe.VisualId = visualId;
                     e.Probe.ArchetypeId = snap.ArchetypeId[i];
-                    e.Probe.Faction = snap.FactionOf(i).ToString();
-                    e.Probe.IntentSource = ((IntentSource)snap.IntentSource[i]).ToString();
-                    e.Probe.Command = _sim.TryGetCommand(snap.EntityId[i], out UnitCommand cmd) &&
-                                      cmd.Kind != UnitCommandKind.None
-                        ? cmd.Kind.ToString()
-                        : "None";
+                    byte faction = snap.Faction[i];
+                    if (uidChanged || e.LastFaction != faction)
+                    {
+                        e.Probe.Faction = snap.FactionOf(i).ToString();
+                        e.LastFaction = faction;
+                    }
+                    byte intentSource = snap.IntentSource[i];
+                    if (uidChanged || e.LastIntentSource != intentSource)
+                    {
+                        e.Probe.IntentSource = ((IntentSource)intentSource).ToString();
+                        e.LastIntentSource = intentSource;
+                    }
+                    UnitCommandKind cmdKind = _sim.TryGetCommand(snap.EntityId[i], out UnitCommand cmd)
+                        ? cmd.Kind
+                        : UnitCommandKind.None;
+                    if (uidChanged || e.LastCommandKind != cmdKind)
+                    {
+                        e.Probe.Command = cmdKind != UnitCommandKind.None ? cmdKind.ToString() : "None";
+                        e.LastCommandKind = cmdKind;
+                    }
                     e.Probe.MaxSpeed = _sim.World != null ? _sim.World.MaxSpeedOf(i) : 0f;
                     e.Probe.Speed = math.length(snap.Velocity[i]);
                     e.Probe.Health = snap.Health[i];
                     e.Probe.Radius = radius;
                 }
 
+                e.LastUid = uid;
+                _unitPool[_unitActive] = e;
                 _unitActive++;
             }
 
@@ -228,17 +265,16 @@ namespace GameLogic.Battle.Feedback
                 return;
             }
 
-            NativeArray<ProjectileState> projectiles = world.Projectiles;
-            if (!projectiles.IsCreated)
+            int projCap = world.ProjectileCapacity;
+            if (projCap <= 0)
             {
                 HideTail(_projPool, _projPoolCount, 0);
                 return;
             }
 
-            for (int i = 0; i < projectiles.Length; i++)
+            for (int i = 0; i < projCap; i++)
             {
-                ProjectileState s = projectiles[i];
-                if (s.Alive == 0)
+                if (!world.TryGetProjectile(i, out ProjectileState s))
                 {
                     continue;
                 }
@@ -262,13 +298,14 @@ namespace GameLogic.Battle.Feedback
                         // 不改共享材质球；颜色靠实例化材质太贵，调试够用即可。
                     }
                     e.LastKey = 0;
-                    _projPool[_projActive] = e;
                 }
 
-                string label = $"proj{i}_src{s.SourceLogicId}";
-                if (e.Go.name != label)
+                if (!e.NameInitialized || e.LastSlotIndex != i || e.LastProjSourceLogicId != s.SourceLogicId)
                 {
-                    e.Go.name = label;
+                    e.Go.name = $"proj{i}_src{s.SourceLogicId}";
+                    e.LastSlotIndex = i;
+                    e.LastProjSourceLogicId = s.SourceLogicId;
+                    e.NameInitialized = true;
                 }
 
                 if (!e.Go.activeSelf)
@@ -276,6 +313,7 @@ namespace GameLogic.Battle.Feedback
                     e.Go.SetActive(true);
                 }
 
+                _projPool[_projActive] = e;
                 _projActive++;
             }
 

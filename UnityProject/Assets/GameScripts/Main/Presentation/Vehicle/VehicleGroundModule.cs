@@ -787,6 +787,7 @@ namespace BinGames.Presentation
         private int _totalCount;
         private int _rootCount;
         private int _writeCount;
+        private bool _flatInitialized;
         private double _lastTime = double.NaN;
         private static VehicleGroundModule s_owner;
 
@@ -831,12 +832,14 @@ namespace BinGames.Presentation
         public void SetActiveSampler(MicroReliefSurfaceSampler sampler)
         {
             _sampler = sampler;
+            _flatInitialized = false;
         }
 
         /// <summary>切回严格全 0 平地采样器。</summary>
         public void SetActiveSampler(FlatSurfaceSampler _)
         {
             _sampler = MicroReliefSurfaceSampler.Flat;
+            _flatInitialized = false;
         }
 
         public void OnEnable()
@@ -849,6 +852,7 @@ namespace BinGames.Presentation
             s_owner = this;
             _seenGroundVersion = -1;
             _seenRigVersion = -1;
+            _flatInitialized = false;
             _lastTime = double.NaN;
             ResetStatesAndNodes();
         }
@@ -893,6 +897,7 @@ namespace BinGames.Presentation
                 ResetStatesAndNodes();
                 _seenGroundVersion = -1;
                 _seenRigVersion = -1;
+                _flatInitialized = false;
                 _lastTime = double.NaN;
             }
         }
@@ -909,6 +914,7 @@ namespace BinGames.Presentation
             if (_seenGroundVersion != VehicleGroundSystem.Version || _seenRigVersion != VehicleRigSystem.Version)
             {
                 SyncEntries();
+                _flatInitialized = false;
             }
 
             int total = _totalCount;
@@ -919,6 +925,14 @@ namespace BinGames.Presentation
             }
 
             bool isFlat = _sampler.IsFlat;
+            if (isFlat && _flatInitialized)
+            {
+                _lastTime = frame.SmoothGameSeconds;
+                LastJobCount = total;
+                LastRigCount = _rigCount;
+                return;
+            }
+
             bool anyActive = false;
             for (int i = 0; i < _groundCount && !anyActive; i++)
             {
@@ -945,10 +959,12 @@ namespace BinGames.Presentation
                 {
                     _rigStates[i].Init = 1;
                 }
+                _flatInitialized = true;
                 LastJobCount = total;
                 LastRigCount = _rigCount;
                 return;
             }
+            _flatInitialized = false;
 
             bool anyUninit = false;
             for (int i = 0; i < _groundCount && !anyUninit; i++)

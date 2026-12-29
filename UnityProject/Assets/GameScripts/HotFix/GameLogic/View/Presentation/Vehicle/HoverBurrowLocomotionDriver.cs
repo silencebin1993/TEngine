@@ -45,6 +45,10 @@ namespace GameLogic.View.Presentation.Vehicle
         private float _smoothedPitchDeg;
         private float _spinAngleDeg;
         private float _lastBobOffsetY;
+        private float _lastAppliedBobY = float.NaN;
+        private float _lastAppliedPitchDeg = float.NaN;
+        private float _lastAppliedThrusterTilt = float.NaN;
+        private float _lastAppliedSpinDeg = float.NaN;
         private float _idleSpinDegPerSec = DefaultIdleSpinDegPerSec;
         private float _spinDegPerMeter = DefaultSpinDegPerMeter;
 
@@ -78,6 +82,10 @@ namespace GameLogic.View.Presentation.Vehicle
             _smoothedPitchDeg = 0f;
             _spinAngleDeg = 0f;
             _lastBobOffsetY = 0f;
+            _lastAppliedBobY = float.NaN;
+            _lastAppliedPitchDeg = float.NaN;
+            _lastAppliedThrusterTilt = float.NaN;
+            _lastAppliedSpinDeg = float.NaN;
             _idleSpinDegPerSec = Mathf.Max(0f, idleSpinDegPerSec);
             _spinDegPerMeter = Mathf.Max(0f, spinDegPerMeter);
 
@@ -148,12 +156,12 @@ namespace GameLogic.View.Presentation.Vehicle
             }
         }
 
-        public void Update(float dt, in VehicleRigSignals signals)
+        public void Update(float dt, in VehicleRigSignals signals, bool applyTransforms = true)
         {
-            Update(dt, signals.MoveSpeed);
+            Update(dt, signals.MoveSpeed, applyTransforms);
         }
 
-        public void Update(float dt, float moveSpeed)
+        public void Update(float dt, float moveSpeed, bool applyTransforms = true)
         {
             if (dt > 0f)
             {
@@ -168,20 +176,35 @@ namespace GameLogic.View.Presentation.Vehicle
                     float smooth = 1f - Mathf.Exp(-dt * 6f);
                     _smoothedPitchDeg += (targetPitchDeg - _smoothedPitchDeg) * smooth;
 
-                    _bodyNode.localPosition = _baseBodyLocalPos + new Vector3(0f, _lastBobOffsetY, 0f);
-                    // 绕左轴 +Z 倾斜俯仰（车头 +X 抬头/低头）
-                    _bodyNode.localRotation = Quaternion.AngleAxis(_smoothedPitchDeg, Vector3.forward) * _baseBodyLocalRot;
-
-                    if (_thrusters.Count > 0)
+                    if (applyTransforms)
                     {
-                        float thrusterTilt = Mathf.Clamp(moveSpeed * 3.2f, -15f, 15f);
-                        Quaternion tRot = Quaternion.AngleAxis(thrusterTilt, Vector3.forward);
-                        for (int i = 0; i < _thrusters.Count; i++)
+                        if (float.IsNaN(_lastAppliedBobY) || Mathf.Abs(_lastBobOffsetY - _lastAppliedBobY) > 1e-4f)
                         {
-                            ThrusterSlot ts = _thrusters[i];
-                            if (ts.Node != null)
+                            _lastAppliedBobY = _lastBobOffsetY;
+                            _bodyNode.localPosition = _baseBodyLocalPos + new Vector3(0f, _lastBobOffsetY, 0f);
+                        }
+                        if (float.IsNaN(_lastAppliedPitchDeg) || Mathf.Abs(_smoothedPitchDeg - _lastAppliedPitchDeg) > 1e-3f)
+                        {
+                            _lastAppliedPitchDeg = _smoothedPitchDeg;
+                            // 绕左轴 +Z 倾斜俯仰（车头 +X 抬头/低头）
+                            _bodyNode.localRotation = Quaternion.AngleAxis(_smoothedPitchDeg, Vector3.forward) * _baseBodyLocalRot;
+                        }
+
+                        if (_thrusters.Count > 0)
+                        {
+                            float thrusterTilt = Mathf.Clamp(moveSpeed * 3.2f, -15f, 15f);
+                            if (float.IsNaN(_lastAppliedThrusterTilt) || Mathf.Abs(thrusterTilt - _lastAppliedThrusterTilt) > 1e-2f)
                             {
-                                ts.Node.localRotation = tRot * ts.BaseLocalRotation;
+                                _lastAppliedThrusterTilt = thrusterTilt;
+                                Quaternion tRot = Quaternion.AngleAxis(thrusterTilt, Vector3.forward);
+                                for (int i = 0; i < _thrusters.Count; i++)
+                                {
+                                    ThrusterSlot ts = _thrusters[i];
+                                    if (ts.Node != null)
+                                    {
+                                        ts.Node.localRotation = tRot * ts.BaseLocalRotation;
+                                    }
+                                }
                             }
                         }
                     }
@@ -194,8 +217,10 @@ namespace GameLogic.View.Presentation.Vehicle
                 }
             }
 
-            if (_spinners.Count > 0)
+            if (applyTransforms && _spinners.Count > 0
+                && (float.IsNaN(_lastAppliedSpinDeg) || Mathf.Abs(_spinAngleDeg - _lastAppliedSpinDeg) > 1e-3f))
             {
+                _lastAppliedSpinDeg = _spinAngleDeg;
                 for (int i = 0; i < _spinners.Count; i++)
                 {
                     SpinnerSlot slot = _spinners[i];
@@ -213,6 +238,10 @@ namespace GameLogic.View.Presentation.Vehicle
             _smoothedPitchDeg = 0f;
             _spinAngleDeg = 0f;
             _lastBobOffsetY = 0f;
+            _lastAppliedBobY = float.NaN;
+            _lastAppliedPitchDeg = float.NaN;
+            _lastAppliedThrusterTilt = float.NaN;
+            _lastAppliedSpinDeg = float.NaN;
 
             if (_enableHoverMotion && _bodyNode != null)
             {

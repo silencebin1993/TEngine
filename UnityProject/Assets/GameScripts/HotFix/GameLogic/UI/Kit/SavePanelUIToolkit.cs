@@ -25,6 +25,7 @@ namespace GameLogic.UI.Kit
 
         protected override string UxmlLocation => "SavePanel";
         protected override int SortingOrder => Order;
+        protected override bool LazyLoad => true;
 
         private VisualElement _root;
         private Label _title;
@@ -68,6 +69,7 @@ namespace GameLogic.UI.Kit
             if (Instance == null || Instance._root == null)
             {
                 _pendingManage = (home, onLoad, onChanged);
+                Instance?.EnsureLoaded();
                 return;
             }
             Instance.ShowManage(home, onLoad, onChanged);
@@ -85,6 +87,7 @@ namespace GameLogic.UI.Kit
             {
                 _pendingConflict = true;
                 _pendingConflictDone = onDone;
+                Instance?.EnsureLoaded();
                 return;
             }
             Instance.ShowConflict(onDone);
@@ -94,7 +97,14 @@ namespace GameLogic.UI.Kit
         {
             _pendingManage = null;
             _pendingConflict = false;
-            Instance?.SetOpen(false);
+            if (Instance != null)
+            {
+                Instance.ClearPendingChildParent();
+                if (IsOpen || Instance.IsReady)
+                {
+                    Instance.SetOpen(false);
+                }
+            }
         }
 
         protected override void OnReady(VisualElement root)

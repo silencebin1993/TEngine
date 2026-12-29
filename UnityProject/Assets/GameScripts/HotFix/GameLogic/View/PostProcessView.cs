@@ -20,6 +20,30 @@ namespace GameLogic.View
         private static VolumeProfile _profile;
         private static bool _enabled = true;
         private static bool _hooked;
+#if UNITY_EDITOR
+        private static bool _editorHooked;
+
+        [UnityEditor.InitializeOnLoadMethod]
+        private static void HookEditorPlayMode()
+        {
+            if (_editorHooked)
+            {
+                return;
+            }
+            _editorHooked = true;
+            UnityEditor.EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
+            UnityEditor.EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
+        }
+
+        private static void OnPlayModeStateChanged(UnityEditor.PlayModeStateChange change)
+        {
+            if (change == UnityEditor.PlayModeStateChange.ExitingPlayMode ||
+                change == UnityEditor.PlayModeStateChange.EnteredEditMode)
+            {
+                CleanupRuntimeVolume();
+            }
+        }
+#endif
 
         /// <summary>最近一次 Apply 的值（Built-in 下也记，切回 URP 时按它生效）。</summary>
         public static bool Enabled => _enabled;
@@ -113,7 +137,43 @@ namespace GameLogic.View
                     }
                 }
                 UniversalAdditionalCameraData ud = ui.GetUniversalAdditionalCameraData();
-                ud.renderType = host != null ? CameraRenderType.Overlay : CameraRenderType.Base;
+                if (ud != null)
+                {
+                    CameraRenderType targetType = host != null ? CameraRenderType.Overlay : CameraRenderType.Base;
+                    if (ud.renderType != targetType)
+                    {
+                        ud.renderType = targetType;
+                    }
+                    // 只画 UI 层的相机不需要阴影、后处理、深度/颜色抓屏、抗锯齿、HDR 或 MSAA，关闭以省去 Forward+ 整套 3D RenderGraph 开销。
+                    if (ud.renderShadows)
+                    {
+                        ud.renderShadows = false;
+                    }
+                    if (ud.renderPostProcessing)
+                    {
+                        ud.renderPostProcessing = false;
+                    }
+                    if (ud.requiresColorOption != CameraOverrideOption.Off)
+                    {
+                        ud.requiresColorOption = CameraOverrideOption.Off;
+                    }
+                    if (ud.requiresDepthOption != CameraOverrideOption.Off)
+                    {
+                        ud.requiresDepthOption = CameraOverrideOption.Off;
+                    }
+                    if (ud.antialiasing != AntialiasingMode.None)
+                    {
+                        ud.antialiasing = AntialiasingMode.None;
+                    }
+                }
+                if (ui.allowMSAA)
+                {
+                    ui.allowMSAA = false;
+                }
+                if (ui.allowHDR)
+                {
+                    ui.allowHDR = false;
+                }
                 for (int j = 0; j < cameras.Count; j++)
                 {
                     Camera c = cameras[j];
@@ -145,6 +205,12 @@ namespace GameLogic.View
         /// <summary>自检收尾：拆掉 Volume 与回调，回到未初始化状态。</summary>
         public static void ResetForTests()
         {
+            CleanupRuntimeVolume();
+            _enabled = true;
+        }
+
+        private static void CleanupRuntimeVolume()
+        {
             if (_hooked)
             {
                 RenderPipelineManager.beginContextRendering -= OnBeginContext;
@@ -160,7 +226,36 @@ namespace GameLogic.View
             }
             _volume = null;
             _profile = null;
-            _enabled = true;
+        }
+
+        private static void PurgeOrphanVolumes()
+        {
+            Volume[] all = Object.FindObjectsByType<Volume>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            for (int i = 0; i < all.Length; i++)
+            {
+                Volume v = all[i];
+                if (v == null || v == _volume || v.gameObject == null || v.gameObject.name != "FgPostProcessVolume")
+                {
+                    continue;
+                }
+                VolumeProfile orphanProfile = v.sharedProfile;
+                if (Application.isPlaying)
+                {
+                    Object.Destroy(v.gameObject);
+                    if (orphanProfile != null && orphanProfile != _profile && orphanProfile.name == "FgPostProcessProfile")
+                    {
+                        Object.Destroy(orphanProfile);
+                    }
+                }
+                else
+                {
+                    Object.DestroyImmediate(v.gameObject);
+                    if (orphanProfile != null && orphanProfile != _profile && orphanProfile.name == "FgPostProcessProfile")
+                    {
+                        Object.DestroyImmediate(orphanProfile);
+                    }
+                }
+            }
         }
 
         // beginCameraRendering 在 URP 17 里晚于相机数据初始化（当帧改了不生效），所以挂在每帧最前的 beginContextRendering
@@ -168,10 +263,14 @@ namespace GameLogic.View
 
         private static void EnsureVolume()
         {
+#if UNITY_EDITOR
+            HookEditorPlayMode();
+#endif
             if (_volume != null)
             {
                 return;
             }
+            PurgeOrphanVolumes();
             _profile = ScriptableObject.CreateInstance<VolumeProfile>();
             _profile.name = "FgPostProcessProfile";
             _profile.hideFlags = HideFlags.DontSave;

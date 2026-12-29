@@ -75,6 +75,7 @@ namespace BinGames.Presentation
 
         private static int _freeCount;
         private static int _activeCount;
+        private static int _maxActiveSlot = -1;
         private static int _p0OverflowCount;
         private static long _totalDropped;
         private static int _nextHandle = 1;
@@ -206,6 +207,10 @@ namespace BinGames.Presentation
             };
 
             _activeCount++;
+            if (slot > _maxActiveSlot)
+            {
+                _maxActiveSlot = slot;
+            }
             AddToPriorityList(slot, pIdx);
             AddToBucketList(slot, bucket);
 
@@ -221,9 +226,11 @@ namespace BinGames.Presentation
                 dt = 0f;
             }
 
-            if (_activeCount > 0)
+            if (_activeCount > 0 && _maxActiveSlot >= 0)
             {
-                for (int i = 0; i < MaxActive; i++)
+                int newMax = -1;
+                int upper = _maxActiveSlot;
+                for (int i = 0; i <= upper; i++)
                 {
                     if (Slots[i].Active == 0)
                     {
@@ -235,7 +242,12 @@ namespace BinGames.Presentation
                     {
                         ReleaseSlot(i, invokeCallback: true);
                     }
+                    else
+                    {
+                        newMax = i;
+                    }
                 }
+                _maxActiveSlot = newMax;
             }
 
             if (_p0OverflowCount > 0)
@@ -297,6 +309,7 @@ namespace BinGames.Presentation
 
             _freeCount = MaxActive;
             _activeCount = 0;
+            _maxActiveSlot = -1;
             _p0OverflowCount = 0;
 
             OnCleared?.Invoke();
@@ -529,6 +542,7 @@ namespace BinGames.Presentation
             }
             _freeCount = MaxActive;
             _activeCount = 0;
+            _maxActiveSlot = -1;
             _p0OverflowCount = 0;
             _totalDropped = 0;
         }

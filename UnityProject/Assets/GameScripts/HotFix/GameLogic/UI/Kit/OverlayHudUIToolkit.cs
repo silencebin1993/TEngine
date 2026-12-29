@@ -49,6 +49,7 @@ namespace GameLogic.UI.Kit
         private int _drawnLabelRevision = -1;
         private int _drawnDiagRevision = -1;
         private readonly UiTextVersion _texts = new UiTextVersion();
+        private Camera _cachedCamera;
 
         protected override string UxmlLocation => "OverlayHud";
         protected override int SortingOrder => Order;
@@ -183,9 +184,32 @@ namespace GameLogic.UI.Kit
 
         private static bool HomeHere() => InWorldOverrideForTests || (GameRoot.AnyRegionActive && OverlayService.HomeObserved);
 
+        private Camera ResolveCamera()
+        {
+            if (_cachedCamera != null && _cachedCamera.isActiveAndEnabled && _cachedCamera.CompareTag("MainCamera"))
+            {
+                return _cachedCamera;
+            }
+            _cachedCamera = Camera.main;
+            return _cachedCamera;
+        }
+
         private void Update()
         {
-            Tick(Camera.main);
+            if (_dock == null)
+            {
+                return;
+            }
+            if (!HomeHere())
+            {
+                if (DockVisible || SelectorOpen || VisibleLabelCount > 0)
+                {
+                    Tick(null);
+                }
+                return;
+            }
+            Camera cam = OverlayService.Visible && OverlayService.Labels.Count > 0 ? ResolveCamera() : null;
+            Tick(cam);
         }
 
         /// <summary>每帧（自检直接调）。</summary>
@@ -196,7 +220,10 @@ namespace GameLogic.UI.Kit
                 return;
             }
             bool home = HomeHere();
-            _dock.EnableInClassList("uk-hidden", !home);
+            if (home != DockVisible)
+            {
+                _dock.EnableInClassList("uk-hidden", !home);
+            }
             if (!home)
             {
                 if (SelectorOpen)

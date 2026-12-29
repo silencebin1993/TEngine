@@ -750,8 +750,12 @@ namespace GameLogic.View.Presentation.Morph
 
         public void Tick(in PresentationFrame frame)
         {
+            if (!_enabled || !frame.InWorld)
+            {
+                return;
+            }
             MorphShowcase.UpdateClock(frame.SmoothGameSeconds);
-            if (!_enabled || frame.Paused || frame.GameDt <= 0f)
+            if (frame.Paused || frame.GameDt <= 0f)
             {
                 return;
             }

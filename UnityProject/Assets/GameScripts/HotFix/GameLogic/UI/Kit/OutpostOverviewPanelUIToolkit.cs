@@ -47,6 +47,7 @@ namespace GameLogic.UI.Kit
 
         protected override string UxmlLocation => "OutpostOverviewPanel";
         protected override int SortingOrder => Order;
+        protected override bool LazyLoad => true;
 
         // ── 自检读点 ──
         public bool PanelVisible => _root != null && !_root.ClassListContains("uk-hidden");
@@ -94,6 +95,7 @@ namespace GameLogic.UI.Kit
             if (Instance == null || Instance._root == null)
             {
                 _pendingOpen = true;
+                Instance?.EnsureLoaded();
                 return;
             }
             Instance.SetOpen(true);
@@ -102,10 +104,13 @@ namespace GameLogic.UI.Kit
         /// <summary>打开并选中某个前哨站（通知 / 地图跳转用）。</summary>
         public static void Open(string outpostId)
         {
-            Open();
             if (Instance != null)
             {
                 Instance._selectedId = outpostId;
+            }
+            Open();
+            if (Instance != null && Instance._root != null)
+            {
                 Instance.Refresh(force: true);
             }
         }
@@ -113,7 +118,14 @@ namespace GameLogic.UI.Kit
         public static void Close()
         {
             _pendingOpen = false;
-            Instance?.SetOpen(false);
+            if (Instance != null)
+            {
+                Instance.ClearPendingChildParent();
+                if (IsOpen || Instance.IsReady)
+                {
+                    Instance.SetOpen(false);
+                }
+            }
         }
 
         public static void Toggle()
@@ -397,7 +409,7 @@ namespace GameLogic.UI.Kit
         /// <summary>“派驻机器”：作为子页打开机器名册（在名册里把机器设为“前哨劳动”并选这个前哨站；关掉名册回到总览）。</summary>
         public bool ClickRoster()
         {
-            UiEscapeStack.OpenChild(this, RosterPanelUIToolkit.Open);
+            UiKitPanelHost.OpenChildPanel(this, RosterPanelUIToolkit.Instance, RosterPanelUIToolkit.Open);
             return true;
         }
 

@@ -78,6 +78,7 @@ namespace GameLogic.UI.Kit
 
         protected override string UxmlLocation => "NewGamePanel";
         protected override int SortingOrder => Order;
+        protected override bool LazyLoad => true;
 
         // ── 自检读点 ──
         public bool PanelVisible => _root != null && !_root.ClassListContains("uk-hidden");
@@ -144,6 +145,7 @@ namespace GameLogic.UI.Kit
                 _pendingStart = onStart;
                 _pendingSandboxStart = null;
                 _pendingBack = onBack;
+                Instance?.EnsureLoaded();
                 return;
             }
             Instance._onStart = onStart;
@@ -161,6 +163,7 @@ namespace GameLogic.UI.Kit
                 _pendingStart = null;
                 _pendingSandboxStart = onStart;
                 _pendingBack = onBack;
+                Instance?.EnsureLoaded();
                 return;
             }
             Instance._onStart = null;
@@ -172,7 +175,14 @@ namespace GameLogic.UI.Kit
         public static void Close()
         {
             _pendingOpen = false;
-            Instance?.SetOpen(false);
+            if (Instance != null)
+            {
+                Instance.ClearPendingChildParent();
+                if (IsOpen || Instance.IsReady)
+                {
+                    Instance.SetOpen(false);
+                }
+            }
         }
 
         protected override void OnReady(VisualElement root)

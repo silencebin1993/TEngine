@@ -22,6 +22,56 @@ namespace GameLogic.UI.Common
 
         private static int _nextSortingOrder = FirstFloatingOrder;
         private static readonly List<VisualElement> RegisteredWindows = new List<VisualElement>();
+        private static readonly List<IPanel> KnownPanels = new List<IPanel>();
+        private static readonly Dictionary<IPanel, int> RegisteredPanelCounts = new Dictionary<IPanel, int>(4);
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticState()
+        {
+            _nextSortingOrder = FirstFloatingOrder;
+            RegisteredWindows.Clear();
+            KnownPanels.Clear();
+            RegisteredPanelCounts.Clear();
+        }
+
+        /// <summary>由 <see cref="GameLogic.UI.Kit.UiKitPanelHost"/> 及各常驻 UI 宿主在面板挂载时显式登记 IPanel（引用计数，替代每秒全场景 FindObjectsByType）。</summary>
+        public static void RegisterPanel(IPanel panel)
+        {
+            if (panel == null)
+            {
+                return;
+            }
+            if (RegisteredPanelCounts.TryGetValue(panel, out int count))
+            {
+                RegisteredPanelCounts[panel] = count + 1;
+            }
+            else
+            {
+                RegisteredPanelCounts[panel] = 1;
+                if (!KnownPanels.Contains(panel))
+                {
+                    KnownPanels.Add(panel);
+                }
+            }
+        }
+
+        /// <summary>与 <see cref="RegisterPanel"/> 成对注销；最后一个持有者销毁后从已知面板列表移除。</summary>
+        public static void UnregisterPanel(IPanel panel)
+        {
+            if (panel == null || !RegisteredPanelCounts.TryGetValue(panel, out int count))
+            {
+                return;
+            }
+            if (count <= 1)
+            {
+                RegisteredPanelCounts.Remove(panel);
+                KnownPanels.Remove(panel);
+            }
+            else
+            {
+                RegisteredPanelCounts[panel] = count - 1;
+            }
+        }
 
         public static void BringToFront(UIDocument document, VisualElement window)
         {
@@ -50,6 +100,12 @@ namespace GameLogic.UI.Common
             {
                 RegisteredWindows.Add(window);
             }
+            if (window.panel != null)
+            {
+                RegisterPanel(window.panel);
+            }
+            window.RegisterCallback<AttachToPanelEvent>(evt => RegisterPanel(evt.destinationPanel));
+            window.RegisterCallback<DetachFromPanelEvent>(evt => UnregisterPanel(evt.originPanel));
             InputRouter.SetUiPointerBlocker(IsPointerOverRegisteredWindow);
 
             // 使用 TrickleDown，先于子按钮及其默认行为确认 UI 命中；它只封锁世界输入，
@@ -62,13 +118,9 @@ namespace GameLogic.UI.Common
             drag.ApplyPersistedPosition();
         }
 
-        private const float PanelRescanIntervalSeconds = 1f;
-        private static readonly List<IPanel> KnownPanels = new List<IPanel>();
-        private static float _nextPanelScanTime;
-
         /// <summary>
         /// 世界层（相机滚轮缩放、点选、框选）是否必须让出鼠标。两路判定取并集：
-        /// ① 经 <see cref="Attach"/> 注册的可拖动窗口；② 任意 UI Toolkit 面板上真实拾取到的可见控件——
+        /// ① 经 <see cref="Attach"/> 注册的可拖动窗口；② 已登记的 UI Toolkit 面板上真实拾取到的可见控件——
         /// 后者覆盖没有走 Attach 的面板（蓝图编辑器、合成台、区域指挥栏等），否则鼠标停在这些面板上
         /// 滚轮会穿透去缩放相机而不是滚动面板。
         /// </summary>
@@ -117,12 +169,16 @@ namespace GameLogic.UI.Common
 
         private static bool IsPointerOverPickableUi(Vector2 screenTopLeft)
         {
-            RefreshKnownPanels();
-            for (int i = 0; i < KnownPanels.Count; i++)
+            for (int i = KnownPanels.Count - 1; i >= 0; i--)
             {
                 IPanel panel = KnownPanels[i];
                 if (panel == null || panel.visualTree == null)
                 {
+                    KnownPanels.RemoveAt(i);
+                    if (panel != null)
+                    {
+                        RegisteredPanelCounts.Remove(panel);
+                    }
                     continue;
                 }
                 VisualElement picked = panel.Pick(RuntimePanelUtils.ScreenToPanel(panel, screenTopLeft));
@@ -164,25 +220,6 @@ namespace GameLogic.UI.Common
                 }
             }
             return false;
-        }
-
-        private static void RefreshKnownPanels()
-        {
-            if (KnownPanels.Count > 0 && Time.unscaledTime < _nextPanelScanTime)
-            {
-                return;
-            }
-            _nextPanelScanTime = Time.unscaledTime + PanelRescanIntervalSeconds;
-            KnownPanels.Clear();
-            UIDocument[] documents = Object.FindObjectsByType<UIDocument>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
-            for (int i = 0; i < documents.Length; i++)
-            {
-                IPanel panel = documents[i].rootVisualElement?.panel;
-                if (panel != null && !KnownPanels.Contains(panel))
-                {
-                    KnownPanels.Add(panel);
-                }
-            }
         }
 
         /// <summary>

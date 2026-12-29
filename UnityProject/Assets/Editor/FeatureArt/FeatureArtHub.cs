@@ -703,9 +703,13 @@ namespace BinGames.EditorTools.FeatureArt
         static void Init() => EditorApplication.update += Tick;
 
         static int _seenRevision;
+        static double _nextTickTime;
 
         static void Tick()
         {
+            double now = EditorApplication.timeSinceStartup;
+            if (now < _nextTickTime) return;
+            _nextTickTime = now + (EditorApplication.isPlaying ? 1.0 : 0.25);
             if (!EditorWindow.HasOpenInstances<FeatureArtBindingWindow>()) return;
             RefreshIndex();
             if (_seenRevision == Revision) return;

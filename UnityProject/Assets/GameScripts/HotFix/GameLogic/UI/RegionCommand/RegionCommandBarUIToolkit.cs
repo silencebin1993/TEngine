@@ -25,10 +25,26 @@ namespace GameLogic.UI.RegionCommand
     public sealed class RegionCommandBarUIToolkit : MonoBehaviour
     {
         private const int MaxEventLines = 6;
+        private static readonly string[] EmptyGroupLabels = { "1", "2", "3", "4", "5", "6", "7", "8", "9" };
+
+        private sealed class CandidateEntry
+        {
+            public VisualElement Item;
+            public Button Button;
+            public VisualElement SafeTag;
+            public Label SafeLabel;
+            public Label CoverageTag;
+            public Label PortTag;
+            public Label HeatTag;
+            public string LastCustomName;
+            public bool HasRecordName;
+            public bool LastCurrent;
+        }
 
         private UIDocument _document;
         private VisualTreeAsset _visualTree;
         private PanelSettings _panelSettings;
+        private IPanel _registeredPanel;
 
         private VisualElement _root;
         private VisualElement _panel;
@@ -47,8 +63,48 @@ namespace GameLogic.UI.RegionCommand
         private Label _controlledUnitLabel;
         private Label _controlFeedbackLabel;
         private ScrollView _candidateStrip;
-        private readonly Dictionary<int, Button> _candidateButtons = new Dictionary<int, Button>(8);
+        private readonly Dictionary<int, CandidateEntry> _candidateEntries = new Dictionary<int, CandidateEntry>(8);
+        private readonly List<int> _candidateScratch = new List<int>(8);
+        private readonly HashSet<int> _seenCandidates = new HashSet<int>();
+        private readonly List<int> _staleCandidates = new List<int>(8);
         private float _controlFeedbackRemaining;
+
+        // ── 脏检查状态（稳态零 GC、零重复样式写）──
+        private bool _hasShownState;
+        private bool _lastShown;
+        private int _lastSelectionCount = -1;
+        private GameLanguage _lastHudLanguage;
+        private bool _hasStatusState;
+        private RegionCommandKind? _lastArmedKind;
+        private bool _lastPaused;
+        private int _lastQueuedCount = -1;
+        private readonly int[] _lastGroupSizes = { -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+        private bool _hasSelectionFlag;
+        private bool _lastHasSelection;
+        private bool _hasEventLogVisible;
+        private bool _lastEventLogVisible;
+        private readonly string[] _lastEventTexts = new string[MaxEventLines];
+        private readonly bool[] _lastEventVisible = new bool[MaxEventLines];
+        private bool _hasControlledState;
+        private int? _lastPossessedId;
+        private RegionControlAvailability _lastAvailability;
+        private string _lastControlledCustomName;
+        private string _lastControlledChassisId;
+        private GameLanguage _lastControlledLanguage;
+        private string _lastInteractPrompt;
+        private string _lastInteractSubtitle;
+        private bool _hasInteractContainerVisible;
+        private bool _lastInteractContainerVisible;
+        private bool _hasInteractProgressVisible;
+        private bool _lastInteractProgressVisible;
+        private float _lastInteractProgressPct = -1f;
+        private bool _hasInteractCandidateState;
+        private RegionInteractCandidate _lastInteractCandidate;
+        private RegionInteractFailure _lastInteractFailure;
+        private string _lastInteractFailureText;
+        private string _lastInteractKeyLabel;
+        private KeyCode _lastInteractMouseKey;
+        private GameLanguage _lastInteractLanguage;
 
         // FG1-SIG-03：机器列表按钮说明的缓存键（按键绑定对象 + 版本 + 语言）：重绑接入 / 切换键或切换语言后改写已有按钮。
         private InputBindingSet _tipBindings;
@@ -92,6 +148,8 @@ namespace GameLogic.UI.RegionCommand
             }
 
             BindElements();
+            _registeredPanel = _root.panel;
+            Common.UiWindowFocus.RegisterPanel(_registeredPanel);
         }
 
         /// <summary>自检入口：把已经载入的视觉树交给本类绑定（正式流程在 <see cref="Start"/> 里经资源系统载入后调同一个绑定）。</summary>
@@ -135,6 +193,12 @@ namespace GameLogic.UI.RegionCommand
             _retreatButton.clicked += () => ActiveSquadCommands()?.IssueRetreat(ActivePaused());
             _stopButton.clicked += () => ActiveSquadCommands()?.Stop();
 
+            _eventLabels.Clear();
+            _candidateEntries.Clear();
+            _safeTagKeys.Clear();
+            _covTagKeys.Clear();
+            _portTagKeys.Clear();
+            ResetDirtyCaches();
             for (int i = 0; i < MaxEventLines; i++)
             {
                 var label = new Label { text = string.Empty };
@@ -142,6 +206,40 @@ namespace GameLogic.UI.RegionCommand
                 _eventLog.Add(label);
                 _eventLabels.Add(label);
             }
+        }
+
+        private void ResetDirtyCaches()
+        {
+            _hasShownState = false;
+            _lastSelectionCount = -1;
+            _hasStatusState = false;
+            _lastArmedKind = null;
+            _lastQueuedCount = -1;
+            for (int i = 0; i < _lastGroupSizes.Length; i++)
+            {
+                _lastGroupSizes[i] = -1;
+            }
+            _hasSelectionFlag = false;
+            _hasEventLogVisible = false;
+            for (int i = 0; i < MaxEventLines; i++)
+            {
+                _lastEventTexts[i] = null;
+                _lastEventVisible[i] = false;
+            }
+            _hasControlledState = false;
+            _lastPossessedId = null;
+            _lastControlledCustomName = null;
+            _lastControlledChassisId = null;
+            _lastInteractPrompt = null;
+            _lastInteractSubtitle = null;
+            _hasInteractContainerVisible = false;
+            _hasInteractProgressVisible = false;
+            _lastInteractProgressPct = -1f;
+            _hasInteractCandidateState = false;
+            _lastInteractCandidate = null;
+            _lastInteractFailure = RegionInteractFailure.None;
+            _lastInteractFailureText = null;
+            _lastInteractKeyLabel = null;
         }
 
         private void OnGroupButtonClicked(int slot, bool ctrl)
@@ -280,66 +378,110 @@ namespace GameLogic.UI.RegionCommand
 
             RegionSquadCommandSystem cmd = ActiveSquadCommands();
             bool shown = cmd != null && HomeValleyBuildMode.Current?.IsOpen != true && !InputRouter.PanelModalOpen;
-            _panel.style.display = shown ? DisplayStyle.Flex : DisplayStyle.None;
+            if (!_hasShownState || shown != _lastShown)
+            {
+                _hasShownState = true;
+                _lastShown = shown;
+                _panel.style.display = shown ? DisplayStyle.Flex : DisplayStyle.None;
+            }
             if (!shown)
             {
                 return;
             }
 
-            _selectionLabel.text = cmd.Selection.Count == 0 ? GameText.Get("region.cmd.no_machine_selected") : GameText.Format("region.cmd.0_selected", cmd.Selection.Count);
+            GameLanguage lang = GameText.Language;
+            int selCount = cmd.Selection.Count;
+            if (selCount != _lastSelectionCount || lang != _lastHudLanguage)
+            {
+                _lastSelectionCount = selCount;
+                _selectionLabel.text = selCount == 0
+                    ? GameText.Get("region.cmd.no_machine_selected")
+                    : GameText.Format("region.cmd.0_selected", selCount);
+            }
 
-            string status = cmd.ArmedKind.HasValue
-                ? (cmd.ArmedKind.Value == RegionCommandKind.Move ? GameText.Get("region.cmd.move_armed_click_a") : GameText.Get("region.cmd.attack_armed_click_an"))
-                : ActivePaused() && cmd.QueuedCommandCount > 0
-                    ? GameText.Format("region.cmd.strategic_pause_0_commands", cmd.QueuedCommandCount)
-                    : string.Empty;
-            _statusLabel.text = status;
+            RegionCommandKind? armed = cmd.ArmedKind;
+            bool paused = ActivePaused();
+            int queued = paused ? cmd.QueuedCommandCount : 0;
+            if (!_hasStatusState || armed != _lastArmedKind || paused != _lastPaused || queued != _lastQueuedCount || lang != _lastHudLanguage)
+            {
+                if (!_hasStatusState || armed != _lastArmedKind)
+                {
+                    _moveButton.EnableInClassList("cmd-btn-armed", armed == RegionCommandKind.Move);
+                    _attackButton.EnableInClassList("cmd-btn-armed", armed == RegionCommandKind.Attack);
+                }
+                _hasStatusState = true;
+                _lastArmedKind = armed;
+                _lastPaused = paused;
+                _lastQueuedCount = queued;
+                _statusLabel.text = armed.HasValue
+                    ? (armed.Value == RegionCommandKind.Move ? GameText.Get("region.cmd.move_armed_click_a") : GameText.Get("region.cmd.attack_armed_click_an"))
+                    : paused && queued > 0
+                        ? GameText.Format("region.cmd.strategic_pause_0_commands", queued)
+                        : string.Empty;
+            }
+            _lastHudLanguage = lang;
 
             for (int i = 0; i < 9; i++)
             {
-                Button btn = _groupButtons[i];
                 int size = cmd.GroupSize(i + 1);
-                btn.text = size > 0 ? $"{i + 1}({size})" : (i + 1).ToString();
-                btn.RemoveFromClassList("cmd-group-btn-filled");
-                if (size > 0)
+                if (size != _lastGroupSizes[i])
                 {
-                    btn.AddToClassList("cmd-group-btn-filled");
+                    _lastGroupSizes[i] = size;
+                    Button btn = _groupButtons[i];
+                    btn.text = size > 0 ? $"{i + 1}({size})" : EmptyGroupLabels[i];
+                    btn.EnableInClassList("cmd-group-btn-filled", size > 0);
                 }
             }
 
-            _moveButton.RemoveFromClassList("cmd-btn-armed");
-            _attackButton.RemoveFromClassList("cmd-btn-armed");
-            if (cmd.ArmedKind == RegionCommandKind.Move)
+            bool hasSelection = selCount > 0;
+            if (!_hasSelectionFlag || hasSelection != _lastHasSelection)
             {
-                _moveButton.AddToClassList("cmd-btn-armed");
+                _hasSelectionFlag = true;
+                _lastHasSelection = hasSelection;
+                _moveButton.SetEnabled(hasSelection);
+                _attackButton.SetEnabled(hasSelection);
+                _guardButton.SetEnabled(hasSelection);
+                _retreatButton.SetEnabled(hasSelection);
+                _stopButton.SetEnabled(hasSelection);
+                _moveButton.parent.style.display = hasSelection ? DisplayStyle.Flex : DisplayStyle.None;
             }
-            else if (cmd.ArmedKind == RegionCommandKind.Attack)
-            {
-                _attackButton.AddToClassList("cmd-btn-armed");
-            }
-
-            bool hasSelection = cmd.Selection.Count > 0;
-            _moveButton.SetEnabled(hasSelection);
-            _attackButton.SetEnabled(hasSelection);
-            _guardButton.SetEnabled(hasSelection);
-            _retreatButton.SetEnabled(hasSelection);
-            _stopButton.SetEnabled(hasSelection);
-            _moveButton.parent.style.display = hasSelection ? DisplayStyle.Flex : DisplayStyle.None;
 
             IReadOnlyList<string> events = cmd.RecentEvents;
             int total = events.Count;
-            _eventLog.style.display = total > 0 ? DisplayStyle.Flex : DisplayStyle.None;
+            bool showLog = total > 0;
+            if (!_hasEventLogVisible || showLog != _lastEventLogVisible)
+            {
+                _hasEventLogVisible = true;
+                _lastEventLogVisible = showLog;
+                _eventLog.style.display = showLog ? DisplayStyle.Flex : DisplayStyle.None;
+            }
             for (int i = 0; i < MaxEventLines; i++)
             {
                 int sourceIndex = total - MaxEventLines + i;
-                _eventLabels[i].text = sourceIndex >= 0 ? events[sourceIndex] : string.Empty;
-                _eventLabels[i].style.display = sourceIndex >= 0 ? DisplayStyle.Flex : DisplayStyle.None;
+                bool visible = sourceIndex >= 0;
+                string line = visible ? events[sourceIndex] : string.Empty;
+                if (!string.Equals(_lastEventTexts[i], line, System.StringComparison.Ordinal))
+                {
+                    _lastEventTexts[i] = line;
+                    _eventLabels[i].text = line;
+                }
+                if (_lastEventVisible[i] != visible || !_hasEventLogVisible)
+                {
+                    _lastEventVisible[i] = visible;
+                    _eventLabels[i].style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
+                }
             }
 
             RefreshControlHud();
             RefreshInteractHud();
-            _interactPromptLabel.parent.style.display = string.IsNullOrEmpty(_interactPromptLabel.text)
-                && string.IsNullOrEmpty(_interactSubtitleLabel.text) ? DisplayStyle.None : DisplayStyle.Flex;
+            bool showInteractBox = !string.IsNullOrEmpty(_interactPromptLabel.text)
+                || !string.IsNullOrEmpty(_interactSubtitleLabel.text);
+            if (!_hasInteractContainerVisible || showInteractBox != _lastInteractContainerVisible)
+            {
+                _hasInteractContainerVisible = true;
+                _lastInteractContainerVisible = showInteractBox;
+                _interactPromptLabel.parent.style.display = showInteractBox ? DisplayStyle.Flex : DisplayStyle.None;
+            }
         }
 
         /// <summary>ER5-CTL-01：受控机 编号/蓝图 显示 + 失联宽限（Suspended）提示 + Tab 候选条。</summary>
@@ -352,15 +494,33 @@ namespace GameLogic.UI.RegionCommand
             }
 
             int? possessedId = ActivePossessedLogicId();
-            if (possessedId.HasValue && MachineRegistry.TryGetRecord(possessedId.Value, out MachineRecord rec))
+            RegionControlAvailability avail = control.Availability;
+            GameLanguage lang = GameText.Language;
+            MachineRecord rec = null;
+            bool hasRec = possessedId.HasValue && MachineRegistry.TryGetRecord(possessedId.Value, out rec) && rec != null;
+            string customName = hasRec ? rec.CustomName : null;
+            string chassisId = hasRec ? rec.ChassisId : null;
+            if (!_hasControlledState || possessedId != _lastPossessedId || avail != _lastAvailability
+                || lang != _lastControlledLanguage
+                || !string.Equals(customName, _lastControlledCustomName, System.StringComparison.Ordinal)
+                || !string.Equals(chassisId, _lastControlledChassisId, System.StringComparison.Ordinal))
             {
-                // FG1-HUD-01（FG-GAP-011）：0.2 的玩家动作叫“接入”，文案走文本键；机器标识与 HUD 同一口径（型号 + 编号）。
-                _controlledUnitLabel.text = GameText.Format(control.Availability == RegionControlAvailability.Suspended ? "signal.cmd.reconnecting" : "signal.cmd.uplinked",
-                    SignalPresence.MachineLabel(rec.LogicId));
-            }
-            else
-            {
-                _controlledUnitLabel.text = GameText.Get("signal.cmd.strategy");
+                _hasControlledState = true;
+                _lastPossessedId = possessedId;
+                _lastAvailability = avail;
+                _lastControlledLanguage = lang;
+                _lastControlledCustomName = customName;
+                _lastControlledChassisId = chassisId;
+                if (hasRec)
+                {
+                    // FG1-HUD-01（FG-GAP-011）：0.2 的玩家动作叫“接入”，文案走文本键；机器标识与 HUD 同一口径（型号 + 编号）。
+                    _controlledUnitLabel.text = GameText.Format(avail == RegionControlAvailability.Suspended ? "signal.cmd.reconnecting" : "signal.cmd.uplinked",
+                        SignalPresence.MachineLabel(rec.LogicId));
+                }
+                else
+                {
+                    _controlledUnitLabel.text = GameText.Get("signal.cmd.strategy");
+                }
             }
 
             if (_controlFeedbackRemaining > 0f)
@@ -406,7 +566,7 @@ namespace GameLogic.UI.RegionCommand
                 return;
             }
 
-            List<int> candidates = control.GetCandidateLogicIds();
+            control.FillCandidateLogicIds(_candidateScratch);
             // 按钮说明的文字在提示显示时现取（UiTooltip 的 provider），这里只保持按键名 / 语言缓存最新。
             RefreshCandidateTooltip();
             // FG1-SIG-04：安全模式标记的变化键（安全模式版本 + 语言）每帧算一次，按钮逐个只比较整数。
@@ -423,15 +583,16 @@ namespace GameLogic.UI.RegionCommand
                 _nextHeatAt = nowReal + 0.25f;
                 _heatKeyLanguage = (int)GameText.Language;
             }
-            var seen = new HashSet<int>();
-            foreach (int logicId in candidates)
+            _seenCandidates.Clear();
+            for (int ci = 0; ci < _candidateScratch.Count; ci++)
             {
-                seen.Add(logicId);
-                if (!_candidateButtons.TryGetValue(logicId, out Button btn))
+                int logicId = _candidateScratch[ci];
+                _seenCandidates.Add(logicId);
+                if (!_candidateEntries.TryGetValue(logicId, out CandidateEntry entry))
                 {
                     var item = new VisualElement();
                     item.AddToClassList("cmd-candidate-item");
-                    btn = new Button { text = MachineNaming.Short(logicId) }; // FG4-ECO-07：名字同源（下面按记录再刷新）
+                    var btn = new Button { text = MachineNaming.Short(logicId) }; // FG4-ECO-07：名字同源（下面按记录再刷新）
                     btn.AddToClassList("cmd-candidate-btn");
                     int capturedId = logicId;
                     btn.clicked += () => OnCandidateButtonClicked(capturedId);
@@ -440,44 +601,53 @@ namespace GameLogic.UI.RegionCommand
                     // 挂在整行上：鼠标在编号按钮或安全模式标记上都能看到“这台为什么进安全模式、什么时候恢复 + 怎么接入”。
                     UiTooltip.Attach(item, () => CandidateTooltipContent(capturedId));
                     _candidateStrip.Add(item);
-                    _candidateButtons[logicId] = btn;
+                    entry = new CandidateEntry { Item = item, Button = btn };
+                    _candidateEntries[logicId] = entry;
                 }
 
-                if (MachineRegistry.TryGetRecord(logicId, out MachineRecord rec))
+                if (MachineRegistry.TryGetRecord(logicId, out MachineRecord rec) && rec != null)
                 {
-                    btn.text = MachineNaming.Short(rec); // FG4-ECO-07：名字同源
+                    if (!entry.HasRecordName || !string.Equals(entry.LastCustomName, rec.CustomName, System.StringComparison.Ordinal))
+                    {
+                        entry.HasRecordName = true;
+                        entry.LastCustomName = rec.CustomName;
+                        entry.Button.text = MachineNaming.Short(rec); // FG4-ECO-07：名字同源
+                    }
                 }
-                RefreshSafeModeTag(btn, logicId, safeKey);
-                RefreshCoverageTag(btn, logicId, covKey);
-                RefreshPortAndHeatTags(btn, logicId, portKey, heatTick);
-                btn.RemoveFromClassList("cmd-candidate-btn-current");
-                if (possessedId.HasValue && possessedId.Value == logicId)
+                RefreshSafeModeTag(entry, logicId, safeKey);
+                RefreshCoverageTag(entry, logicId, covKey);
+                RefreshPortAndHeatTags(entry, logicId, portKey, heatTick);
+                bool isCurrent = possessedId.HasValue && possessedId.Value == logicId;
+                if (isCurrent != entry.LastCurrent)
                 {
-                    btn.AddToClassList("cmd-candidate-btn-current");
+                    entry.LastCurrent = isCurrent;
+                    entry.Button.EnableInClassList("cmd-candidate-btn-current", isCurrent);
                 }
             }
 
-            var stale = new List<int>();
-            foreach (KeyValuePair<int, Button> kv in _candidateButtons)
+            if (_candidateEntries.Count > _seenCandidates.Count)
             {
-                if (!seen.Contains(kv.Key))
+                _staleCandidates.Clear();
+                foreach (KeyValuePair<int, CandidateEntry> kv in _candidateEntries)
                 {
-                    stale.Add(kv.Key);
+                    if (!_seenCandidates.Contains(kv.Key))
+                    {
+                        _staleCandidates.Add(kv.Key);
+                    }
                 }
-            }
-            foreach (int logicId in stale)
-            {
-                VisualElement item = ItemOf(_candidateButtons[logicId]);
-                UiTooltip.Detach(item);
-                item.RemoveFromHierarchy();
-                _candidateButtons.Remove(logicId);
-                _safeTagKeys.Remove(logicId);
-                _covTagKeys.Remove(logicId);
-                _portTagKeys.Remove(logicId);
+                for (int si = 0; si < _staleCandidates.Count; si++)
+                {
+                    int logicId = _staleCandidates[si];
+                    VisualElement item = _candidateEntries[logicId].Item;
+                    UiTooltip.Detach(item);
+                    item.RemoveFromHierarchy();
+                    _candidateEntries.Remove(logicId);
+                    _safeTagKeys.Remove(logicId);
+                    _covTagKeys.Remove(logicId);
+                    _portTagKeys.Remove(logicId);
+                }
             }
         }
-
-        private static VisualElement ItemOf(Button btn) => btn.parent ?? btn;
 
         /// <summary>机器列表一行的悬停提示（显示那一刻现取）：标题 = 机器名；正文 = 安全模式时先写进入原因、行为与恢复条件，再写怎么接入（按键名随重绑、随语言）。</summary>
         private TooltipContent CandidateTooltipContent(int logicId)
@@ -517,7 +687,7 @@ namespace GameLogic.UI.RegionCommand
 
         /// <summary>FG1-SIG-04（FGR-SIG-041“机器列表中也有标记”）：安全模式的机器在列表里带盾形图标 + “安全”字样（放在编号按钮外侧），悬停提示写明原因与恢复条件。
         /// 只在这台机器的安全模式状态 / 语言变化时改写（每帧 O(1) 查询：比较安全模式版本号）。</summary>
-        private void RefreshSafeModeTag(Button btn, int logicId, int key)
+        private void RefreshSafeModeTag(CandidateEntry entry, int logicId, int key)
         {
             if (_safeTagKeys.TryGetValue(logicId, out int seen) && seen == key)
             {
@@ -525,11 +695,9 @@ namespace GameLogic.UI.RegionCommand
             }
             _safeTagKeys[logicId] = key;
             bool safe = Campaign.Signal.SignalLinkService.IsInSafeMode(CampaignSession.Current, logicId);
-            VisualElement item = ItemOf(btn);
-            VisualElement tag = item.Q<VisualElement>(className: "cmd-candidate-safe-tag");
-            if (tag == null)
+            if (entry.SafeTag == null)
             {
-                tag = new VisualElement { pickingMode = PickingMode.Ignore };
+                var tag = new VisualElement { pickingMode = PickingMode.Ignore };
                 tag.AddToClassList("cmd-candidate-safe-tag");
                 var icon = new VisualElement { pickingMode = PickingMode.Ignore };
                 icon.AddToClassList("cmd-candidate-safe-icon");
@@ -538,15 +706,17 @@ namespace GameLogic.UI.RegionCommand
                 label.AddToClassList("cmd-candidate-safe-label");
                 tag.Add(icon);
                 tag.Add(label);
-                item.Add(tag);
+                entry.Item.Add(tag);
+                entry.SafeTag = tag;
+                entry.SafeLabel = label;
             }
-            tag.Q<Label>(className: "cmd-candidate-safe-label").text = GameText.Get("signal.safe_mode.list_tag");
-            btn.EnableInClassList("cmd-candidate-btn-safe", safe);
-            item.EnableInClassList("cmd-candidate-item-safe", safe);
+            entry.SafeLabel.text = GameText.Get("signal.safe_mode.list_tag");
+            entry.Button.EnableInClassList("cmd-candidate-btn-safe", safe);
+            entry.Item.EnableInClassList("cmd-candidate-item-safe", safe);
         }
 
         /// <summary>FG1-SIG-07（FGR-SIG-053）：在信号覆盖外的机器在列表里带“覆盖外”字样（按钮外侧）与橙色边框，悬停提示写明收不到命令、怎么恢复。</summary>
-        private void RefreshCoverageTag(Button btn, int logicId, int key)
+        private void RefreshCoverageTag(CandidateEntry entry, int logicId, int key)
         {
             if (_covTagKeys.TryGetValue(logicId, out int seen) && seen == key)
             {
@@ -554,17 +724,16 @@ namespace GameLogic.UI.RegionCommand
             }
             _covTagKeys[logicId] = key;
             bool outside = Campaign.Signal.SignalCoverageService.IsMachineOutOfCoverage(logicId);
-            VisualElement item = ItemOf(btn);
-            Label tag = item.Q<Label>(className: "cmd-candidate-nolink-tag");
-            if (tag == null)
+            if (entry.CoverageTag == null)
             {
-                tag = new Label { pickingMode = PickingMode.Ignore };
+                var tag = new Label { pickingMode = PickingMode.Ignore };
                 tag.AddToClassList("cmd-candidate-nolink-tag");
-                item.Add(tag);
+                entry.Item.Add(tag);
+                entry.CoverageTag = tag;
             }
-            tag.text = GameText.Get("signal.coverage.list_tag");
-            btn.EnableInClassList("cmd-candidate-btn-nolink", outside);
-            item.EnableInClassList("cmd-candidate-item-nolink", outside);
+            entry.CoverageTag.text = GameText.Get("signal.coverage.list_tag");
+            entry.Button.EnableInClassList("cmd-candidate-btn-nolink", outside);
+            entry.Item.EnableInClassList("cmd-candidate-item-nolink", outside);
         }
 
         private readonly Dictionary<int, int> _covTagKeys = new Dictionary<int, int>(8);
@@ -573,37 +742,36 @@ namespace GameLogic.UI.RegionCommand
         private int _heatKeyLanguage = -1;
 
         /// <summary>FG1-HUD-01：机器列表一行的“◇口”（带接入口，FGR-SIG-081）与“过热”（DEBT-FG1SIG05-03）标记（按钮外侧，文字 + 边框，不只靠颜色）。</summary>
-        private void RefreshPortAndHeatTags(Button btn, int logicId, int portKey, bool heatTick)
+        private void RefreshPortAndHeatTags(CandidateEntry entry, int logicId, int portKey, bool heatTick)
         {
-            VisualElement item = ItemOf(btn);
             if (!_portTagKeys.TryGetValue(logicId, out int seen) || seen != portKey)
             {
                 _portTagKeys[logicId] = portKey;
                 bool port = Campaign.Signal.UplinkHudModel.HasUplinkPort(CampaignSession.Current, logicId);
-                Label tag = item.Q<Label>(className: "cmd-candidate-port-tag");
-                if (tag == null)
+                if (entry.PortTag == null)
                 {
-                    tag = new Label { pickingMode = PickingMode.Ignore };
+                    var tag = new Label { pickingMode = PickingMode.Ignore };
                     tag.AddToClassList("cmd-candidate-port-tag");
-                    item.Add(tag);
+                    entry.Item.Add(tag);
+                    entry.PortTag = tag;
                 }
-                tag.text = GameText.Get("signal.list.port_tag");
-                item.EnableInClassList("cmd-candidate-item-port", port);
-                btn.EnableInClassList("cmd-candidate-btn-port", port);
+                entry.PortTag.text = GameText.Get("signal.list.port_tag");
+                entry.Item.EnableInClassList("cmd-candidate-item-port", port);
+                entry.Button.EnableInClassList("cmd-candidate-btn-port", port);
             }
-            if (heatTick || item.Q<Label>(className: "cmd-candidate-heat-tag") == null)
+            if (heatTick || entry.HeatTag == null)
             {
                 bool over = TryGetHeat(logicId, out _, out bool o) && o;
-                Label heatTag = item.Q<Label>(className: "cmd-candidate-heat-tag");
-                if (heatTag == null)
+                if (entry.HeatTag == null)
                 {
-                    heatTag = new Label { pickingMode = PickingMode.Ignore };
+                    var heatTag = new Label { pickingMode = PickingMode.Ignore };
                     heatTag.AddToClassList("cmd-candidate-heat-tag");
-                    item.Add(heatTag);
+                    entry.Item.Add(heatTag);
+                    entry.HeatTag = heatTag;
                 }
-                heatTag.text = GameText.Get("signal.list.overheat_tag");
-                item.EnableInClassList("cmd-candidate-item-hot", over);
-                btn.EnableInClassList("cmd-candidate-btn-hot", over);
+                entry.HeatTag.text = GameText.Get("signal.list.overheat_tag");
+                entry.Item.EnableInClassList("cmd-candidate-item-hot", over);
+                entry.Button.EnableInClassList("cmd-candidate-btn-hot", over);
             }
         }
 
@@ -627,29 +795,29 @@ namespace GameLogic.UI.RegionCommand
 
         /// <summary>自检：机器列表里这台机器是否带“◇口”（带接入口）标记。</summary>
         public bool CandidateShowsPort(int logicId) =>
-            _candidateButtons.TryGetValue(logicId, out Button b) && b != null && b.ClassListContains("cmd-candidate-btn-port");
+            _candidateEntries.TryGetValue(logicId, out CandidateEntry e) && e.Button != null && e.Button.ClassListContains("cmd-candidate-btn-port");
 
         /// <summary>自检：机器列表里这台机器是否带“过热”标记。</summary>
         public bool CandidateShowsOverheat(int logicId) =>
-            _candidateButtons.TryGetValue(logicId, out Button b) && b != null && b.ClassListContains("cmd-candidate-btn-hot");
+            _candidateEntries.TryGetValue(logicId, out CandidateEntry e) && e.Button != null && e.Button.ClassListContains("cmd-candidate-btn-hot");
 
         /// <summary>自检：受控标签文字（“接入：ERC-003 #5”/“战略视角”）。</summary>
         public string ControlledLabelText => _controlledUnitLabel?.text ?? string.Empty;
 
         /// <summary>自检：机器列表里这台机器是否带“覆盖外”标记。</summary>
         public bool CandidateShowsOutOfCoverage(int logicId) =>
-            _candidateButtons.TryGetValue(logicId, out Button b) && b != null && b.ClassListContains("cmd-candidate-btn-nolink");
+            _candidateEntries.TryGetValue(logicId, out CandidateEntry e) && e.Button != null && e.Button.ClassListContains("cmd-candidate-btn-nolink");
 
         /// <summary>候选按钮上次刷新安全模式标记时的状态键（LogicId → 键）。</summary>
         private readonly Dictionary<int, int> _safeTagKeys = new Dictionary<int, int>(8);
 
         /// <summary>自检：机器列表里这台机器的按钮是否带安全模式标记。</summary>
         public bool CandidateShowsSafeMode(int logicId) =>
-            _candidateButtons.TryGetValue(logicId, out Button b) && b != null && b.ClassListContains("cmd-candidate-btn-safe");
+            _candidateEntries.TryGetValue(logicId, out CandidateEntry e) && e.Button != null && e.Button.ClassListContains("cmd-candidate-btn-safe");
 
         /// <summary>自检 / 冒烟：机器列表里这台机器那一行（挂着悬停提示的元素；模拟悬停对它派发指针进入）。</summary>
         public VisualElement CandidateTooltipTarget(int logicId) =>
-            _candidateButtons.TryGetValue(logicId, out Button b) && b != null ? ItemOf(b) : null;
+            _candidateEntries.TryGetValue(logicId, out CandidateEntry e) ? e.Item : null;
 
         /// <summary>ER5-INT-01：E 交互主候选提示（动词 + 当前按键名，随重绑动态拼接，不写死"按 E"）+
         /// 按住/点击进度条 + 完成/拒绝字幕。没有主候选或没有受控机时整块隐藏——不占战略视角的屏幕。</summary>
@@ -663,43 +831,97 @@ namespace GameLogic.UI.RegionCommand
 
             if (interact == null)
             {
-                _interactPromptLabel.text = string.Empty;
-                if (_interactProgressTrack != null)
+                if (!string.Equals(_lastInteractPrompt, string.Empty, System.StringComparison.Ordinal))
                 {
+                    _lastInteractPrompt = string.Empty;
+                    _interactPromptLabel.text = string.Empty;
+                }
+                if (_interactProgressTrack != null && (!_hasInteractProgressVisible || _lastInteractProgressVisible))
+                {
+                    _hasInteractProgressVisible = true;
+                    _lastInteractProgressVisible = false;
                     _interactProgressTrack.style.display = DisplayStyle.None;
                 }
-                _interactSubtitleLabel.text = string.Empty;
+                if (!string.Equals(_lastInteractSubtitle, string.Empty, System.StringComparison.Ordinal))
+                {
+                    _lastInteractSubtitle = string.Empty;
+                    _interactSubtitleLabel.text = string.Empty;
+                }
+                _hasInteractCandidateState = false;
                 return;
             }
 
             RegionInteractCandidate candidate = interact.PrimaryCandidate;
-            string keyLabel = RegionInteractionSystem.InteractKeyLabel;
-            if (candidate != null)
+            RegionInteractFailure failure = interact.LastFailure;
+            string failureText = interact.LastFailureText;
+            string keyLabel = candidate != null ? RegionInteractionSystem.InteractKeyLabel : null;
+            KeyCode mouseKey = candidate != null ? InputRouter.InteractMouseKey : KeyCode.None;
+            GameLanguage lang = GameText.Language;
+
+            if (!_hasInteractCandidateState
+                || !ReferenceEquals(candidate, _lastInteractCandidate)
+                || failure != _lastInteractFailure
+                || !string.Equals(failureText, _lastInteractFailureText, System.StringComparison.Ordinal)
+                || !string.Equals(keyLabel, _lastInteractKeyLabel, System.StringComparison.Ordinal)
+                || mouseKey != _lastInteractMouseKey
+                || lang != _lastInteractLanguage)
             {
-                string verb = candidate.HoldSeconds > 0.0001f ? GameText.Get("region.cmd.hold") : GameText.Get("region.cmd.press");
-                // FG15-UX-02（FGT-UX-008）：鼠标中键与交互键等价，提示里一并写出。
-                _interactPromptLabel.text = $"{verb} {keyLabel} / {InputDisplay.Key(InputRouter.InteractMouseKey)} {candidate.ActionVerb}";
-            }
-            else if (interact.LastFailure != RegionInteractFailure.None && interact.LastFailure != RegionInteractFailure.NoControlledUnit)
-            {
-                _interactPromptLabel.text = InteractFailureText(interact.LastFailure, interact.LastFailureText);
-            }
-            else
-            {
-                _interactPromptLabel.text = string.Empty;
+                _hasInteractCandidateState = true;
+                _lastInteractCandidate = candidate;
+                _lastInteractFailure = failure;
+                _lastInteractFailureText = failureText;
+                _lastInteractKeyLabel = keyLabel;
+                _lastInteractMouseKey = mouseKey;
+                _lastInteractLanguage = lang;
+
+                string nextPrompt;
+                if (candidate != null)
+                {
+                    string verb = candidate.HoldSeconds > 0.0001f ? GameText.Get("region.cmd.hold") : GameText.Get("region.cmd.press");
+                    // FG15-UX-02（FGT-UX-008）：鼠标中键与交互键等价，提示里一并写出。
+                    nextPrompt = $"{verb} {keyLabel} / {InputDisplay.Key(mouseKey)} {candidate.ActionVerb}";
+                }
+                else if (failure != RegionInteractFailure.None && failure != RegionInteractFailure.NoControlledUnit)
+                {
+                    nextPrompt = InteractFailureText(failure, failureText);
+                }
+                else
+                {
+                    nextPrompt = string.Empty;
+                }
+                if (!string.Equals(_lastInteractPrompt, nextPrompt, System.StringComparison.Ordinal))
+                {
+                    _lastInteractPrompt = nextPrompt;
+                    _interactPromptLabel.text = nextPrompt;
+                }
             }
 
             if (_interactProgressTrack != null)
             {
                 bool showProgress = candidate != null && candidate.HoldSeconds > 0.0001f && interact.Progress01 > 0f;
-                _interactProgressTrack.style.display = showProgress ? DisplayStyle.Flex : DisplayStyle.None;
+                if (!_hasInteractProgressVisible || showProgress != _lastInteractProgressVisible)
+                {
+                    _hasInteractProgressVisible = true;
+                    _lastInteractProgressVisible = showProgress;
+                    _interactProgressTrack.style.display = showProgress ? DisplayStyle.Flex : DisplayStyle.None;
+                }
                 if (showProgress && _interactProgressFill != null)
                 {
-                    _interactProgressFill.style.width = new Length(interact.Progress01 * 100f, LengthUnit.Percent);
+                    float pct = interact.Progress01 * 100f;
+                    if (Mathf.Abs(pct - _lastInteractProgressPct) > 0.1f)
+                    {
+                        _lastInteractProgressPct = pct;
+                        _interactProgressFill.style.width = new Length(pct, LengthUnit.Percent);
+                    }
                 }
             }
 
-            _interactSubtitleLabel.text = interact.LastSubtitle ?? string.Empty;
+            string subtitle = interact.LastSubtitle ?? string.Empty;
+            if (!string.Equals(_lastInteractSubtitle, subtitle, System.StringComparison.Ordinal))
+            {
+                _lastInteractSubtitle = subtitle;
+                _interactSubtitleLabel.text = subtitle;
+            }
         }
 
         private static string InteractFailureText(RegionInteractFailure failure, string detail)
@@ -718,6 +940,11 @@ namespace GameLogic.UI.RegionCommand
 
         private void OnDestroy()
         {
+            if (_registeredPanel != null)
+            {
+                Common.UiWindowFocus.UnregisterPanel(_registeredPanel);
+                _registeredPanel = null;
+            }
             if (_visualTree != null)
             {
                 GameModule.Resource.UnloadAsset(_visualTree);

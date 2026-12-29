@@ -22,12 +22,16 @@ namespace BinGames.TerrainVisual.GenV6
         private readonly Color32[] _fallbackBlendScratch = new Color32[ControlResolution * ControlResolution];
         private Texture2DArray _array;
         private Texture2DArray _blendArray;
+        private int _batchDepth;
+        private bool _controlDirty;
+        private bool _blendDirty;
         private bool _disposed;
 
         public Texture2DArray ControlArray => _array;
         public Texture2DArray BlendArray => _blendArray;
         public int Capacity => _capacity;
         public int ActiveCount => _chunkToSlice.Count;
+        public bool IsBatching => _batchDepth > 0;
 
         public TerrainV6ControlTexPool(int capacity = DefaultSliceCapacity)
         {
@@ -66,6 +70,34 @@ namespace BinGames.TerrainVisual.GenV6
             };
         }
 
+        /// <summary>开启控制图/权重图批处理模式：期间只执行 SetPixels32 并置脏位，结束时调用 FlushDirty 合并为最多 1 次 GPU 上传。</summary>
+        public void BeginBatch()
+        {
+            if (_disposed) return;
+            _batchDepth++;
+        }
+
+        /// <summary>结束批处理（或强制刷盘）并将脏 Texture2DArray 一次性上传至 GPU（每组最多 1 次 Apply）。</summary>
+        public void FlushDirty()
+        {
+            if (_disposed) return;
+            if (_batchDepth > 0)
+            {
+                _batchDepth--;
+                if (_batchDepth > 0) return;
+            }
+            if (_controlDirty && _array != null)
+            {
+                _array.Apply(false, false);
+                _controlDirty = false;
+            }
+            if (_blendDirty && _blendArray != null)
+            {
+                _blendArray.Apply(false, false);
+                _blendDirty = false;
+            }
+        }
+
         /// <summary>向后兼容 3 参入口：未提供连续权重图时自动从控制图推导兜底权重并上传。</summary>
         public bool TryAcquireOrUpdate(long chunkKey, Color32[] pixels34, out int sliceIndex)
         {
@@ -89,7 +121,6 @@ namespace BinGames.TerrainVisual.GenV6
             }
 
             _array.SetPixels32(pixels34, sliceIndex, 0);
-            _array.Apply(false, false);
 
             Color32[] blendSrc = blendPixels34;
             if (blendSrc == null || blendSrc.Length != expectedLen)
@@ -98,7 +129,17 @@ namespace BinGames.TerrainVisual.GenV6
                 blendSrc = _fallbackBlendScratch;
             }
             _blendArray.SetPixels32(blendSrc, sliceIndex, 0);
-            _blendArray.Apply(false, false);
+
+            if (_batchDepth > 0)
+            {
+                _controlDirty = true;
+                _blendDirty = true;
+            }
+            else
+            {
+                _array.Apply(false, false);
+                _blendArray.Apply(false, false);
+            }
             return true;
         }
 
@@ -131,6 +172,9 @@ namespace BinGames.TerrainVisual.GenV6
         {
             if (_disposed) return;
             _disposed = true;
+            _batchDepth = 0;
+            _controlDirty = false;
+            _blendDirty = false;
             _chunkToSlice.Clear();
             _freeSlices.Clear();
             if (_array != null)

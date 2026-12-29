@@ -112,6 +112,7 @@ namespace GameLogic.UI.Kit
 
         protected override string UxmlLocation => "StrategicMap";
         protected override int SortingOrder => Order;
+        protected override bool LazyLoad => true;
 
         // ── 自检读点 ──
         public bool PanelVisible => _root != null && !_root.ClassListContains("uk-hidden");
@@ -187,6 +188,7 @@ namespace GameLogic.UI.Kit
             if (Instance == null || Instance._root == null)
             {
                 _pendingOpen = true;
+                Instance?.EnsureLoaded();
                 return;
             }
             Instance.SetOpen(true);
@@ -237,7 +239,14 @@ namespace GameLogic.UI.Kit
         {
             _pendingOpen = false;
             _hasPendingCenter = false;
-            Instance?.SetOpen(false);
+            if (Instance != null)
+            {
+                Instance.ClearPendingChildParent();
+                if (IsOpen || Instance.IsReady)
+                {
+                    Instance.SetOpen(false);
+                }
+            }
         }
 
         // ── FG8-DROP-01（FGU-46 目标选择）：选点模式——投送站面板“在地图上选落点 / 回收点…”打开地图，悬停写预览（距离 / 飞行时间 / 燃油 / 能不能降落），
@@ -682,7 +691,7 @@ namespace GameLogic.UI.Kit
                 // 旧版本原型地形的存档没有战略地图：不读地图键，留给任务日志（MissionLogUIToolkit 回退打开任务日志）。
                 if (inWorld && !AnyModalAbove(Order) && HasWorldMap(CampaignSession.Current) && InputRouter.ConsumeGlobalAction(GameActionId.OpenMap))
                 {
-                    SetOpen(true);
+                    Open();
                 }
                 return;
             }

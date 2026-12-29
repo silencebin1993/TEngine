@@ -67,6 +67,7 @@ namespace GameLogic.UI.Kit
 
         protected override string UxmlLocation => "NarrativeLibraryPanel";
         protected override int SortingOrder => Order;
+        protected override bool LazyLoad => true;
 
         // ── 自检读点 ──
         public bool PanelVisible => _root != null && !_root.ClassListContains("uk-hidden");
@@ -105,6 +106,14 @@ namespace GameLogic.UI.Kit
             Instance = this;
             NarrativeService.OpenRequested -= OnOpenRequested;
             NarrativeService.OpenRequested += OnOpenRequested;
+            RegisterNotificationHandlers();
+        }
+
+        private static void RegisterNotificationHandlers()
+        {
+            NotificationCenter.RegisterOpenHandler(NarrativeService.NotifyType, _ => NarrativeService.Open(null));
+            NotificationCenter.RegisterOpenHandler(NarrativeService.MemoNotifyType,
+                _ => NarrativeService.Open(NarrativeService.NewestUnread(CampaignSession.Current, NarrativeCatalog.SourceMemo)));
         }
 
         protected override void OnDestroy()
@@ -130,6 +139,7 @@ namespace GameLogic.UI.Kit
             {
                 _pendingOpen = true;
                 _pendingId = id;
+                Instance?.EnsureLoaded();
                 return;
             }
             Instance.OpenAt(id);
@@ -141,7 +151,14 @@ namespace GameLogic.UI.Kit
         public static void Close()
         {
             _pendingOpen = false;
-            Instance?.SetOpen(false);
+            if (Instance != null)
+            {
+                Instance.ClearPendingChildParent();
+                if (IsOpen || Instance.IsReady)
+                {
+                    Instance.SetOpen(false);
+                }
+            }
         }
 
         protected override void OnReady(VisualElement root)
@@ -209,9 +226,7 @@ namespace GameLogic.UI.Kit
                     SetOpen(false);
                 }
             });
-            NotificationCenter.RegisterOpenHandler(NarrativeService.NotifyType, _ => NarrativeService.Open(null));
-            NotificationCenter.RegisterOpenHandler(NarrativeService.MemoNotifyType,
-                _ => NarrativeService.Open(NarrativeService.NewestUnread(CampaignSession.Current, NarrativeCatalog.SourceMemo)));
+            RegisterNotificationHandlers();
             _key = 0;
         }
 

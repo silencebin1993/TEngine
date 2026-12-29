@@ -4,6 +4,7 @@ using BinGames.Sim.Combat;
 using GameLogic.Campaign;
 using GameLogic.Campaign.Combat;
 using GameLogic.Campaign.Defense;
+using GameLogic.Campaign.WorldSim;
 using GameLogic.Settings;
 using UnityEngine;
 
@@ -16,6 +17,10 @@ namespace GameLogic.View.Presentation.Turret
     public static class TurretRigAdapter
     {
         private static bool _installed;
+        private static string _seenSiteId;
+        private static int _seenSiteRevision = int.MinValue;
+        private static int _seenTurretCount = -1;
+        private static bool _seenFlashReduced;
 
         public static void Install()
         {
@@ -24,6 +29,7 @@ namespace GameLogic.View.Presentation.Turret
                 return;
             }
             _installed = true;
+            ResetSyncCache();
             SyncFromSettings();
         }
 
@@ -34,12 +40,22 @@ namespace GameLogic.View.Presentation.Turret
                 return;
             }
             _installed = false;
+            ResetSyncCache();
             TurretRigSystem.Clear();
+        }
+
+        public static void ResetSyncCache()
+        {
+            _seenSiteId = null;
+            _seenSiteRevision = int.MinValue;
+            _seenTurretCount = -1;
         }
 
         public static void SyncFromSettings()
         {
-            TurretRigSystem.FlashReduced = PresentationAccess.FlashReduction;
+            bool flash = PresentationAccess.FlashReduction;
+            _seenFlashReduced = flash;
+            TurretRigSystem.FlashReduced = flash;
         }
 
         public static bool BindTurretHead(
@@ -93,7 +109,6 @@ namespace GameLogic.View.Presentation.Turret
             float targetYawDeg = st.Facing.sqrMagnitude > 1e-6f
                 ? Mathf.Atan2(st.Facing.x, st.Facing.y) * Mathf.Rad2Deg
                 : 0f;
-            SyncFromSettings();
             TurretRigSystem.SetInput(record.Serial, revision, cycle, targetYawDeg, turnRate, fireArc, 0f);
         }
 
@@ -103,9 +118,26 @@ namespace GameLogic.View.Presentation.Turret
             {
                 return;
             }
-            SyncFromSettings();
+            if (_seenFlashReduced != PresentationAccess.FlashReduction)
+            {
+                SyncFromSettings();
+            }
             var records = TurretService.All(state);
-            for (int i = 0; i < records.Count; i++)
+            int curCount = records.Count;
+            int siteRev = int.MinValue;
+            if (PresentationCombatBridge.TryGetObservedCombatRevision(out int observedRev)
+                && string.Equals(WorldView.ObservedSiteId, site.SiteId, System.StringComparison.Ordinal))
+            {
+                siteRev = observedRev;
+                if (siteRev == _seenSiteRevision
+                    && curCount == _seenTurretCount
+                    && string.Equals(_seenSiteId, site.SiteId, System.StringComparison.Ordinal))
+                {
+                    return;
+                }
+            }
+
+            for (int i = 0; i < curCount; i++)
             {
                 TurretRecord r = records[i];
                 if (r == null)
@@ -118,8 +150,15 @@ namespace GameLogic.View.Presentation.Turret
                 }
                 else
                 {
-                    UpdateTurretFromSite(site, r, defaultArc);
+                    UpdateTurretFromSite(site, r, defaultArc, siteRev == int.MinValue ? 0 : siteRev);
                 }
+            }
+
+            if (siteRev != int.MinValue)
+            {
+                _seenSiteId = site.SiteId;
+                _seenSiteRevision = siteRev;
+                _seenTurretCount = curCount;
             }
         }
 
@@ -130,6 +169,7 @@ namespace GameLogic.View.Presentation.Turret
             {
                 return;
             }
+            ResetSyncCache();
             SyncFromSettings();
             var records = TurretService.All(state);
             for (int i = 0; i < records.Count; i++)
@@ -167,11 +207,13 @@ namespace GameLogic.View.Presentation.Turret
 
         public static void UnbindTurret(int key)
         {
+            ResetSyncCache();
             TurretRigSystem.Unregister(key);
         }
 
         public static void Clear()
         {
+            ResetSyncCache();
             TurretRigSystem.Clear();
         }
     }

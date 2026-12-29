@@ -34,5 +34,22 @@ namespace GameLogic.Campaign.Combat
             renderer = null;
             return false;
         }
+
+        /// <summary>PL-VEH-05：仅返回当前观察地点非全息战斗内核的 Revision，避免表现层热更代码直接引用 CombatKernel 类型。</summary>
+        public static bool TryGetObservedCombatRevision(out int revision)
+        {
+            string siteId = WorldView.ObservedSiteId;
+            if (!string.IsNullOrEmpty(siteId))
+            {
+                CombatSite site = CombatSites.Get(siteId);
+                if (site != null && site.Kernel != null && !site.Kernel.IsDisposed && site.Renderer != null && !site.Renderer.Hologram)
+                {
+                    revision = site.Kernel.Revision;
+                    return true;
+                }
+            }
+            revision = int.MinValue;
+            return false;
+        }
     }
 }

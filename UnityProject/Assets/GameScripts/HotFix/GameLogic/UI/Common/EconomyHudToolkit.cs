@@ -46,9 +46,32 @@ namespace GameLogic.UI.Common
         private Label _signalLabel;
         private Label _storageLabel;
         private Label _groundItemsLabel;
+        private readonly ResourceTransactionRecord[] _recentBuffer = new ResourceTransactionRecord[RecentCount];
+        private IPanel _registeredPanel;
+        private bool _panelVisible;
+        private int _ledgerDrawnRevision = -1;
+        private CampaignState _ledgerDrawnState;
+        private int _ledgerDrawnScrap = int.MinValue;
+        private ResourceTransactionRecord[] _ledgerDrawnTxs;
+        private Localization.GameLanguage _ledgerDrawnLanguage;
+        private bool _ledgerHasDrawn;
         private int _powerDrawnVersion = -1;
         private CampaignState _powerDrawnState;
         private Localization.GameLanguage _powerDrawnLanguage;
+        private bool _signalHasDrawn;
+        private float _signalDrawnBandwidth = float.NaN;
+        private bool _signalDrawnTower;
+        private bool _signalDrawnUnlocked;
+        private Localization.GameLanguage _signalDrawnLanguage;
+        private bool _storageHasDrawn;
+        private int _storageDrawnUsed = int.MinValue;
+        private int _storageDrawnCap = int.MinValue;
+        private Localization.GameLanguage _storageDrawnLanguage;
+        private bool _groundHasDrawn;
+        private int _groundDrawnCount = -1;
+        private Localization.GameLanguage _groundDrawnLanguage;
+        private Localization.GameLanguage _chromeDrawnLanguage;
+        private bool _chromeHasDrawn;
 
         /// <summary>电力读数真正重拼的次数（自检读：稳态下不逐帧重拼）。</summary>
         public int PowerHudRebuilds { get; private set; }
@@ -86,6 +109,8 @@ namespace GameLogic.UI.Common
             }
 
             BuildUi();
+            _registeredPanel = _root.panel;
+            UiWindowFocus.RegisterPanel(_registeredPanel);
         }
 
         private void BuildUi()
@@ -191,7 +216,11 @@ namespace GameLogic.UI.Common
             }
 
             bool active = GameRoot.HomeValley != null && GameRoot.HomeValley.IsActive;
-            _panel.style.display = active ? DisplayStyle.Flex : DisplayStyle.None;
+            if (active != _panelVisible)
+            {
+                _panelVisible = active;
+                _panel.style.display = active ? DisplayStyle.Flex : DisplayStyle.None;
+            }
             if (!active || HomeValleyBuildMode.Current?.IsOpen == true) SetDetailsOpen(false);
             if (!active)
             {
@@ -204,32 +233,55 @@ namespace GameLogic.UI.Common
                 return;
             }
 
-            CampaignEconomyLedger.ResourceSummary summary =
-                CampaignEconomyLedger.GetSummary(state, CampaignEconomyLedger.ResourceScrap, RecentCount);
-
-            _availableLabel.text = GameText.Format("hud.economy.available_0_0", summary.Available);
-            _reservedLabel.text = summary.OpenReserved > 0f
-                ? GameText.Format("hud.economy.reserved_0_0", summary.OpenReserved)
-                : GameText.Get("hud.economy.reserved_0");
-
-            for (int i = 0; i < RecentCount; i++)
+            Localization.GameLanguage lang = Localization.GameText.Language;
+            if (!_chromeHasDrawn || lang != _chromeDrawnLanguage)
             {
-                Label label = _recentLabels[i];
-                if (i >= summary.RecentEntries.Length)
-                {
-                    label.style.display = DisplayStyle.None;
-                    continue;
-                }
+                _chromeHasDrawn = true;
+                _chromeDrawnLanguage = lang;
+                _titleLabel.text = GameText.Get("hud.economy.scrap_ledger");
+                _detailsButton.text = _detailsOpen
+                    ? GameText.Get("hud.economy.resource_ledger_hide_details")
+                    : GameText.Get("hud.economy.resource_ledger_show_details");
+            }
 
-                ResourceTransactionRecord entry = summary.RecentEntries[i];
-                label.text = FormatEntry(entry);
-                label.style.display = DisplayStyle.Flex;
+            int ledgerRev = CampaignEconomyLedger.Revision;
+            if (!_ledgerHasDrawn || ledgerRev != _ledgerDrawnRevision || !ReferenceEquals(state, _ledgerDrawnState)
+                || state.Scrap != _ledgerDrawnScrap || !ReferenceEquals(state.ResourceTransactions, _ledgerDrawnTxs)
+                || lang != _ledgerDrawnLanguage)
+            {
+                _ledgerHasDrawn = true;
+                _ledgerDrawnRevision = ledgerRev;
+                _ledgerDrawnState = state;
+                _ledgerDrawnScrap = state.Scrap;
+                _ledgerDrawnTxs = state.ResourceTransactions;
+                _ledgerDrawnLanguage = lang;
+
+                int recentCount = CampaignEconomyLedger.FillSummary(state, CampaignEconomyLedger.ResourceScrap,
+                    out float available, out float openReserved, _recentBuffer, RecentCount);
+
+                _availableLabel.text = GameText.Format("hud.economy.available_0_0", available);
+                _reservedLabel.text = openReserved > 0f
+                    ? GameText.Format("hud.economy.reserved_0_0", openReserved)
+                    : GameText.Get("hud.economy.reserved_0");
+
+                for (int i = 0; i < RecentCount; i++)
+                {
+                    Label label = _recentLabels[i];
+                    if (i >= recentCount)
+                    {
+                        label.style.display = DisplayStyle.None;
+                        continue;
+                    }
+
+                    label.text = FormatEntry(_recentBuffer[i]);
+                    label.style.display = DisplayStyle.Flex;
+                }
             }
 
             // FG3-LOG-06：电网汇总读结算缓存（O(1)），只在结算版本 / 战役 / 语言变化时重拼文本——不再每帧遍历全部建筑。
             bool cached = HomeValleyPowerGrid.TryGetCachedSummary(state, out HomeValleyPowerGrid.GridSummary power);
             int powerVersion = HomeValleyPowerGrid.SummaryVersion;
-            if (!cached || powerVersion != _powerDrawnVersion || !ReferenceEquals(state, _powerDrawnState) || Localization.GameText.Language != _powerDrawnLanguage)
+            if (!cached || powerVersion != _powerDrawnVersion || !ReferenceEquals(state, _powerDrawnState) || lang != _powerDrawnLanguage)
             {
                 if (!cached)
                 {
@@ -237,7 +289,7 @@ namespace GameLogic.UI.Common
                 }
                 _powerDrawnVersion = cached ? powerVersion : -1;
                 _powerDrawnState = state;
-                _powerDrawnLanguage = Localization.GameText.Language;
+                _powerDrawnLanguage = lang;
                 PowerHudRebuilds++;
                 _powerLabel.text = power.Shortfall > 0f
                     ? GameText.Format("hud.economy.power_supply_0_0", power.TotalSupply, power.TotalDemand, power.Shortfall)
@@ -265,24 +317,48 @@ namespace GameLogic.UI.Common
             }
 
             float bandwidth = HomeValleySignal.BandwidthCapacity(state);
-            string bandwidthSource = HomeValleySignal.TowerContributing(state) ? GameText.Get("hud.economy.base_3_tower_5") : GameText.Get("hud.economy.base_3_tower_unpowered");
+            bool towerContrib = HomeValleySignal.TowerContributing(state);
             RegionRecord silentRuins = HomeValleySignal.Find(state);
-            string unlockNote = silentRuins != null && silentRuins.State != RegionState.Locked ? GameText.Get("hud.economy.fractured_city_unlocked") : string.Empty;
-            _signalLabel.text = GameText.Format("hud.economy.signal_bandwidth_0_0", bandwidth, bandwidthSource, unlockNote);
+            bool ruinsUnlocked = silentRuins != null && silentRuins.State != RegionState.Locked;
+            if (!_signalHasDrawn || !Mathf.Approximately(bandwidth, _signalDrawnBandwidth)
+                || towerContrib != _signalDrawnTower || ruinsUnlocked != _signalDrawnUnlocked || lang != _signalDrawnLanguage)
+            {
+                _signalHasDrawn = true;
+                _signalDrawnBandwidth = bandwidth;
+                _signalDrawnTower = towerContrib;
+                _signalDrawnUnlocked = ruinsUnlocked;
+                _signalDrawnLanguage = lang;
+                string bandwidthSource = towerContrib ? GameText.Get("hud.economy.base_3_tower_5") : GameText.Get("hud.economy.base_3_tower_unpowered");
+                string unlockNote = ruinsUnlocked ? GameText.Get("hud.economy.fractured_city_unlocked") : string.Empty;
+                _signalLabel.text = GameText.Format("hud.economy.signal_bandwidth_0_0", bandwidth, bandwidthSource, unlockNote);
+            }
 
             int capacity = HomeValleyCargo.GetStorageCapacity(state, CampaignEconomyLedger.ResourceScrap);
             int used = HomeValleyCargo.GetStorageUsed(state, CampaignEconomyLedger.ResourceScrap);
-            _storageLabel.text = GameText.Format("hud.economy.storage_0_1", used, capacity);
+            if (!_storageHasDrawn || used != _storageDrawnUsed || capacity != _storageDrawnCap || lang != _storageDrawnLanguage)
+            {
+                _storageHasDrawn = true;
+                _storageDrawnUsed = used;
+                _storageDrawnCap = capacity;
+                _storageDrawnLanguage = lang;
+                _storageLabel.text = GameText.Format("hud.economy.storage_0_1", used, capacity);
+            }
 
             int groundCount = state.GroundItems?.Length ?? 0;
-            if (groundCount > 0)
+            if (!_groundHasDrawn || groundCount != _groundDrawnCount || lang != _groundDrawnLanguage)
             {
-                _groundItemsLabel.text = GameText.Format("hud.economy.awaiting_pickup_0_spots", groundCount);
-                _groundItemsLabel.style.display = DisplayStyle.Flex;
-            }
-            else
-            {
-                _groundItemsLabel.style.display = DisplayStyle.None;
+                _groundHasDrawn = true;
+                _groundDrawnCount = groundCount;
+                _groundDrawnLanguage = lang;
+                if (groundCount > 0)
+                {
+                    _groundItemsLabel.text = GameText.Format("hud.economy.awaiting_pickup_0_spots", groundCount);
+                    _groundItemsLabel.style.display = DisplayStyle.Flex;
+                }
+                else
+                {
+                    _groundItemsLabel.style.display = DisplayStyle.None;
+                }
             }
         }
 
@@ -300,6 +376,11 @@ namespace GameLogic.UI.Common
         private void OnDestroy()
         {
             Kit.UiEscapeStack.Remove(this);
+            if (_registeredPanel != null)
+            {
+                UiWindowFocus.UnregisterPanel(_registeredPanel);
+                _registeredPanel = null;
+            }
             if (_panelSettings != null)
             {
                 GameModule.Resource.UnloadAsset(_panelSettings);

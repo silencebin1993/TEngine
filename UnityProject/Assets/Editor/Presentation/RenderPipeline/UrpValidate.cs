@@ -26,6 +26,7 @@ namespace GameLogic.EditorTools
     {
         public const string Folder = "Assets/Settings/URP";
         public const string RendererPath = Folder + "/URP_ForwardPlus_Renderer.asset";
+        public const string LiteRendererPath = Folder + "/URP_ForwardPlus_Renderer_Lite.asset";
         public const string DefaultAsset = Folder + "/URP_Ultra.asset";
 
         /// <summary>画质档 → URP Asset（与当前正式 URP 资产配置一致，含 TerrainV6 / VehicleLab 性能优化成果）。</summary>
@@ -36,7 +37,7 @@ namespace GameLogic.EditorTools
             ("Medium", "URP_Medium", true, false, 2048, 2, 180f, 1),
             ("High", "URP_High", true, true, 2048, 2, 220f, 1),
             ("Very High", "URP_VeryHigh", true, true, 2048, 2, 240f, 2),
-            ("Ultra", "URP_Ultra", true, true, 2048, 2, 180f, 2),
+            ("Ultra", "URP_Ultra", true, true, 2048, 2, 240f, 2),
         };
 
         /// <summary>原写死 Standard 的 FG 建材质处（PL-RP-02 改走 PresentationMaterials，逐文件列进 MERGE-PLAN）。</summary>
@@ -68,6 +69,9 @@ namespace GameLogic.EditorTools
             var renderer = AssetDatabase.LoadAssetAtPath<UniversalRendererData>(RendererPath);
             Expect(renderer != null && renderer.renderingMode == RenderingMode.ForwardPlus && renderer.postProcessData != null,
                 $"Renderer {RendererPath}：{(renderer != null ? renderer.renderingMode + "、后期数据 " + (renderer.postProcessData != null ? "有" : "缺") : "缺")}（应 ForwardPlus + 后期数据）");
+            var liteRenderer = AssetDatabase.LoadAssetAtPath<UniversalRendererData>(LiteRendererPath);
+            Expect(liteRenderer != null && liteRenderer.renderingMode == RenderingMode.ForwardPlus && liteRenderer.postProcessData != null && RpTrialPost.Ssao(liteRenderer) == null,
+                $"Lite Renderer {LiteRendererPath}：{(liteRenderer != null ? liteRenderer.renderingMode + "、后期数据 " + (liteRenderer.postProcessData != null ? "有" : "缺") + "、SSAO " + (RpTrialPost.Ssao(liteRenderer) != null ? "有" : "无") : "缺")}（应 ForwardPlus + 后期数据 + 无 SSAO）");
             ScriptableRendererFeature ssao = RpTrialPost.Ssao(renderer);
             if (ssao != null)
             {
@@ -97,11 +101,13 @@ namespace GameLogic.EditorTools
                 seen.Add(a);
                 var so = new SerializedObject(a);
                 Object r0 = so.FindProperty("m_RendererDataList")?.GetArrayElementAtIndex(0)?.objectReferenceValue;
+                bool useLite = i <= 2;
+                UniversalRendererData expectedRenderer = useLite ? liteRenderer : renderer;
                 bool ok = so.FindProperty("m_MainLightShadowsSupported").boolValue == shadows && so.FindProperty("m_SoftShadowsSupported").boolValue == soft
                     && so.FindProperty("m_MainLightShadowmapResolution").intValue == res && so.FindProperty("m_ShadowCascadeCount").intValue == cascades
                     && Mathf.Approximately(so.FindProperty("m_ShadowDistance").floatValue, distance) && so.FindProperty("m_MSAA").intValue == msaa
-                    && so.FindProperty("m_SupportsHDR").boolValue && r0 == renderer;
-                Expect(ok, $"画质档 {quality} → {assetName}：阴影 {shadows}/软 {soft}、{res}²、{cascades} 级联、{distance} 米、MSAA {msaa}、HDR、共用 Forward+ Renderer");
+                    && so.FindProperty("m_SupportsHDR").boolValue && r0 == expectedRenderer;
+                Expect(ok, $"画质档 {quality} → {assetName}：阴影 {shadows}/软 {soft}、{res}²、{cascades} 级联、{distance} 米、MSAA {msaa}、HDR、{(useLite ? "Lite Forward+" : "Forward+")} Renderer");
             }
             Expect(seen.Count == Tiers.Length, $"每个画质档各一份 URP Asset（{seen.Count} 份不同）");
 
@@ -239,10 +245,13 @@ namespace GameLogic.EditorTools
                 Shader sh = Shader.Find(name);
                 int sub = sh == null ? -1 : UrpSubShader(sh);
                 string tags = sub < 0 ? "无" : string.Join("/", Enumerable.Range(0, sh.GetPassCountInSubshader(sub)).Select(p => sh.FindPassTagValue(sub, p, LightModeTag).name));
-                bool ok = sub == 0 && sh.isSupported && !ShaderUtil.ShaderHasError(sh) && new[] { "UNIVERSALFORWARD", "SHADOWCASTER", "DEPTHONLY" }.All(t => tags.ToUpperInvariant().Contains(t));
+                string[] requiredPasses = name == "BinGames/Terrain/MutedWater"
+                    ? new[] { "UNIVERSALFORWARD", "DEPTHONLY" }
+                    : new[] { "UNIVERSALFORWARD", "SHADOWCASTER", "DEPTHONLY" };
+                bool ok = sub == 0 && sh.isSupported && !ShaderUtil.ShaderHasError(sh) && requiredPasses.All(t => tags.ToUpperInvariant().Contains(t));
                 string path = sh != null ? AssetDatabase.GetAssetPath(sh) : null;
                 string src = path != null ? File.ReadAllText(path) : string.Empty;
-                Expect(ok, $"地形 {name}：URP 挑第 {sub} 个子着色器（应 0）、pass {tags}（含 UniversalForward / ShadowCaster / DepthOnly）、无编译错误（{(sh != null && ShaderUtil.ShaderHasError(sh) ? "有错" : "无错")}）");
+                Expect(ok, $"地形 {name}：URP 挑第 {sub} 个子着色器（应 0）、pass {tags}（含 {string.Join(" / ", requiredPasses)}）、无编译错误（{(sh != null && ShaderUtil.ShaderHasError(sh) ? "有错" : "无错")}）");
                 Expect(src.Contains("#pragma surface") && src.Contains("\"RenderPipeline\"=\"UniversalPipeline\""), $"地形 {name} 保留原 surface 子着色器（退回 Built-in 只改 ProjectSettings 即可）");
             }
         }

@@ -648,22 +648,35 @@ namespace GameLogic.Campaign.Regions
             return null;
         }
 
+        /// <summary>候选条 UI 用（零 GC 复用缓冲）：清空并填入本区域当前全部合法候选（存活/不在厂内），按 LogicId 升序。</summary>
+        public void FillCandidateLogicIds(List<int> buffer)
+        {
+            if (buffer == null)
+            {
+                return;
+            }
+            buffer.Clear();
+            if (_ctx?.Markers == null)
+            {
+                return;
+            }
+            List<HomeValleyMachineMarker> markers = _ctx.Markers;
+            for (int i = 0; i < markers.Count; i++)
+            {
+                HomeValleyMachineMarker m = markers[i];
+                if (m != null && MachineRegistry.TryGetRecord(m.LogicId, out MachineRecord rec) && rec.IsAlive && !rec.IsInFactory)
+                {
+                    buffer.Add(m.LogicId);
+                }
+            }
+            buffer.Sort();
+        }
+
         /// <summary>候选条 UI 用：本区域当前全部合法候选（存活/不在厂内），按 LogicId 升序。</summary>
         public List<int> GetCandidateLogicIds()
         {
             var result = new List<int>(8);
-            if (_ctx?.Markers == null)
-            {
-                return result;
-            }
-            foreach (HomeValleyMachineMarker m in _ctx.Markers)
-            {
-                if (m != null && MachineRegistry.TryGetRecord(m.LogicId, out MachineRecord rec) && rec.IsAlive && !rec.IsInFactory)
-                {
-                    result.Add(m.LogicId);
-                }
-            }
-            result.Sort();
+            FillCandidateLogicIds(result);
             return result;
         }
 

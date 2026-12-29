@@ -18,13 +18,21 @@ namespace BinGames.EditorTools.FeatureArt
     [InitializeOnLoad]
     public static class FeatureArtLiveBridge
     {
-        const double PollIntervalSec = 0.35;
+        const double EditPollIntervalSec = 0.25;
+        const double PlayPollIntervalSec = 1.0;
         const double HeartbeatIntervalSec = 2.5;
         const string StepPreviewAssetRoot = "Assets/PresentationLab/ArtPreview/_StepPreview";
 
-        static double s_nextPollTime;
+        static double s_nextUpdateTime;
         static double s_nextHeartbeatTime;
         static bool s_isProcessing;
+        static int s_pid;
+        static string s_projectPathSlash;
+        static string s_bridgeRootAbs;
+        static string s_requestsDirAbs;
+        static string s_responsesDirAbs;
+        static string s_heartbeatFileAbs;
+        static string s_heartbeatTmpAbs;
 
         [Serializable]
         sealed class HeartbeatPayload
@@ -70,6 +78,7 @@ namespace BinGames.EditorTools.FeatureArt
                 return;
             }
 
+            EnsurePathsCached();
             // 保持后台响应，避免用户切到 Art-Hub 网页点击同步时 Unity 挂起不处理桥接队列
             Application.runInBackground = true;
             EditorApplication.update -= OnEditorUpdate;
@@ -77,18 +86,58 @@ namespace BinGames.EditorTools.FeatureArt
             WriteHeartbeat();
         }
 
+        static void EnsurePathsCached()
+        {
+            if (s_bridgeRootAbs != null)
+            {
+                return;
+            }
+
+            s_pid = Process.GetCurrentProcess().Id;
+            var proj = Directory.GetParent(Application.dataPath)?.FullName ?? "";
+            s_projectPathSlash = proj.Replace('\\', '/');
+            s_bridgeRootAbs = Path.Combine(proj, "Library", "ArtHubBridge");
+            s_requestsDirAbs = Path.Combine(s_bridgeRootAbs, "requests");
+            s_responsesDirAbs = Path.Combine(s_bridgeRootAbs, "responses");
+            s_heartbeatFileAbs = Path.Combine(s_bridgeRootAbs, "unity_alive.json");
+            s_heartbeatTmpAbs = s_heartbeatFileAbs + ".tmp";
+        }
+
         static string BridgeRootAbs
         {
             get
             {
-                var proj = Directory.GetParent(Application.dataPath)?.FullName ?? "";
-                return Path.Combine(proj, "Library", "ArtHubBridge");
+                EnsurePathsCached();
+                return s_bridgeRootAbs;
             }
         }
 
-        static string RequestsDirAbs => Path.Combine(BridgeRootAbs, "requests");
-        static string ResponsesDirAbs => Path.Combine(BridgeRootAbs, "responses");
-        static string HeartbeatFileAbs => Path.Combine(BridgeRootAbs, "unity_alive.json");
+        static string RequestsDirAbs
+        {
+            get
+            {
+                EnsurePathsCached();
+                return s_requestsDirAbs;
+            }
+        }
+
+        static string ResponsesDirAbs
+        {
+            get
+            {
+                EnsurePathsCached();
+                return s_responsesDirAbs;
+            }
+        }
+
+        static string HeartbeatFileAbs
+        {
+            get
+            {
+                EnsurePathsCached();
+                return s_heartbeatFileAbs;
+            }
+        }
 
         static void OnEditorUpdate()
         {
@@ -97,19 +146,19 @@ namespace BinGames.EditorTools.FeatureArt
                 return;
             }
 
-            var now = EditorApplication.timeSinceStartup;
+            double now = EditorApplication.timeSinceStartup;
+            if (now < s_nextUpdateTime)
+            {
+                return;
+            }
+
+            s_nextUpdateTime = now + (EditorApplication.isPlaying ? PlayPollIntervalSec : EditPollIntervalSec);
             if (now >= s_nextHeartbeatTime)
             {
                 s_nextHeartbeatTime = now + HeartbeatIntervalSec;
                 WriteHeartbeat();
             }
 
-            if (now < s_nextPollTime)
-            {
-                return;
-            }
-
-            s_nextPollTime = now + PollIntervalSec;
             ProcessPendingRequests();
         }
 
@@ -117,26 +166,26 @@ namespace BinGames.EditorTools.FeatureArt
         {
             try
             {
-                Directory.CreateDirectory(BridgeRootAbs);
+                EnsurePathsCached();
+                Directory.CreateDirectory(s_bridgeRootAbs);
                 var nowUtc = DateTimeOffset.UtcNow;
                 var hb = new HeartbeatPayload
                 {
-                    pid = Process.GetCurrentProcess().Id,
+                    pid = s_pid,
                     updatedUtc = nowUtc.ToString("O"),
                     updatedUnixMs = nowUtc.ToUnixTimeMilliseconds(),
-                    projectPath = (Directory.GetParent(Application.dataPath)?.FullName ?? "").Replace('\\', '/'),
+                    projectPath = s_projectPathSlash,
                     scenePath = EditorSceneManager.GetActiveScene().path ?? "",
                     isPlaying = EditorApplication.isPlaying,
                     bridgeVersion = 1,
                 };
-                var tmp = HeartbeatFileAbs + ".tmp";
-                File.WriteAllText(tmp, JsonUtility.ToJson(hb, true));
-                if (File.Exists(HeartbeatFileAbs))
+                File.WriteAllText(s_heartbeatTmpAbs, JsonUtility.ToJson(hb, true));
+                if (File.Exists(s_heartbeatFileAbs))
                 {
-                    File.Delete(HeartbeatFileAbs);
+                    File.Delete(s_heartbeatFileAbs);
                 }
 
-                File.Move(tmp, HeartbeatFileAbs);
+                File.Move(s_heartbeatTmpAbs, s_heartbeatFileAbs);
             }
             catch
             {

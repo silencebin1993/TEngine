@@ -27,6 +27,12 @@ namespace GameLogic.UI.Common
         private VisualElement _bar;
         private Label _statusLabel;
         private Button _pauseButton;
+        private IPanel _registeredPanel;
+        private bool _wasActive;
+        private bool _hasDrawn;
+        private bool _drawnPaused;
+        private float _drawnSpeed = -1f;
+        private GameLanguage _drawnLanguage;
 
         public static StrategyClockHudToolkit Instance { get; private set; }
 
@@ -61,6 +67,8 @@ namespace GameLogic.UI.Common
             }
 
             BuildUi();
+            _registeredPanel = _root.panel;
+            UiWindowFocus.RegisterPanel(_registeredPanel);
         }
 
         private void BuildUi()
@@ -112,15 +120,28 @@ namespace GameLogic.UI.Common
             // FG0-ARCH-01：0.2 的世界用 UI Toolkit 的世界时间条（WorldBarHudUIToolkit：游戏日、0.5x～3x、暂停、关注点）；
             // 本旧 HUD 只剩旧细胞阶段在用（Demo 之前的产品）。
             bool active = GameRoot.CellStage != null && GameRoot.CellStage.IsRunning;
-            _bar.style.display = active ? DisplayStyle.Flex : DisplayStyle.None;
+            if (active != _wasActive)
+            {
+                _wasActive = active;
+                _bar.style.display = active ? DisplayStyle.Flex : DisplayStyle.None;
+            }
             if (!active)
             {
                 return;
             }
 
             bool paused = GameRoot.IsWorldPaused;
-            _pauseButton.text = paused ? GameText.Get("ui.world.resume") : GameText.Get("ui.world.pause");
-            _statusLabel.text = paused ? GameText.Get("ui.world.status_paused") : FormatSpeed(StrategyClock.SpeedMultiplier);
+            float speed = StrategyClock.SpeedMultiplier;
+            GameLanguage lang = GameText.Language;
+            if (!_hasDrawn || paused != _drawnPaused || !Mathf.Approximately(speed, _drawnSpeed) || lang != _drawnLanguage)
+            {
+                _hasDrawn = true;
+                _drawnPaused = paused;
+                _drawnSpeed = speed;
+                _drawnLanguage = lang;
+                _pauseButton.text = paused ? GameText.Get("ui.world.resume") : GameText.Get("ui.world.pause");
+                _statusLabel.text = paused ? GameText.Get("ui.world.status_paused") : FormatSpeed(speed);
+            }
         }
 
         private static string FormatSpeed(float speed)
@@ -130,6 +151,11 @@ namespace GameLogic.UI.Common
 
         private void OnDestroy()
         {
+            if (_registeredPanel != null)
+            {
+                UiWindowFocus.UnregisterPanel(_registeredPanel);
+                _registeredPanel = null;
+            }
             if (_panelSettings != null)
             {
                 GameModule.Resource.UnloadAsset(_panelSettings);

@@ -29,9 +29,8 @@ Shader "BinGames/Terrain/ContinuousGround"
             #pragma target 3.0
             #pragma vertex vert
             #pragma fragment frag
-            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
-            #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
-            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
@@ -63,10 +62,22 @@ Shader "BinGames/Terrain/ContinuousGround"
                 float broad = noise2(p * .31), grain = noise2(p * 3.1);
                 float crack = pow(saturate(1 - abs(noise2(p * 1.7) * 2 - 1)), 18) * .1;
                 float shade = 1 + ((broad - .5) * .25 + (grain - .5) * .10 - crack) * _Detail;
-                float3 nW = normalize(i.n); float3 n = abs(nW); float3 blend = pow(n, 4); blend /= max(.001, blend.x + blend.y + blend.z);
+                float3 nW = normalize(i.n); float3 n = abs(nW);
                 float3 soil = TG(SAMPLE_TEXTURE2D(_SoilTex, sampler_SoilTex, p * .14).rgb);
-                float3 rock = cliffTex(float2(p.y, i.w.y) * .09) * blend.x + cliffTex(p * .09) * blend.y + cliffTex(float2(p.x, i.w.y) * .09) * blend.z;
-                float cliff = saturate((1 - n.y) * 2.8); float3 surfaceTex = lerp(soil, rock, cliff);
+                float cliff = saturate((1 - n.y) * 2.8);
+                float3 surfaceTex = soil;
+                float2 cuvX = float2(p.y, i.w.y) * .09, cuvY = p * .09, cuvZ = float2(p.x, i.w.y) * .09;
+                float2 dxX = ddx(cuvX), dyX = ddy(cuvX), dxY = ddx(cuvY), dyY = ddy(cuvY), dxZ = ddx(cuvZ), dyZ = ddy(cuvZ);
+                UNITY_BRANCH
+                if (cliff > 0.01)
+                {
+                    float3 n2 = n * n;
+                    float3 blend = n2 * n2; blend /= max(.001, blend.x + blend.y + blend.z);
+                    float3 rock = TG(SAMPLE_TEXTURE2D_GRAD(_CliffTex, sampler_CliffTex, cuvX, dxX, dyX).rgb) * blend.x
+                        + TG(SAMPLE_TEXTURE2D_GRAD(_CliffTex, sampler_CliffTex, cuvY, dxY, dyY).rgb) * blend.y
+                        + TG(SAMPLE_TEXTURE2D_GRAD(_CliffTex, sampler_CliffTex, cuvZ, dxZ, dyZ).rgb) * blend.z;
+                    surfaceTex = lerp(soil, rock, cliff);
+                }
                 float luminance = dot(surfaceTex, float3(.2126, .7152, .0722));
                 float3 palette = i.c.rgb;
                 if (_CampaignMode > .5) palette = TG(SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, i.cuv).rgb);

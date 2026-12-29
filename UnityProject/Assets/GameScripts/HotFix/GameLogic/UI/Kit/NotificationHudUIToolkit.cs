@@ -74,6 +74,10 @@ namespace GameLogic.UI.Kit
         private int _seenRevision = -1;
         private int _seenSettings = -1;
         private string _statusOverride;
+        private bool _hasInWorldState;
+        private bool _wasInWorld;
+        private bool _hasTopOverride;
+        private float _lastTop = float.NaN;
 
         public IReadOnlyList<NotificationEntry> VisibleRows => _rows;
         public int VisibleToastCount
@@ -281,7 +285,12 @@ namespace GameLogic.UI.Kit
                 return;
             }
             bool inWorld = CampaignSession.Current != null && GameRoot.AnyRegionActive;
-            _column.EnableInClassList("uk-hidden", !inWorld);
+            if (!_hasInWorldState || inWorld != _wasInWorld)
+            {
+                _hasInWorldState = true;
+                _wasInWorld = inWorld;
+                _column.EnableInClassList("uk-hidden", !inWorld);
+            }
             if (!inWorld)
             {
                 if (CenterOpen)
@@ -311,14 +320,27 @@ namespace GameLogic.UI.Kit
 
         private void LateUpdate()
         {
-            if (_column == null || Root?.panel == null) return;
+            if (_column == null || Root?.panel == null || _column.ClassListContains("uk-hidden")) return;
             if (_objectiveHud == null || _objectiveHud.panel != Root.panel)
                 _objectiveHud = Root.panel.visualTree.Q<VisualElement>("ObjectiveHudRoot");
             bool belowObjective = _objectiveHud != null && _objectiveHud.resolvedStyle.display != DisplayStyle.None
                 && _objectiveHud.worldBound.height > 0f;
-            _column.style.top = belowObjective
-                ? new StyleLength(_objectiveHud.worldBound.yMax - Root.worldBound.yMin + 12f)
-                : new StyleLength(StyleKeyword.Null);
+            if (belowObjective)
+            {
+                float top = _objectiveHud.worldBound.yMax - Root.worldBound.yMin + 12f;
+                if (!_hasTopOverride || Mathf.Abs(top - _lastTop) > 0.5f)
+                {
+                    _hasTopOverride = true;
+                    _lastTop = top;
+                    _column.style.top = new StyleLength(top);
+                }
+            }
+            else if (_hasTopOverride)
+            {
+                _hasTopOverride = false;
+                _lastTop = float.NaN;
+                _column.style.top = new StyleLength(StyleKeyword.Null);
+            }
         }
 
         // ── 弹出条 ───────────────────────────────────────────────────────

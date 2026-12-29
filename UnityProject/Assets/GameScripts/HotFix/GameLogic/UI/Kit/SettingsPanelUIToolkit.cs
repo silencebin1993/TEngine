@@ -61,12 +61,15 @@ namespace GameLogic.UI.Kit
 
         protected override string UxmlLocation => "SettingsPanel";
         protected override int SortingOrder => Order;
+        protected override bool LazyLoad => true;
 
         private void Awake()
         {
             Instance = this;
             SettingsCatalog.OpenKeyBindings = KeyBindingsPanelUIToolkit.Open;
             SettingsCatalog.OpenDifficulty = DifficultyPanelUIToolkit.Open;
+            SettingsCatalog.OpenReactionLog = () => UiKitPanelHost.OpenChildPanel(this, ReactionLogPanelUIToolkit.Instance, ReactionLogPanelUIToolkit.Open);
+            SettingsCatalog.OpenAutoPauseRules = () => UiEscapeStack.OpenChild(this, NotificationHudUIToolkit.OpenAutoPauseSettings);
         }
 
         public static void Open()
@@ -74,6 +77,7 @@ namespace GameLogic.UI.Kit
             if (Instance == null || !Instance.IsReady)
             {
                 _openRequested = true;
+                Instance?.EnsureLoaded();
                 return;
             }
             Instance.SetOpen(true);
@@ -82,7 +86,14 @@ namespace GameLogic.UI.Kit
         public static void Close()
         {
             _openRequested = false;
-            Instance?.SetOpen(false);
+            if (Instance != null)
+            {
+                Instance.ClearPendingChildParent();
+                if (IsOpen || Instance.IsReady)
+                {
+                    Instance.SetOpen(false);
+                }
+            }
         }
 
         protected override void OnReady(VisualElement root)
@@ -98,7 +109,7 @@ namespace GameLogic.UI.Kit
         public void BindView(VisualElement root)
         {
             // 反应记录 / 通知中心的层级低于设置面板：作为设置的子页打开（设置暂时隐藏，Esc / 关闭后回到设置），否则会开在设置窗口下面看不见。
-            SettingsCatalog.OpenReactionLog = () => UiEscapeStack.OpenChild(this, ReactionLogPanelUIToolkit.Open);
+            SettingsCatalog.OpenReactionLog = () => UiKitPanelHost.OpenChildPanel(this, ReactionLogPanelUIToolkit.Instance, ReactionLogPanelUIToolkit.Open);
             SettingsCatalog.OpenAutoPauseRules = () => UiEscapeStack.OpenChild(this, NotificationHudUIToolkit.OpenAutoPauseSettings);
             _window = root.Q<VisualElement>("SettingsRoot");
             _title = root.Q<Label>("SettingsTitle");

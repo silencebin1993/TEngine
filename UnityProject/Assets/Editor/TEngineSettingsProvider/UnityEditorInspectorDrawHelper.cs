@@ -3,7 +3,6 @@ using UnityEngine;
 using UnityEngine.UIElements;
 using UnityEditor;
 using System.Collections.Generic;
-using System.Linq;
 using GameLogic;
 using TEngine.Editor.UI;
 using UnityEngine.Events;
@@ -11,56 +10,99 @@ using UnityEngine.Events;
 [InitializeOnLoad]
 public static class UnityEditorInspectorDrawHelper
 {
-    private static Dictionary<EditorWindow, VisualElement> m_bindButtonsByWindow = new();
+    private const double PollIntervalSec = 0.5;
+    private const int MaxCreateRetries = 5;
+
+    private static readonly Dictionary<EditorWindow, VisualElement> m_bindButtonsByWindow = new();
+    private static readonly List<EditorWindow> m_windowsToRemove = new();
+    private static double m_nextCheckTime;
+    private static bool m_dirty = true;
     public static UnityAction<EditorWindow> OnCreateButton;
     public static UnityAction<EditorWindow> OnDestroyButton;
 
     static UnityEditorInspectorDrawHelper()
     {
+        Selection.selectionChanged -= OnSelectionChanged;
+        Selection.selectionChanged += OnSelectionChanged;
+        EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
+        EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
         EditorApplication.update -= UpdateBindButtons;
         EditorApplication.update += UpdateBindButtons;
     }
 
+    static void OnSelectionChanged()
+    {
+        m_dirty = true;
+    }
+
+    static void OnPlayModeStateChanged(PlayModeStateChange change)
+    {
+        if (change == PlayModeStateChange.EnteredEditMode)
+        {
+            m_dirty = true;
+        }
+    }
+
     static void UpdateBindButtons()
     {
-        // 获取所有Inspector窗口
-        var inspectorWindows = Resources.FindObjectsOfTypeAll<EditorWindow>()
-            .Where(w => w.GetType().Name == "InspectorWindow")
-            .ToList();
-
-        foreach (var window in inspectorWindows)
+        // PlayMode 下无需每帧扫描 Inspector 窗口，直接跳过。
+        if (EditorApplication.isPlayingOrWillChangePlaymode)
         {
-            if (window != null && window.rootVisualElement != null)
+            return;
+        }
+
+        double now = EditorApplication.timeSinceStartup;
+        if (!m_dirty && now < m_nextCheckTime)
+        {
+            return;
+        }
+        m_dirty = false;
+        m_nextCheckTime = now + PollIntervalSec;
+
+        bool shouldShowButton = ShouldShowBindButton();
+
+        // 仅在需要展示按钮或已有已挂按钮时才扫描全部 Inspector 窗口。
+        if (shouldShowButton || m_bindButtonsByWindow.Count > 0)
+        {
+            var allWindows = Resources.FindObjectsOfTypeAll<EditorWindow>();
+            for (int i = 0; i < allWindows.Length; i++)
             {
-                UpdateButtonForWindow(window);
+                var window = allWindows[i];
+                if (window != null && window.GetType().Name == "InspectorWindow" && window.rootVisualElement != null)
+                {
+                    UpdateButtonForWindow(window, shouldShowButton);
+                }
             }
         }
 
         // 清理不存在的窗口引用
-        var windowsToRemove = new List<EditorWindow>();
-        foreach (var kvp in m_bindButtonsByWindow)
+        if (m_bindButtonsByWindow.Count > 0)
         {
-            if (kvp.Key == null)
+            m_windowsToRemove.Clear();
+            foreach (var kvp in m_bindButtonsByWindow)
             {
-                windowsToRemove.Add(kvp.Key);
+                if (kvp.Key == null)
+                {
+                    m_windowsToRemove.Add(kvp.Key);
+                }
             }
-        }
-        foreach (var window in windowsToRemove)
-        {
-            m_bindButtonsByWindow.Remove(window);
+            for (int i = 0; i < m_windowsToRemove.Count; i++)
+            {
+                m_bindButtonsByWindow.Remove(m_windowsToRemove[i]);
+            }
+            m_windowsToRemove.Clear();
         }
     }
 
-    static void UpdateButtonForWindow(EditorWindow window)
+    static void UpdateButtonForWindow(EditorWindow window, bool shouldShowButton)
     {
         if (window == null || window.rootVisualElement == null) return;
 
-        var shouldShowButton = ShouldShowBindButton();
         var hasButton = m_bindButtonsByWindow.ContainsKey(window);
 
         if (shouldShowButton && !hasButton)
         {
-            CreateButton(window);
+            CreateButton(window, 0);
             OnCreateButton?.Invoke(window);
         }
         else if (!shouldShowButton && hasButton)
@@ -73,21 +115,39 @@ public static class UnityEditorInspectorDrawHelper
     static bool ShouldShowBindButton()
     {
         var selectedGameObjects = Selection.gameObjects;
-        return selectedGameObjects.Length > 0 &&
-               selectedGameObjects.All(go => go != null && go.TryGetComponent<RectTransform>(out _)
-               && !go.TryGetComponent<UIBindComponent>(out _)) && ScriptGeneratorSetting.Instance.UseBindComponent;
+        if (selectedGameObjects == null || selectedGameObjects.Length == 0)
+        {
+            return false;
+        }
+        if (!ScriptGeneratorSetting.Instance.UseBindComponent)
+        {
+            return false;
+        }
+        for (int i = 0; i < selectedGameObjects.Length; i++)
+        {
+            var go = selectedGameObjects[i];
+            if (go == null || !go.TryGetComponent<RectTransform>(out _) || go.TryGetComponent<UIBindComponent>(out _))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
-    static void CreateButton(EditorWindow window)
+    static void CreateButton(EditorWindow window, int retry)
     {
-        if (window.rootVisualElement == null) return;
+        if (window == null || window.rootVisualElement == null) return;
 
         // 查找Add Component按钮
         var addComponentButton = window.rootVisualElement.Q(className: "unity-inspector-add-component-button");
         if (addComponentButton == null)
         {
-            // 延迟一帧再尝试，确保UI已经构建完成
-            EditorApplication.delayCall += () => CreateButton(window);
+            if (retry < MaxCreateRetries && !EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                // 延迟一帧再尝试，确保UI已经构建完成
+                int nextRetry = retry + 1;
+                EditorApplication.delayCall += () => CreateButton(window, nextRetry);
+            }
             return;
         }
 

@@ -157,6 +157,21 @@ namespace GameLogic.View.Presentation.Machine
             BuildingLifecycleView.NotifyDemolished(key.GetHashCode(), pos, 9201);
             CachedStatus.Remove(key);
             KnownRecords.Remove(key);
+            KeyToSlot.Remove(key);
+            int idx = RoundRobinKeys.IndexOf(key);
+            if (idx >= 0)
+            {
+                int last = RoundRobinKeys.Count - 1;
+                if (idx != last)
+                {
+                    RoundRobinKeys[idx] = RoundRobinKeys[last];
+                }
+                RoundRobinKeys.RemoveAt(last);
+                if (_rrCursor > idx && _rrCursor > 0)
+                {
+                    _rrCursor--;
+                }
+            }
         }
     }
 }

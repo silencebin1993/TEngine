@@ -21,6 +21,7 @@ namespace GameLogic.UI.Kit
 
         public static UiKitGalleryUIToolkit Instance { get; private set; }
         public static bool IsOpen { get; private set; }
+        private static bool _pendingOpen;
 
         private readonly List<string> _allItems = new List<string>();
         private readonly List<string> _shownItems = new List<string>();
@@ -54,23 +55,46 @@ namespace GameLogic.UI.Kit
 
         protected override string UxmlLocation => "UiKitGallery";
         protected override int SortingOrder => Order;
+        protected override bool LazyLoad => true;
 
         private void Awake()
         {
             Instance = this;
         }
 
-        public static void Open() => Instance?.SetOpen(true);
+        public static void Open()
+        {
+            if (Instance == null || Instance._window == null)
+            {
+                _pendingOpen = true;
+                Instance?.EnsureLoaded();
+                return;
+            }
+            Instance.SetOpen(true);
+        }
 
         public static void Close()
         {
-            if (IsOpen)
+            _pendingOpen = false;
+            if (Instance != null)
             {
-                Instance?.SetOpen(false);
+                Instance.ClearPendingChildParent();
+                if (IsOpen)
+                {
+                    Instance.SetOpen(false);
+                }
             }
         }
 
-        protected override void OnReady(VisualElement root) => BindView(root);
+        protected override void OnReady(VisualElement root)
+        {
+            BindView(root);
+            if (_pendingOpen)
+            {
+                _pendingOpen = false;
+                SetOpen(true);
+            }
+        }
 
         public void BindView(VisualElement root)
         {

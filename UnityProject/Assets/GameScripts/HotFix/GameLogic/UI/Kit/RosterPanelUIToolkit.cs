@@ -97,6 +97,8 @@ namespace GameLogic.UI.Kit
 
         protected override string UxmlLocation => "RosterPanel";
         protected override int SortingOrder => Order;
+        protected override bool LazyLoad => true;
+        private static int _pendingDetailId;
 
         // ── 当前视图状态（自检读写）──
         public MachineRoster.SortKey Sort { get; private set; } = MachineRoster.SortKey.Number;
@@ -199,6 +201,7 @@ namespace GameLogic.UI.Kit
             if (Instance == null || Instance._root == null)
             {
                 _pendingOpen = true;
+                Instance?.EnsureLoaded();
                 return;
             }
             Instance.SetOpen(true);
@@ -207,14 +210,29 @@ namespace GameLogic.UI.Kit
         /// <summary>打开并直接进入某台机器的详情页（命令栏 / 接入 HUD 等入口可调用）。</summary>
         public static void OpenDetail(int logicId)
         {
+            if (Instance == null || Instance._root == null)
+            {
+                _pendingOpen = true;
+                _pendingDetailId = logicId;
+                Instance?.EnsureLoaded();
+                return;
+            }
             Open();
-            Instance?.ShowDetail(logicId);
+            Instance.ShowDetail(logicId);
         }
 
         public static void Close()
         {
             _pendingOpen = false;
-            Instance?.SetOpen(false);
+            _pendingDetailId = 0;
+            if (Instance != null)
+            {
+                Instance.ClearPendingChildParent();
+                if (IsOpen || Instance.IsReady)
+                {
+                    Instance.SetOpen(false);
+                }
+            }
         }
 
         public static void Toggle()
@@ -236,7 +254,13 @@ namespace GameLogic.UI.Kit
             if (_pendingOpen)
             {
                 _pendingOpen = false;
+                int detailId = _pendingDetailId;
+                _pendingDetailId = 0;
                 SetOpen(true);
+                if (detailId != 0)
+                {
+                    ShowDetail(detailId);
+                }
             }
         }
 

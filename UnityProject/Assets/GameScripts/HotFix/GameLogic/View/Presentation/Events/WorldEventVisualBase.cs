@@ -198,7 +198,15 @@ namespace GameLogic.View.Presentation.Events
         private static Mesh _hologramCylinderMesh;
         private static Mesh _boxMesh;
         private static Mesh _sphereShellMesh;
+        private struct CachedColorState
+        {
+            public Color Color;
+            public Color Emission;
+            public bool HasEmission;
+        }
+
         private static readonly Dictionary<int, Mesh> CustomRingMeshes = new Dictionary<int, Mesh>(4);
+        private static readonly Dictionary<int, CachedColorState> LastAppliedColors = new Dictionary<int, CachedColorState>(64);
         private static readonly Dictionary<string, GameObject> FormalPrefabCache = new Dictionary<string, GameObject>(16, StringComparer.Ordinal);
         private static readonly HashSet<string> FormalPrefabInFlight = new HashSet<string>(16, StringComparer.Ordinal);
         private static readonly List<GameObject> OwnedRuntimePrefabs = new List<GameObject>(16);
@@ -611,13 +619,21 @@ namespace GameLogic.View.Presentation.Events
             return flashReduced ? alpha * VfxPool.FlashReducedAlphaScale : alpha;
         }
 
-        /// <summary>Applies color via the single shared MaterialPropertyBlock (never clones material).</summary>
+        /// <summary>Applies color via the single shared MaterialPropertyBlock (never clones material, skips unchanged colors).</summary>
         public static void ApplyColor(Renderer renderer, Color color)
         {
             if (renderer == null)
             {
                 return;
             }
+            int id = renderer.GetInstanceID();
+            if (LastAppliedColors.TryGetValue(id, out CachedColorState prev)
+                && !prev.HasEmission
+                && ApproxColor(prev.Color, color))
+            {
+                return;
+            }
+            LastAppliedColors[id] = new CachedColorState { Color = color, HasEmission = false };
             MaterialPropertyBlock mpb = SharedMpb;
             mpb.Clear();
             mpb.SetColor(ColorId, color);
@@ -625,19 +641,36 @@ namespace GameLogic.View.Presentation.Events
             renderer.SetPropertyBlock(mpb);
         }
 
-        /// <summary>Applies color and optional HDR emission via the single shared MaterialPropertyBlock.</summary>
+        /// <summary>Applies color and optional HDR emission via the single shared MaterialPropertyBlock (skips unchanged colors).</summary>
         public static void ApplyColor(Renderer renderer, Color color, Color emissionColor)
         {
             if (renderer == null)
             {
                 return;
             }
+            int id = renderer.GetInstanceID();
+            if (LastAppliedColors.TryGetValue(id, out CachedColorState prev)
+                && prev.HasEmission
+                && ApproxColor(prev.Color, color)
+                && ApproxColor(prev.Emission, emissionColor))
+            {
+                return;
+            }
+            LastAppliedColors[id] = new CachedColorState { Color = color, Emission = emissionColor, HasEmission = true };
             MaterialPropertyBlock mpb = SharedMpb;
             mpb.Clear();
             mpb.SetColor(ColorId, color);
             mpb.SetColor(BaseColorId, color);
             mpb.SetColor(EmissionColorId, emissionColor);
             renderer.SetPropertyBlock(mpb);
+        }
+
+        private static bool ApproxColor(Color a, Color b)
+        {
+            return Mathf.Abs(a.r - b.r) < 0.002f
+                   && Mathf.Abs(a.g - b.g) < 0.002f
+                   && Mathf.Abs(a.b - b.b) < 0.002f
+                   && Mathf.Abs(a.a - b.a) < 0.002f;
         }
 
         /// <summary>Creates a collider-free visual object parented under <paramref name="parent"/> (defaults to EventsRoot).</summary>
@@ -780,11 +813,13 @@ namespace GameLogic.View.Presentation.Events
                 DestroyObjectSafe(_eventsRoot);
                 _eventsRoot = null;
             }
+            LastAppliedColors.Clear();
         }
 
         /// <summary>Releases all shared materials, MPB, and cached procedural meshes.</summary>
         public static void ReleaseSharedResources()
         {
+            LastAppliedColors.Clear();
             _prefabLoadGeneration++;
             if (_runtimePrefabSource != null)
             {

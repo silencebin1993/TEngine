@@ -859,9 +859,20 @@ namespace GameLogic.Settings
             ApplyQuality();
         }
 
-        /// <summary>把画质子项推给引擎（启动时与每次修改时）：阴影 → QualitySettings.shadows；后处理 → <see cref="PostProcessSink"/>；特效密度由 FeedbackVfxPresenter 每次生成时读。</summary>
+        /// <summary>把画质预设与子项推给引擎（启动时与每次修改时）：
+        /// 先将低/中/高预设映射到 QualitySettings 对应档位（Low=1 / Medium=2 / High=3，与 ProjectSettings/QualitySettings.asset 索引一致），
+        /// 再覆写阴影与垂直同步以免被 SetQualityLevel 重置；后处理 → <see cref="PostProcessSink"/>；特效密度由 FeedbackVfxPresenter 每次生成时读。</summary>
         public static void ApplyQuality()
         {
+            if (QualityPreset != QualityCustom)
+            {
+                int targetLevel = QualityPreset == QualityLow ? 1 : QualityPreset == QualityMedium ? 2 : 3;
+                if (targetLevel < QualitySettings.names.Length && QualitySettings.GetQualityLevel() != targetLevel)
+                {
+                    QualitySettings.SetQualityLevel(targetLevel, false);
+                }
+            }
+            QualitySettings.vSyncCount = VSyncEnabled ? 1 : 0;
             QualitySettings.shadows = ShadowQuality == 0 ? UnityEngine.ShadowQuality.Disable
                 : ShadowQuality == 1 ? UnityEngine.ShadowQuality.HardOnly : UnityEngine.ShadowQuality.All;
             PostProcessSink?.Invoke(PostProcessEnabled);

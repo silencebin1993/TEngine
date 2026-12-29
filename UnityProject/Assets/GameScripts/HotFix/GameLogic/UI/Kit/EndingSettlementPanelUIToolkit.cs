@@ -48,6 +48,7 @@ namespace GameLogic.UI.Kit
 
         protected override string UxmlLocation => "EndingSettlement";
         protected override int SortingOrder => Order;
+        protected override bool LazyLoad => true;
 
         // ── 自检读点 ──
         public bool PanelVisible => _root != null && !_root.ClassListContains("uk-hidden");
@@ -133,7 +134,17 @@ namespace GameLogic.UI.Kit
         {
             if (_root == null)
             {
-                return;
+                CampaignState s = CampaignSession.Current;
+                bool worldReady = InWorldOverrideForTests || (s != null && GameRoot.AnyRegionActive);
+                if (worldReady && EndingService.SettlementDue(s) && NarrativeService.Playing == null
+                    && string.IsNullOrEmpty(s.Progress.PendingCutscene) && !UiConfirmDialog.IsOpen)
+                {
+                    EnsureLoaded();
+                }
+                if (_root == null)
+                {
+                    return;
+                }
             }
             Tick();
         }

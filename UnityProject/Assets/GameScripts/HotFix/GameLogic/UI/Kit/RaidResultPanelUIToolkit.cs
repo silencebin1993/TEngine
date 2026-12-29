@@ -56,6 +56,7 @@ namespace GameLogic.UI.Kit
 
         protected override string UxmlLocation => "RaidResultPanel";
         protected override int SortingOrder => Order;
+        protected override bool LazyLoad => true;
 
         // ── 当前视图（自检读写）──
         /// <summary>选中的一项（空 = 默认：进行中的或最新一项）。</summary>
@@ -121,6 +122,7 @@ namespace GameLogic.UI.Kit
             {
                 _pendingOpen = true;
                 _pendingKey = key ?? string.Empty;
+                Instance?.EnsureLoaded();
                 return;
             }
             Instance.SelectedKey = key ?? string.Empty;
@@ -137,7 +139,14 @@ namespace GameLogic.UI.Kit
         public static void Close()
         {
             _pendingOpen = false;
-            Instance?.SetOpen(false);
+            if (Instance != null)
+            {
+                Instance.ClearPendingChildParent();
+                if (IsOpen || Instance.IsReady)
+                {
+                    Instance.SetOpen(false);
+                }
+            }
         }
 
         private static bool OpenFromNotification(NotificationEntry entry)

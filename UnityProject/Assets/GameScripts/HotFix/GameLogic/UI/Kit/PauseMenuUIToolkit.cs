@@ -20,6 +20,7 @@ namespace GameLogic.UI.Kit
 
         public static PauseMenuUIToolkit Instance { get; private set; }
         public static bool IsOpen { get; private set; }
+        private static bool _pendingOpen;
 
         private VisualElement _root;
         private Label _feedback;
@@ -29,29 +30,60 @@ namespace GameLogic.UI.Kit
 
         protected override string UxmlLocation => "PauseMenu";
         protected override int SortingOrder => Order;
+        protected override bool LazyLoad => true;
 
         private void Awake()
         {
             Instance = this;
         }
 
-        public static void Open() => Instance?.SetOpen(true);
+        public static void Open()
+        {
+            if (Instance == null || Instance._root == null)
+            {
+                _pendingOpen = true;
+                Instance?.EnsureLoaded();
+                return;
+            }
+            Instance.SetOpen(true);
+        }
 
-        public static void Close() => Instance?.SetOpen(false);
+        public static void Close()
+        {
+            _pendingOpen = false;
+            if (Instance != null)
+            {
+                Instance.ClearPendingChildParent();
+                if (IsOpen || Instance.IsReady)
+                {
+                    Instance.SetOpen(false);
+                }
+            }
+        }
 
         /// <summary>离开世界时收起：不再去改一个即将卸载的世界的暂停状态。</summary>
         public static void CloseForExit()
         {
-            if (Instance != null && IsOpen)
+            _pendingOpen = false;
+            if (Instance != null)
             {
-                Instance._wasPausedBeforeOpen = true;
-                Instance.SetOpen(false);
+                Instance.ClearPendingChildParent();
+                if (IsOpen)
+                {
+                    Instance._wasPausedBeforeOpen = true;
+                    Instance.SetOpen(false);
+                }
             }
         }
 
         protected override void OnReady(VisualElement root)
         {
             BindView(root);
+            if (_pendingOpen)
+            {
+                _pendingOpen = false;
+                SetOpen(true);
+            }
         }
 
         public void BindView(VisualElement root)

@@ -25,7 +25,38 @@ namespace BinGames.Sim.TerrainGenV6
         }
 
         private readonly SlotBuffer[] _slots;
+        private SlotBuffer _immediateSlot;
+        private TerrainV6MacroPlan _cachedOceanPlan;
+        private int _cachedHasOcean;
+        private MacroZoneV6 _cachedOceanZone;
         private bool _disposed;
+
+        public int SlotCapacity => _slots.Length;
+
+        public int InFlightCount
+        {
+            get
+            {
+                int n = 0;
+                for (int i = 0; i < _slots.Length; i++)
+                {
+                    if (_slots[i].InUse) n++;
+                }
+                return n;
+            }
+        }
+
+        public bool HasFreeSlot
+        {
+            get
+            {
+                for (int i = 0; i < _slots.Length; i++)
+                {
+                    if (!_slots[i].InUse) return true;
+                }
+                return false;
+            }
+        }
 
         public TerrainV6Kernel(int slotCount = TerrainV6Const.JobRingSlots)
         {
@@ -33,15 +64,21 @@ namespace BinGames.Sim.TerrainGenV6
             _slots = new SlotBuffer[count];
             for (int i = 0; i < count; i++)
             {
-                _slots[i] = new SlotBuffer
-                {
-                    Terrain = new NativeArray<byte>(TerrainV6Const.ChunkCells, Allocator.Persistent),
-                    Hazard = new NativeArray<byte>(TerrainV6Const.ChunkCells, Allocator.Persistent),
-                    Semantic = new NativeArray<ChunkSemanticCell>(TerrainV6Const.ChunkCells, Allocator.Persistent),
-                    Control34 = new NativeArray<Color32>(TerrainV6Const.ControlCells, Allocator.Persistent),
-                    Blend34 = new NativeArray<Color32>(TerrainV6Const.ControlCells, Allocator.Persistent),
-                };
+                _slots[i] = CreateSlotBuffer();
             }
+            _immediateSlot = CreateSlotBuffer();
+        }
+
+        private static SlotBuffer CreateSlotBuffer()
+        {
+            return new SlotBuffer
+            {
+                Terrain = new NativeArray<byte>(TerrainV6Const.ChunkCells, Allocator.Persistent),
+                Hazard = new NativeArray<byte>(TerrainV6Const.ChunkCells, Allocator.Persistent),
+                Semantic = new NativeArray<ChunkSemanticCell>(TerrainV6Const.ChunkCells, Allocator.Persistent),
+                Control34 = new NativeArray<Color32>(TerrainV6Const.ControlCells, Allocator.Persistent),
+                Blend34 = new NativeArray<Color32>(TerrainV6Const.ControlCells, Allocator.Persistent),
+            };
         }
 
         public int TryScheduleChunk(TerrainV6MacroPlan plan, int cx, int cy)
@@ -58,12 +95,33 @@ namespace BinGames.Sim.TerrainGenV6
             }
             if (freeSlot < 0) return -1;
 
-            BuildJob(plan, cx, cy, freeSlot, out JobGenerateChunkV6 job);
+            BuildJobInto(plan, cx, cy, ref _slots[freeSlot], out JobGenerateChunkV6 job);
             _slots[freeSlot].InUse = true;
             _slots[freeSlot].ChunkX = cx;
             _slots[freeSlot].ChunkY = cy;
             _slots[freeSlot].Handle = job.Schedule();
             return freeSlot;
+        }
+
+        /// <summary>立即唤醒 Unity Job Worker 线程执行已排队的异步区块生成任务。</summary>
+        public void KickBatch()
+        {
+            if (_disposed) return;
+            JobHandle.ScheduleBatchedJobs();
+        }
+
+        /// <summary>排空并放弃所有在飞异步槽位（供缓存失效 / 白潮激活前同步清理）。</summary>
+        public void CancelAllInFlight()
+        {
+            if (_disposed) return;
+            for (int i = 0; i < _slots.Length; i++)
+            {
+                if (_slots[i].InUse)
+                {
+                    _slots[i].Handle.Complete();
+                    _slots[i].InUse = false;
+                }
+            }
         }
 
         public bool IsSlotCompleted(int slotIndex)
@@ -115,7 +173,7 @@ namespace BinGames.Sim.TerrainGenV6
             GenerateChunkImmediate(plan, cx, cy, dstTerrain, dstHazard, dstSemantic, dstControl34, null);
         }
 
-        /// <summary>同步生成单个 Chunk 并输出 34x34 双线性连续权重图 dstBlend34。</summary>
+        /// <summary>同步生成单个 Chunk 并输出 34x34 双线性连续权重图 dstBlend34（使用独立同步槽位，永不干扰在飞异步 Job）。</summary>
         public void GenerateChunkImmediate(
             TerrainV6MacroPlan plan,
             int cx,
@@ -127,26 +185,26 @@ namespace BinGames.Sim.TerrainGenV6
             Color32[] dstBlend34)
         {
             if (_disposed || plan == null || !plan.IsCreated) return;
-            int slot = 0;
-            if (_slots[slot].InUse)
-            {
-                _slots[slot].Handle.Complete();
-                _slots[slot].InUse = false;
-            }
-            BuildJob(plan, cx, cy, slot, out JobGenerateChunkV6 job);
+            BuildJobInto(plan, cx, cy, ref _immediateSlot, out JobGenerateChunkV6 job);
             job.Run();
 
-            if (dstTerrain != null) _slots[slot].Terrain.CopyTo(dstTerrain);
-            if (dstHazard != null) _slots[slot].Hazard.CopyTo(dstHazard);
-            if (dstSemantic != null) _slots[slot].Semantic.CopyTo(dstSemantic);
-            if (dstControl34 != null) _slots[slot].Control34.CopyTo(dstControl34);
-            if (dstBlend34 != null) _slots[slot].Blend34.CopyTo(dstBlend34);
+            if (dstTerrain != null) _immediateSlot.Terrain.CopyTo(dstTerrain);
+            if (dstHazard != null) _immediateSlot.Hazard.CopyTo(dstHazard);
+            if (dstSemantic != null) _immediateSlot.Semantic.CopyTo(dstSemantic);
+            if (dstControl34 != null) _immediateSlot.Control34.CopyTo(dstControl34);
+            if (dstBlend34 != null) _immediateSlot.Blend34.CopyTo(dstBlend34);
         }
 
-        private void BuildJob(TerrainV6MacroPlan plan, int cx, int cy, int slotIndex, out JobGenerateChunkV6 job)
+        private void ResolveOceanZoneCached(TerrainV6MacroPlan plan, out int hasOcean, out MacroZoneV6 oceanZone)
         {
-            int hasOcean = 0;
-            MacroZoneV6 oceanZone = default;
+            if (ReferenceEquals(plan, _cachedOceanPlan))
+            {
+                hasOcean = _cachedHasOcean;
+                oceanZone = _cachedOceanZone;
+                return;
+            }
+            hasOcean = 0;
+            oceanZone = default;
             for (int i = 0; i < plan.Zones.Length; i++)
             {
                 if (plan.Zones[i].Kind == MacroZoneKind.OceanSector)
@@ -156,6 +214,14 @@ namespace BinGames.Sim.TerrainGenV6
                     break;
                 }
             }
+            _cachedOceanPlan = plan;
+            _cachedHasOcean = hasOcean;
+            _cachedOceanZone = oceanZone;
+        }
+
+        private void BuildJobInto(TerrainV6MacroPlan plan, int cx, int cy, ref SlotBuffer slot, out JobGenerateChunkV6 job)
+        {
+            ResolveOceanZoneCached(plan, out int hasOcean, out MacroZoneV6 oceanZone);
 
             job = new JobGenerateChunkV6
             {
@@ -170,31 +236,38 @@ namespace BinGames.Sim.TerrainGenV6
                 BucketZoneIndices = plan.BucketZoneIndices,
                 Biomes = plan.Biomes,
                 RuntimeOverrides = plan.RuntimeBiomeOverrides.AsArray(),
-                OutTerrain = _slots[slotIndex].Terrain,
-                OutHazard = _slots[slotIndex].Hazard,
-                OutSemantic = _slots[slotIndex].Semantic,
-                OutControlPixels34 = _slots[slotIndex].Control34,
-                OutBlendPixels34 = _slots[slotIndex].Blend34,
+                OutTerrain = slot.Terrain,
+                OutHazard = slot.Hazard,
+                OutSemantic = slot.Semantic,
+                OutControlPixels34 = slot.Control34,
+                OutBlendPixels34 = slot.Blend34,
             };
+        }
+
+        private static void DisposeSlotBuffer(ref SlotBuffer slot)
+        {
+            if (slot.InUse)
+            {
+                slot.Handle.Complete();
+                slot.InUse = false;
+            }
+            if (slot.Terrain.IsCreated) slot.Terrain.Dispose();
+            if (slot.Hazard.IsCreated) slot.Hazard.Dispose();
+            if (slot.Semantic.IsCreated) slot.Semantic.Dispose();
+            if (slot.Control34.IsCreated) slot.Control34.Dispose();
+            if (slot.Blend34.IsCreated) slot.Blend34.Dispose();
         }
 
         public void Dispose()
         {
             if (_disposed) return;
             _disposed = true;
+            _cachedOceanPlan = null;
             for (int i = 0; i < _slots.Length; i++)
             {
-                if (_slots[i].InUse)
-                {
-                    _slots[i].Handle.Complete();
-                    _slots[i].InUse = false;
-                }
-                if (_slots[i].Terrain.IsCreated) _slots[i].Terrain.Dispose();
-                if (_slots[i].Hazard.IsCreated) _slots[i].Hazard.Dispose();
-                if (_slots[i].Semantic.IsCreated) _slots[i].Semantic.Dispose();
-                if (_slots[i].Control34.IsCreated) _slots[i].Control34.Dispose();
-                if (_slots[i].Blend34.IsCreated) _slots[i].Blend34.Dispose();
+                DisposeSlotBuffer(ref _slots[i]);
             }
+            DisposeSlotBuffer(ref _immediateSlot);
         }
     }
 

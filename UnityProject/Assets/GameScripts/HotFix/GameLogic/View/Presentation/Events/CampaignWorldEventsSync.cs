@@ -38,6 +38,16 @@ namespace GameLogic.View.Presentation.Events
         private int _lastClarityBossPhase = -1;
         private int _lastEmberBossPhase = -1;
 
+        private DecoyTerminalVisual _cachedDecoy;
+        private WhiteTideDropVisual _cachedWhiteTide;
+        private FlagshipEventVisual _cachedFlagship;
+        private BossMegaEventVisual _cachedBossMega;
+
+        private BuildingRecord[] _cachedBuildingRecordsRef;
+        private int _cachedBuildingRecordsLen = -1;
+        private bool _cachedHasMegaSite;
+        private Vector3 _cachedMegaPos;
+
         public void Reset()
         {
             _wormStates.Clear();
@@ -57,6 +67,14 @@ namespace GameLogic.View.Presentation.Events
             _lastSilentBossPhase = -1;
             _lastClarityBossPhase = -1;
             _lastEmberBossPhase = -1;
+            _cachedDecoy = null;
+            _cachedWhiteTide = null;
+            _cachedFlagship = null;
+            _cachedBossMega = null;
+            _cachedBuildingRecordsRef = null;
+            _cachedBuildingRecordsLen = -1;
+            _cachedHasMegaSite = false;
+            _cachedMegaPos = Vector3.zero;
         }
 
         public void Sync(WorldEventsPresentationModule mod, CampaignState state, double nowSeconds)
@@ -181,7 +199,7 @@ namespace GameLogic.View.Presentation.Events
                     }
                     else if (string.Equals(r.EventId, DecoyTerminalService.EventId, StringComparison.Ordinal))
                     {
-                        var decoy = mod.FindVisual<DecoyTerminalVisual>();
+                        var decoy = _cachedDecoy ??= mod.FindVisual<DecoyTerminalVisual>();
                         if (decoy != null)
                         {
                             if (!_decoyStates.TryGetValue(r.Serial, out int prevState))
@@ -248,7 +266,7 @@ namespace GameLogic.View.Presentation.Events
                 return;
             }
 
-            var whiteTide = mod.FindVisual<WhiteTideDropVisual>();
+            var whiteTide = _cachedWhiteTide ??= mod.FindVisual<WhiteTideDropVisual>();
             if (whiteTide == null)
             {
                 return;
@@ -295,7 +313,7 @@ namespace GameLogic.View.Presentation.Events
                 return;
             }
 
-            var flagship = mod.FindVisual<FlagshipEventVisual>();
+            var flagship = _cachedFlagship ??= mod.FindVisual<FlagshipEventVisual>();
             if (flagship == null)
             {
                 return;
@@ -341,7 +359,7 @@ namespace GameLogic.View.Presentation.Events
 
         private void SyncBossesAndMegastructure(WorldEventsPresentationModule mod, CampaignState state, double nowSeconds)
         {
-            var bossMega = mod.FindVisual<BossMegaEventVisual>();
+            var bossMega = _cachedBossMega ??= mod.FindVisual<BossMegaEventVisual>();
             if (bossMega == null)
             {
                 return;
@@ -405,24 +423,40 @@ namespace GameLogic.View.Presentation.Events
             }
         }
 
-        private static bool TryFindMegastructureSitePos(CampaignState state, out Vector3 pos)
+        private bool TryFindMegastructureSitePos(CampaignState state, out Vector3 pos)
         {
             BuildingRecord[] blds = state.BuildingRecords;
-            if (blds != null)
+            if (blds == null)
             {
+                _cachedBuildingRecordsRef = null;
+                _cachedBuildingRecordsLen = -1;
+                _cachedHasMegaSite = false;
+                _cachedMegaPos = Vector3.zero;
+                pos = Vector3.zero;
+                return false;
+            }
+
+            if (!ReferenceEquals(blds, _cachedBuildingRecordsRef) || blds.Length != _cachedBuildingRecordsLen)
+            {
+                _cachedBuildingRecordsRef = blds;
+                _cachedBuildingRecordsLen = blds.Length;
+                _cachedHasMegaSite = false;
+                _cachedMegaPos = Vector3.zero;
                 for (int i = 0; i < blds.Length; i++)
                 {
                     BuildingRecord b = blds[i];
                     if (b != null && !string.IsNullOrEmpty(b.BuildingTypeId)
                         && b.BuildingTypeId.IndexOf("megastructure", StringComparison.OrdinalIgnoreCase) >= 0)
                     {
-                        pos = new Vector3(b.Position.x, 0f, b.Position.y);
-                        return true;
+                        _cachedHasMegaSite = true;
+                        _cachedMegaPos = new Vector3(b.Position.x, 0f, b.Position.y);
+                        break;
                     }
                 }
             }
-            pos = Vector3.zero;
-            return false;
+
+            pos = _cachedMegaPos;
+            return _cachedHasMegaSite;
         }
     }
 }

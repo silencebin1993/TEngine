@@ -46,6 +46,8 @@ namespace BinGames.Sim
         private Vector4[][] _motions;
         private Vector4[][] _impacts;
         private int[] _counts;
+        private Vector3[] _boundsMin;
+        private Vector3[] _boundsMax;
         private MaterialPropertyBlock _props;
         private Matrix4x4[] _batchMatrices;
         private Vector4[] _batchColors;
@@ -92,6 +94,8 @@ namespace BinGames.Sim
             _motions = new Vector4[n][];
             _impacts = new Vector4[n][];
             _counts = new int[n];
+            _boundsMin = new Vector3[n];
+            _boundsMax = new Vector3[n];
             for (int i = 0; i < n; i++)
             {
                 _matrices[i] = new Matrix4x4[capacity];
@@ -124,6 +128,8 @@ namespace BinGames.Sim
             for (int i = 0; i < _counts.Length; i++)
             {
                 _counts[i] = 0;
+                _boundsMin[i] = new Vector3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
+                _boundsMax[i] = new Vector3(float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity);
             }
 
             for (int i = 0; i < snap.Count; i++)
@@ -165,6 +171,18 @@ namespace BinGames.Sim
                     Quaternion.identity,
                     new Vector3(s, s, s));
 
+                float half = s * 0.5f + 1.0f;
+                Vector3 bMin = _boundsMin[v];
+                Vector3 bMax = _boundsMax[v];
+                if (p.x - half < bMin.x) bMin.x = p.x - half;
+                if (_yPlane - half < bMin.y) bMin.y = _yPlane - half;
+                if (p.y - half < bMin.z) bMin.z = p.y - half;
+                if (p.x + half > bMax.x) bMax.x = p.x + half;
+                if (_yPlane + half > bMax.y) bMax.y = _yPlane + half;
+                if (p.y + half > bMax.z) bMax.z = p.y + half;
+                _boundsMin[v] = bMin;
+                _boundsMax[v] = bMax;
+
                 Color tint = Tint(_visuals[v].BaseColor, snap.Status[i], Time.time);
                 if (isControlled)
                 {
@@ -199,7 +217,7 @@ namespace BinGames.Sim
 
                     var rp = new RenderParams(_visuals[v].Material)
                     {
-                        worldBounds = new Bounds(Vector3.zero, Vector3.one * 1000f),
+                        worldBounds = BuildWorldBounds(_boundsMin[v], _boundsMax[v]),
                         shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off,
                         receiveShadows = false,
                         matProps = _props,
@@ -239,6 +257,8 @@ namespace BinGames.Sim
             }
 
             int n = 0;
+            var minB = new Vector3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
+            var maxB = new Vector3(float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity);
             for (int i = 0; i < projectiles.Length; i++)
             {
                 ProjectileState s = projectiles[i];
@@ -254,6 +274,8 @@ namespace BinGames.Sim
                     new Vector3(s.Position.x, _yPlane, s.Position.y),
                     Quaternion.Euler(0f, -ang, 0f),
                     new Vector3(sc * ProjectileStretch, sc, sc));
+                float pad = sc * ProjectileStretch * 0.5f + 0.5f;
+                ExpandBounds(ref minB, ref maxB, s.Position.x, _yPlane, s.Position.y, pad);
                 // combat-primitive-overhaul：逐弹体色。热更层把元素/反应配色打包进 Tint 带下来，
                 // 真弹体因此保留了此前只有白模才有的染色，不会因为"弹道改走内核"就退回全场一律亮黄。
                 _batchColors[n] = s.Tint != 0u
@@ -270,14 +292,16 @@ namespace BinGames.Sim
 
                 if (n == BatchMax)
                 {
-                    FlushProjectileBatch(visual, n);
+                    FlushProjectileBatch(visual, n, BuildWorldBounds(minB, maxB));
                     n = 0;
+                    minB = new Vector3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
+                    maxB = new Vector3(float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity);
                 }
             }
 
             if (n > 0)
             {
-                FlushProjectileBatch(visual, n);
+                FlushProjectileBatch(visual, n, BuildWorldBounds(minB, maxB));
             }
         }
 
@@ -300,6 +324,8 @@ namespace BinGames.Sim
             }
 
             int n = 0;
+            var minB = new Vector3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
+            var maxB = new Vector3(float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity);
             for (int i = 0; i < zones.Length; i++)
             {
                 ZoneState z = zones[i];
@@ -313,6 +339,7 @@ namespace BinGames.Sim
                     new Vector3(z.Position.x, _yPlane - ZoneYOffset, z.Position.y),
                     Quaternion.identity,
                     new Vector3(d, d * ZoneFlatten, d));
+                ExpandBounds(ref minB, ref maxB, z.Position.x, _yPlane - ZoneYOffset, z.Position.y, d * 0.5f + 0.5f);
                 _batchColors[n] = z.Tint != 0u
                     ? new Vector4(
                         ((z.Tint >> 24) & 0xFFu) / 255f,
@@ -327,14 +354,16 @@ namespace BinGames.Sim
 
                 if (n == BatchMax)
                 {
-                    FlushProjectileBatch(visual, n);
+                    FlushProjectileBatch(visual, n, BuildWorldBounds(minB, maxB));
                     n = 0;
+                    minB = new Vector3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
+                    maxB = new Vector3(float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity);
                 }
             }
 
             if (n > 0)
             {
-                FlushProjectileBatch(visual, n);
+                FlushProjectileBatch(visual, n, BuildWorldBounds(minB, maxB));
             }
         }
 
@@ -343,7 +372,7 @@ namespace BinGames.Sim
         /// <summary>区域高度压扁系数——读作"地上的一摊"，不是一个球。</summary>
         private const float ZoneFlatten = 0.08f;
 
-        private void FlushProjectileBatch(in SimVisual visual, int n)
+        private void FlushProjectileBatch(in SimVisual visual, int n, Bounds worldBounds)
         {
             _props.Clear();
             _props.SetVectorArray(ColorId, _batchColors);
@@ -351,12 +380,33 @@ namespace BinGames.Sim
             _props.SetVectorArray(ImpactId, _batchImpacts);
             var rp = new RenderParams(visual.Material)
             {
-                worldBounds = new Bounds(Vector3.zero, Vector3.one * 1000f),
+                worldBounds = worldBounds,
                 shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off,
                 receiveShadows = false,
                 matProps = _props,
             };
             Graphics.RenderMeshInstanced(rp, visual.Mesh, 0, _batchMatrices, n);
+        }
+
+        private static void ExpandBounds(ref Vector3 minB, ref Vector3 maxB, float x, float y, float z, float pad)
+        {
+            if (x - pad < minB.x) minB.x = x - pad;
+            if (y - pad < minB.y) minB.y = y - pad;
+            if (z - pad < minB.z) minB.z = z - pad;
+            if (x + pad > maxB.x) maxB.x = x + pad;
+            if (y + pad > maxB.y) maxB.y = y + pad;
+            if (z + pad > maxB.z) maxB.z = z + pad;
+        }
+
+        private static Bounds BuildWorldBounds(Vector3 minB, Vector3 maxB)
+        {
+            if (minB.x > maxB.x)
+            {
+                return new Bounds(Vector3.zero, Vector3.one);
+            }
+            var b = new Bounds();
+            b.SetMinMax(minB, maxB);
+            return b;
         }
 
         private void EnsureImpactCapacity(int count)
@@ -507,6 +557,8 @@ namespace BinGames.Sim
             _motions = null;
             _impacts = null;
             _counts = null;
+            _boundsMin = null;
+            _boundsMax = null;
             _props = null;
             _batchMatrices = null;
             _batchColors = null;

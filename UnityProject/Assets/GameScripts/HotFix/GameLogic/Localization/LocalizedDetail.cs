@@ -150,7 +150,9 @@ namespace GameLogic.Localization
             return p.Substring(colon + 1);
         }
 
-                /// <summary>当前语言文本 → 键（两种语言都收）；文本相同的键取第一个（同一文本在另一语言下的译法可能不同，取哪个都已是正确语言的写法之一）。</summary>
+        private static readonly GameLanguage[] SupportedLanguages = { GameLanguage.ZhCn, GameLanguage.En };
+
+        /// <summary>当前语言文本 → 键（两种语言都收）；文本相同的键取第一个（同一文本在另一语言下的译法可能不同，取哪个都已是正确语言的写法之一）。</summary>
         private static string ReverseKey(string text)
         {
             if (string.IsNullOrEmpty(text) || text.Length > 64)
@@ -163,9 +165,9 @@ namespace GameLogic.Localization
                 _reverse = new Dictionary<string, string>();
                 foreach (string k in GameText.AllKeys())
                 {
-                    foreach (GameLanguage lang in new[] { GameLanguage.ZhCn, GameLanguage.En })
+                    for (int i = 0; i < SupportedLanguages.Length; i++)
                     {
-                        if (GameText.TryGet(k, lang, out string t) && t.Length <= 64 && !_reverse.ContainsKey(t))
+                        if (GameText.TryGet(k, SupportedLanguages[i], out string t) && t.Length <= 64 && !_reverse.ContainsKey(t))
                         {
                             _reverse[t] = k;
                         }

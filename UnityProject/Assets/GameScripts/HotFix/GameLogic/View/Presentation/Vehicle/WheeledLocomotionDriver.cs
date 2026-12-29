@@ -27,6 +27,8 @@ namespace GameLogic.View.Presentation.Vehicle
         private float _wheelRadius = DefaultWheelRadius;
         private float _rollAngleDeg;
         private float _lastSteerAngleDeg;
+        private float _lastAppliedRollDeg = float.NaN;
+        private float _lastAppliedSteerDeg = float.NaN;
         private int _frontCount;
 
         public int WheelCount => _wheels.Count;
@@ -40,6 +42,8 @@ namespace GameLogic.View.Presentation.Vehicle
             _frontCount = 0;
             _rollAngleDeg = 0f;
             _lastSteerAngleDeg = 0f;
+            _lastAppliedRollDeg = float.NaN;
+            _lastAppliedSteerDeg = float.NaN;
             _wheelRadius = Mathf.Max(0.05f, wheelRadius);
 
             if (root == null)
@@ -162,12 +166,12 @@ namespace GameLogic.View.Presentation.Vehicle
             }
         }
 
-        public void Update(float dt, in VehicleRigSignals signals)
+        public void Update(float dt, in VehicleRigSignals signals, bool applyTransforms = true)
         {
-            Update(dt, signals.MoveSpeed, signals.SteerAngle);
+            Update(dt, signals.MoveSpeed, signals.SteerAngle, applyTransforms);
         }
 
-        public void Update(float dt, float moveSpeed, float steerAngleDeg)
+        public void Update(float dt, float moveSpeed, float steerAngleDeg, bool applyTransforms = true)
         {
             if (_wheels.Count == 0)
             {
@@ -183,6 +187,19 @@ namespace GameLogic.View.Presentation.Vehicle
                 float deltaRad = (moveSpeed * dt) / _wheelRadius;
                 _rollAngleDeg = Mathf.Repeat(_rollAngleDeg - deltaRad * Mathf.Rad2Deg, 360f);
             }
+
+            if (!applyTransforms)
+            {
+                return;
+            }
+
+            if (Mathf.Abs(_rollAngleDeg - _lastAppliedRollDeg) < 1e-3f
+                && Mathf.Abs(clampedSteer - _lastAppliedSteerDeg) < 1e-3f)
+            {
+                return;
+            }
+            _lastAppliedRollDeg = _rollAngleDeg;
+            _lastAppliedSteerDeg = clampedSteer;
 
             Quaternion steerRot = Quaternion.AngleAxis(clampedSteer, Vector3.up);
             Quaternion spinRot = Quaternion.AngleAxis(_rollAngleDeg, Vector3.forward);
@@ -215,6 +232,8 @@ namespace GameLogic.View.Presentation.Vehicle
         {
             _rollAngleDeg = 0f;
             _lastSteerAngleDeg = 0f;
+            _lastAppliedRollDeg = float.NaN;
+            _lastAppliedSteerDeg = float.NaN;
             for (int i = 0; i < _wheels.Count; i++)
             {
                 WheelSlot slot = _wheels[i];
