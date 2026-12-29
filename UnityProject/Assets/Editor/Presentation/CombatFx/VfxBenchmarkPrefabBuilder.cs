@@ -33,6 +33,7 @@ namespace GameLogic.EditorTools
             ParticleSystemVertexStream.UV,
             ParticleSystemVertexStream.UV2,
             ParticleSystemVertexStream.AnimBlend,
+            ParticleSystemVertexStream.AgePercent,
         };
 
         private sealed class MaterialBundle
@@ -47,6 +48,10 @@ namespace GameLogic.EditorTools
             public Material WarningGround;
             public Material ArcYellow;
             public Material BeamCyan;
+            public Material BeamFlareCyan;
+            public Material MoltenSpot;
+            public Material MuzzleFlashPhys;
+            public Material DustShockwave;
             public Material OilSlick;
             public Material ShrapnelMetal;
             public Material SparkHot;
@@ -123,12 +128,26 @@ namespace GameLogic.EditorTools
                 }
             }
 
+            // 无缝火焰湍流噪波（独立导入为 Repeat + Mipmap + Linear）
+            string noisePath = $"{SixWayTexDir}/vfx_fire_turbulence_noise.png";
+            if (!File.Exists(noisePath))
+            {
+                missing.Add($"缺少无缝噪波图：{noisePath}");
+            }
+            else if (ConfigureLinearTexture(noisePath, alphaIsTransparency: false, maxSize: 1024, wrapMode: TextureWrapMode.Repeat, mipmapEnabled: true))
+            {
+                updated++;
+            }
+
             string[] maskNames =
             {
                 "vfx_warning_ring_mask.png",
                 "vfx_arc_bolt_mask.png",
                 "vfx_oil_slick_mask.png",
                 "vfx_tracer_core_mask.png",
+                "vfx_beam_flare_mask.png",
+                "vfx_muzzle_flash_mask.png",
+                "vfx_molten_spot_mask.png",
             };
             for (int i = 0; i < maskNames.Length; i++)
             {
@@ -138,7 +157,7 @@ namespace GameLogic.EditorTools
                     missing.Add($"缺少遮罩图：{path}");
                     continue;
                 }
-                if (ConfigureLinearTexture(path, alphaIsTransparency: true, maxSize: 1024))
+                if (ConfigureLinearTexture(path, alphaIsTransparency: true, maxSize: 1024, wrapMode: TextureWrapMode.Clamp, mipmapEnabled: false))
                 {
                     updated++;
                 }
@@ -147,7 +166,12 @@ namespace GameLogic.EditorTools
             return updated;
         }
 
-        private static bool ConfigureLinearTexture(string assetPath, bool alphaIsTransparency, int maxSize)
+        private static bool ConfigureLinearTexture(
+            string assetPath,
+            bool alphaIsTransparency,
+            int maxSize,
+            TextureWrapMode wrapMode = TextureWrapMode.Clamp,
+            bool mipmapEnabled = false)
         {
             var importer = AssetImporter.GetAtPath(assetPath) as TextureImporter;
             if (importer == null)
@@ -185,8 +209,8 @@ namespace GameLogic.EditorTools
             if (importer.textureType != TextureImporterType.Default) { importer.textureType = TextureImporterType.Default; dirty = true; }
             if (importer.spriteImportMode != SpriteImportMode.None) { importer.spriteImportMode = SpriteImportMode.None; dirty = true; }
             if (importer.sRGBTexture) { importer.sRGBTexture = false; dirty = true; }
-            if (importer.mipmapEnabled) { importer.mipmapEnabled = false; dirty = true; }
-            if (importer.wrapMode != TextureWrapMode.Clamp) { importer.wrapMode = TextureWrapMode.Clamp; dirty = true; }
+            if (importer.mipmapEnabled != mipmapEnabled) { importer.mipmapEnabled = mipmapEnabled; dirty = true; }
+            if (importer.wrapMode != wrapMode) { importer.wrapMode = wrapMode; dirty = true; }
             if (importer.filterMode != FilterMode.Bilinear) { importer.filterMode = FilterMode.Bilinear; dirty = true; }
             if (importer.alphaIsTransparency != alphaIsTransparency) { importer.alphaIsTransparency = alphaIsTransparency; dirty = true; }
             if (importer.maxTextureSize != maxSize) { importer.maxTextureSize = maxSize; dirty = true; }
@@ -230,19 +254,28 @@ namespace GameLogic.EditorTools
             Texture2D texArc = LoadTex($"{SixWayTexDir}/vfx_arc_bolt_mask.png", missing);
             Texture2D texOil = LoadTex($"{SixWayTexDir}/vfx_oil_slick_mask.png", missing);
             Texture2D texTracer = LoadTex($"{SixWayTexDir}/vfx_tracer_core_mask.png", missing);
+            Texture2D texFireNoise = LoadTex($"{SixWayTexDir}/vfx_fire_turbulence_noise.png", missing);
+            Texture2D texBeamFlare = LoadTex($"{SixWayTexDir}/vfx_beam_flare_mask.png", missing);
+            Texture2D texMuzzleFlash = LoadTex($"{SixWayTexDir}/vfx_muzzle_flash_mask.png", missing);
+            Texture2D texMoltenSpot = LoadTex($"{SixWayTexDir}/vfx_molten_spot_mask.png", missing);
             Texture2D texSpark = LoadTex($"{BaseTexDir}/vfx_spark_streak.png", missing);
             Texture2D texGlow = LoadTex($"{BaseTexDir}/vfx_soft_glow.png", missing);
             Texture2D texRing = LoadTex($"{BaseTexDir}/vfx_ring_mask.png", missing);
 
             var bundle = new MaterialBundle();
 
-            // 5 套 6-Way 体积烟火材质（按实拍校准 ACES 深橙琥珀火芯与冷暖对比，防死白与发黄）
-            Color acesFireHot = new Color(3.2f, 1.25f, 0.22f, 1f);
+            // 5 套 6-Way 体积烟火材质（V2：黑体辐射色带 + 湍流撕裂侵蚀 + 寿命物理降温，非火烟雾严格零火焰零烟灰压暗）
+            Color v2FireCool = new Color(1.1f, 0.08f, 0.005f, 1f);
+            Color v2FireMid = new Color(2.4f, 0.36f, 0.02f, 1f);
+            Color v2FireHot = new Color(3.6f, 1.8f, 0.45f, 1f);
+
             bundle.SmokeHeavy6Way = CreateOrUpdateSixWayMat(
                 "m_vfx_smoke_heavy_6way", sixWayShader, "fx_exp_smoke_heavy",
                 smokeTint: new Color(0.56f, 0.54f, 0.52f, 1f), shadowTint: new Color(0.12f, 0.15f, 0.21f, 1f),
-                sunBoost: 2.0f, ambientBoost: 0.42f, fireIntensity: 0.75f,
-                fireColorHot: acesFireHot,
+                sunBoost: 2.0f, ambientBoost: 0.42f, fireIntensity: 0.55f,
+                fireColorCool: v2FireCool, fireColorMid: v2FireMid, fireColorHot: v2FireHot,
+                fireNoiseTex: texFireNoise, fireNoiseScale: 2.8f, fireScrollSpeed: 0.55f,
+                fireErosion: 0.72f, sootOcclusion: 0.65f, fireLifeCooling: 2.6f,
                 softFade: 0.65f, alphaClip: 0.02f, castShadow: true, castShadowCutoff: 0.35f, missing);
             count++;
 
@@ -250,7 +283,9 @@ namespace GameLogic.EditorTools
                 "m_vfx_smoke_trail_6way", sixWayShader, "fx_smoke_plume_trail",
                 smokeTint: new Color(0.62f, 0.64f, 0.68f, 0.92f), shadowTint: new Color(0.18f, 0.22f, 0.28f, 1f),
                 sunBoost: 1.70f, ambientBoost: 0.52f, fireIntensity: 0.0f,
-                fireColorHot: acesFireHot,
+                fireColorCool: v2FireCool, fireColorMid: v2FireMid, fireColorHot: v2FireHot,
+                fireNoiseTex: texFireNoise, fireNoiseScale: 2.4f, fireScrollSpeed: 0.40f,
+                fireErosion: 0.65f, sootOcclusion: 0.0f, fireLifeCooling: 1.8f,
                 softFade: 0.55f, alphaClip: 0.01f, castShadow: false, castShadowCutoff: 0.35f, missing);
             count++;
 
@@ -258,15 +293,19 @@ namespace GameLogic.EditorTools
                 "m_vfx_dust_light_6way", sixWayShader, "fx_muzzle_dust_light",
                 smokeTint: new Color(0.70f, 0.67f, 0.62f, 0.76f), shadowTint: new Color(0.24f, 0.26f, 0.30f, 1f),
                 sunBoost: 1.45f, ambientBoost: 0.58f, fireIntensity: 0.0f,
-                fireColorHot: acesFireHot,
+                fireColorCool: v2FireCool, fireColorMid: v2FireMid, fireColorHot: v2FireHot,
+                fireNoiseTex: texFireNoise, fireNoiseScale: 2.4f, fireScrollSpeed: 0.40f,
+                fireErosion: 0.65f, sootOcclusion: 0.0f, fireLifeCooling: 1.8f,
                 softFade: 0.45f, alphaClip: 0.01f, castShadow: false, castShadowCutoff: 0.45f, missing);
             count++;
 
             bundle.FireDeflagrate6Way = CreateOrUpdateSixWayMat(
                 "m_vfx_fire_deflagrate_6way", sixWayShader, "fx_fire_deflagrate",
-                smokeTint: new Color(0.28f, 0.23f, 0.20f, 1f), shadowTint: new Color(0.11f, 0.09f, 0.09f, 1f),
-                sunBoost: 1.35f, ambientBoost: 0.38f, fireIntensity: 0.95f,
-                fireColorHot: acesFireHot,
+                smokeTint: new Color(0.24f, 0.19f, 0.17f, 1f), shadowTint: new Color(0.09f, 0.08f, 0.08f, 1f),
+                sunBoost: 1.35f, ambientBoost: 0.34f, fireIntensity: 0.78f,
+                fireColorCool: v2FireCool, fireColorMid: v2FireMid, fireColorHot: v2FireHot,
+                fireNoiseTex: texFireNoise, fireNoiseScale: 3.0f, fireScrollSpeed: 0.65f,
+                fireErosion: 0.75f, sootOcclusion: 0.62f, fireLifeCooling: 1.6f,
                 softFade: 0.55f, alphaClip: 0.02f, castShadow: false, castShadowCutoff: 0.45f, missing);
             count++;
 
@@ -274,7 +313,9 @@ namespace GameLogic.EditorTools
                 "m_vfx_steam_solid_6way", sixWayShader, "fx_steam_solid",
                 smokeTint: new Color(0.84f, 0.87f, 0.91f, 0.92f), shadowTint: new Color(0.32f, 0.38f, 0.48f, 1f),
                 sunBoost: 1.65f, ambientBoost: 0.72f, fireIntensity: 0.0f,
-                fireColorHot: acesFireHot,
+                fireColorCool: v2FireCool, fireColorMid: v2FireMid, fireColorHot: v2FireHot,
+                fireNoiseTex: texFireNoise, fireNoiseScale: 2.2f, fireScrollSpeed: 0.35f,
+                fireErosion: 0.65f, sootOcclusion: 0.0f, fireLifeCooling: 1.8f,
                 softFade: 0.60f, alphaClip: 0.01f, castShadow: false, castShadowCutoff: 0.40f, missing);
             count++;
 
@@ -301,23 +342,25 @@ namespace GameLogic.EditorTools
             EditorUtility.SetDirty(bundle.WarningGround);
             count++;
 
-            // 高压亮黄白电击电弧（严禁青蓝！）
+            // 高压亮黄白电击电弧（严禁青蓝！极细锐利分叉，杜绝大白棒）
             bundle.ArcYellow = GetOrCreateMat("m_vfx_arc_yellow", arcBeamShader);
             SetTexIfHas(bundle.ArcYellow, "_MainTex", texArc);
             SetTexIfHas(bundle.ArcYellow, "_BaseMap", texArc);
-            SetColorIfHas(bundle.ArcYellow, "_CoreColor", new Color(1.0f, 0.99f, 0.86f, 1f) * 3.8f);
-            SetColorIfHas(bundle.ArcYellow, "_EdgeColor", ElectricYellow * 2.1f);
-            SetFloatIfHas(bundle.ArcYellow, "_ScrollSpeed", 5.2f);
-            SetFloatIfHas(bundle.ArcYellow, "_JitterAmp", 0.22f);
-            SetFloatIfHas(bundle.ArcYellow, "_JitterFreq", 18.0f);
-            SetFloatIfHas(bundle.ArcYellow, "_Intensity", 3.2f);
+            SetColorIfHas(bundle.ArcYellow, "_CoreColor", new Color(ElectricYellow.r * 2.4f, ElectricYellow.g * 2.4f, ElectricYellow.b * 2.4f, 1f));
+            SetColorIfHas(bundle.ArcYellow, "_EdgeColor", new Color(1.0f * 1.1f, 0.92f * 1.1f, 0.35f * 1.1f, 1f));
+            SetFloatIfHas(bundle.ArcYellow, "_ScrollSpeed", 5.8f);
+            SetFloatIfHas(bundle.ArcYellow, "_JitterAmp", 0.12f);
+            SetFloatIfHas(bundle.ArcYellow, "_JitterFreq", 22.0f);
+            SetFloatIfHas(bundle.ArcYellow, "_ArcSharpness", 2.4f);
+            SetFloatIfHas(bundle.ArcYellow, "_FlickerAmp", 0.45f);
+            SetFloatIfHas(bundle.ArcYellow, "_Intensity", 2.2f);
             SetFloatIfHas(bundle.ArcYellow, "_FlashAlphaScale", 1.0f);
             bundle.ArcYellow.renderQueue = 3010;
             bundle.ArcYellow.enableInstancing = true;
             EditorUtility.SetDirty(bundle.ArcYellow);
             count++;
 
-            // 玩家切割光束（青蓝，直束零抖动）
+            // 玩家切割光束（青蓝，直束零抖动零闪烁）
             bundle.BeamCyan = GetOrCreateMat("m_vfx_beam_cyan", arcBeamShader);
             SetTexIfHas(bundle.BeamCyan, "_MainTex", texTracer);
             SetTexIfHas(bundle.BeamCyan, "_BaseMap", texTracer);
@@ -326,6 +369,8 @@ namespace GameLogic.EditorTools
             SetFloatIfHas(bundle.BeamCyan, "_ScrollSpeed", 6.5f);
             SetFloatIfHas(bundle.BeamCyan, "_JitterAmp", 0.0f);
             SetFloatIfHas(bundle.BeamCyan, "_JitterFreq", 10.0f);
+            SetFloatIfHas(bundle.BeamCyan, "_ArcSharpness", 1.0f);
+            SetFloatIfHas(bundle.BeamCyan, "_FlickerAmp", 0.0f);
             SetFloatIfHas(bundle.BeamCyan, "_Intensity", 3.0f);
             SetFloatIfHas(bundle.BeamCyan, "_FlashAlphaScale", 1.0f);
             bundle.BeamCyan.renderQueue = 3010;
@@ -333,12 +378,12 @@ namespace GameLogic.EditorTools
             EditorUtility.SetDirty(bundle.BeamCyan);
             count++;
 
-            // 工业机油污渍贴花（优先复用 UrpGroundScarLit，接收主光阴影，零 DBuffer 开销）
+            // 工业机油污渍贴花（优先复用 UrpGroundScarLit，接收主光阴影，弱光泽漆黑真实油污）
             bundle.OilSlick = GetOrCreateMat("m_vfx_oil_slick", groundScarShader != null ? groundScarShader : urpLitShader);
             SetTexIfHas(bundle.OilSlick, "_BaseMap", texOil);
-            SetColorIfHas(bundle.OilSlick, "_BaseColor", new Color(0.055f, 0.058f, 0.068f, 0.90f));
-            SetFloatIfHas(bundle.OilSlick, "_Smoothness", 0.84f);
-            SetFloatIfHas(bundle.OilSlick, "_Metallic", 0.25f);
+            SetColorIfHas(bundle.OilSlick, "_BaseColor", new Color(0.042f, 0.045f, 0.052f, 0.92f));
+            SetFloatIfHas(bundle.OilSlick, "_Smoothness", 0.38f);
+            SetFloatIfHas(bundle.OilSlick, "_Metallic", 0.12f);
             SetFloatIfHas(bundle.OilSlick, "_EdgeInner", 0.42f);
             SetFloatIfHas(bundle.OilSlick, "_EdgeOuter", 0.95f);
             SetFloatIfHas(bundle.OilSlick, "_NoiseAmp", 0.24f);
@@ -358,17 +403,26 @@ namespace GameLogic.EditorTools
             EditorUtility.SetDirty(bundle.ShrapnelMetal);
             count++;
 
-            // 辅助粒子材质（火星、冲击波环、碎块细烟尾）
+            // 辅助粒子材质（火星、V2 光学耀芒/熔池/物理枪口焰/泥尘气浪环、碎块细烟丝）
             bundle.SparkHot = CreateParticleUnlitMat("m_vfx_spark_hot", urpParticleUnlit, texSpark,
-                new Color(1.0f, 0.82f, 0.44f, 1f) * 2.6f, additive: true);
+                new Color(1.0f * 2.6f, 0.82f * 2.6f, 0.44f * 2.6f, 1f), additive: true);
             bundle.SparkCyan = CreateParticleUnlitMat("m_vfx_spark_cyan", urpParticleUnlit, texSpark,
-                CyanPlayer * 2.4f, additive: true);
+                new Color(CyanPlayer.r * 2.4f, CyanPlayer.g * 2.4f, CyanPlayer.b * 2.4f, 1f), additive: true);
             bundle.SparkElectric = CreateParticleUnlitMat("m_vfx_spark_electric", urpParticleUnlit, texSpark,
-                new Color(1.0f, 0.98f, 0.78f, 1f) * 3.0f, additive: true);
+                new Color(1.0f * 3.0f, 0.98f * 3.0f, 0.78f * 3.0f, 1f), additive: true);
             bundle.ShockRing = CreateParticleUnlitMat("m_vfx_shock_ring", urpParticleUnlit, texRing,
-                new Color(1.0f, 0.74f, 0.46f, 0.85f) * 1.6f, additive: true);
+                new Color(0.56f, 0.50f, 0.44f, 0.55f), additive: false);
+            bundle.DustShockwave = CreateParticleUnlitMat("m_vfx_dust_shockwave", urpParticleUnlit, texRing,
+                new Color(0.50f, 0.44f, 0.38f, 0.62f), additive: false);
+            bundle.BeamFlareCyan = CreateParticleUnlitMat("m_vfx_beam_flare_cyan", urpParticleUnlit, texBeamFlare != null ? texBeamFlare : texGlow,
+                new Color(CyanPlayer.r * 2.5f, CyanPlayer.g * 2.5f, CyanPlayer.b * 2.5f, 1f), additive: true);
+            bundle.MoltenSpot = CreateParticleUnlitMat("m_vfx_molten_spot", urpParticleUnlit, texMoltenSpot != null ? texMoltenSpot : texGlow,
+                new Color(2.6f, 0.72f, 0.12f, 1f), additive: true);
+            bundle.MuzzleFlashPhys = CreateParticleUnlitMat("m_vfx_muzzle_flash_phys", urpParticleUnlit, texMuzzleFlash != null ? texMuzzleFlash : texGlow,
+                new Color(2.6f, 1.45f, 0.55f, 1f), additive: true);
             bundle.SmokeRibbon = CreateParticleUnlitMat("m_vfx_shrapnel_smoke_ribbon", urpParticleUnlit, texGlow,
-                new Color(0.24f, 0.22f, 0.21f, 0.85f), additive: false);
+                new Color(0.18f, 0.17f, 0.16f, 0.92f), additive: false);
+            count += 9;
 
             return bundle;
         }
@@ -382,7 +436,15 @@ namespace GameLogic.EditorTools
             float sunBoost,
             float ambientBoost,
             float fireIntensity,
+            Color fireColorCool,
+            Color fireColorMid,
             Color fireColorHot,
+            Texture2D fireNoiseTex,
+            float fireNoiseScale,
+            float fireScrollSpeed,
+            float fireErosion,
+            float sootOcclusion,
+            float fireLifeCooling,
             float softFade,
             float alphaClip,
             bool castShadow,
@@ -396,6 +458,7 @@ namespace GameLogic.EditorTools
             SetTexIfHas(mat, "_PosMap", pos);
             SetTexIfHas(mat, "_NegMap", neg);
             SetTexIfHas(mat, "_BaseMap", pos);
+            SetTexIfHas(mat, "_FireNoiseMap", fireNoiseTex);
             SetFloatIfHas(mat, "_GridCols", 8f);
             SetFloatIfHas(mat, "_GridRows", 8f);
             SetColorIfHas(mat, "_SmokeTint", smokeTint);
@@ -403,9 +466,14 @@ namespace GameLogic.EditorTools
             SetFloatIfHas(mat, "_SunBoost", sunBoost);
             SetFloatIfHas(mat, "_AmbientBoost", ambientBoost);
             SetColorIfHas(mat, "_FireColorHot", fireColorHot);
-            SetColorIfHas(mat, "_FireColorMid", new Color(2.4f, 0.52f, 0.04f, 1f));
-            SetColorIfHas(mat, "_FireColorCool", new Color(1.4f, 0.16f, 0.01f, 1f));
+            SetColorIfHas(mat, "_FireColorMid", fireColorMid);
+            SetColorIfHas(mat, "_FireColorCool", fireColorCool);
             SetFloatIfHas(mat, "_FireIntensity", fireIntensity);
+            SetFloatIfHas(mat, "_FireNoiseScale", fireNoiseScale);
+            SetFloatIfHas(mat, "_FireScrollSpeed", fireScrollSpeed);
+            SetFloatIfHas(mat, "_FireErosion", fireErosion);
+            SetFloatIfHas(mat, "_SootOcclusion", sootOcclusion);
+            SetFloatIfHas(mat, "_FireLifeCooling", fireLifeCooling);
             SetFloatIfHas(mat, "_SoftFade", softFade);
             SetFloatIfHas(mat, "_AlphaClip", alphaClip);
             SetFloatIfHas(mat, "_FlashAlphaScale", 1.0f);
@@ -457,12 +525,15 @@ namespace GameLogic.EditorTools
             Material mat = GetOrCreateMat(matName, shader);
             SetTexIfHas(mat, "_BaseMap", tex);
             SetColorIfHas(mat, "_BaseColor", tint);
+            SetColorIfHas(mat, "_Color", tint);
             if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 1f);
             if (mat.HasProperty("_Blend")) mat.SetFloat("_Blend", additive ? 2f : 0f);
-            if (mat.HasProperty("_SrcBlend")) mat.SetFloat("_SrcBlend", additive ? (float)BlendMode.SrcAlpha : (float)BlendMode.SrcAlpha);
+            if (mat.HasProperty("_SrcBlend")) mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
             if (mat.HasProperty("_DstBlend")) mat.SetFloat("_DstBlend", additive ? (float)BlendMode.One : (float)BlendMode.OneMinusSrcAlpha);
             if (mat.HasProperty("_ZWrite")) mat.SetFloat("_ZWrite", 0f);
             if (mat.HasProperty("_Cull")) mat.SetFloat("_Cull", 0f);
+            mat.DisableKeyword("_ALPHATEST_ON");
+            mat.DisableKeyword("_ALPHAPREMULTIPLY_ON");
             if (mat.HasProperty("_SoftParticlesEnabled"))
             {
                 mat.SetFloat("_SoftParticlesEnabled", 1f);
@@ -532,34 +603,89 @@ namespace GameLogic.EditorTools
         {
             // 注意：M4PresentationValidate 3e-2 检查 systems[0].main.startColor alpha 在降闪后 ≈ 0.45，
             // 因此第一个 ParticleSystem 的基础 startColor Alpha 必须保持 1.0！
-            ParticleSystem sparks = CreatePsChild(root, "MuzzleSparks", 0.28f, looping: false, mats.SparkCyan);
-            ConfigureBasicPs(sparks, maxParticles: 18, startLifeMin: 0.10f, startLifeMax: 0.22f,
-                startSpeedMin: 6f, startSpeedMax: 13f, startSizeMin: 0.08f, startSizeMax: 0.18f,
-                burstCount: 12, coneAngle: 18f, coneRadius: 0.05f, gravityMod: 0.25f,
-                startColor: new Color(0.82f, 0.98f, 1.0f, 1.0f), stretched: true, lengthScale: 2.8f);
+            ParticleSystem sparks = CreatePsChild(root, "MuzzleSparks", 0.24f, looping: false, mats.SparkHot);
+            ConfigureBasicPs(sparks, maxParticles: 20, startLifeMin: 0.08f, startLifeMax: 0.18f,
+                startSpeedMin: 8f, startSpeedMax: 16f, startSizeMin: 0.045f, startSizeMax: 0.095f,
+                burstCount: 16, coneAngle: 20f, coneRadius: 0.04f, gravityMod: 0.30f,
+                startColor: new Color(1.0f, 0.92f, 0.68f, 1.0f), stretched: true, lengthScale: 3.4f);
+            var sparksShape = sparks.shape;
+            sparksShape.rotation = Vector3.zero;
 
-            ParticleSystem flash = CreatePsChild(root, "MuzzleDustLight", 0.45f, looping: false, mats.DustLight6Way);
-            ConfigureSixWayPs(flash, maxParticles: 4, startLifeMin: 0.24f, startLifeMax: 0.42f,
-                startSpeedMin: 0.8f, startSpeedMax: 2.2f, startSizeMin: 0.45f, startSizeMax: 0.85f,
+            // 3 层交叉 0.07s 制退器三向物理枪口焰（绑定 m_vfx_muzzle_flash_phys，局部轴向 +Z 喷出）
+            Mesh quadMesh = Resources.GetBuiltinResource<Mesh>("Quad.fbx");
+            float[] rolls = { 0f, 60f, -60f };
+            for (int i = 0; i < rolls.Length; i++)
+            {
+                ParticleSystem flash = CreatePsChild(root, $"MuzzleFlashPhys_{i}", 0.12f, looping: false, mats.MuzzleFlashPhys);
+                flash.transform.localPosition = new Vector3(0f, 0f, 0.32f);
+                flash.transform.localRotation = Quaternion.Euler(90f, 0f, rolls[i]);
+                var fm = flash.main;
+                fm.maxParticles = 1;
+                fm.startLifetime = 0.07f;
+                fm.startSpeed = 0f;
+                fm.startSize = 0.92f + i * 0.08f;
+                fm.startColor = new Color(1.0f, 0.92f, 0.78f, 1.0f);
+                fm.simulationSpace = ParticleSystemSimulationSpace.Local;
+                var fem = flash.emission;
+                fem.rateOverTime = 0f;
+                fem.SetBursts(new[] { new ParticleSystem.Burst(0f, 1) });
+                var fsh = flash.shape;
+                fsh.enabled = false;
+                var fpsr = flash.GetComponent<ParticleSystemRenderer>();
+                if (quadMesh != null)
+                {
+                    fpsr.renderMode = ParticleSystemRenderMode.Mesh;
+                    fpsr.mesh = quadMesh;
+                    fpsr.alignment = ParticleSystemRenderSpace.Local;
+                }
+                else
+                {
+                    fpsr.renderMode = ParticleSystemRenderMode.Billboard;
+                }
+                SetSizeGrowFade(flash, 0.65f, 1.18f, fadeOutStart: 0.25f);
+            }
+
+            // 0.35s 6-Way 枪口轻烟
+            ParticleSystem smoke = CreatePsChild(root, "MuzzleDustLight", 0.38f, looping: false, mats.DustLight6Way);
+            ConfigureSixWayPs(smoke, maxParticles: 4, startLifeMin: 0.20f, startLifeMax: 0.35f,
+                startSpeedMin: 0.9f, startSpeedMax: 2.3f, startSizeMin: 0.38f, startSizeMax: 0.72f,
                 burstCount: 3, rateOverTime: 0f, rateOverDistance: 0f, gravityMod: -0.15f,
-                startColor: new Color(0.88f, 0.84f, 0.78f, 0.72f), worldSpace: true);
-            SetSizeGrowFade(flash, 0.45f, 1.15f, fadeOutStart: 0.30f);
+                startColor: new Color(0.86f, 0.83f, 0.78f, 0.68f), worldSpace: true);
+            SetSizeGrowFade(smoke, 0.45f, 1.15f, fadeOutStart: 0.28f);
         }
 
         private static void BuildAttackHit(GameObject root, MaterialBundle mats)
         {
-            ParticleSystem sparks = CreatePsChild(root, "HitSparks", 0.38f, looping: false, mats.SparkHot);
-            ConfigureBasicPs(sparks, maxParticles: 20, startLifeMin: 0.14f, startLifeMax: 0.32f,
-                startSpeedMin: 4f, startSpeedMax: 10f, startSizeMin: 0.06f, startSizeMax: 0.14f,
-                burstCount: 14, coneAngle: 65f, coneRadius: 0.08f, gravityMod: 0.85f,
-                startColor: new Color(1.0f, 0.86f, 0.56f, 1.0f), stretched: true, lengthScale: 2.4f);
+            // 24 颗金属跳弹高速细火星
+            ParticleSystem sparks = CreatePsChild(root, "HitSparks", 0.34f, looping: false, mats.SparkHot);
+            ConfigureBasicPs(sparks, maxParticles: 28, startLifeMin: 0.12f, startLifeMax: 0.28f,
+                startSpeedMin: 5.5f, startSpeedMax: 12.5f, startSizeMin: 0.045f, startSizeMax: 0.10f,
+                burstCount: 24, coneAngle: 68f, coneRadius: 0.06f, gravityMod: 0.95f,
+                startColor: new Color(1.0f, 0.88f, 0.56f, 1.0f), stretched: true, lengthScale: 3.0f);
 
-            ParticleSystem dust = CreatePsChild(root, "HitLightDust", 0.48f, looping: false, mats.DustLight6Way);
-            ConfigureSixWayPs(dust, maxParticles: 4, startLifeMin: 0.26f, startLifeMax: 0.46f,
-                startSpeedMin: 0.4f, startSpeedMax: 1.5f, startSizeMin: 0.55f, startSizeMax: 1.0f,
+            // 0.08s 击中炽白闪芯
+            ParticleSystem core = CreatePsChild(root, "HitHotCore", 0.12f, looping: false, mats.MoltenSpot);
+            var cm = core.main;
+            cm.maxParticles = 1;
+            cm.startLifetime = 0.08f;
+            cm.startSpeed = 0f;
+            cm.startSize = 0.65f;
+            cm.startColor = new Color(1.0f, 0.94f, 0.74f, 1.0f);
+            cm.simulationSpace = ParticleSystemSimulationSpace.World;
+            var cem = core.emission;
+            cem.rateOverTime = 0f;
+            cem.SetBursts(new[] { new ParticleSystem.Burst(0f, 1) });
+            var csh = core.shape;
+            csh.enabled = false;
+            SetSizeGrowFade(core, 0.55f, 1.25f, fadeOutStart: 0.20f);
+
+            // 0.38s 6-Way 灰尘小烟团
+            ParticleSystem dust = CreatePsChild(root, "HitLightDust", 0.42f, looping: false, mats.DustLight6Way);
+            ConfigureSixWayPs(dust, maxParticles: 4, startLifeMin: 0.22f, startLifeMax: 0.38f,
+                startSpeedMin: 0.4f, startSpeedMax: 1.4f, startSizeMin: 0.48f, startSizeMax: 0.85f,
                 burstCount: 3, rateOverTime: 0f, rateOverDistance: 0f, gravityMod: -0.18f,
-                startColor: new Color(0.80f, 0.76f, 0.70f, 0.78f), worldSpace: true);
-            SetSizeGrowFade(dust, 0.5f, 1.25f, fadeOutStart: 0.30f);
+                startColor: new Color(0.80f, 0.76f, 0.70f, 0.74f), worldSpace: true);
+            SetSizeGrowFade(dust, 0.50f, 1.25f, fadeOutStart: 0.28f);
         }
 
         // ── 标杆 2 ──
@@ -568,27 +694,62 @@ namespace GameLogic.EditorTools
         {
             AddMeshChild(root, "HeavyShellMesh", meshes.HeavyShell, mats.TracerFoundry, Vector3.zero, Quaternion.identity, new Vector3(0.85f, 0.85f, 1.0f));
 
+            // 密排 6-Way 立体烟团
             ParticleSystem plume = CreatePsChild(root, "CurvedSmokeTrail6Way", 3.5f, looping: true, mats.SmokeTrail6Way);
-            ConfigureSixWayPs(plume, maxParticles: 48, startLifeMin: 1.6f, startLifeMax: 2.6f,
-                startSpeedMin: 0.12f, startSpeedMax: 0.45f, startSizeMin: 0.90f, startSizeMax: 1.50f,
-                burstCount: 0, rateOverTime: 14f, rateOverDistance: 5.5f, gravityMod: -0.10f,
+            ConfigureSixWayPs(plume, maxParticles: 56, startLifeMin: 1.8f, startLifeMax: 2.8f,
+                startSpeedMin: 0.12f, startSpeedMax: 0.42f, startSizeMin: 0.80f, startSizeMax: 1.35f,
+                burstCount: 0, rateOverTime: 18f, rateOverDistance: 6.5f, gravityMod: -0.10f,
                 startColor: new Color(0.76f, 0.74f, 0.72f, 0.88f), worldSpace: true);
             SetSizeGrowFade(plume, 0.55f, 1.65f, fadeOutStart: 0.45f);
+
+            // 连续平滑烟带 TrailRenderer（低饱和灰烟，丝滑无断点）
+            var ribbonGo = new GameObject("ContinuousSmokeRibbon");
+            ribbonGo.transform.SetParent(root.transform, false);
+            var tr = ribbonGo.AddComponent<TrailRenderer>();
+            tr.sharedMaterial = mats.SmokeRibbon;
+            tr.time = 1.6f;
+            tr.minVertexDistance = 0.08f;
+            tr.startWidth = 0.34f;
+            tr.endWidth = 0.04f;
+            tr.numCornerVertices = 2;
+            tr.numCapVertices = 2;
+            tr.shadowCastingMode = ShadowCastingMode.Off;
+            tr.receiveShadows = false;
+            var grad = new Gradient();
+            grad.SetKeys(
+                new[] { new GradientColorKey(new Color(0.46f, 0.44f, 0.42f), 0f), new GradientColorKey(new Color(0.28f, 0.28f, 0.30f), 1f) },
+                new[] { new GradientAlphaKey(0.62f, 0f), new GradientAlphaKey(0.32f, 0.5f), new GradientAlphaKey(0f, 1f) });
+            tr.colorGradient = grad;
+
+            // 炮尾小火芯
+            ParticleSystem tailCore = CreatePsChild(root, "ShellTailCore", 0.5f, looping: true, mats.MoltenSpot);
+            tailCore.transform.localPosition = new Vector3(0f, 0f, -0.45f);
+            var tm = tailCore.main;
+            tm.maxParticles = 4;
+            tm.startLifetime = 0.08f;
+            tm.startSpeed = 0f;
+            tm.startSize = 0.34f;
+            tm.startColor = new Color(1.0f, 0.82f, 0.46f, 0.92f);
+            tm.simulationSpace = ParticleSystemSimulationSpace.Local;
+            var tem = tailCore.emission;
+            tem.rateOverTime = 24f;
+            var tsh = tailCore.shape;
+            tsh.enabled = false;
         }
 
         private static void BuildAttackExplosion(GameObject root, MaterialBundle mats, MeshBundle meshes)
         {
-            // 层 1：白热 -> 琥珀黑体火芯（收紧避免覆盖整团烟导致过曝死白）
-            ParticleSystem fireCore = CreatePsChild(root, "FireCore6Way", 1.2f, looping: false, mats.FireDeflagrate6Way);
-            ConfigureSixWayPs(fireCore, maxParticles: 3, startLifeMin: 0.45f, startLifeMax: 0.75f,
-                startSpeedMin: 0.4f, startSpeedMax: 1.2f, startSizeMin: 1.4f, startSizeMax: 2.2f,
-                burstCount: 2, rateOverTime: 0f, rateOverDistance: 0f, gravityMod: -0.18f,
-                startColor: new Color(1.0f, 0.88f, 0.68f, 0.95f), worldSpace: true);
-            SetSizeGrowFade(fireCore, 0.45f, 1.25f, fadeOutStart: 0.30f);
+            // 层 1：0.55s 高频涡旋撕裂火球（快速退烧，绝无圆黄球）
+            ParticleSystem fireCore = CreatePsChild(root, "FireCore6Way", 0.70f, looping: false, mats.FireDeflagrate6Way);
+            ConfigureSixWayPs(fireCore, maxParticles: 4, startLifeMin: 0.36f, startLifeMax: 0.55f,
+                startSpeedMin: 0.35f, startSpeedMax: 1.15f, startSizeMin: 1.2f, startSizeMax: 1.9f,
+                burstCount: 3, rateOverTime: 0f, rateOverDistance: 0f, gravityMod: -0.15f,
+                startColor: new Color(1.0f, 0.86f, 0.64f, 0.96f), worldSpace: true);
+            SetSizeGrowFade(fireCore, 0.50f, 1.22f, fadeOutStart: 0.22f);
 
-            // 层 2：3~5s 多向光照翻滚浓烟柱（严格 ≤6 团，压低升速留在镜头内）
-            ParticleSystem smokeCol = CreatePsChild(root, "HeavySmokeColumn6Way", 5.0f, looping: false, mats.SmokeHeavy6Way);
-            ConfigureSixWayPs(smokeCol, maxParticles: 6, startLifeMin: 3.2f, startLifeMax: 4.8f,
+            // 层 2：3.5~5.0s 多向光照翻滚浓烟柱（保留完美 6-Way！）
+            ParticleSystem smokeCol = CreatePsChild(root, "HeavySmokeColumn6Way", 5.2f, looping: false, mats.SmokeHeavy6Way);
+            ConfigureSixWayPs(smokeCol, maxParticles: 6, startLifeMin: 3.5f, startLifeMax: 5.0f,
                 startSpeedMin: 0.45f, startSpeedMax: 1.15f, startSizeMin: 2.8f, startSizeMax: 4.0f,
                 burstCount: 5, rateOverTime: 0f, rateOverDistance: 0f, gravityMod: -0.10f,
                 startColor: new Color(0.86f, 0.84f, 0.82f, 0.96f), worldSpace: true);
@@ -599,34 +760,34 @@ namespace GameLogic.EditorTools
             smShape.rotation = new Vector3(-90f, 0f, 0f);
             SetSizeGrowFade(smokeCol, 0.45f, 1.45f, fadeOutStart: 0.45f);
 
-            // 层 3：12~16 颗带细烟尾抛物线飞溅金属碎块弹片（适配 1.0m 真实米制 FBX）
-            ParticleSystem shrapnel = CreatePsChild(root, "ShrapnelChunksWithTrails", 2.2f, looping: false, mats.ShrapnelMetal);
+            // 层 3：18 颗极小碎块甩出极细长锐利黑烟丝（width 0.11→0.02, lifetime=0.85s, 还原 Defilade 放射状烟丝！）
+            ParticleSystem shrapnel = CreatePsChild(root, "ShrapnelChunksWithTrails", 2.0f, looping: false, mats.ShrapnelMetal);
             var shMain = shrapnel.main;
             shMain.duration = 2.0f;
             shMain.loop = false;
-            shMain.maxParticles = 16;
-            shMain.startLifetime = new ParticleSystem.MinMaxCurve(1.0f, 1.75f);
-            shMain.startSpeed = new ParticleSystem.MinMaxCurve(7.5f, 14.5f);
-            shMain.startSize = new ParticleSystem.MinMaxCurve(0.10f, 0.20f);
+            shMain.maxParticles = 18;
+            shMain.startLifetime = new ParticleSystem.MinMaxCurve(0.95f, 1.65f);
+            shMain.startSpeed = new ParticleSystem.MinMaxCurve(9.0f, 17.5f);
+            shMain.startSize = new ParticleSystem.MinMaxCurve(0.07f, 0.14f);
             shMain.startRotation3D = true;
             shMain.startRotationX = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
             shMain.startRotationY = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
             shMain.startRotationZ = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
-            shMain.gravityModifier = 1.65f;
+            shMain.gravityModifier = 1.60f;
             shMain.simulationSpace = ParticleSystemSimulationSpace.World;
             shMain.playOnAwake = true;
             var shEm = shrapnel.emission;
             shEm.rateOverTime = 0f;
-            shEm.SetBursts(new[] { new ParticleSystem.Burst(0f, 14) });
+            shEm.SetBursts(new[] { new ParticleSystem.Burst(0f, 18) });
             var shShape = shrapnel.shape;
             shShape.shapeType = ParticleSystemShapeType.Hemisphere;
-            shShape.radius = 0.45f;
+            shShape.radius = 0.35f;
             shShape.rotation = new Vector3(-90f, 0f, 0f);
             var shRot = shrapnel.rotationOverLifetime;
             shRot.enabled = true;
             shRot.separateAxes = true;
-            shRot.x = new ParticleSystem.MinMaxCurve(-6f, 6f);
-            shRot.y = new ParticleSystem.MinMaxCurve(-6f, 6f);
+            shRot.x = new ParticleSystem.MinMaxCurve(-8f, 8f);
+            shRot.y = new ParticleSystem.MinMaxCurve(-8f, 8f);
             var shPsr = shrapnel.GetComponent<ParticleSystemRenderer>();
             if (meshes.ShrapnelChunk != null)
             {
@@ -639,21 +800,22 @@ namespace GameLogic.EditorTools
             shTrails.enabled = true;
             shTrails.mode = ParticleSystemTrailMode.PerParticle;
             shTrails.worldSpace = true;
-            shTrails.lifetime = 0.55f;
-            shTrails.minVertexDistance = 0.12f;
-            shTrails.widthOverTrail = new ParticleSystem.MinMaxCurve(0.26f, AnimationCurve.Linear(0f, 1f, 1f, 0.04f));
-            shTrails.colorOverLifetime = MakeAlphaGradient(new Color(0.26f, 0.24f, 0.24f, 0.90f), 0.18f);
+            shTrails.lifetime = 0.85f;
+            shTrails.minVertexDistance = 0.10f;
+            shTrails.widthOverTrail = new ParticleSystem.MinMaxCurve(0.11f, AnimationCurve.Linear(0f, 1f, 1f, 0.18f));
+            shTrails.colorOverLifetime = MakeAlphaGradient(new Color(0.16f, 0.15f, 0.15f, 0.92f), 0.28f);
 
-            // 层 4：贴地冲击波环（vfx_mesh_shock_ring.fbx 直径 2.0m，1.6f → 扩张至约 1.2~5.5m 利落气浪环）
-            ParticleSystem shock = CreatePsChild(root, "GroundShockRing", 0.75f, looping: false, mats.ShockRing);
+            // 层 4：低矮扩张灰褐泥尘气浪环（绑定 m_vfx_dust_shockwave，彻底删除假光橙塑料圈！）
+            ParticleSystem shock = CreatePsChild(root, "GroundDustShockRing", 0.72f, looping: false, mats.DustShockwave);
+            shock.transform.localPosition = new Vector3(0f, 0.18f, 0f);
             var scMain = shock.main;
-            scMain.duration = 0.7f;
+            scMain.duration = 0.70f;
             scMain.loop = false;
             scMain.maxParticles = 1;
-            scMain.startLifetime = 0.55f;
+            scMain.startLifetime = 0.62f;
             scMain.startSpeed = 0f;
-            scMain.startSize = 1.6f;
-            scMain.startColor = new Color(1.0f, 0.72f, 0.40f, 0.52f);
+            scMain.startSize = 1.7f;
+            scMain.startColor = new Color(0.72f, 0.66f, 0.58f, 0.62f);
             scMain.playOnAwake = true;
             var scEm = shock.emission;
             scEm.rateOverTime = 0f;
@@ -672,14 +834,14 @@ namespace GameLogic.EditorTools
                 scPsr.alignment = ParticleSystemRenderSpace.Local;
                 shock.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
             }
-            SetSizeGrowFade(shock, 0.25f, 1.85f, fadeOutStart: 0.15f);
+            SetSizeGrowFade(shock, 0.30f, 2.35f, fadeOutStart: 0.18f);
 
-            // 层 5：余烬火星
-            ParticleSystem embers = CreatePsChild(root, "HotEmbers", 2.0f, looping: false, mats.SparkHot);
-            ConfigureBasicPs(embers, maxParticles: 24, startLifeMin: 0.75f, startLifeMax: 1.65f,
-                startSpeedMin: 3.5f, startSpeedMax: 9.0f, startSizeMin: 0.08f, startSizeMax: 0.18f,
-                burstCount: 20, coneAngle: 55f, coneRadius: 0.6f, gravityMod: 0.65f,
-                startColor: new Color(1.0f, 0.76f, 0.34f, 1.0f), stretched: true, lengthScale: 2.2f);
+            // 层 5：45 颗高速炽红余烬火星
+            ParticleSystem embers = CreatePsChild(root, "HotEmbers", 1.8f, looping: false, mats.SparkHot);
+            ConfigureBasicPs(embers, maxParticles: 48, startLifeMin: 0.65f, startLifeMax: 1.55f,
+                startSpeedMin: 4.5f, startSpeedMax: 12.5f, startSizeMin: 0.05f, startSizeMax: 0.12f,
+                burstCount: 45, coneAngle: 58f, coneRadius: 0.5f, gravityMod: 0.75f,
+                startColor: new Color(1.0f, 0.72f, 0.30f, 1.0f), stretched: true, lengthScale: 2.8f);
         }
 
         // ── 标杆 3 ──
@@ -747,21 +909,21 @@ namespace GameLogic.EditorTools
 
         private static void BuildDeflagrateCoreLayers(GameObject root, MaterialBundle mats, MeshBundle meshes, int fireBurst, int smokeBurst)
         {
-            // 连锁橙红火浪（收紧尺寸避免圆黄大斑，让黑烟包住紧贴油污的炽橙火舌）
-            ParticleSystem fireWave = CreatePsChild(root, "DeflagrateFireWall6Way", 2.2f, looping: false, mats.FireDeflagrate6Way);
-            ConfigureSixWayPs(fireWave, maxParticles: 6, startLifeMin: 0.9f, startLifeMax: 1.6f,
-                startSpeedMin: 0.8f, startSpeedMax: 2.2f, startSizeMin: 1.6f, startSizeMax: 2.4f,
-                burstCount: fireBurst, rateOverTime: 0f, rateOverDistance: 0f, gravityMod: -0.25f,
-                startColor: new Color(1.0f, 0.86f, 0.62f, 1.0f), worldSpace: true);
+            // 紧贴油面的破碎暗橙红涡旋火舌（size 1.2..1.9, life 0.8..1.35, 零圆黄球！）
+            ParticleSystem fireWave = CreatePsChild(root, "DeflagrateFireWall6Way", 1.8f, looping: false, mats.FireDeflagrate6Way);
+            ConfigureSixWayPs(fireWave, maxParticles: 6, startLifeMin: 0.80f, startLifeMax: 1.35f,
+                startSpeedMin: 0.5f, startSpeedMax: 1.6f, startSizeMin: 1.2f, startSizeMax: 1.9f,
+                burstCount: fireBurst, rateOverTime: 0f, rateOverDistance: 0f, gravityMod: -0.18f,
+                startColor: new Color(1.0f, 0.84f, 0.58f, 1.0f), worldSpace: true);
             var fwShape = fireWave.shape;
             fwShape.shapeType = ParticleSystemShapeType.Box;
-            fwShape.scale = new Vector3(5.5f, 0.3f, 2.2f);
-            SetSizeGrowFade(fireWave, 0.45f, 1.35f, fadeOutStart: 0.40f);
+            fwShape.scale = new Vector3(5.0f, 0.25f, 2.0f);
+            SetSizeGrowFade(fireWave, 0.45f, 1.28f, fadeOutStart: 0.35f);
 
             // 6-Way 滚滚黑烟
             ParticleSystem blackSmoke = CreatePsChild(root, "DeflagrateSmoke6Way", 4.8f, looping: false, mats.SmokeHeavy6Way);
             ConfigureSixWayPs(blackSmoke, maxParticles: 6, startLifeMin: 3.0f, startLifeMax: 4.6f,
-                startSpeedMin: 1.0f, startSpeedMax: 2.4f, startSizeMin: 3.0f, startSizeMax: 4.5f,
+                startSpeedMin: 1.0f, startSpeedMax: 2.4f, startSizeMin: 2.8f, startSizeMax: 4.2f,
                 burstCount: smokeBurst, rateOverTime: 0f, rateOverDistance: 0f, gravityMod: -0.20f,
                 startColor: new Color(0.55f, 0.50f, 0.48f, 0.96f), worldSpace: true);
             var bsShape = blackSmoke.shape;
@@ -769,68 +931,87 @@ namespace GameLogic.EditorTools
             bsShape.scale = new Vector3(5.0f, 0.5f, 2.0f);
             SetSizeGrowFade(blackSmoke, 0.50f, 1.50f, fadeOutStart: 0.45f);
 
-            // 飞溅火花余烬
+            // 爆裂火星
             ParticleSystem embers = CreatePsChild(root, "FuelEmbers", 1.8f, looping: false, mats.SparkHot);
-            ConfigureBasicPs(embers, maxParticles: 24, startLifeMin: 0.65f, startLifeMax: 1.4f,
-                startSpeedMin: 3.0f, startSpeedMax: 8.5f, startSizeMin: 0.09f, startSizeMax: 0.20f,
-                burstCount: 20, coneAngle: 60f, coneRadius: 1.5f, gravityMod: 0.55f,
-                startColor: new Color(1.0f, 0.68f, 0.26f, 1.0f), stretched: true, lengthScale: 2.5f);
+            ConfigureBasicPs(embers, maxParticles: 36, startLifeMin: 0.60f, startLifeMax: 1.35f,
+                startSpeedMin: 4.0f, startSpeedMax: 10.5f, startSizeMin: 0.05f, startSizeMax: 0.13f,
+                burstCount: 30, coneAngle: 62f, coneRadius: 1.4f, gravityMod: 0.70f,
+                startColor: new Color(1.0f, 0.68f, 0.26f, 1.0f), stretched: true, lengthScale: 2.8f);
 
-            // 可选冲击波环
+            // 低矮灰褐泥尘气浪环（不使用发光塑料橙环！）
+            ParticleSystem ring = CreatePsChild(root, "BlastDustWaveRing", 0.70f, looping: false, mats.DustShockwave);
+            ring.transform.localPosition = new Vector3(0f, 0.16f, 0f);
+            var rm = ring.main;
+            rm.maxParticles = 1;
+            rm.startLifetime = 0.56f;
+            rm.startSpeed = 0f;
+            rm.startSize = 1.8f;
+            rm.startColor = new Color(0.68f, 0.62f, 0.55f, 0.56f);
+            var re = ring.emission;
+            re.rateOverTime = 0f;
+            re.SetBursts(new[] { new ParticleSystem.Burst(0f, 1) });
+            var rsh = ring.shape;
+            rsh.enabled = false;
+            var rpsr = ring.GetComponent<ParticleSystemRenderer>();
             if (meshes.ShockRing != null)
             {
-                ParticleSystem ring = CreatePsChild(root, "BlastWaveRing", 0.7f, looping: false, mats.ShockRing);
-                var rm = ring.main;
-                rm.maxParticles = 1;
-                rm.startLifetime = 0.5f;
-                rm.startSpeed = 0f;
-                rm.startSize = 1.8f;
-                rm.startColor = new Color(1.0f, 0.52f, 0.16f, 0.52f);
-                var re = ring.emission;
-                re.rateOverTime = 0f;
-                re.SetBursts(new[] { new ParticleSystem.Burst(0f, 1) });
-                var rpsr = ring.GetComponent<ParticleSystemRenderer>();
                 rpsr.renderMode = ParticleSystemRenderMode.Mesh;
                 rpsr.mesh = meshes.ShockRing;
-                SetSizeGrowFade(ring, 0.30f, 1.75f, fadeOutStart: 0.20f);
+                rpsr.alignment = ParticleSystemRenderSpace.World;
             }
+            else
+            {
+                rpsr.renderMode = ParticleSystemRenderMode.Billboard;
+                rpsr.alignment = ParticleSystemRenderSpace.Local;
+                ring.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            }
+            SetSizeGrowFade(ring, 0.30f, 2.05f, fadeOutStart: 0.18f);
         }
 
         private static void BuildShortCircuit(GameObject root, MaterialBundle mats, MeshBundle meshes)
         {
-            // 严禁青蓝！改用 3 张交叉薄 Quad 显示分叉锯齿高压电弧纹理（纯亮黄白 #FFF27A），告别白色直棍光剑
-            float[] arcPitches = { -16f, 10f, -8f };
-            float[] arcRolls = { 12f, -18f, 6f };
-            for (int i = 0; i < 3; i++)
+            // 严禁青蓝与粗大 2.6m Quad！改用紧凑 0.75~1.25m 极细交叉电弧丝片
+            float[] arcWidths = { 1.05f, 1.22f, 0.82f, 0.96f };
+            float[] arcHeights = { 0.28f, 0.24f, 0.22f, 0.26f };
+            float[] arcPitches = { -18f, 14f, -10f, 22f };
+            float[] arcYaws = { -35f, 28f, 82f, -76f };
+            float[] arcRolls = { 14f, -22f, 10f, -12f };
+            Vector3[] arcOffsets =
             {
-                float yaw = i * 60f - 30f;
+                new Vector3(0.0f, 0.65f, 0.0f),
+                new Vector3(0.18f, 0.82f, -0.10f),
+                new Vector3(-0.16f, 0.52f, 0.14f),
+                new Vector3(0.08f, 0.92f, 0.08f),
+            };
+            for (int i = 0; i < arcWidths.Length; i++)
+            {
                 var quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
                 Object.DestroyImmediate(quad.GetComponent<Collider>());
-                quad.name = $"ElectricArc_{i}";
+                quad.name = $"FineElectricArc_{i}";
                 quad.transform.SetParent(root.transform, false);
-                quad.transform.localPosition = new Vector3(0f, 0.9f + i * 0.15f, 0f);
-                quad.transform.localRotation = Quaternion.Euler(arcPitches[i], yaw, arcRolls[i]);
-                quad.transform.localScale = new Vector3(2.6f, 0.85f, 1f);
+                quad.transform.localPosition = arcOffsets[i];
+                quad.transform.localRotation = Quaternion.Euler(arcPitches[i], arcYaws[i], arcRolls[i]);
+                quad.transform.localScale = new Vector3(arcWidths[i], arcHeights[i], 1f);
                 var mr = quad.GetComponent<MeshRenderer>();
                 mr.sharedMaterial = mats.ArcYellow;
                 mr.shadowCastingMode = ShadowCastingMode.Off;
                 mr.receiveShadows = false;
             }
 
-            // 高压白热焊花火星
-            ParticleSystem weldSparks = CreatePsChild(root, "HighVoltageWeldSparks", 0.85f, looping: false, mats.SparkElectric);
-            ConfigureBasicPs(weldSparks, maxParticles: 36, startLifeMin: 0.22f, startLifeMax: 0.60f,
-                startSpeedMin: 5.5f, startSpeedMax: 13.0f, startSizeMin: 0.10f, startSizeMax: 0.22f,
-                burstCount: 30, coneAngle: 85f, coneRadius: 0.3f, gravityMod: 1.15f,
-                startColor: new Color(1.0f, 0.98f, 0.76f, 1.0f), stretched: true, lengthScale: 3.4f);
+            // 45 颗密集尖锐亮黄白焊花火星
+            ParticleSystem weldSparks = CreatePsChild(root, "HighVoltageWeldSparks", 0.90f, looping: false, mats.SparkElectric);
+            ConfigureBasicPs(weldSparks, maxParticles: 48, startLifeMin: 0.18f, startLifeMax: 0.58f,
+                startSpeedMin: 6.0f, startSpeedMax: 14.5f, startSizeMin: 0.05f, startSizeMax: 0.12f,
+                burstCount: 45, coneAngle: 88f, coneRadius: 0.25f, gravityMod: 1.25f,
+                startColor: new Color(1.0f, 0.98f, 0.78f, 1.0f), stretched: true, lengthScale: 3.8f);
 
-            // 轻微中性灰臭氧烟
+            // 细缕 6-Way 臭氧青灰烟（零青蓝发光）
             ParticleSystem ozone = CreatePsChild(root, "OzoneDustLight6Way", 0.95f, looping: false, mats.DustLight6Way);
-            ConfigureSixWayPs(ozone, maxParticles: 4, startLifeMin: 0.45f, startLifeMax: 0.85f,
-                startSpeedMin: 0.4f, startSpeedMax: 1.2f, startSizeMin: 0.8f, startSizeMax: 1.4f,
-                burstCount: 3, rateOverTime: 0f, rateOverDistance: 0f, gravityMod: -0.25f,
-                startColor: new Color(0.76f, 0.77f, 0.80f, 0.58f), worldSpace: true);
-            SetSizeGrowFade(ozone, 0.50f, 1.35f, fadeOutStart: 0.35f);
+            ConfigureSixWayPs(ozone, maxParticles: 3, startLifeMin: 0.45f, startLifeMax: 0.85f,
+                startSpeedMin: 0.35f, startSpeedMax: 0.95f, startSizeMin: 0.55f, startSizeMax: 0.95f,
+                burstCount: 2, rateOverTime: 0f, rateOverDistance: 0f, gravityMod: -0.25f,
+                startColor: new Color(0.68f, 0.71f, 0.76f, 0.48f), worldSpace: true);
+            SetSizeGrowFade(ozone, 0.45f, 1.28f, fadeOutStart: 0.35f);
         }
 
         // ── 辅助方法 ──

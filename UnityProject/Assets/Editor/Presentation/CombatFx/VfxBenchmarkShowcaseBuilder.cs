@@ -168,6 +168,14 @@ namespace BinGames.Editor.Presentation.CombatFx
             controller.ArcYellowMaterial = LoadOptional<Material>($"{BenchmarkMatRoot}/m_vfx_arc_yellow.mat", missing);
             controller.WarningDecalMaterial = LoadOptional<Material>($"{BenchmarkMatRoot}/m_vfx_warning_ground.mat", missing);
             controller.OilSlickMaterial = LoadOptional<Material>($"{BenchmarkMatRoot}/m_vfx_oil_slick.mat", missing);
+            controller.BeamFlareCyanMaterial = LoadOptional<Material>($"{BenchmarkMatRoot}/m_vfx_beam_flare_cyan.mat", missing);
+            controller.MoltenSpotMaterial = LoadOptional<Material>($"{BenchmarkMatRoot}/m_vfx_molten_spot.mat", missing);
+            controller.MuzzleFlashPhysMaterial = LoadOptional<Material>($"{BenchmarkMatRoot}/m_vfx_muzzle_flash_phys.mat", missing);
+            controller.DustShockwaveMaterial = LoadOptional<Material>($"{BenchmarkMatRoot}/m_vfx_dust_shockwave.mat", missing);
+            controller.SmokeTrail6WayMaterial = LoadOptional<Material>($"{BenchmarkMatRoot}/m_vfx_smoke_trail_6way.mat", missing);
+            controller.SparkHotMaterial = LoadOptional<Material>($"{BenchmarkMatRoot}/m_vfx_spark_hot.mat", missing);
+            controller.SparkCyanMaterial = LoadOptional<Material>($"{BenchmarkMatRoot}/m_vfx_spark_cyan.mat", missing);
+            controller.SparkElectricMaterial = LoadOptional<Material>($"{BenchmarkMatRoot}/m_vfx_spark_electric.mat", missing);
             controller.OilSlickMask = LoadOptional<Texture2D>($"{SixWayTexRoot}/vfx_oil_slick_mask.png", missing);
 
             controller.GroundScarTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(GroundScarTexPath);
