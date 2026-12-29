@@ -575,13 +575,19 @@ namespace BinGames.Sim.TerrainGenV6
                 {
                     int idx = y * W + x;
                     byte c = tempCode[idx];
-                    if (c == TerrainCodeV6.Buildable && (prot[idx] & 7) == 0)
+                    bool isCoastEligible = (c == TerrainCodeV6.Buildable && (flags[idx] & TacticalFlagBits.LandmarkFootprint) == 0)
+                                           || ((c == TerrainCodeV6.OreMetal || c == TerrainCodeV6.OreRare || c == TerrainCodeV6.Oil || c == TerrainCodeV6.Ruin || c == TerrainCodeV6.Scorched) && (prot[idx] & 1) == 0);
+                    if (isCoastEligible && (prot[idx] & 2) == 0)
                     {
                         bool touchesWater =
                             IsPureWater(tempCode[y * W + (x - 1)]) ||
                             IsPureWater(tempCode[y * W + (x + 1)]) ||
                             IsPureWater(tempCode[(y - 1) * W + x]) ||
-                            IsPureWater(tempCode[(y + 1) * W + x]);
+                            IsPureWater(tempCode[(y + 1) * W + x]) ||
+                            IsPureWater(tempCode[(y - 1) * W + (x - 1)]) ||
+                            IsPureWater(tempCode[(y - 1) * W + (x + 1)]) ||
+                            IsPureWater(tempCode[(y + 1) * W + (x - 1)]) ||
+                            IsPureWater(tempCode[(y + 1) * W + (x + 1)]);
                         if (touchesWater)
                         {
                             code[idx] = TerrainCodeV6.Coast;

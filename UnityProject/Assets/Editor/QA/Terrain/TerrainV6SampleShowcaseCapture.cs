@@ -439,6 +439,37 @@ namespace BinGames.Editor.QA.Terrain
                     totalMagenta += CaptureViewRaw(cam, rt, readTex, userMeadowLook,
                         userMeadowLook + new Vector3(0f, 16.5f, -12.5f),
                         Path.Combine(upDir, "up_05_user_view_meadow_verify.png"), presenter, out _);
+
+                    // 6. up_06：1:1 对标 img_08 宏阔河谷纵深机位（斜后撤 40m+、高 24~26m、fov=38°：前景野径 → 断桥 → 宽阔蜿蜒沙洲浅溪与冲刷岸 → 远景连绵草原）
+                    Vector3 matchFwd = Vector3.right;
+                    Vector3 matchSide = Vector3.forward;
+                    Vector3 matchLook = bridgeLook;
+                    Vector3 bridgeOrigin = bridgeLook;
+                    if (presenter.TryFindStoneArchBridge(out PlannedLandmarkSlot img08Bridge))
+                    {
+                        float by = Mathf.Max(SampleRenderGroundY(presenter, img08Bridge.OriginX, img08Bridge.OriginY), TerrainV6Const.DefaultWaterLevelY);
+                        float yawDeg = Mathf.Abs(img08Bridge.YawDegrees) > 1e-3f ? img08Bridge.YawDegrees : (img08Bridge.Rotation90 * 90f);
+                        float yawRad = yawDeg * Mathf.Deg2Rad;
+                        matchFwd = new Vector3(Mathf.Cos(yawRad), 0f, -Mathf.Sin(yawRad));
+                        matchSide = new Vector3(-matchFwd.z, 0f, matchFwd.x);
+                        bridgeOrigin = new Vector3(img08Bridge.OriginX, by + 0.6f, img08Bridge.OriginY);
+                        matchLook = bridgeOrigin + matchSide * 10.0f;
+                    }
+                    cam.orthographic = false;
+                    cam.fieldOfView = 38f;
+                    Vector3 matchCamPos = bridgeOrigin - matchFwd * 24f - matchSide * 40f + new Vector3(0f, 25f, 0f);
+                    SyncAndApplyDay(presenter, sun, cam, matchLook, true, viewRadius: 8);
+                    totalMagenta += CaptureViewRaw(cam, rt, readTex, matchLook, matchCamPos,
+                        Path.Combine(upDir, "up_06_img08_bridge_valley_match.png"), presenter, out _);
+
+                    // 7. up_07：近距草坡岸缘低斜视（同时拍清细野草丝、风化苔岩与平缓鹅卵石浅滩，避开底部土坎切角）
+                    Vector3 closeLook = LocateRiverbankPebbleSpot(plan, presenter, bridgeOrigin + matchSide * 22f);
+                    cam.orthographic = false;
+                    cam.fieldOfView = 40f;
+                    Vector3 closeCamPos = closeLook - matchFwd * 8.0f - matchSide * 9.5f + new Vector3(0f, 4.4f, 0f);
+                    SyncAndApplyDay(presenter, sun, cam, closeLook, true, viewRadius: 5);
+                    totalMagenta += CaptureViewRaw(cam, rt, readTex, closeLook + new Vector3(0f, 0.25f, 0f), closeCamPos,
+                        Path.Combine(upDir, "up_07_prairie_close_grass_verify.png"), presenter, out _);
                 }
                 finally
                 {

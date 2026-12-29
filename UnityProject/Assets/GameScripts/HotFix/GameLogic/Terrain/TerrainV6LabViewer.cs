@@ -263,9 +263,13 @@ namespace GameLogic.Terrain
                 _volumeProfile.name = "TerrainLab_VolumeProfile";
                 var tm = _volumeProfile.Add<Tonemapping>(true);
                 tm.mode.Override(TonemappingMode.ACES);
+                var colorAdj = _volumeProfile.Add<ColorAdjustments>(true);
+                colorAdj.postExposure.Override(0.18f);
+                colorAdj.contrast.Override(8.0f);
+                colorAdj.saturation.Override(-4.0f);
                 var bloom = _volumeProfile.Add<Bloom>(true);
-                bloom.threshold.Override(1.0f);
-                bloom.intensity.Override(0.45f);
+                bloom.threshold.Override(1.15f);
+                bloom.intensity.Override(0.25f);
 
                 _volumeGo = new GameObject("TerrainLab_GlobalVolume");
                 _volumeGo.transform.SetParent(_runtimeRoot.transform, false);

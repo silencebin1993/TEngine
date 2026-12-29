@@ -3,9 +3,13 @@
 // octave fading, dendritic branch modulation, and ridge/wash rounding) + Single-Source-of-Truth
 // Continuous Natural Terrain Field for TerrainGenV6.
 
+using System;
 using System.Runtime.CompilerServices;
+using Unity.Burst;
 using Unity.Collections;
+using Unity.Jobs;
 using Unity.Mathematics;
+using UnityEngine;
 
 namespace BinGames.Sim.TerrainGenV6
 {
@@ -696,6 +700,9 @@ namespace BinGames.Sim.TerrainGenV6
             float lakeSuppress = 1.0f;
 
             float riverDepthMax = 0f;
+            float riverRadiusMax = 0f;
+            float2 riverTanAccum = float2.zero;
+            float riverTanWeight = 0f;
             float lakeZoneDepthMax = 0f;
 
             float townBlendMax = 0f;
@@ -832,11 +839,17 @@ namespace BinGames.Sim.TerrainGenV6
                             float asymBias = TerrainV6FastNoise.OpenSimplex2S(seed + 419, wx * 0.024f, wz * 0.024f);
                             float gentleSide01 = math.saturate(0.5f + 0.5f * smoothSide * asymBias);
                             float effHalfW = baseHalfW + meander * 0.42f + bankScallop * 0.45f;
-                            float bankW = math.lerp(6.8f, 11.8f, gentleSide01);
+                            // 外弯陡岸利落且预留 >=1 格岸肩缓冲防对角可通行格误浸（6.4m 过渡配合 3D 冲刷黄土断坎），内弯保持平缓浅滩（12.2m）
+                            float bankW = math.lerp(6.4f, 12.2f, gentleSide01);
                             if (d < effHalfW + bankW + 4.5f)
                             {
                                 float w = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(effHalfW - 0.9f, effHalfW + bankW, d);
                                 riverDepthMax = math.max(riverDepthMax, w);
+                                riverRadiusMax = math.max(riverRadiusMax, baseHalfW);
+                                float rtw = 1.0f / (d * d + 1.0f);
+                                if (riverTanWeight > 0f && math.dot(riverTanAccum, rTan) < 0f) rTan = -rTan;
+                                riverTanAccum += rTan * rtw;
+                                riverTanWeight += rtw;
                                 hillSuppress *= TerrainV6FastNoise.Smoothstep(effHalfW + 1.0f, effHalfW + bankW + 4.0f, d);
                             }
                         }
@@ -894,20 +907,29 @@ namespace BinGames.Sim.TerrainGenV6
                     case MacroZoneKind.FlattenCorridor:
                     {
                         float d = DistToSegment2D(wx, wz, z.Ax, z.Ay, z.Bx, z.By, out float2 closestPt, out float2 segTan);
-                        float halfW = math.max(2.5f, (float)z.Radius);
-                        float shoulder = 7.2f;
+                        bool isRuralTrack = z.Kind == MacroZoneKind.RoadCorridor && z.Radius <= 2;
+                        float halfW = isRuralTrack ? math.max(1.85f, z.Radius - 0.15f) : math.max(2.5f, (float)z.Radius);
+                        float shoulder = isRuralTrack ? 3.8f : 7.2f;
                         if (d < halfW + shoulder + 3.0f)
                         {
-                            // 仅路肩外侧 (d > halfW) 采样微摆动（路面内免采样 0 耗时），避免邻水路段切出笔直梯形沟壁
+                            // 仅路肩外侧采样高频自然抖动，让草原野径呈现毛边双辙而非刷油漆公路
                             float dSoft = d;
-                            if (d > halfW)
+                            if (isRuralTrack)
+                            {
+                                float edgeJitter = TerrainV6FastNoise.OpenSimplex2S(seed + 467, wx * 0.22f, wz * 0.22f) * 0.72f
+                                                   + TerrainV6FastNoise.OpenSimplex2S(seed + 487, wx * 0.48f, wz * 0.48f) * 0.26f;
+                                dSoft = d + edgeJitter * TerrainV6FastNoise.Smoothstep(0.6f, halfW + 1.4f, d);
+                            }
+                            else if (d > halfW)
                             {
                                 float edgeWobble = TerrainV6FastNoise.OpenSimplex2S(seed + 467, wx * 0.11f, wz * 0.11f) * 1.15f;
                                 dSoft = d + edgeWobble * TerrainV6FastNoise.Smoothstep(halfW, halfW + 2.5f, d);
                             }
                             float blend = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(halfW, halfW + shoulder, dSoft);
-                            // 展宽连续道路权重带 [halfW-1.4 .. halfW+1.8] 供双线性 _BlendTexArray 彻底消灭 1m 锯齿（逻辑 Road 仍严格 rMask >= 0.48）
-                            float mask = 1.0f - TerrainV6FastNoise.Smoothstep(halfW - 1.4f, halfW + 1.8f, d);
+                            // 窄野径逻辑 Road mask 基于平滑距离 d（防噪声抖动把临河 Road 角点甩进水线），毛边草皮啃咬仅由 dSoft 驱动混合带与 Shader
+                            float mask = isRuralTrack
+                                ? (1.0f - TerrainV6FastNoise.Smoothstep(halfW - 0.9f, halfW + 1.0f, d))
+                                : (1.0f - TerrainV6FastNoise.Smoothstep(halfW - 1.4f, halfW + 1.8f, d));
                             if (blend > roadBlendMax) roadBlendMax = blend;
                             if (mask > roadMaskMax) roadMaskMax = mask;
                             if (d < bestRoadDist)
@@ -955,9 +977,9 @@ namespace BinGames.Sim.TerrainGenV6
                 lakeSuppress *= resClear;
 
                 float dOasis = math.length(new float2(wx - (planet.CoreX - 0.5f), wz - (planet.CoreY + 16.5f)));
-                if (dOasis < 4.5f)
+                if (dOasis < 3.5f)
                 {
-                    startOasisDepth = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(2.4f, 4.5f, dOasis);
+                    startOasisDepth = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(2.0f, 3.5f, dOasis);
                 }
             }
 
@@ -1096,15 +1118,16 @@ namespace BinGames.Sim.TerrainGenV6
             }
             if (riverDepthMax > 0f)
             {
-                // 陡峭冲刷黄土河岸 (1.6~2.6m 侵蚀阶坎) + 拓宽辫状鹅卵石浅河谷（局部沙洲微露水面分出 2~3 股浅溪，绝不堵死船坞海路）
+                // 陡峭冲刷黄土河岸 (1.6~2.6m 侵蚀阶坎) + 拓宽辫状鹅卵石浅河谷（chanT 推迟至 0.32 严守岸肩防 ShoreShoulder 误淹）
                 float outerLip = TerrainV6FastNoise.QuinticSmoothstep(0.04f, 0.28f, riverDepthMax);
-                float chanT = TerrainV6FastNoise.Smoothstep(0.24f, 0.92f, riverDepthMax);
-                float barRipple = TerrainV6FastNoise.OpenSimplex2S(seed + 449, wx * 0.14f, wz * 0.14f) * 0.12f;
+                float chanT = TerrainV6FastNoise.Smoothstep(0.32f, 0.92f, riverDepthMax);
+                float barRipple = TerrainV6FastNoise.OpenSimplex2S(seed + 449, wx * 0.14f, wz * 0.14f) * 0.08f;
 
-                // 辫状沙洲隆起（仅在内陆近中景浅河谷中心 distCore < 130m 生效，远离岸肩 >=1.5m 与船坞通航主水道，确保 ShoreShoulder 零误淹）
+                // 顺河道切线拉伸的宽辫状鹅卵石沙洲起伏场（仅内陆近中景 distCore < 130m 生效，严守岸肩与船坞通航水道）
                 float dCore = math.length(new float2(wx - planet.CoreX, wz - planet.CoreY));
                 float navSafeMask = 1.0f - TerrainV6FastNoise.Smoothstep(115.0f, 132.0f, dCore);
-                float braidAllow = TerrainV6FastNoise.Smoothstep(0.42f, 0.72f, riverDepthMax)
+                bool wideInland = riverRadiusMax >= 6.0f;
+                float braidAllow = TerrainV6FastNoise.Smoothstep(wideInland ? 0.42f : 0.46f, wideInland ? 0.68f : 0.74f, riverDepthMax)
                                    * navSafeMask
                                    * (1.0f - oceanBlend)
                                    * (1.0f - townBlendMax)
@@ -1112,21 +1135,28 @@ namespace BinGames.Sim.TerrainGenV6
                 float barMask = 0f;
                 if (braidAllow > 0.02f)
                 {
-                    float bn = TerrainV6FastNoise.OpenSimplex2S(seed + 457, wx * 0.085f, wz * 0.085f);
-                    float b2 = TerrainV6FastNoise.OpenSimplex2S(seed + 463, wx * 0.19f, wz * 0.19f) * 0.35f;
-                    float threadCut = math.saturate(math.abs(TerrainV6FastNoise.OpenSimplex2S(seed + 479, wx * 0.065f, wz * 0.065f)) * 2.1f);
-                    barMask = TerrainV6FastNoise.Smoothstep(0.24f, 0.56f, bn + b2) * threadCut * braidAllow;
+                    float2 rFlow = riverTanWeight > 1e-4f ? math.normalizesafe(riverTanAccum, new float2(1f, 0f)) : new float2(1f, 0f);
+                    float2 rPerp = new float2(-rFlow.y, rFlow.x);
+                    float along = wx * rFlow.x + wz * rFlow.y;
+                    float across = wx * rPerp.x + wz * rPerp.y;
+                    // 宽阔平缓低矮圆洲（杜绝 abs 锐脊与窄鲨鱼鳍）：椭圆形舒展斑块 + 平顶饱和曲线，柔和没入清澈浅水
+                    float bn = TerrainV6FastNoise.OpenSimplex2S(seed + 457, along * 0.052f, across * 0.088f);
+                    float b2 = TerrainV6FastNoise.OpenSimplex2S(seed + 463, along * 0.11f, across * 0.15f) * 0.25f;
+                    float rawBar = (bn + b2) * 0.5f + 0.5f;
+                    barMask = TerrainV6FastNoise.Smoothstep(0.32f, 0.68f, rawBar) * braidAllow;
                 }
 
-                float bankFloor = math.min(h - 0.15f, waterY + 0.30f + barRipple);
+                float bankFloor = math.min(h - 0.15f, waterY + 0.36f + math.max(0f, barRipple));
                 float targetRiverBed = math.lerp(bankFloor, -1.32f, chanT);
                 if (barMask > 0.01f)
                 {
-                    float islandTop = waterY + math.lerp(0.14f, 0.30f, barMask);
-                    targetRiverBed = math.lerp(targetRiverBed, islandTop, barMask * 0.88f);
+                    // 平顶鹅卵石圆洲收在 WaterLevelY + 0.08m .. +0.24m，高于 +0.05m 岸肩阈值且宽平舒展
+                    float flatTop = TerrainV6FastNoise.Smoothstep(0.0f, 0.72f, barMask);
+                    float islandTop = waterY + math.lerp(0.08f, wideInland ? 0.24f : 0.16f, flatTop);
+                    targetRiverBed = math.lerp(targetRiverBed, islandTop, flatTop * 0.90f);
                 }
-                // 保持陡峭冲刷岸壁阶感（外缘 0.04..0.28 快速落至鹅卵石滩，平滑过渡无硬跳变误淹岸肩）
-                float carveStrength = math.max(outerLip * 0.90f, chanT);
+                // 保持陡峭冲刷岸壁阶感（外缘 0.04..0.28 稳落至 waterY+0.36f 岸肩台面，再切入浅溪）
+                float carveStrength = math.max(outerLip * 0.86f, chanT);
                 h = math.lerp(h, math.min(h, targetRiverBed), carveStrength);
             }
             if (startOasisDepth > 0f)
@@ -1176,16 +1206,22 @@ namespace BinGames.Sim.TerrainGenV6
                 }
                 h = math.lerp(h, hRoad, roadBlendMax);
 
-                // 路基微隆 (+0.09m) 与双侧排水肩沟 (-0.16m)，在城镇广场、核心 R20 与水际浅滩处平滑收淡
+                // 路基微隆 (+0.09m) 与双侧排水肩沟 (-0.16m)，乡野双辙小径（bestRoadHalfW<=2.1）不挖深排水沟以贴合自然草坡
                 float roadProfileEnv = math.saturate((hRoad - (waterY + 0.48f)) * 2.0f) * (1.0f - townBlendMax) * (1.0f - corePadMask);
                 if (roadProfileEnv > 0.01f && bestRoadDist < bestRoadHalfW + 3.6f)
                 {
-                    float crown = (1.0f - TerrainV6FastNoise.QuinticSmoothstep(bestRoadHalfW - 0.8f, bestRoadHalfW + 0.5f, bestRoadDist)) * 0.09f;
+                    float isHighway = bestRoadHalfW > 2.1f ? 1.0f : 0.0f;
+                    float crown = (1.0f - TerrainV6FastNoise.QuinticSmoothstep(bestRoadHalfW - 0.8f, bestRoadHalfW + 0.5f, bestRoadDist)) * (isHighway > 0.5f ? 0.09f : 0.03f);
                     float ditchDist = math.abs(bestRoadDist - (bestRoadHalfW + 1.95f));
-                    float ditch = (1.0f - TerrainV6FastNoise.QuinticSmoothstep(0.0f, 1.35f, ditchDist)) * -0.16f;
+                    float ditch = (1.0f - TerrainV6FastNoise.QuinticSmoothstep(0.0f, 1.35f, ditchDist)) * -0.16f * isHighway;
                     h += (crown + ditch) * roadProfileEnv;
                 }
                 if (onFlattenOrRoad && hazard > 1) hazard = 1;
+                // 桥头/临河道路角点高度守卫：用几何距离 bestRoadDist <= bestRoadHalfW + 1.50f（覆盖最外侧 Road 格的对角角点），确保 4 角顶点稳高于 waterY + 0.22f
+                if (bestRoadDist <= bestRoadHalfW + 1.50f && h < waterY + 0.22f)
+                {
+                    h = waterY + 0.22f;
+                }
             }
 
             // 7. 层 F：《突袭4》微观战场雕刻（柔和梯田土坎 1.15m 阶距 + 炮弹坑群）
@@ -1318,6 +1354,357 @@ namespace BinGames.Sim.TerrainGenV6
             float invLen = math.rsqrt(lenSq);
             unitTangent = new float2(vx * invLen, vz * invLen);
             return math.length(new float2(px - cx, pz - cz));
+        }
+    }
+
+    /// <summary>
+    /// FarRing 远景环并行 Burst 批量采样 Job（彻底消除主线程 2,592× 托管求值与全量 Zones 扫描造成的 160~210ms 尖刺）。
+    /// </summary>
+    [BurstCompile(CompileSynchronously = true)]
+    public struct JobSampleFarRingBatchV6 : IJobParallelFor
+    {
+        public int RadialRings;
+        public int AngularSegments;
+        public float CenterWx;
+        public float CenterWz;
+        public float HalfWindow;
+        public float FarEdge;
+        public float WaterY;
+
+        public PlanetGenConfigBlittable Planet;
+        public uint PlanetSeed;
+        public int HasOceanZone;
+        public MacroZoneV6 OceanZone;
+
+        [ReadOnly] public NativeArray<MacroZoneV6> Zones;
+        [ReadOnly] public NativeArray<int> FarPatchZoneIndices;
+        [ReadOnly] public NativeArray<BiomeOverrideZone> RuntimeOverrides;
+        [ReadOnly] public NativeArray<float> CosTable;
+        [ReadOnly] public NativeArray<float> SinTable;
+        [ReadOnly] public NativeArray<float> RingRadii;
+
+        [WriteOnly] public NativeArray<float> OutHeights;
+        [WriteOnly] public NativeArray<byte> OutSeaFlags;
+        [WriteOnly] public NativeArray<Color> OutColors;
+
+        public void Execute(int index)
+        {
+            int r = index / AngularSegments;
+            int a = index - r * AngularSegments;
+            float curved = RingRadii[r];
+            float tRing = RadialRings > 1 ? (r / (float)(RadialRings - 1)) : 0f;
+            float peakSoftCap = math.lerp(22.0f, 11.5f, tRing * tRing);
+
+            float ca = CosTable[a];
+            float sa = SinTable[a];
+            float sqEdge = HalfWindow / math.max(math.abs(ca), math.abs(sa));
+            float rInner = math.max(64f, sqEdge - 3.5f);
+            float rad = math.lerp(rInner, FarEdge, curved);
+
+            float wx = CenterWx + ca * rad;
+            float wz = CenterWz + sa * rad;
+
+            var localPatches = new NativeList<int>(16, Allocator.Temp);
+            for (int k = 0; k < FarPatchZoneIndices.Length; k++)
+            {
+                int zi = FarPatchZoneIndices[k];
+                MacroZoneV6 z = Zones[zi];
+                if (wx >= z.MinX && wx <= z.MaxX && wz >= z.MinY && wz <= z.MaxY)
+                {
+                    localPatches.Add(zi);
+                }
+            }
+
+            float h = TerrainV6ContinuousField.EvaluatePointCore(
+                in Planet,
+                PlanetSeed,
+                HasOceanZone,
+                in OceanZone,
+                in Zones,
+                localPatches.AsArray(),
+                in RuntimeOverrides,
+                wx,
+                wz,
+                out _,
+                out _,
+                out _,
+                out _,
+                out _,
+                out _,
+                out byte isOceanByte,
+                out float jungleW,
+                out float meadowW,
+                out _);
+            localPatches.Dispose();
+
+            bool isSea = isOceanByte != 0 || h <= WaterY - 0.02f || h <= WaterY;
+            float finalH = h;
+            if (!isSea && r >= 2 && finalH > 8.5f)
+            {
+                float excess = finalH - 8.5f;
+                float capSpan = math.max(2.0f, peakSoftCap - 8.5f);
+                finalH = 8.5f + capSpan * (excess / (excess + capSpan));
+            }
+
+            OutHeights[index] = isSea ? (WaterY - 0.06f) : finalH;
+            OutSeaFlags[index] = (byte)(isSea ? 1 : 0);
+            OutColors[index] = new Color(math.saturate(meadowW), math.saturate(jungleW), isSea ? 1f : 0f, 1f);
+        }
+    }
+
+    /// <summary>
+    /// AOT 侧 FarRing Burst 批采样器（将 NativeArray 完全封装在 Main/Sim，HotFix 层零原生容器引用，稳态 0 B GC）。
+    /// </summary>
+    public sealed class TerrainV6FarHorizonBatch : IDisposable
+    {
+        private readonly int _radialRings;
+        private readonly int _angularSegments;
+        private readonly int _totalCount;
+
+        private NativeArray<float> _cosTable;
+        private NativeArray<float> _sinTable;
+        private NativeArray<float> _ringRadii;
+        private NativeArray<float> _outHeights;
+        private NativeArray<byte> _outSeaFlags;
+        private NativeArray<Color> _outColors;
+        private NativeArray<int> _cachedPatchIndices;
+        private TerrainV6MacroPlan _cachedPlan;
+        private int _cachedZoneCount = -1;
+        private int _cachedHasOcean;
+        private MacroZoneV6 _cachedOceanZone;
+        private JobHandle _pendingHandle;
+        private bool _hasPending;
+        private int _pendingFocusCx;
+        private int _pendingFocusCy;
+        private int _pendingRadius;
+        private float _pendingWaterY;
+        private bool _hasQueued;
+        private int _queuedFocusCx;
+        private int _queuedFocusCy;
+        private int _queuedRadius;
+        private float _queuedCenterWx;
+        private float _queuedCenterWz;
+        private float _queuedHalfWindow;
+        private float _queuedFarEdge;
+        private float _queuedWaterY;
+        private TerrainV6MacroPlan _queuedPlan;
+        private bool _disposed;
+
+        public bool HasPending => _hasPending;
+        public bool HasQueued => _hasQueued;
+
+        public TerrainV6FarHorizonBatch(int radialRings, int angularSegments)
+        {
+            _radialRings = radialRings;
+            _angularSegments = angularSegments;
+            _totalCount = radialRings * angularSegments;
+
+            _cosTable = new NativeArray<float>(angularSegments, Allocator.Persistent);
+            _sinTable = new NativeArray<float>(angularSegments, Allocator.Persistent);
+            _ringRadii = new NativeArray<float>(radialRings, Allocator.Persistent);
+            _outHeights = new NativeArray<float>(_totalCount, Allocator.Persistent);
+            _outSeaFlags = new NativeArray<byte>(_totalCount, Allocator.Persistent);
+            _outColors = new NativeArray<Color>(_totalCount, Allocator.Persistent);
+
+            for (int a = 0; a < angularSegments; a++)
+            {
+                float rad = a * (math.PI * 2f / angularSegments);
+                _cosTable[a] = math.cos(rad);
+                _sinTable[a] = math.sin(rad);
+            }
+            for (int r = 0; r < radialRings; r++)
+            {
+                float t = radialRings > 1 ? (r / (float)(radialRings - 1)) : 0f;
+                _ringRadii[r] = t * t * 0.55f + t * 0.45f;
+            }
+        }
+
+        private void EnsurePlanCache(TerrainV6MacroPlan plan)
+        {
+            if (ReferenceEquals(plan, _cachedPlan) && plan.Zones.Length == _cachedZoneCount && _cachedPatchIndices.IsCreated)
+            {
+                return;
+            }
+            if (_cachedPatchIndices.IsCreated) _cachedPatchIndices.Dispose();
+
+            TerrainV6ContinuousField.GetOceanZone(plan, out _cachedHasOcean, out _cachedOceanZone);
+            var tmp = new NativeList<int>(64, Allocator.Temp);
+            NativeArray<MacroZoneV6> zones = plan.Zones;
+            for (int i = 0; i < zones.Length; i++)
+            {
+                MacroZoneKind k = zones[i].Kind;
+                if (k == MacroZoneKind.NaturalBiomePatch || k == MacroZoneKind.Territory || k == MacroZoneKind.LakeBasin)
+                {
+                    tmp.Add(i);
+                }
+            }
+            _cachedPatchIndices = new NativeArray<int>(tmp.Length, Allocator.Persistent);
+            for (int i = 0; i < tmp.Length; i++) _cachedPatchIndices[i] = tmp[i];
+            tmp.Dispose();
+
+            _cachedPlan = plan;
+            _cachedZoneCount = zones.Length;
+        }
+
+        public void SampleBatch(
+            TerrainV6MacroPlan plan,
+            float centerWx,
+            float centerWz,
+            float halfWindow,
+            float farEdge,
+            float waterY,
+            float[] dstHeights,
+            byte[] dstSeaFlags,
+            Color[] dstColors)
+        {
+            if (_disposed || plan == null || !plan.IsCreated) return;
+            CancelPending();
+            EnsurePlanCache(plan);
+
+            JobSampleFarRingBatchV6 job = CreateJob(plan, centerWx, centerWz, halfWindow, farEdge, waterY);
+            job.Schedule(_totalCount, 36).Complete();
+
+            _outHeights.CopyTo(dstHeights);
+            _outSeaFlags.CopyTo(dstSeaFlags);
+            _outColors.CopyTo(dstColors);
+        }
+
+        /// <summary>异步提交 FarRing Burst 采样（不阻塞主线程，配合 PollCompletedAsync 下一帧零卡顿采纳）。</summary>
+        public void TryStartAsync(
+            TerrainV6MacroPlan plan,
+            int focusCx,
+            int focusCy,
+            int radius,
+            float centerWx,
+            float centerWz,
+            float halfWindow,
+            float farEdge,
+            float waterY)
+        {
+            if (_disposed || plan == null || !plan.IsCreated) return;
+            if (_hasPending)
+            {
+                _hasQueued = true;
+                _queuedPlan = plan;
+                _queuedFocusCx = focusCx;
+                _queuedFocusCy = focusCy;
+                _queuedRadius = radius;
+                _queuedCenterWx = centerWx;
+                _queuedCenterWz = centerWz;
+                _queuedHalfWindow = halfWindow;
+                _queuedFarEdge = farEdge;
+                _queuedWaterY = waterY;
+                return;
+            }
+
+            _hasQueued = false;
+            _queuedPlan = null;
+            EnsurePlanCache(plan);
+            JobSampleFarRingBatchV6 job = CreateJob(plan, centerWx, centerWz, halfWindow, farEdge, waterY);
+            _pendingFocusCx = focusCx;
+            _pendingFocusCy = focusCy;
+            _pendingRadius = radius;
+            _pendingWaterY = waterY;
+            _pendingHandle = job.Schedule(_totalCount, 64);
+            _hasPending = true;
+            JobHandle.ScheduleBatchedJobs();
+        }
+
+        public bool PollCompletedAsync(
+            float[] dstHeights,
+            byte[] dstSeaFlags,
+            Color[] dstColors,
+            out int doneFocusCx,
+            out int doneFocusCy,
+            out int doneRadius,
+            out float doneWaterY)
+        {
+            doneFocusCx = 0;
+            doneFocusCy = 0;
+            doneRadius = 0;
+            doneWaterY = -0.45f;
+            if (_disposed || !_hasPending || !_pendingHandle.IsCompleted) return false;
+
+            _pendingHandle.Complete();
+            _hasPending = false;
+            doneFocusCx = _pendingFocusCx;
+            doneFocusCy = _pendingFocusCy;
+            doneRadius = _pendingRadius;
+            doneWaterY = _pendingWaterY;
+
+            _outHeights.CopyTo(dstHeights);
+            _outSeaFlags.CopyTo(dstSeaFlags);
+            _outColors.CopyTo(dstColors);
+
+            if (_hasQueued && _queuedPlan != null && _queuedPlan.IsCreated)
+            {
+                var qPlan = _queuedPlan;
+                int qCx = _queuedFocusCx;
+                int qCy = _queuedFocusCy;
+                int qR = _queuedRadius;
+                float qCwx = _queuedCenterWx;
+                float qCwz = _queuedCenterWz;
+                float qHw = _queuedHalfWindow;
+                float qFe = _queuedFarEdge;
+                float qWy = _queuedWaterY;
+                _hasQueued = false;
+                _queuedPlan = null;
+                TryStartAsync(qPlan, qCx, qCy, qR, qCwx, qCwz, qHw, qFe, qWy);
+            }
+            return true;
+        }
+
+        public void CancelPending()
+        {
+            _hasQueued = false;
+            _queuedPlan = null;
+            if (_hasPending)
+            {
+                _pendingHandle.Complete();
+                _hasPending = false;
+            }
+        }
+
+        private JobSampleFarRingBatchV6 CreateJob(TerrainV6MacroPlan plan, float centerWx, float centerWz, float halfWindow, float farEdge, float waterY)
+        {
+            return new JobSampleFarRingBatchV6
+            {
+                RadialRings = _radialRings,
+                AngularSegments = _angularSegments,
+                CenterWx = centerWx,
+                CenterWz = centerWz,
+                HalfWindow = halfWindow,
+                FarEdge = farEdge,
+                WaterY = waterY,
+                Planet = plan.Planet,
+                PlanetSeed = plan.PlanetSeed,
+                HasOceanZone = _cachedHasOcean,
+                OceanZone = _cachedOceanZone,
+                Zones = plan.Zones,
+                FarPatchZoneIndices = _cachedPatchIndices,
+                RuntimeOverrides = plan.RuntimeBiomeOverrides.AsArray(),
+                CosTable = _cosTable,
+                SinTable = _sinTable,
+                RingRadii = _ringRadii,
+                OutHeights = _outHeights,
+                OutSeaFlags = _outSeaFlags,
+                OutColors = _outColors,
+            };
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            CancelPending();
+            _cachedPlan = null;
+            if (_cosTable.IsCreated) _cosTable.Dispose();
+            if (_sinTable.IsCreated) _sinTable.Dispose();
+            if (_ringRadii.IsCreated) _ringRadii.Dispose();
+            if (_outHeights.IsCreated) _outHeights.Dispose();
+            if (_outSeaFlags.IsCreated) _outSeaFlags.Dispose();
+            if (_outColors.IsCreated) _outColors.Dispose();
+            if (_cachedPatchIndices.IsCreated) _cachedPatchIndices.Dispose();
         }
     }
 }

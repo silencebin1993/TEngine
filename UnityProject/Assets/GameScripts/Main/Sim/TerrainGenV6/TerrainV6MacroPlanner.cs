@@ -548,8 +548,8 @@ namespace BinGames.Sim.TerrainGenV6
                     nearBendX = planet.CoreX + (int)(((long)cosQ * 64) >> 16);
                     nearBendY = planet.CoreY + (int)(((long)sinQ * 64) >> 16);
                 }
-                AddRiverSegment(ref zoneList, nearStartX, nearStartY, nearBendX, nearBendY, 4, s2 ^ 0x52495634u);
-                AddRiverSegment(ref zoneList, nearBendX, nearBendY, dockX, dockY, 5, s2 ^ 0x52495635u);
+                AddRiverSegment(ref zoneList, nearStartX, nearStartY, nearBendX, nearBendY, 7, s2 ^ 0x52495634u);
+                AddRiverSegment(ref zoneList, nearBendX, nearBendY, dockX, dockY, 8, s2 ^ 0x52495635u);
 
                 // 近景河谷温带草甸斑块（扩大覆盖近景弯曲河谷与城乡交界，AABB 扩足 OuterRadius+64m）
                 int nearGrassX = (nearBendX + dockX) / 2;
@@ -595,9 +595,9 @@ namespace BinGames.Sim.TerrainGenV6
                         Rotation90 = brRot90,
                         OriginX = brX,
                         OriginY = brY,
-                        FootprintW = 20,
-                        FootprintH = 6,
-                        FootprintRadius = 11,
+                        FootprintW = 24,
+                        FootprintH = 7,
+                        FootprintRadius = 13,
                         BlendWidth = 4,
                         SeedHash = s2 ^ 0x42524944u,
                         FallbackWhiteboxKind = 4,
@@ -609,28 +609,28 @@ namespace BinGames.Sim.TerrainGenV6
                         GroundY = deckGroundY,
                     });
 
-                    // 桥面浅滩保连通（N7 BFS）+ 沿桥轴双向自然弯延的窄土路引线（halfW=2，与两端石桥头无缝衔接）
-                    int fAx = brX - (int)math.round(brDirX * 11f);
-                    int fAy = brY - (int)math.round(brDirY * 11f);
-                    int fBx = brX + (int)math.round(brDirX * 11f);
-                    int fBy = brY + (int)math.round(brDirY * 11f);
-                    AddSegZone(ref zoneList, MacroZoneKind.FordCrossing, fAx, fAy, fBx, fBy, 3, s2 ^ 0x464F5244u);
+                    // 桥面浅滩保连通（N7 BFS，匹配 20~24m 宽河谷）+ 沿桥轴双向自然弯延的窄土路引线（halfW=2，与两端石桥头无缝衔接）
+                    int fAx = brX - (int)math.round(brDirX * 13f);
+                    int fAy = brY - (int)math.round(brDirY * 13f);
+                    int fBx = brX + (int)math.round(brDirX * 13f);
+                    int fBy = brY + (int)math.round(brDirY * 13f);
+                    AddSegZone(ref zoneList, MacroZoneKind.FordCrossing, fAx, fAy, fBx, fBy, 4, s2 ^ 0x464F5244u);
 
-                    int wStartX = brX - (int)math.round(brDirX * 9f);
-                    int wStartY = brY - (int)math.round(brDirY * 9f);
-                    int wMidX = brX - (int)math.round(brDirX * 26f);
-                    int wMidY = brY - (int)math.round(brDirY * 26f);
-                    int wEndX = brX - (int)math.round(brDirX * 48f + rivTx * 14f);
-                    int wEndY = brY - (int)math.round(brDirY * 48f + rivTy * 14f);
+                    int wStartX = brX - (int)math.round(brDirX * 10f);
+                    int wStartY = brY - (int)math.round(brDirY * 10f);
+                    int wMidX = brX - (int)math.round(brDirX * 28f);
+                    int wMidY = brY - (int)math.round(brDirY * 28f);
+                    int wEndX = brX - (int)math.round(brDirX * 52f + rivTx * 14f);
+                    int wEndY = brY - (int)math.round(brDirY * 52f + rivTy * 14f);
                     AddSegZone(ref zoneList, MacroZoneKind.RoadCorridor, wStartX, wStartY, wMidX, wMidY, 2, s2 ^ 0x42525731u);
                     AddSegZone(ref zoneList, MacroZoneKind.RoadCorridor, wMidX, wMidY, wEndX, wEndY, 2, s2 ^ 0x42525732u);
 
-                    int eStartX = brX + (int)math.round(brDirX * 9f);
-                    int eStartY = brY + (int)math.round(brDirY * 9f);
-                    int eMidX = brX + (int)math.round(brDirX * 26f);
-                    int eMidY = brY + (int)math.round(brDirY * 26f);
-                    int eEndX = brX + (int)math.round(brDirX * 48f - rivTx * 12f);
-                    int eEndY = brY + (int)math.round(brDirY * 48f - rivTy * 12f);
+                    int eStartX = brX + (int)math.round(brDirX * 10f);
+                    int eStartY = brY + (int)math.round(brDirY * 10f);
+                    int eMidX = brX + (int)math.round(brDirX * 28f);
+                    int eMidY = brY + (int)math.round(brDirY * 28f);
+                    int eEndX = brX + (int)math.round(brDirX * 52f - rivTx * 12f);
+                    int eEndY = brY + (int)math.round(brDirY * 52f - rivTy * 12f);
                     AddSegZone(ref zoneList, MacroZoneKind.RoadCorridor, eStartX, eStartY, eMidX, eMidY, 2, s2 ^ 0x42524531u);
                     AddSegZone(ref zoneList, MacroZoneKind.RoadCorridor, eMidX, eMidY, eEndX, eEndY, 2, s2 ^ 0x42524532u);
                 }
@@ -755,14 +755,18 @@ namespace BinGames.Sim.TerrainGenV6
                 ref nextSlotId,
                 ref l2Count);
 
-            // M5: 检查锚点可达性（仅针对非废墟单栋槽位，防 L1 走廊穿切城镇大楼）；如有被围堵风险执行 L1 FlattenCorridor 修复
+            // M5: 检查锚点可达性（跳过废墟单栋与城镇内部高架/龙门吊/管桥及自带引路的石拱桥，根治 Z 字形 8m 宽直连穿帮走廊！）
             for (int i = 0; i < landmarkList.Length; i++)
             {
                 PlannedLandmarkSlot slot = landmarkList[i];
                 if (slot.Category == LandmarkCategoryV6.Core ||
                     slot.Category == LandmarkCategoryV6.RuinBlockLarge ||
                     slot.Category == LandmarkCategoryV6.RuinBlockMedium ||
-                    slot.Category == LandmarkCategoryV6.RuinBlockSmall)
+                    slot.Category == LandmarkCategoryV6.RuinBlockSmall ||
+                    slot.Category == LandmarkCategoryV6.StoneArchBridge ||
+                    slot.Category == LandmarkCategoryV6.UrbanViaduct ||
+                    slot.Category == LandmarkCategoryV6.UrbanGantryCrane ||
+                    slot.Category == LandmarkCategoryV6.UrbanPipeBridge)
                 {
                     continue;
                 }
