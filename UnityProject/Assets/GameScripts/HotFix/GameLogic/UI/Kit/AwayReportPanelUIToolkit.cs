@@ -79,7 +79,7 @@ namespace GameLogic.UI.Kit
         public Button CloseButton => _close;
         public int ChoiceCount => _pickSerials.Count;
 
-        private bool _listening;
+        [NonSerialized] private bool _listening;
 
         private void Awake()
         {

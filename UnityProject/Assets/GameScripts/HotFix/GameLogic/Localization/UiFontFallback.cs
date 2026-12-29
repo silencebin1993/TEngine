@@ -8,7 +8,7 @@ namespace GameLogic.Localization
     /// <summary>
     /// FG15-UX-03（FGR-SYS-090“字体覆盖完整的中日韩字符集，并有后备字体”）：主字体是动态的 Noto Sans SC（文本表里的字全部有字形，自检 J 段核），
     /// 玩家自己输入的文字（机器名、蓝图名）可能有它没有的日文假名 / 韩文 / 生僻字 / 符号——给共享 PanelTextSettings 挂一串系统字体做后备。
-    /// 后备字体运行时按系统字体创建（不打进包、不改资产文件）；编辑器里退出 Play 时摘掉并销毁运行时字体对象，不把僵尸引用留在资产上。
+    /// 后备字体运行时按系统字体创建（不打进包、不改资产文件）；编辑器里退出 Play 时仅从资产摘掉引用、绝不销毁健康字体/材质（避免破坏 Unity TextCore 静态缓存导致编辑器中文界面重绘报错）。
     /// </summary>
     public static class UiFontFallback
     {
@@ -99,10 +99,14 @@ namespace GameLogic.Localization
 
         private static void MarkDontSave(FontAsset f)
         {
-            f.hideFlags = HideFlags.DontSave;
+            f.hideFlags = HideFlags.HideAndDontSave;
+            if (f.sourceFontFile != null)
+            {
+                f.sourceFontFile.hideFlags = HideFlags.HideAndDontSave;
+            }
             if (f.material != null)
             {
-                f.material.hideFlags = HideFlags.DontSave;
+                f.material.hideFlags = HideFlags.HideAndDontSave;
             }
             Texture2D[] atlases = f.atlasTextures;
             if (atlases != null)
@@ -111,36 +115,73 @@ namespace GameLogic.Localization
                 {
                     if (atlases[i] != null)
                     {
-                        atlases[i].hideFlags = HideFlags.DontSave;
+                        atlases[i].hideFlags = HideFlags.HideAndDontSave;
                     }
                 }
             }
         }
 
-        private static void DestroyRuntimeFont(FontAsset f)
+        private static HashSet<string> BuildInstalledFamilySet()
         {
-            if (f == null)
+            string[] names = Font.GetOSInstalledFontNames();
+            if (names == null || names.Length == 0)
             {
-                return;
+                return null;
             }
-            Material mat = f.material;
-            Texture2D[] atlases = f.atlasTextures;
-            if (atlases != null)
+            return new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
+        }
+
+        private static FontAsset FindLoadedHealthyFallback(string assetName)
+        {
+            FontAsset[] loaded = Resources.FindObjectsOfTypeAll<FontAsset>();
+            for (int i = 0; i < loaded.Length; i++)
             {
-                for (int i = 0; i < atlases.Length; i++)
+                FontAsset f = loaded[i];
+                if (f != null && string.Equals(f.name, assetName, StringComparison.Ordinal) && IsHealthy(f))
                 {
-                    Texture2D tex = atlases[i];
-                    if (tex != null && (tex.hideFlags & HideFlags.DontSave) != 0)
-                    {
-                        UnityEngine.Object.DestroyImmediate(tex);
-                    }
+                    return f;
                 }
             }
-            if (mat != null && (mat.hideFlags & HideFlags.DontSave) != 0)
+            return null;
+        }
+
+        private static FontAsset TryCreateOsFallbackFont(string family)
+        {
+            string assetName = FallbackNamePrefix + family;
+            FontAsset existing = FindLoadedHealthyFallback(assetName);
+            if (existing != null)
             {
-                UnityEngine.Object.DestroyImmediate(mat);
+                existing.isMultiAtlasTexturesEnabled = false;
+                MarkDontSave(existing);
+                return existing;
             }
-            UnityEngine.Object.DestroyImmediate(f);
+
+            Font osFont = Font.CreateDynamicFontFromOSFont(family, 16);
+            FontAsset f = null;
+            if (osFont != null)
+            {
+                f = FontAsset.CreateFontAsset(osFont, 44, 4, UnityEngine.TextCore.LowLevel.GlyphRenderMode.SDFAA, 1024, 1024, AtlasPopulationMode.Dynamic, false);
+            }
+            if (f == null || !IsHealthy(f))
+            {
+                if (f != null)
+                {
+                    f.hideFlags = HideFlags.HideAndDontSave;
+                }
+                if (osFont != null)
+                {
+                    osFont.hideFlags = HideFlags.HideAndDontSave;
+                }
+                f = FontAsset.CreateFontAsset(family, "Regular");
+            }
+            if (f != null && IsHealthy(f))
+            {
+                f.name = assetName;
+                f.isMultiAtlasTexturesEnabled = false;
+                MarkDontSave(f);
+                return f;
+            }
+            return null;
         }
 
         /// <summary>给文本设置补上系统后备字体（已补过的不重复补）。返回本次新挂上的个数。</summary>
@@ -155,12 +196,11 @@ namespace GameLogic.Localization
 #endif
             settings.fallbackFontAssets ??= new List<FontAsset>();
 
-            // 先清理上次 PlayMode 残留或损坏的 Created 条目，以及资产上的空项 / 损坏项 / 孤儿 OsFallback 项。
+            // 先清理上次残留的损坏 Created 条目（只摘除，绝不销毁材质/贴图），以及资产上的空项 / 损坏项 / 孤儿 OsFallback 项。
             for (int i = Created.Count - 1; i >= 0; i--)
             {
                 if (!IsHealthy(Created[i]))
                 {
-                    DestroyRuntimeFont(Created[i]);
                     Created.RemoveAt(i);
                 }
             }
@@ -185,18 +225,17 @@ namespace GameLogic.Localization
 
             if (Created.Count == 0)
             {
+                HashSet<string> installed = BuildInstalledFamilySet();
                 foreach (string family in OsFamilies)
                 {
-                    FontAsset f = FontAsset.CreateFontAsset(family, "Regular");
-                    if (f != null && IsHealthy(f))
+                    if (installed != null && !installed.Contains(family))
                     {
-                        f.name = FallbackNamePrefix + family;
-                        MarkDontSave(f);
-                        Created.Add(f);
+                        continue;
                     }
-                    else if (f != null)
+                    FontAsset f = TryCreateOsFallbackFont(family);
+                    if (f != null && !Created.Contains(f))
                     {
-                        DestroyRuntimeFont(f);
+                        Created.Add(f);
                     }
                 }
             }
@@ -222,7 +261,7 @@ namespace GameLogic.Localization
             return added;
         }
 
-        /// <summary>把挂上的后备字体从各文本设置里摘掉并销毁运行时对象（编辑器退出 Play / 自检收尾）。</summary>
+        /// <summary>把挂上的后备字体从各文本设置里摘掉（编辑器退出 Play / 自检收尾）；绝不销毁健康字体/材质以免破坏编辑器 TextCore 缓存。</summary>
         public static void Restore()
         {
             for (int i = 0; i < Patched.Count; i++)
@@ -243,11 +282,18 @@ namespace GameLogic.Localization
             }
             Patched.Clear();
 
-            for (int i = 0; i < Created.Count; i++)
+            for (int i = Created.Count - 1; i >= 0; i--)
             {
-                DestroyRuntimeFont(Created[i]);
+                FontAsset f = Created[i];
+                if (IsHealthy(f))
+                {
+                    MarkDontSave(f);
+                }
+                else
+                {
+                    Created.RemoveAt(i);
+                }
             }
-            Created.Clear();
 
             if (_quitHooked)
             {

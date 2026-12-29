@@ -399,7 +399,7 @@ namespace BinGames.Sim.Combat
         {
             int w = d.Weapon[i];
             int bp = d.BProfile[i];
-            if (w < 0 || bp < 0 || !d.Has(i, CombatUnitFlags.WeaponEnabled))
+            if (w < 0 || w >= d.Weapons.Length || bp < 0 || bp >= d.Profiles.Length || !d.Has(i, CombatUnitFlags.WeaponEnabled))
             {
                 return;
             }

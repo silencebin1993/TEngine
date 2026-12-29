@@ -153,15 +153,25 @@ namespace GameLogic.UI.Kit
         /// <summary>自检：编辑模式下没有载入的地点，打开后不自动收起。</summary>
         public static bool InWorldOverrideForTests;
 
+        [NonSerialized] private bool _listening;
+
         private void Awake()
         {
             Instance = this;
-            GameEvent.AddEventListener(CameraDirector.ZoomOutOverflowEvent, OnZoomOverflow);
+            if (!_listening)
+            {
+                _listening = true;
+                GameEvent.AddEventListener(CameraDirector.ZoomOutOverflowEvent, OnZoomOverflow);
+            }
         }
 
         protected override void OnDestroy()
         {
-            GameEvent.RemoveEventListener(CameraDirector.ZoomOutOverflowEvent, OnZoomOverflow);
+            if (_listening)
+            {
+                _listening = false;
+                GameEvent.RemoveEventListener(CameraDirector.ZoomOutOverflowEvent, OnZoomOverflow);
+            }
             if (IsOpen && Instance == this)
             {
                 SetOpen(false);

@@ -89,7 +89,7 @@ namespace GameLogic.View
             return e != null && e.Active;
         }
 
-        private bool _built;
+        [NonSerialized] private bool _built;
 
         private void Awake()
         {
@@ -100,11 +100,23 @@ namespace GameLogic.View
         /// 之前（例如主菜单里）的时刻不补放。</summary>
         private void EnsurePool()
         {
-            if (_built)
+            if (_built && _pool[0] != null && _pool[0].Go != null && _pool[0].Renderer != null && _pool[0].Material != null)
             {
                 return;
             }
-            _built = true;
+            ReleasePool();
+            for (int c = transform.childCount - 1; c >= 0; c--)
+            {
+                GameObject child = transform.GetChild(c).gameObject;
+                if (Application.isPlaying)
+                {
+                    Destroy(child);
+                }
+                else
+                {
+                    DestroyImmediate(child);
+                }
+            }
             for (int i = 0; i < _pool.Length; i++)
             {
                 var go = new GameObject("Vfx" + i);
@@ -118,6 +130,7 @@ namespace GameLogic.View
                 _pool[i] = new Effect { Go = go, Renderer = renderer, Material = material };
             }
             _cursor = FeedbackCues.MomentSequence;
+            _built = true;
         }
 
         private void Update()
@@ -176,8 +189,13 @@ namespace GameLogic.View
             for (int i = 0; i < _pool.Length; i++)
             {
                 Effect e = _pool[i];
-                if (!e.Active)
+                if (e == null || !e.Active)
                 {
+                    continue;
+                }
+                if (e.Go == null || e.Renderer == null || e.Material == null)
+                {
+                    e.Active = false;
                     continue;
                 }
                 float t = e.Spec.Duration > 0f ? (now - e.Start) / e.Spec.Duration : 1f;
@@ -206,6 +224,10 @@ namespace GameLogic.View
             Effect slot = null;
             for (int i = 0; i < _pool.Length; i++)
             {
+                if (_pool[i] == null)
+                {
+                    continue;
+                }
                 if (!_pool[i].Active)
                 {
                     slot = _pool[i];
@@ -215,6 +237,10 @@ namespace GameLogic.View
                 {
                     slot = _pool[i]; // 池满：回收最旧的。
                 }
+            }
+            if (slot == null || slot.Go == null || slot.Renderer == null || slot.Material == null)
+            {
+                return;
             }
 
             slot.Cue = moment.Cue;

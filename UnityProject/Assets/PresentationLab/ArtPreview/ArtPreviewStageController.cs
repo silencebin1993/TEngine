@@ -139,7 +139,8 @@ namespace BinGames.PresentationLab.ArtPreview
         private Quaternion _singleBarrelsBaseRot = Quaternion.identity;
         private readonly List<PreviewWheelPart> _singleWheels = new List<PreviewWheelPart>();
         private readonly List<PreviewBeltPart> _singleBelts = new List<PreviewBeltPart>();
-        private readonly MaterialPropertyBlock _previewMpb = new MaterialPropertyBlock();
+        private MaterialPropertyBlock _previewMpb;
+        private MaterialPropertyBlock PreviewMpb => _previewMpb ??= new MaterialPropertyBlock();
         private bool _previewAnimWasActive;
         private ArtMeshStats _currentStats;
         private ArtMeshStats _lowPolyStats;
@@ -1164,9 +1165,10 @@ namespace BinGames.PresentationLab.ArtPreview
                         TileLength = ResolveTrackTileLength(r),
                         Scroll = 0f,
                     });
-                    r.GetPropertyBlock(_previewMpb);
-                    _previewMpb.SetFloat(PresentationMaterials.TrackScrollPropId, 0f);
-                    r.SetPropertyBlock(_previewMpb);
+                    MaterialPropertyBlock mpb = PreviewMpb;
+                    r.GetPropertyBlock(mpb);
+                    mpb.SetFloat(PresentationMaterials.TrackScrollPropId, 0f);
+                    r.SetPropertyBlock(mpb);
                     continue;
                 }
 
@@ -1616,9 +1618,10 @@ namespace BinGames.PresentationLab.ArtPreview
                         }
                         belt.Scroll = Mathf.Repeat(belt.Scroll + (previewCruiseSpeed * dt) / belt.TileLength, 1f);
                         _singleBelts[i] = belt;
-                        belt.Renderer.GetPropertyBlock(_previewMpb);
-                        _previewMpb.SetFloat(PresentationMaterials.TrackScrollPropId, belt.Scroll);
-                        belt.Renderer.SetPropertyBlock(_previewMpb);
+                        MaterialPropertyBlock mpb = PreviewMpb;
+                        belt.Renderer.GetPropertyBlock(mpb);
+                        mpb.SetFloat(PresentationMaterials.TrackScrollPropId, belt.Scroll);
+                        belt.Renderer.SetPropertyBlock(mpb);
                     }
 
                     for (int i = 0; i < _singleWheels.Count; i++)
@@ -1648,9 +1651,10 @@ namespace BinGames.PresentationLab.ArtPreview
                             _singleBelts[i] = belt;
                             if (belt.Renderer != null)
                             {
-                                belt.Renderer.GetPropertyBlock(_previewMpb);
-                                _previewMpb.SetFloat(PresentationMaterials.TrackScrollPropId, 0f);
-                                belt.Renderer.SetPropertyBlock(_previewMpb);
+                                MaterialPropertyBlock mpb = PreviewMpb;
+                                belt.Renderer.GetPropertyBlock(mpb);
+                                mpb.SetFloat(PresentationMaterials.TrackScrollPropId, 0f);
+                                belt.Renderer.SetPropertyBlock(mpb);
                             }
                         }
                         for (int i = 0; i < _singleWheels.Count; i++)

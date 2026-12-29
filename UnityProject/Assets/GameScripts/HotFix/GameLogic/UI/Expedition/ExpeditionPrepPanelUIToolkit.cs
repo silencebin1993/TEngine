@@ -83,7 +83,7 @@ namespace GameLogic.UI.Expedition
         private CampaignState _composeInboxSession;
         /// <summary>入口带入名单的说明（带入了几台、哪些被略过及原因），写在摘要里；玩家改勾选或面板关闭后清空。</summary>
         private string _composeNotice = string.Empty;
-        private bool _listening;
+        [System.NonSerialized] private bool _listening;
 
         private readonly List<TemplateContainer> _rowPool = new List<TemplateContainer>(InitialRows);
         private readonly List<ExpeditionDepartureService.MachineIntel> _liveCache =

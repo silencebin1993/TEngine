@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Cysharp.Threading.Tasks;
 using GameLogic.Campaign.Feedback;
@@ -33,12 +34,24 @@ namespace GameLogic.UI.Feedback
         private readonly Label[] _tags = new Label[SlotCount];
         private readonly Label[] _texts = new Label[SlotCount];
         private readonly Label[] _counts = new Label[SlotCount];
-        private bool _ready;
+        [NonSerialized] private bool _ready;
         private int _renderedRevision = -1;
         private VisualElement _panelRoot;
 
+        private static bool IsDefaultPackageReady()
+        {
+            return GameModule.Resource != null
+                && YooAsset.YooAssets.Initialized
+                && !string.IsNullOrEmpty(GameModule.Resource.DefaultPackageName)
+                && YooAsset.YooAssets.TryGetPackage(GameModule.Resource.DefaultPackageName) is { InitializeStatus: YooAsset.EOperationStatus.Succeed };
+        }
+
         private async void Start()
         {
+            if (!IsDefaultPackageReady())
+            {
+                return;
+            }
             _visualTree = await GameModule.Resource.LoadAssetAsync<VisualTreeAsset>("FeedbackCaptionHud");
             _panelSettings = await GameModule.Resource.LoadAssetAsync<PanelSettings>("BattleHudPanelSettings");
             if (this == null)
@@ -100,9 +113,18 @@ namespace GameLogic.UI.Feedback
 
         private void Render(IReadOnlyList<FeedbackCaption> captions)
         {
+            if (captions == null)
+            {
+                return;
+            }
             for (int i = 0; i < SlotCount; i++)
             {
                 VisualElement row = _rows[i];
+                if (row == null || _tags[i] == null || _texts[i] == null || _counts[i] == null)
+                {
+                    _ready = false;
+                    return;
+                }
                 FeedbackCaption caption = i < captions.Count ? captions[i] : null;
                 if (caption == null)
                 {
@@ -146,12 +168,18 @@ namespace GameLogic.UI.Feedback
             _panelRoot = null;
             if (_visualTree != null)
             {
-                GameModule.Resource.UnloadAsset(_visualTree);
+                if (GameModule.Resource != null)
+                {
+                    GameModule.Resource.UnloadAsset(_visualTree);
+                }
                 _visualTree = null;
             }
             if (_panelSettings != null)
             {
-                GameModule.Resource.UnloadAsset(_panelSettings);
+                if (GameModule.Resource != null)
+                {
+                    GameModule.Resource.UnloadAsset(_panelSettings);
+                }
                 _panelSettings = null;
             }
         }

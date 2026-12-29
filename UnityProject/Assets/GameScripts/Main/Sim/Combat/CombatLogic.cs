@@ -871,7 +871,7 @@ namespace BinGames.Sim.Combat
         private static void StepHoldFire(ref CombatData d, ref CombatGrid grid, int i, float dt)
         {
             int w = d.Weapon[i];
-            if (w < 0 || !d.Has(i, CombatUnitFlags.WeaponEnabled))
+            if (w < 0 || w >= d.Weapons.Length || !d.Has(i, CombatUnitFlags.WeaponEnabled))
             {
                 return;
             }
@@ -978,7 +978,7 @@ namespace BinGames.Sim.Combat
         private static void StepTelegraph(ref CombatData d, ref CombatGrid grid, int i, float dt)
         {
             int w = d.Weapon[i];
-            if (w < 0 || !d.Has(i, CombatUnitFlags.WeaponEnabled))
+            if (w < 0 || w >= d.Weapons.Length || !d.Has(i, CombatUnitFlags.WeaponEnabled))
             {
                 return;
             }
@@ -1037,7 +1037,7 @@ namespace BinGames.Sim.Combat
         private static void StepScout(ref CombatData d, ref CombatGrid grid, int i, float dt)
         {
             int bp = d.BProfile[i];
-            if (bp < 0)
+            if (bp < 0 || bp >= d.Profiles.Length)
             {
                 return;
             }
@@ -1096,7 +1096,7 @@ namespace BinGames.Sim.Combat
         private static void StepJammer(ref CombatData d, int i)
         {
             int bp = d.BProfile[i];
-            if (bp < 0)
+            if (bp < 0 || bp >= d.Profiles.Length)
             {
                 return;
             }
@@ -1127,7 +1127,7 @@ namespace BinGames.Sim.Combat
         private static void StepRepair(ref CombatData d, ref CombatGrid grid, int i, float dt)
         {
             int bp = d.BProfile[i];
-            if (bp < 0)
+            if (bp < 0 || bp >= d.Profiles.Length)
             {
                 return;
             }
@@ -1208,7 +1208,7 @@ namespace BinGames.Sim.Combat
             }
             int w = d.Weapon[i];
             int bp = d.BProfile[i];
-            if (w < 0 || bp < 0)
+            if (w < 0 || w >= d.Weapons.Length || bp < 0 || bp >= d.Profiles.Length)
             {
                 return;
             }
@@ -1575,6 +1575,10 @@ namespace BinGames.Sim.Combat
         /// </summary>
         private static CombatFireResult RepairFire(ref CombatData d, int a, int t, int w)
         {
+            if (w < 0 || w >= d.Weapons.Length)
+            {
+                return CombatFireResult.NoWeapon;
+            }
             CombatWeapon wp = d.Weapons[w];
             if (IsImmobile(ref d, a))
             {

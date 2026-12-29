@@ -42,8 +42,20 @@ namespace GameLogic.UI.Common
             DontDestroyOnLoad(gameObject);
         }
 
+        private static bool IsDefaultPackageReady()
+        {
+            return GameModule.Resource != null
+                && YooAsset.YooAssets.Initialized
+                && !string.IsNullOrEmpty(GameModule.Resource.DefaultPackageName)
+                && YooAsset.YooAssets.TryGetPackage(GameModule.Resource.DefaultPackageName) is { InitializeStatus: YooAsset.EOperationStatus.Succeed };
+        }
+
         private async void Start()
         {
+            if (!IsDefaultPackageReady())
+            {
+                return;
+            }
             _panelSettings = await GameModule.Resource.LoadAssetAsync<PanelSettings>("BattleHudPanelSettings");
             if (this == null)
             {
@@ -158,7 +170,10 @@ namespace GameLogic.UI.Common
             }
             if (_panelSettings != null)
             {
-                GameModule.Resource.UnloadAsset(_panelSettings);
+                if (GameModule.Resource != null)
+                {
+                    GameModule.Resource.UnloadAsset(_panelSettings);
+                }
                 _panelSettings = null;
             }
             if (Instance == this)

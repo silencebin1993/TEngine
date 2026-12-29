@@ -66,15 +66,25 @@ namespace GameLogic.UI.Kit
         /// <summary>自检：编辑模式下没有载入的地点，打开后不自动收起。</summary>
         public static bool InWorldOverrideForTests;
 
+        [System.NonSerialized] private bool _listening;
+
         private void Awake()
         {
             Instance = this;
-            GameEvent.AddEventListener(PostgameService.IntroEvent, OpenIntro);
+            if (!_listening)
+            {
+                _listening = true;
+                GameEvent.AddEventListener(PostgameService.IntroEvent, OpenIntro);
+            }
         }
 
         protected override void OnDestroy()
         {
-            GameEvent.RemoveEventListener(PostgameService.IntroEvent, OpenIntro);
+            if (_listening)
+            {
+                _listening = false;
+                GameEvent.RemoveEventListener(PostgameService.IntroEvent, OpenIntro);
+            }
             if (IsOpen && Instance == this)
             {
                 SetOpen(false, false);

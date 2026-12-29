@@ -45,6 +45,14 @@ namespace GameLogic.Settings
         /// <summary>自检用：当前已作用到 uGUI 根 CanvasScaler 上的参考分辨率（未找到时为零向量）。</summary>
         public static Vector2 AppliedCanvasReference => _rootScaler != null ? _rootScaler.referenceResolution : Vector2.zero;
 
+        private static bool IsDefaultPackageReady()
+        {
+            return GameModule.Resource != null
+                && YooAsset.YooAssets.Initialized
+                && !string.IsNullOrEmpty(GameModule.Resource.DefaultPackageName)
+                && YooAsset.YooAssets.TryGetPackage(GameModule.Resource.DefaultPackageName) is { InitializeStatus: YooAsset.EOperationStatus.Succeed };
+        }
+
         public static void Tick()
         {
             if (!Application.isPlaying)
@@ -52,7 +60,7 @@ namespace GameLogic.Settings
                 return;
             }
 
-            if (_panelSettings == null && !_loading)
+            if (_panelSettings == null && !_loading && IsDefaultPackageReady())
             {
                 LoadPanelSettings().Forget();
             }

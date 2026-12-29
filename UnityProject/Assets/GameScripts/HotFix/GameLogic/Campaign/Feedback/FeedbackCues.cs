@@ -497,6 +497,14 @@ namespace GameLogic.Campaign.Feedback
         public static bool AudioSettingsInSync =>
             _appliedSettingsRevision == GameSettings.Revision && _appliedWhilePlaying == Application.isPlaying;
 
+        private static bool IsDefaultPackageReady()
+        {
+            return GameModule.Resource != null
+                && YooAsset.YooAssets.Initialized
+                && !string.IsNullOrEmpty(GameModule.Resource.DefaultPackageName)
+                && YooAsset.YooAssets.TryGetPackage(GameModule.Resource.DefaultPackageName) is { InitializeStatus: YooAsset.EOperationStatus.Succeed };
+        }
+
         private static void PreloadClips()
         {
             if (!Application.isPlaying)
@@ -504,7 +512,7 @@ namespace GameLogic.Campaign.Feedback
                 return; // 编辑器非 Play 不置标记，进 Play 后照常预加载。
             }
             IAudioModule audio = GameModule.Audio;
-            if (audio == null)
+            if (audio == null || !IsDefaultPackageReady())
             {
                 return;
             }

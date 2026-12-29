@@ -859,6 +859,10 @@ namespace BinGames.Sim.Combat
                 return;
             }
             int bp = d.BProfile[i];
+            if (bp < 0 || bp >= d.Profiles.Length)
+            {
+                return;
+            }
             f.Deploy = 3;
             f.DeployT = math.max(0.8f, d.Profiles[bp].DeploySeconds);
             d.Foundry[i] = f;

@@ -185,17 +185,27 @@ namespace GameLogic.UI.SignalCore
         public IReadOnlyList<string> PrintChoiceIds => _printIds;
         public string HintText => _hint?.text ?? string.Empty;
 
+        [NonSerialized] private bool _listening;
+
         private void Awake()
         {
             Instance = this;
-            GameEvent.AddEventListener(SignalCoreService.PanelToggleEvent, OnToggleRequested);
-            GameEvent.AddEventListener(SignalCoreService.PanelOpenEvent, OnOpenRequested);
+            if (!_listening)
+            {
+                _listening = true;
+                GameEvent.AddEventListener(SignalCoreService.PanelToggleEvent, OnToggleRequested);
+                GameEvent.AddEventListener(SignalCoreService.PanelOpenEvent, OnOpenRequested);
+            }
         }
 
         protected override void OnDestroy()
         {
-            GameEvent.RemoveEventListener(SignalCoreService.PanelToggleEvent, OnToggleRequested);
-            GameEvent.RemoveEventListener(SignalCoreService.PanelOpenEvent, OnOpenRequested);
+            if (_listening)
+            {
+                _listening = false;
+                GameEvent.RemoveEventListener(SignalCoreService.PanelToggleEvent, OnToggleRequested);
+                GameEvent.RemoveEventListener(SignalCoreService.PanelOpenEvent, OnOpenRequested);
+            }
             if (IsOpen && Instance == this)
             {
                 SetOpen(false);
