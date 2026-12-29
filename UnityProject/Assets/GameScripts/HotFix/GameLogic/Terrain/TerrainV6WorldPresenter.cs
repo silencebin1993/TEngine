@@ -27,8 +27,11 @@ namespace GameLogic.Terrain
         public const int MaxCampaignIntegratePerFrame = 6;
         public const double StreamingFrameBudgetMs = 2.5;
 
-        private const uint AllBucketsMask = (1u << 26) - 1u;
-        private const uint RuinBucketsMask = 0xFu << BucketRuinStart;
+        private const ulong AllBucketsMask = (1UL << 34) - 1UL;
+        private const ulong RuinBucketsMask = 0xFUL << BucketRuinStart;
+        private const ulong HeroWindowBucketsMask = (1UL << 26) | (1UL << 28) | (1UL << 29) | (1UL << 30) | (1UL << 31) | (1UL << 32);
+        private const ulong WindowRefreshBucketsMask = RuinBucketsMask | HeroWindowBucketsMask;
+        private static readonly int PropOcclusionFocusWS = Shader.PropertyToID("_TerrainOcclusionFocusWS");
 
         private readonly PlanetRuntimeContext _context;
         private readonly TerrainV6ChunkRenderer _renderer;
@@ -49,15 +52,17 @@ namespace GameLogic.Terrain
         private readonly TerrainV6DetailBatchEmitter _detailEmitter = new TerrainV6DetailBatchEmitter();
         private readonly byte[] _propPackedBuffer = new byte[TerrainV6ChunkRenderer.MaxIndirectInstances * 32];
 
-        // 26 槽零 GC 间接合批汇总缓冲（0..6=断崖Trim, 7=贴地印花, 8..15=生态散点, 16..19=废墟印章, 20..21=草海/芦苇, 22..25=线性战地套件）
+        // 34 活跃槽零 GC 间接合批汇总缓冲（40 物理槽）：
+        // 0..6=断崖Trim, 7=贴地印花, 8..15=生态散点, 16..19=废墟印章, 20..21=草海/芦苇, 22..25=线性战地套件, 26..33=英雄结构/垂藤/河岸断坎/圆石
         public const int BucketTrimStart = 0;
         public const int BucketDecalIndex = 7;
         public const int BucketScatterStart = 8;
         public const int BucketRuinStart = 16;
         public const int BucketGrassStart = 20;
         public const int BucketLinearStart = 22;
-        public const int TotalActiveBuckets = 26;
-        private const int ChunkDetailSlotCount = 22; // 0..15=Trim/Decal/Scatter, 16..17=Grass(20..21), 18..21=Linear(22..25)
+        public const int BucketHeroStart = 26;
+        public const int TotalActiveBuckets = 34;
+        private const int ChunkDetailSlotCount = 24; // 0..15=Trim/Decal/Scatter, 16..17=Grass(20..21), 18..21=Linear(22..25), 22=Bank(27), 23=Boulder(33)
         private const int MaxActiveChunksCached = 512;
         private const int PerBucketByteCap = 16384 * 32; // 与 TerrainV6ChunkRenderer.MaxIndirectInstances 一致
         private readonly Dictionary<long, ChunkDetailCache> _chunkDetails = new Dictionary<long, ChunkDetailCache>();
@@ -66,7 +71,7 @@ namespace GameLogic.Terrain
         private readonly List<TerrainPropColliderCircle> _activePropCircles = new List<TerrainPropColliderCircle>(256);
         private readonly List<float3> _mergedCirclesScratch = new List<float3>(512);
         private readonly int[] _bucketLastCounts = new int[TotalActiveBuckets];
-        private uint _dirtyBucketMask = AllBucketsMask;
+        private ulong _dirtyBucketMask = AllBucketsMask;
         private bool _hasLastRuinWindow;
         private int _lastRuinFocusCx;
         private int _lastRuinFocusCy;
@@ -86,11 +91,19 @@ namespace GameLogic.Terrain
         private static int BucketToCacheSlot(int bucketIdx)
         {
             if (bucketIdx < 16) return bucketIdx;
-            if (bucketIdx >= BucketGrassStart && bucketIdx < TotalActiveBuckets) return 16 + (bucketIdx - BucketGrassStart);
+            if (bucketIdx >= BucketGrassStart && bucketIdx < BucketHeroStart) return 16 + (bucketIdx - BucketGrassStart);
+            if (bucketIdx == BucketHeroStart + 1) return 22; // EarthRiverBank (27)
+            if (bucketIdx == BucketHeroStart + 7) return 23; // RiverBoulder (33)
             return -1;
         }
 
-        private static int CacheSlotToBucket(int slot) => slot < 16 ? slot : (BucketGrassStart + (slot - 16));
+        private static int CacheSlotToBucket(int slot)
+        {
+            if (slot < 16) return slot;
+            if (slot < 22) return BucketGrassStart + (slot - 16);
+            if (slot == 22) return BucketHeroStart + 1;
+            return BucketHeroStart + 7;
+        }
 
         private sealed class ChunkDetailCache
         {
@@ -104,7 +117,8 @@ namespace GameLogic.Terrain
                 {
                     int cap = i == BucketDecalIndex ? 256
                         : (i >= 16 && i < 18) ? 256   // Grass/Reeds
-                        : i >= 18 ? 96                // Linear barriers/walls/sandbags/wrecks
+                        : (i >= 18 && i < 22) ? 96    // Linear barriers/walls/sandbags/wrecks
+                        : (i >= 22) ? 80              // EarthRiverBank / RiverBoulder
                         : (i < 7 ? 128 : 96);         // Trim / Scatter
                     Buckets[i] = new byte[cap * 32];
                 }
@@ -124,6 +138,7 @@ namespace GameLogic.Terrain
         public int LastRuinInstanceCount { get; private set; }
         public int LastGrassInstanceCount { get; private set; }
         public int LastLinearInstanceCount { get; private set; }
+        public int LastHeroInstanceCount { get; private set; }
 
         // 战役同步零 GC 复用缓冲
         private readonly byte[] _mergedTerrain = new byte[TerrainV6Const.ChunkCells];
@@ -193,10 +208,82 @@ namespace GameLogic.Terrain
             return TerrainV6ContinuousField.Sample(_context.Source.Plan, wx, wz);
         }
 
+        /// <summary>设置高楼/高架桥/跨街管/垂藤透视防遮挡焦点（写入全局 _TerrainOcclusionFocusWS）。</summary>
+        public void SetOcclusionFocusWorldPos(Vector3 pos, bool enabled)
+        {
+            Shader.SetGlobalVector(PropOcclusionFocusWS, new Vector4(pos.x, pos.y, pos.z, enabled ? 1.0f : 0.0f));
+        }
+
+        /// <summary>定位指定类别的英雄地标槽位（供实拍机位与任务指引直接复用）。</summary>
+        public bool TryFindHeroLandmark(byte category, out PlannedLandmarkSlot slot)
+        {
+            slot = default;
+            if (_disposed || _context?.Source?.Plan == null || !_context.Source.Plan.Landmarks.IsCreated) return false;
+            var landmarks = _context.Source.Plan.Landmarks;
+            for (int i = 0; i < landmarks.Length; i++)
+            {
+                if (landmarks[i].Category == category)
+                {
+                    slot = landmarks[i];
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public bool TryFindStoneArchBridge(out PlannedLandmarkSlot slot) =>
+            TryFindHeroLandmark(LandmarkCategoryV6.StoneArchBridge, out slot);
+
+        public bool TryFindTownCenter(int townId, out PlannedLandmarkSlot slot)
+        {
+            slot = default;
+            if (_disposed || _context?.Source?.Plan == null || !_context.Source.Plan.Landmarks.IsCreated) return false;
+            var landmarks = _context.Source.Plan.Landmarks;
+            for (int i = 0; i < landmarks.Length; i++)
+            {
+                if (landmarks[i].Category == LandmarkCategoryV6.RuinTownCenter && landmarks[i].ParentTownId == townId)
+                {
+                    slot = landmarks[i];
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public bool TryFindUrbanViaduct(int preferredTownId, out PlannedLandmarkSlot slot)
+        {
+            slot = default;
+            if (_disposed || _context?.Source?.Plan == null || !_context.Source.Plan.Landmarks.IsCreated) return false;
+            var landmarks = _context.Source.Plan.Landmarks;
+            bool foundFallback = false;
+            PlannedLandmarkSlot fallback = default;
+            for (int i = 0; i < landmarks.Length; i++)
+            {
+                if (landmarks[i].Category != LandmarkCategoryV6.UrbanViaduct) continue;
+                if (landmarks[i].ParentTownId == preferredTownId)
+                {
+                    slot = landmarks[i];
+                    return true;
+                }
+                if (!foundFallback)
+                {
+                    fallback = landmarks[i];
+                    foundFallback = true;
+                }
+            }
+            if (foundFallback)
+            {
+                slot = fallback;
+                return true;
+            }
+            return false;
+        }
+
         public TerrainV6WorldPresenter(PlanetRuntimeContext context, Transform parent, int controlPoolCapacity = TerrainV6ControlTexPool.DefaultSliceCapacity)
         {
             _context = context ?? throw new ArgumentNullException(nameof(context));
             _renderer = new TerrainV6ChunkRenderer(parent, controlPoolCapacity);
+            Shader.SetGlobalVector(PropOcclusionFocusWS, Vector4.zero);
             _farRingRenderer = new TerrainV6FarRingRenderer(parent);
             _farSampleDelegate = SampleFarRingPoint;
             _conformingGridHeightDelegate = SampleRenderHeightForBuildGrid;
@@ -819,7 +906,7 @@ namespace GameLogic.Terrain
                 _lastRuinFocusCx = focusCx;
                 _lastRuinFocusCy = focusCy;
                 _lastRuinRadius = radius;
-                _dirtyBucketMask |= RuinBucketsMask;
+                _dirtyBucketMask |= WindowRefreshBucketsMask;
             }
         }
 
@@ -1218,7 +1305,9 @@ namespace GameLogic.Terrain
                    (resolver.Pack.CliffTrimMaterial != null || resolver.Pack.RuinStampMaterial != null ||
                     resolver.Pack.PropIndirectMaterial != null || resolver.Pack.DecalAtlasMaterial != null ||
                     resolver.Pack.FoliageAlphaMaterial != null || resolver.Pack.GrassSeaMaterial != null ||
-                    resolver.Pack.LinearPropMaterial != null);
+                    resolver.Pack.LinearPropMaterial != null || resolver.Pack.StoneArchBridgeMesh != null ||
+                    resolver.Pack.UrbanViaductSpanMesh != null || resolver.Pack.EarthRiverBankMesh != null ||
+                    resolver.Pack.RiverBoulderMesh != null);
         }
 
         private void RebuildChunkDetailCache(long chunkKey, int cx, int cy, TerrainV6LodLevel lod, int controlSlice, byte[] haz32)
@@ -1230,10 +1319,10 @@ namespace GameLogic.Terrain
             }
 
             // 记录该块更新前非空桶位，避免 0 -> 0 的无关桶被误标脏并重传 GraphicsBuffer
-            uint prevNonEmptyMask = 0u;
+            ulong prevNonEmptyMask = 0UL;
             for (int s = 0; s < ChunkDetailSlotCount; s++)
             {
-                if (cache.Counts[s] > 0) prevNonEmptyMask |= (1u << CacheSlotToBucket(s));
+                if (cache.Counts[s] > 0) prevNonEmptyMask |= (1UL << CacheSlotToBucket(s));
             }
 
             cache.ClearCounts();
@@ -1260,25 +1349,25 @@ namespace GameLogic.Terrain
                 out _,
                 out _);
 
-            uint newNonEmptyMask = 0u;
+            ulong newNonEmptyMask = 0UL;
             for (int arch = 0; arch < TerrainTrimArchetypeV6.Count; arch++)
             {
                 int b = BucketTrimStart + arch;
                 int cnt = _detailEmitter.CopyTrimBytes(cache.Buckets[b], 0, arch);
                 cache.Counts[b] = cnt;
-                if (cnt > 0) newNonEmptyMask |= (1u << b);
+                if (cnt > 0) newNonEmptyMask |= (1UL << b);
             }
             {
                 int cnt = _detailEmitter.CopyDecalBytes(cache.Buckets[BucketDecalIndex], 0, -1);
                 cache.Counts[BucketDecalIndex] = cnt;
-                if (cnt > 0) newNonEmptyMask |= (1u << BucketDecalIndex);
+                if (cnt > 0) newNonEmptyMask |= (1UL << BucketDecalIndex);
             }
             for (int arch = 0; arch < TerrainScatterArchetypeV6.Count; arch++)
             {
                 int b = BucketScatterStart + arch;
                 int cnt = _detailEmitter.CopyScatterBytes(cache.Buckets[b], 0, arch);
                 cache.Counts[b] = cnt;
-                if (cnt > 0) newNonEmptyMask |= (1u << b);
+                if (cnt > 0) newNonEmptyMask |= (1UL << b);
             }
             for (int arch = 0; arch < TerrainGrassArchetypeV6.Count; arch++)
             {
@@ -1286,7 +1375,7 @@ namespace GameLogic.Terrain
                 int slot = BucketToCacheSlot(b);
                 int cnt = _detailEmitter.CopyGrassBytes(cache.Buckets[slot], 0, arch);
                 cache.Counts[slot] = cnt;
-                if (cnt > 0) newNonEmptyMask |= (1u << b);
+                if (cnt > 0) newNonEmptyMask |= (1UL << b);
             }
             for (int arch = 0; arch < TerrainLinearArchetypeV6.Count; arch++)
             {
@@ -1294,7 +1383,23 @@ namespace GameLogic.Terrain
                 int slot = BucketToCacheSlot(b);
                 int cnt = _detailEmitter.CopyLinearBytes(cache.Buckets[slot], 0, arch);
                 cache.Counts[slot] = cnt;
-                if (cnt > 0) newNonEmptyMask |= (1u << b);
+                if (cnt > 0) newNonEmptyMask |= (1UL << b);
+            }
+            // 桶 27: 陡峭黄土河岸断坎
+            {
+                int b = BucketHeroStart + 1;
+                int slot = BucketToCacheSlot(b);
+                int cnt = _detailEmitter.CopyBankBytes(cache.Buckets[slot], 0);
+                cache.Counts[slot] = cnt;
+                if (cnt > 0) newNonEmptyMask |= (1UL << b);
+            }
+            // 桶 33: 灰白花岗岩河滩圆石
+            {
+                int b = BucketHeroStart + 7;
+                int slot = BucketToCacheSlot(b);
+                int cnt = _detailEmitter.CopyRiverBoulderBytes(cache.Buckets[slot], 0);
+                cache.Counts[slot] = cnt;
+                if (cnt > 0) newNonEmptyMask |= (1UL << b);
             }
 
             _dirtyBucketMask |= (prevNonEmptyMask | newNonEmptyMask);
@@ -1304,7 +1409,7 @@ namespace GameLogic.Terrain
         {
             if (!(_context.VisualTheme is TerrainVisualThemeResolver resolver))
             {
-                if (_dirtyBucketMask != 0u)
+                if (_dirtyBucketMask != 0UL)
                 {
                     _renderer.ClearAllBuckets();
                     Array.Clear(_bucketLastCounts, 0, _bucketLastCounts.Length);
@@ -1314,15 +1419,16 @@ namespace GameLogic.Terrain
                     LastRuinInstanceCount = 0;
                     LastGrassInstanceCount = 0;
                     LastLinearInstanceCount = 0;
-                    _dirtyBucketMask = 0u;
+                    LastHeroInstanceCount = 0;
+                    _dirtyBucketMask = 0UL;
                 }
                 return;
             }
 
             Vector3 viewFocus = focusWorldPos + _renderer.ViewOriginOffset;
             Bounds drawBounds = new Bounds(viewFocus, new Vector3((radius * 2 + 4) * 32f, 96f, (radius * 2 + 4) * 32f));
-            uint mask = _dirtyBucketMask;
-            if (mask == 0u)
+            ulong mask = _dirtyBucketMask;
+            if (mask == 0UL)
             {
                 _renderer.UpdateAllActiveBucketBounds(drawBounds);
                 return;
@@ -1332,7 +1438,7 @@ namespace GameLogic.Terrain
             for (int arch = 0; arch < TerrainTrimArchetypeV6.Count; arch++)
             {
                 int bucketIdx = BucketTrimStart + arch;
-                if ((mask & (1u << bucketIdx)) == 0u) continue;
+                if ((mask & (1UL << bucketIdx)) == 0UL) continue;
 
                 if (!resolver.TryResolveCliffTrimArchetype(arch, out Mesh mesh, out Material mat) || mesh == null || mat == null)
                 {
@@ -1349,7 +1455,7 @@ namespace GameLogic.Terrain
             }
 
             // 2. 桶 7: 单张 2K 4x2 贴地印花 Atlas
-            if ((mask & (1u << BucketDecalIndex)) != 0u)
+            if ((mask & (1UL << BucketDecalIndex)) != 0UL)
             {
                 if (resolver.TryResolveDecalAtlas(out Mesh decalQuad, out Material decalMat) && decalQuad != null && decalMat != null)
                 {
@@ -1367,11 +1473,11 @@ namespace GameLogic.Terrain
                 }
             }
 
-            // 3. 桶 8..15: 8 种生态与崖脚散点（小灌木/草簇/铁皮/藤蔓关阴影，仅高大丛林树 JungleTree 保留阴影）
+            // 3. 桶 8..15: 8 种生态与崖脚散点
             for (int arch = 0; arch < TerrainScatterArchetypeV6.Count; arch++)
             {
                 int bucketIdx = BucketScatterStart + arch;
-                if ((mask & (1u << bucketIdx)) == 0u) continue;
+                if ((mask & (1UL << bucketIdx)) == 0UL) continue;
 
                 if (!resolver.TryResolveScatterArchetype(arch, out Mesh mesh, out Material mat) || mesh == null || mat == null)
                 {
@@ -1379,7 +1485,6 @@ namespace GameLogic.Terrain
                     _bucketLastCounts[bucketIdx] = 0;
                     continue;
                 }
-                // 若旧总包尚未烘焙专用草/植被材质，运行时自动升级 4..7 植被类到 PlanetFoliageV6（保留贴图，0 粉红）
                 if (arch >= 4 && mat.shader != null && !string.Equals(mat.shader.name, "BinGames/Terrain/PlanetFoliageV6", StringComparison.Ordinal))
                 {
                     mat = GetOrCreateFoliageFallbackMaterial(mat);
@@ -1388,7 +1493,6 @@ namespace GameLogic.Terrain
                 _bucketLastCounts[bucketIdx] = written;
                 if (written > 0)
                 {
-                    // 轻吉卜力镂空树冠（JungleTree）与灌木（JungleShrub）均开启投影洒出斑驳树荫！
                     ShadowCastingMode scatterShadow = (arch == TerrainScatterArchetypeV6.JungleTree || arch == TerrainScatterArchetypeV6.JungleShrub)
                         ? ShadowCastingMode.On
                         : ShadowCastingMode.Off;
@@ -1404,7 +1508,7 @@ namespace GameLogic.Terrain
             for (int arch = 0; arch < TerrainGrassArchetypeV6.Count; arch++)
             {
                 int bucketIdx = BucketGrassStart + arch;
-                if ((mask & (1u << bucketIdx)) == 0u) continue;
+                if ((mask & (1UL << bucketIdx)) == 0UL) continue;
 
                 if (!resolver.TryResolveGrassArchetype(arch, out Mesh mesh, out Material mat) || mesh == null || mat == null)
                 {
@@ -1424,7 +1528,7 @@ namespace GameLogic.Terrain
             for (int arch = 0; arch < TerrainLinearArchetypeV6.Count; arch++)
             {
                 int bucketIdx = BucketLinearStart + arch;
-                if ((mask & (1u << bucketIdx)) == 0u) continue;
+                if ((mask & (1UL << bucketIdx)) == 0UL) continue;
 
                 if (!resolver.TryResolveLinearArchetype(arch, out Mesh mesh, out Material mat) || mesh == null || mat == null)
                 {
@@ -1440,8 +1544,28 @@ namespace GameLogic.Terrain
                     _renderer.ClearBucket(bucketIdx);
             }
 
-            // 4. 桶 16..19: 4 组废墟城镇整块印章 + 同步收集本地碰撞圆（仅窗口或主题变化时重算）
-            if ((mask & RuinBucketsMask) != 0u)
+            // 3d. 桶 27 & 33: 逐块流式陡峭黄土河岸断坎 & 灰白花岗岩圆石
+            for (int hi = 1; hi <= 7; hi += 6)
+            {
+                int bucketIdx = BucketHeroStart + hi;
+                if ((mask & (1UL << bucketIdx)) == 0UL) continue;
+
+                if (!resolver.TryResolveHeroArchetype(hi, out Mesh hMesh, out Material hMat) || hMesh == null || hMat == null)
+                {
+                    _renderer.ClearBucket(bucketIdx);
+                    _bucketLastCounts[bucketIdx] = 0;
+                    continue;
+                }
+                int written = PackChunkBucket(bucketIdx);
+                _bucketLastCounts[bucketIdx] = written;
+                if (written > 0)
+                    _renderer.UploadBucketInstances(bucketIdx, _bucketUploadScratch, written, hMesh, hMat, drawBounds, ShadowCastingMode.On, true);
+                else
+                    _renderer.ClearBucket(bucketIdx);
+            }
+
+            // 4. 桶 16..19 & 26/28/29/30/31/32: 废墟大楼 + 石拱断桥 + 高架铁路 + 龙门吊 + 跨街管 + 伴生垂藤罩 + 精确桥墩碰撞圆
+            if ((mask & WindowRefreshBucketsMask) != 0UL)
             {
                 _activePropCircles.Clear();
                 int minWx = (focusCx - radius) * TerrainV6Const.ChunkSize;
@@ -1485,6 +1609,16 @@ namespace GameLogic.Terrain
                         else
                             _renderer.ClearBucket(bucketIdx);
                     }
+
+                    // 4b. 英雄级静态跨跨结构（26 石拱桥 / 28 高架桥 / 29 龙门吊 / 30 跨街管）
+                    UploadWindowHeroCategory(resolver, minWx, maxWx, minWy, maxWy, LandmarkCategoryV6.StoneArchBridge, 0, drawBounds);
+                    UploadWindowHeroCategory(resolver, minWx, maxWx, minWy, maxWy, LandmarkCategoryV6.UrbanViaduct, 2, drawBounds);
+                    UploadWindowHeroCategory(resolver, minWx, maxWx, minWy, maxWy, LandmarkCategoryV6.UrbanGantryCrane, 3, drawBounds);
+                    UploadWindowHeroCategory(resolver, minWx, maxWx, minWy, maxWy, LandmarkCategoryV6.UrbanPipeBridge, 4, drawBounds);
+
+                    // 4c. 伴生 2K 镂空垂藤罩（31 OvergrowthA / 32 OvergrowthB，与大楼/高架/石桥/跨街管严格同位同朝向）
+                    UploadOvergrowthBucket(resolver, minWx, maxWx, minWy, maxWy, 5, isGroupA: true, drawBounds);
+                    UploadOvergrowthBucket(resolver, minWx, maxWx, minWy, maxWy, 6, isGroupA: false, drawBounds);
                 }
                 else
                 {
@@ -1494,18 +1628,25 @@ namespace GameLogic.Terrain
                         _renderer.ClearBucket(bucketIdx);
                         _bucketLastCounts[bucketIdx] = 0;
                     }
+                    foreach (int hi in new[] { 0, 2, 3, 4, 5, 6 })
+                    {
+                        int b = BucketHeroStart + hi;
+                        _renderer.ClearBucket(b);
+                        _bucketLastCounts[b] = 0;
+                    }
                 }
                 ObstacleCircleRevision++;
             }
 
             _renderer.UpdateAllActiveBucketBounds(drawBounds);
 
-            int totalTrims = 0, totalScatter = 0, totalRuins = 0, totalGrass = 0, totalLinear = 0;
+            int totalTrims = 0, totalScatter = 0, totalRuins = 0, totalGrass = 0, totalLinear = 0, totalHero = 0;
             for (int arch = 0; arch < TerrainTrimArchetypeV6.Count; arch++) totalTrims += _bucketLastCounts[BucketTrimStart + arch];
             for (int arch = 0; arch < TerrainScatterArchetypeV6.Count; arch++) totalScatter += _bucketLastCounts[BucketScatterStart + arch];
             for (int variant = 0; variant < 4; variant++) totalRuins += _bucketLastCounts[BucketRuinStart + variant];
             for (int arch = 0; arch < TerrainGrassArchetypeV6.Count; arch++) totalGrass += _bucketLastCounts[BucketGrassStart + arch];
             for (int arch = 0; arch < TerrainLinearArchetypeV6.Count; arch++) totalLinear += _bucketLastCounts[BucketLinearStart + arch];
+            for (int hi = 0; hi < TerrainHeroArchetypeV6.Count; hi++) totalHero += _bucketLastCounts[BucketHeroStart + hi];
 
             LastTrimInstanceCount = totalTrims;
             LastDecalInstanceCount = _bucketLastCounts[BucketDecalIndex];
@@ -1513,7 +1654,134 @@ namespace GameLogic.Terrain
             LastRuinInstanceCount = totalRuins;
             LastGrassInstanceCount = totalGrass;
             LastLinearInstanceCount = totalLinear;
-            _dirtyBucketMask = 0u;
+            LastHeroInstanceCount = totalHero;
+            _dirtyBucketMask = 0UL;
+        }
+
+        private void UploadWindowHeroCategory(
+            TerrainVisualThemeResolver resolver,
+            int minWx, int maxWx, int minWy, int maxWy,
+            byte category,
+            int heroIndex,
+            Bounds drawBounds)
+        {
+            int bucketIdx = BucketHeroStart + heroIndex;
+            if (!resolver.TryResolveHeroArchetype(heroIndex, out Mesh hMesh, out Material hMat) || hMesh == null || hMat == null)
+            {
+                _renderer.ClearBucket(bucketIdx);
+                _bucketLastCounts[bucketIdx] = 0;
+                return;
+            }
+            var landmarks = _context.Source.Plan.Landmarks;
+            int written = 0;
+            for (int i = 0; i < landmarks.Length; i++)
+            {
+                PlannedLandmarkSlot lm = landmarks[i];
+                if (lm.Category != category) continue;
+                if (lm.OriginX < minWx || lm.OriginX > maxWx || lm.OriginY < minWy || lm.OriginY > maxWy) continue;
+                if (TerrainV6DetailBatchEmitter.WriteLandmarkInstance(in lm, _renderer.OriginOffset, 0, 0, _bucketUploadScratch, written))
+                {
+                    written++;
+                    AppendHeroPierColliders(in lm);
+                }
+            }
+            _bucketLastCounts[bucketIdx] = written;
+            if (written > 0)
+                _renderer.UploadBucketInstances(bucketIdx, _bucketUploadScratch, written, hMesh, hMat, drawBounds, ShadowCastingMode.On, true);
+            else
+                _renderer.ClearBucket(bucketIdx);
+        }
+
+        private void UploadOvergrowthBucket(
+            TerrainVisualThemeResolver resolver,
+            int minWx, int maxWx, int minWy, int maxWy,
+            int heroIndex,
+            bool isGroupA,
+            Bounds drawBounds)
+        {
+            int bucketIdx = BucketHeroStart + heroIndex;
+            if (!resolver.TryResolveHeroArchetype(heroIndex, out Mesh oMesh, out Material oMat) || oMesh == null || oMat == null)
+            {
+                _renderer.ClearBucket(bucketIdx);
+                _bucketLastCounts[bucketIdx] = 0;
+                return;
+            }
+            var landmarks = _context.Source.Plan.Landmarks;
+            int written = 0;
+            for (int i = 0; i < landmarks.Length; i++)
+            {
+                PlannedLandmarkSlot lm = landmarks[i];
+                if (lm.OriginX < minWx || lm.OriginX > maxWx || lm.OriginY < minWy || lm.OriginY > maxWy) continue;
+
+                bool match = false;
+                if (isGroupA)
+                {
+                    // overgrowth_a 按 L 型大楼尺寸（9.8m）定制，仅挂匹配的大/中废墟楼（严禁误挂 16m 高架桥防浮空藤片）
+                    if ((lm.Category == LandmarkCategoryV6.RuinBlockLarge ||
+                         lm.Category == LandmarkCategoryV6.RuinBlockMedium ||
+                         lm.Category == LandmarkCategoryV6.RuinBlockSmall) &&
+                        (lm.ArchetypeVariant & 3) <= 1 &&
+                        (lm.ParentTownId == 1 || lm.BiomeOverlayId == BiomeIdV6.OvergrownJungle || lm.BiomeOverlayId == BiomeIdV6.TemperateValley))
+                    {
+                        match = true;
+                    }
+                }
+                else
+                {
+                    // overgrowth_b 按双拱石断桥护栏尺寸（12.9×6.3m）定制，仅挂石拱断桥（严禁误挂跨街管桥或废墟楼）
+                    if (lm.Category == LandmarkCategoryV6.StoneArchBridge)
+                    {
+                        match = true;
+                    }
+                }
+
+                if (match && TerrainV6DetailBatchEmitter.WriteLandmarkInstance(in lm, _renderer.OriginOffset, 0, 0, _bucketUploadScratch, written))
+                {
+                    written++;
+                }
+            }
+            _bucketLastCounts[bucketIdx] = written;
+            if (written > 0)
+                _renderer.UploadBucketInstances(bucketIdx, _bucketUploadScratch, written, oMesh, oMat, drawBounds, ShadowCastingMode.On, true);
+            else
+                _renderer.ClearBucket(bucketIdx);
+        }
+
+        private void AppendHeroPierColliders(in PlannedLandmarkSlot lm)
+        {
+            if (_activePropCircles.Count >= 480) return;
+            float yawDeg = Mathf.Abs(lm.YawDegrees) > 1e-4f ? lm.YawDegrees : (lm.Rotation90 & 3) * 90f;
+            float rad = yawDeg * Mathf.Deg2Rad;
+            float cos = Mathf.Cos(rad);
+            float sin = Mathf.Sin(rad);
+            float ox = lm.OriginX + 0.5f;
+            float oz = lm.OriginY + 0.5f;
+
+            void AddLocal(float lx, float lz, float r)
+            {
+                if (_activePropCircles.Count >= 480) return;
+                float rx = lx * cos + lz * sin;
+                float rz = -lx * sin + lz * cos;
+                _activePropCircles.Add(new TerrainPropColliderCircle(ox + rx, oz + rz, r));
+            }
+
+            if (lm.Category == LandmarkCategoryV6.StoneArchBridge)
+            {
+                AddLocal(-9.2f, 0f, 2.2f);
+                AddLocal(9.2f, 0f, 2.2f);
+            }
+            else if (lm.Category == LandmarkCategoryV6.UrbanViaduct)
+            {
+                AddLocal(-6.2f, -2.5f, 1.05f);
+                AddLocal(-6.2f, 2.5f, 1.05f);
+                AddLocal(6.2f, -2.5f, 1.05f);
+                AddLocal(6.2f, 2.5f, 1.05f);
+            }
+            else if (lm.Category == LandmarkCategoryV6.UrbanPipeBridge)
+            {
+                AddLocal(-6.8f, 0f, 0.9f);
+                AddLocal(6.8f, 0f, 0.9f);
+            }
         }
 
         private void AppendRotatedLandmarkCircles(in PlannedLandmarkSlot lm, Vector3[] localCircles)
@@ -1560,7 +1828,7 @@ namespace GameLogic.Terrain
             {
                 for (int s = 0; s < ChunkDetailSlotCount; s++)
                 {
-                    if (c.Counts[s] > 0) _dirtyBucketMask |= (1u << CacheSlotToBucket(s));
+                    if (c.Counts[s] > 0) _dirtyBucketMask |= (1UL << CacheSlotToBucket(s));
                 }
                 _chunkDetails.Remove(chunkKey);
                 c.ClearCounts();
@@ -1640,6 +1908,7 @@ namespace GameLogic.Terrain
             {
                 WorldTerrainOverlay.GenV6HeightSampler = null;
             }
+            Shader.SetGlobalVector(PropOcclusionFocusWS, Vector4.zero);
             _loadedLods.Clear();
             _loadedStamps.Clear();
             ReleaseAllDetailCaches();

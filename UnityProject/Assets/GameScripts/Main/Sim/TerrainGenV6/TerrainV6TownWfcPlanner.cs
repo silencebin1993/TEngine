@@ -104,14 +104,18 @@ namespace BinGames.Sim.TerrainGenV6
             {
                 float t = i / (float)mainSubdivs;
                 float2 pt = EvalCatmullRomChain(ctrlMain, t);
+                // 宽主街两端顺势收口至乡野双辙土路宽度（halfW=2），消除生硬截断的宽矩形柏油端头
+                int segHalfW = (i == 1 || i == mainSubdivs)
+                    ? math.max(2, town.StreetHalfW - 2)
+                    : ((i == 2 || i == mainSubdivs - 1) ? math.max(3, town.StreetHalfW - 1) : town.StreetHalfW);
                 streetSegs.Add(new StreetSeg
                 {
                     A = prevPt,
                     B = pt,
-                    HalfW = town.StreetHalfW,
+                    HalfW = segHalfW,
                     IsMain = 1,
                 });
-                EmitRoadSegZone(ref zoneList, prevPt, pt, town.StreetHalfW, town.BiomeId, town.Seed ^ (uint)(0x544D3000 + i));
+                EmitRoadSegZone(ref zoneList, prevPt, pt, segHalfW, town.BiomeId, town.Seed ^ (uint)(0x544D3000 + i));
                 prevPt = pt;
             }
 
@@ -280,17 +284,43 @@ namespace BinGames.Sim.TerrainGenV6
             // 5. 轻量确定性 WFC 约束传播 + 最小熵坍缩
             RunDeterministicWfc(ref nodes, town.BiomeId, town.Seed);
 
+            // 5.5 预先规划高架混凝土铁路桥轴线（仅 TownId=1 及全部 Medium/Large 城镇），供第 6 步严格避让防建筑穿刺桥柱/桥面
+            bool hasViaduct = town.TownId == 1 || town.Tier >= 1;
+            float2 viaOrigin = center;
+            float2 vDir = mainDir;
+            float2 viaSegA = center;
+            float2 viaSegB = center;
+            int viaSpanCount = 0;
+            float viaYawDeg = mainAngleDeg;
+            byte viaRot90 = quantRot90;
+            if (hasViaduct)
+            {
+                // 沿主街一侧微斜 14°~22° 平行展开（偏移 12.5m），既凸显工业高架天际线又避免斜切大楼群
+                float viaAngleRad = mainAngleRad + math.radians(((town.Seed >> 13) & 1u) == 0u ? 14.0f : -14.0f);
+                math.sincos(viaAngleRad, out float vSin, out float vCos);
+                vDir = new float2(vCos, vSin);
+                float2 vPerp = new float2(-vSin, vCos);
+                viaSpanCount = town.Tier == 2 ? 5 : (town.TownId == 1 ? 4 : 3);
+                float viaOffset = ((town.Seed >> 12) & 1u) == 0u ? 12.5f : -12.5f;
+                viaOrigin = center + vPerp * viaOffset;
+                float halfSpanLen = viaSpanCount * 8.0f + 2.0f;
+                viaSegA = viaOrigin - vDir * halfSpanLen;
+                viaSegB = viaOrigin + vDir * halfSpanLen;
+                viaYawDeg = NormalizeDeg360(math.degrees(math.atan2(-vDir.y, vDir.x)));
+                viaRot90 = (byte)(((int)math.round(viaYawDeg / 90.0f)) & 3);
+            }
+
             // 6. 泊松盘防重叠筛选 + 写入任意朝向 PlannedLandmarkSlot（沿街切线 ±12°）与圆形压平 LandmarkPad
             var committed = new NativeList<CommittedBlock>(32, Allocator.Temp);
-            int maxBlocks = town.Tier == 2 ? 15 : (town.Tier == 1 ? 9 : 5);
-            int minBlocks = town.Tier == 2 ? 8 : (town.Tier == 1 ? 5 : 3);
+            int maxBlocks = town.Tier == 2 ? 15 : (town.TownId == 1 ? 14 : (town.Tier == 1 ? 9 : 5));
+            int minBlocks = town.Tier == 2 ? 8 : (town.TownId == 1 ? 7 : (town.Tier == 1 ? 5 : 3));
 
             // 首轮：提交全部 WFC 坍缩为建筑(0..3)的节点
             for (int i = 0; i < nodes.Length && committed.Length < maxBlocks; i++)
             {
                 WfcNode nd = nodes[i];
                 if (nd.State < 0 || nd.State > 3) continue;
-                CommitRuinNode(in planet, planetSeed, in town, townBaseH, nd, (byte)nd.State, ref committed, ref zoneList, ref landmarkList, ref nextSlotId);
+                CommitRuinNode(in planet, planetSeed, in town, townBaseH, nd, (byte)nd.State, hasViaduct, viaSegA, viaSegB, ref committed, ref zoneList, ref landmarkList, ref nextSlotId);
             }
 
             // 兜底补齐：若随机稀疏导致建筑数少于档位下限，从保留的合法候选点中按泊松盘补齐
@@ -303,9 +333,144 @@ namespace BinGames.Sim.TerrainGenV6
                     byte fallbackVar = PickFirstValidVariant(nd.Domain, nd.Hash);
                     if (fallbackVar <= 3)
                     {
-                        CommitRuinNode(in planet, planetSeed, in town, townBaseH, nd, fallbackVar, ref committed, ref zoneList, ref landmarkList, ref nextSlotId);
+                        CommitRuinNode(in planet, planetSeed, in town, townBaseH, nd, fallbackVar, hasViaduct, viaSegA, viaSegB, ref committed, ref zoneList, ref landmarkList, ref nextSlotId);
                     }
                 }
+            }
+
+            // 7. 发射高架铁路桥、铁锈门式龙门吊与严格居中跨主街的双管道桥
+            if (hasViaduct)
+            {
+                float halfSpanIdx = (viaSpanCount - 1) * 0.5f;
+
+                for (int si = 0; si < viaSpanCount; si++)
+                {
+                    float offsetAlong = (si - halfSpanIdx) * 16.0f;
+                    float2 sp = viaOrigin + vDir * offsetAlong;
+                    int sx = (int)math.round(sp.x);
+                    int sy = (int)math.round(sp.y);
+                    float spGroundY = math.max(0.25f, townBaseH);
+                    landmarkList.Add(new PlannedLandmarkSlot
+                    {
+                        SlotId = nextSlotId++,
+                        Category = LandmarkCategoryV6.UrbanViaduct,
+                        BiomeId = town.BiomeId,
+                        FactionId = 0,
+                        Rotation90 = viaRot90,
+                        OriginX = sx,
+                        OriginY = sy,
+                        FootprintW = 16,
+                        FootprintH = 6,
+                        FootprintRadius = 8,
+                        BlendWidth = 2,
+                        SeedHash = town.Seed ^ (uint)(0x56494100 + si),
+                        FallbackWhiteboxKind = 4,
+                        ParentTownId = (short)town.TownId,
+                        ArchetypeVariant = 0,
+                        ElevationTier = TerrainV6Height.TierBase0,
+                        BiomeOverlayId = town.BiomeId,
+                        YawDegrees = viaYawDeg,
+                        GroundY = spGroundY,
+                    });
+
+                    // 在高架桥中央/次高段架设 1 座跨骑式铁锈门式龙门吊
+                    if (si == viaSpanCount / 2)
+                    {
+                        landmarkList.Add(new PlannedLandmarkSlot
+                        {
+                            SlotId = nextSlotId++,
+                            Category = LandmarkCategoryV6.UrbanGantryCrane,
+                            BiomeId = town.BiomeId,
+                            FactionId = 0,
+                            Rotation90 = viaRot90,
+                            OriginX = sx,
+                            OriginY = sy,
+                            FootprintW = 9,
+                            FootprintH = 8,
+                            FootprintRadius = 6,
+                            BlendWidth = 2,
+                            SeedHash = town.Seed ^ 0x47414E54u,
+                            FallbackWhiteboxKind = 4,
+                            ParentTownId = (short)town.TownId,
+                            ArchetypeVariant = 0,
+                            ElevationTier = TerrainV6Height.TierBase0,
+                            BiomeOverlayId = town.BiomeId,
+                            YawDegrees = viaYawDeg,
+                            GroundY = spGroundY,
+                        });
+                    }
+                }
+
+                // 在宽主街上空居中垂直跨越 1~2 座双排锈蚀管道桥（避开高架与所有大楼，双柱落在街边人行道外缘）
+                int pipeTarget = (town.TownId == 1 || town.Tier == 2) ? 2 : 1;
+                var placedPipes = new NativeList<float2>(2, Allocator.Temp);
+                float[] candT = { 0.28f, 0.38f, 0.50f, 0.62f, 0.72f, 0.80f };
+                for (int pass = 0; pass < 2 && placedPipes.Length < pipeTarget; pass++)
+                {
+                    float minViaClear = pass == 0 ? 11.5f : 9.5f;
+                    float colClearMargin = pass == 0 ? 0.8f : -0.6f;
+                    for (int ci = 0; ci < candT.Length && placedPipes.Length < pipeTarget; ci++)
+                    {
+                        float tPipe = candT[ci];
+                        float2 pPt = EvalCatmullRomChain(ctrlMain, tPipe);
+                        float2 pNext = EvalCatmullRomChain(ctrlMain, math.min(1.0f, tPipe + 0.04f));
+                        float2 pStreetDir = math.normalizesafe(pNext - pPt, mainDir);
+                        float2 pipeSpanDir = new float2(-pStreetDir.y, pStreetDir.x);
+
+                        float dVia = TerrainV6ContinuousField.DistToSegment2D(pPt.x, pPt.y, viaSegA.x, viaSegA.y, viaSegB.x, viaSegB.y, out _, out _);
+                        if (dVia < minViaClear) continue;
+
+                        bool tooClosePipe = false;
+                        for (int k = 0; k < placedPipes.Length; k++)
+                        {
+                            if (math.distancesq(pPt, placedPipes[k]) < 15.0f * 15.0f) { tooClosePipe = true; break; }
+                        }
+                        if (tooClosePipe) continue;
+
+                        float2 colA = pPt - pipeSpanDir * 7.2f;
+                        float2 colB = pPt + pipeSpanDir * 7.2f;
+                        bool hitBldg = false;
+                        for (int c = 0; c < committed.Length; c++)
+                        {
+                            float lim = committed[c].Radius + colClearMargin;
+                            if (lim <= 0f) continue;
+                            if (math.distancesq(colA, committed[c].Pos) < lim * lim ||
+                                math.distancesq(colB, committed[c].Pos) < lim * lim)
+                            {
+                                hitBldg = true;
+                                break;
+                            }
+                        }
+                        if (hitBldg) continue;
+
+                        placedPipes.Add(pPt);
+                        float pipeYawDeg = NormalizeDeg360(math.degrees(math.atan2(-pipeSpanDir.y, pipeSpanDir.x)));
+                        byte pipeRot90 = (byte)(((int)math.round(pipeYawDeg / 90.0f)) & 3);
+                        landmarkList.Add(new PlannedLandmarkSlot
+                        {
+                            SlotId = nextSlotId++,
+                            Category = LandmarkCategoryV6.UrbanPipeBridge,
+                            BiomeId = town.BiomeId,
+                            FactionId = 0,
+                            Rotation90 = pipeRot90,
+                            OriginX = (int)math.round(pPt.x),
+                            OriginY = (int)math.round(pPt.y),
+                            FootprintW = 15,
+                            FootprintH = 3,
+                            FootprintRadius = 4,
+                            BlendWidth = 1,
+                            SeedHash = town.Seed ^ (uint)(0x50495040 + placedPipes.Length),
+                            FallbackWhiteboxKind = 4,
+                            ParentTownId = (short)town.TownId,
+                            ArchetypeVariant = 0,
+                            ElevationTier = TerrainV6Height.TierBase0,
+                            BiomeOverlayId = town.BiomeId,
+                            YawDegrees = pipeYawDeg,
+                            GroundY = math.max(0.25f, townBaseH),
+                        });
+                    }
+                }
+                placedPipes.Dispose();
             }
 
             ctrlMain.Dispose();
@@ -353,12 +518,12 @@ namespace BinGames.Sim.TerrainGenV6
             for (byte v = 0; v < 4; v++)
             {
                 float r = GetVariantFootprintRadius(v);
-                // 严守道路与不规则广场净距（绝不压主街/支路/广场中心，也不越出城镇外缘）
-                if (minRoadClear < r + 1.25f) continue;
+                // 严守宽主街与不规则广场净距（留出 2.2m 人行退距，绝不压主街/支路/广场中心）
+                if (minRoadClear < r + 2.2f) continue;
                 if (plazaDist < irregPlazaR * 0.85f + r) continue;
-                if (distCenter + r > town.Radius + 2.5f) continue;
+                if (distCenter + r > town.Radius + 3.5f) continue;
                 // StreetChoke(3) 仅允许靠近街肩
-                if (v == 3 && minDistToRoadEdge > 6.5f) continue;
+                if (v == 3 && minDistToRoadEdge > 7.5f) continue;
                 domain |= (byte)(1 << v);
             }
 
@@ -480,16 +645,30 @@ namespace BinGames.Sim.TerrainGenV6
             float townBaseH,
             in WfcNode nd,
             byte variant,
+            bool hasViaduct,
+            float2 viaSegA,
+            float2 viaSegB,
             ref NativeList<CommittedBlock> committed,
             ref NativeList<MacroZoneV6> zoneList,
             ref NativeList<PlannedLandmarkSlot> landmarkList,
             ref int nextSlotId)
         {
             float r = GetVariantFootprintRadius(variant);
-            // 泊松盘防重叠与 >= 3.0m 巷道净宽硬门禁
+            // 严禁任何大楼/厂房穿刺高架铁路桥柱或桥面（最小中心距 >= max(9.5, r + 4.8)m）
+            if (hasViaduct)
+            {
+                float dVia = TerrainV6ContinuousField.DistToSegment2D(nd.Pos.x, nd.Pos.y, viaSegA.x, viaSegA.y, viaSegB.x, viaSegB.y, out _, out _);
+                if (dVia < math.max(9.5f, r + 4.8f))
+                {
+                    return;
+                }
+            }
+            // 适配 2~3 层现代混凝土工业楼（主城略紧凑加密至 4~6 栋错落围合宽街，中心距仍远超 N6 6.0m 下限）
+            float sepBase = town.TownId == 1 ? 9.8f : 11.0f;
+            float sepPad = town.TownId == 1 ? 1.8f : 2.6f;
             for (int c = 0; c < committed.Length; c++)
             {
-                float minSep = r + committed[c].Radius + 3.0f;
+                float minSep = math.max(sepBase, r + committed[c].Radius + sepPad);
                 if (math.distancesq(nd.Pos, committed[c].Pos) < minSep * minSep)
                 {
                     return;
@@ -510,7 +689,7 @@ namespace BinGames.Sim.TerrainGenV6
             int padR = (int)math.ceil(r);
 
             float rawLocalH = TerrainV6ContinuousField.EvaluateRawPlainHeight(in planet, planetSeed, wx, wy);
-            float groundY = math.max(0.15f, math.lerp(rawLocalH, townBaseH, 0.72f));
+            float groundY = math.max(0.25f, math.lerp(rawLocalH, townBaseH, 0.72f));
 
             byte cat = town.Tier == 2 ? LandmarkCategoryV6.RuinBlockLarge
                 : (town.Tier == 1 ? LandmarkCategoryV6.RuinBlockMedium : LandmarkCategoryV6.RuinBlockSmall);
@@ -662,10 +841,10 @@ namespace BinGames.Sim.TerrainGenV6
         {
             switch (variant & 3)
             {
-                case 0: return 4.6f; // corner_shell_a (8x8)
-                case 1: return 5.2f; // warehouse_shell (10x8)
-                case 2: return 3.6f; // yard_rubble (6x6)
-                default: return 3.2f; // street_choke (6x4)
+                case 0: return 5.2f; // corner_shell_a (10x10)
+                case 1: return 5.8f; // warehouse_shell (11x8)
+                case 2: return 4.2f; // yard_rubble (8x8)
+                default: return 3.5f; // street_choke (6x5)
             }
         }
 
@@ -673,10 +852,10 @@ namespace BinGames.Sim.TerrainGenV6
         {
             switch (variant & 3)
             {
-                case 0: w = 8; h = 8; break;
-                case 1: w = 10; h = 8; break;
-                case 2: w = 6; h = 6; break;
-                default: w = 6; h = 4; break;
+                case 0: w = 10; h = 10; break;
+                case 1: w = 11; h = 8; break;
+                case 2: w = 8; h = 8; break;
+                default: w = 6; h = 5; break;
             }
         }
 

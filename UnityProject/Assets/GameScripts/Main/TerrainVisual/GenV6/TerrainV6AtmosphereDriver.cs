@@ -112,9 +112,9 @@ namespace BinGames.TerrainVisual.GenV6
 
             EffectiveEmissionPreservation = Mathf.Clamp(profile.MinEmissionRatioAtNight, 0.90f, 1.0f);
 
-            // 暖金斜射低仰角曲线：日出 22° -> 黄金主光 30°~35° -> 日落 18°；方位角 128°~148° 保持清晰长投影
+            // 暖金低斜阳雕塑曲线：日出 22° -> 黄金主光 25°~29° -> 日落 18°；冷灰蓝阴影天顶衬托暖金受光面
             float sunriseDeg = profile.SunriseAngleDeg > 1f ? profile.SunriseAngleDeg : 22f;
-            float goldenPeakDeg = (profile.NoonAngleDeg > 1f && profile.NoonAngleDeg <= 45f) ? profile.NoonAngleDeg : 34f;
+            float goldenPeakDeg = (profile.NoonAngleDeg > 1f && profile.NoonAngleDeg <= 29f) ? profile.NoonAngleDeg : 27f;
             float sunsetDeg = profile.SunsetAngleDeg > 1f ? profile.SunsetAngleDeg : 18f;
 
             float targetElev = t <= 0.5f

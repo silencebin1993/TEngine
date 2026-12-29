@@ -24,7 +24,7 @@ namespace BinGames.TerrainVisual.GenV6
         public const string DecalShaderName = "BinGames/Terrain/PlanetDecalV6";
 
         public const int MaxIndirectInstances = 16384;
-        public const int MaxIndirectBuckets = 32;
+        public const int MaxIndirectBuckets = 40;
         private const int DefaultBucketInitialCapacity = 256;
 
         public sealed class RenderSlot

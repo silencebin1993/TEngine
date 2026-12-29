@@ -1179,6 +1179,8 @@ namespace BinGames.Sim.TerrainGenV6
         public NativeList<TerrainPropInstance> OutScatter;
         public NativeList<TerrainPropInstance> OutGrass;
         public NativeList<TerrainPropInstance> OutLinear;
+        public NativeList<TerrainPropInstance> OutBanks;
+        public NativeList<TerrainPropInstance> OutRiverBoulders;
 
         public void Execute()
         {
@@ -1186,9 +1188,13 @@ namespace BinGames.Sim.TerrainGenV6
             OutScatter.Clear();
             OutGrass.Clear();
             OutLinear.Clear();
+            OutBanks.Clear();
+            OutRiverBoulders.Clear();
             int cap = Lod == TerrainV6LodLevel.Lod0_Full32 ? 96 : (Lod == TerrainV6LodLevel.Lod1_Half16 ? 16 : 0);
-            int grassCap = Lod == TerrainV6LodLevel.Lod0_Full32 ? 220 : (Lod == TerrainV6LodLevel.Lod1_Half16 ? 48 : 0);
+            int grassCap = Lod == TerrainV6LodLevel.Lod0_Full32 ? 380 : (Lod == TerrainV6LodLevel.Lod1_Half16 ? 84 : 0);
             int linearCap = Lod == TerrainV6LodLevel.Lod0_Full32 ? 64 : (Lod == TerrainV6LodLevel.Lod1_Half16 ? 16 : 0);
+            int bankCap = Lod == TerrainV6LodLevel.Lod0_Full32 ? 6 : (Lod == TerrainV6LodLevel.Lod1_Half16 ? 2 : 0);
+            int boulderCap = Lod == TerrainV6LodLevel.Lod0_Full32 ? 64 : (Lod == TerrainV6LodLevel.Lod1_Half16 ? 16 : 0);
             if (cap == 0) return;
 
             const int CS = TerrainV6Const.ChunkSize;
@@ -1297,6 +1303,59 @@ namespace BinGames.Sim.TerrainGenV6
                     if (OutLinear.Length < linearCap)
                     {
                         EmitCellLinear(hx, hy, Halo, code, biomeId, flags, Hazard32[idx32], cellX, y, cellZ, rawH, normalWS, slopeGrade, roadMask, roadTan, waterDepth, isOcean, craterRim01, distCoreSq, h, wear);
+                    }
+
+                    // 陡峭黄土冲刷河岸断坎（桶 27：仅限真实主河道 RiverChannel 陡岸稀疏嵌入，严禁围铺小湖/池塘/海湾或遮挡桥头）
+                    if (isOcean == 0 && distCoreSq > 16f * 16f && (flags & (TacticalFlagBits.LandmarkFootprint | TacticalFlagBits.MainCorridor | TacticalFlagBits.ArenaFloor)) == 0)
+                    {
+                        uint hr = (h >> 10) & 0xFFu;
+                        bool nearRiver = false;
+                        bool nearBridge = false;
+                        if (OutBanks.Length < bankCap && waterDepth >= -1.45f && waterDepth <= -0.32f && slopeGrade >= 0.36f && roadMask < 0.08f && hr <= 48u)
+                        {
+                            int gx = (int)math.floor(cellX * 0.125f);
+                            int gz = (int)math.floor(cellZ * 0.125f);
+                            if (((gx + gz) & 1) == 0)
+                            {
+                                for (int zi = 0; zi < sortedArr.Length; zi++)
+                                {
+                                    MacroZoneV6 z = Zones[sortedArr[zi]];
+                                    if (z.Kind == MacroZoneKind.RiverChannel)
+                                    {
+                                        float dr = TerrainV6ContinuousField.DistToSegment2D(wx, wz, z.Ax, z.Ay, z.Bx, z.By, out _, out _);
+                                        if (dr <= z.Radius + 10.0f) nearRiver = true;
+                                    }
+                                    else if (z.Kind == MacroZoneKind.FordCrossing)
+                                    {
+                                        float df = TerrainV6ContinuousField.DistToSegment2D(wx, wz, z.Ax, z.Ay, z.Bx, z.By, out _, out _);
+                                        if (df <= z.Radius + 14.0f) { nearBridge = true; break; }
+                                    }
+                                }
+                            }
+                        }
+                        if (nearRiver && !nearBridge)
+                        {
+                            // 本地 +X 轴顺着等高线切线方向贴合陡岸唇边
+                            float bankYaw = math.degrees(math.atan2(normalWS.x, normalWS.z));
+                            float bScale = 0.84f + ((h >> 18) & 0x0Fu) * 0.018f;
+                            AddInstanceYaw(ref OutBanks, new float3(cellX, y - 0.24f, cellZ), bankYaw, bScale, bScale * 0.82f, bScale * 0.85f, TerrainHeroArchetypeV6.EarthRiverBank, biomeId, 0, wear, TerrainPropPackV6.KindFlagHero);
+                        }
+                        else if (OutRiverBoulders.Length < boulderCap && code != TerrainCodeV6.Road && code != TerrainCodeV6.Cliff && roadMask < 0.12f && waterDepth <= 0.12f)
+                        {
+                            bool onBankOrBar = waterDepth >= -2.1f && waterDepth <= 0.08f;
+                            bool onPrairie = biomeId == BiomeIdV6.TemperateValley || biomeId == BiomeIdV6.ReturnValley;
+                            uint bThr = onBankOrBar ? 58u : (onPrairie ? 18u : 10u);
+                            if (hr <= bThr)
+                            {
+                                float jx = (((h >> 12) & 0x3Fu) / 63f - 0.5f) * 1.05f;
+                                float jz = (((h >> 18) & 0x3Fu) / 63f - 0.5f) * 1.05f;
+                                float byaw = (h & 0xFFu) * (360f / 256f);
+                                float bsc = onBankOrBar
+                                    ? (0.62f + ((h >> 22) & 0x1Fu) * (0.48f / 31.0f))
+                                    : (0.72f + ((h >> 22) & 0x1Fu) * (0.52f / 31.0f));
+                                AddInstanceYaw(ref OutRiverBoulders, new float3(cellX + jx, y - 0.22f * bsc, cellZ + jz), byaw, bsc, bsc * 0.92f, bsc, TerrainHeroArchetypeV6.RiverBoulder, biomeId, 0, wear, TerrainPropPackV6.KindFlagHero);
+                            }
+                        }
                     }
                 }
             }
@@ -1594,11 +1653,11 @@ namespace BinGames.Sim.TerrainGenV6
             bool isTemp = biomeId == BiomeIdV6.TemperateValley;
             bool isJungle = biomeId == BiomeIdV6.OvergrownJungle;
             bool isReturn = biomeId == BiomeIdV6.ReturnValley;
-            uint threshold = isTemp ? 210u : (isJungle ? 175u : (isReturn && forestMask > -0.08f ? 128u : 0u));
+            uint threshold = isTemp ? 245u : (isJungle ? 215u : (isReturn && forestMask > -0.18f ? 175u : 0u));
             if (threshold > 0u && roll <= threshold)
             {
-                float scXZ = 0.90f + ((h >> 24) & 0x0Fu) * 0.028f;
-                float scY = 0.82f + ((h >> 20) & 0x0Fu) * 0.032f;
+                float scXZ = 1.05f + ((h >> 24) & 0x0Fu) * 0.025f;
+                float scY = 0.84f + ((h >> 20) & 0x0Fu) * 0.032f;
                 AddInstanceYaw(ref OutGrass, new float3(x + jx, y - 0.04f, z + jz), yaw, scXZ, scY, scXZ, TerrainGrassArchetypeV6.MeadowGrassPatch, biomeId, 0, wear, TerrainPropPackV6.KindFlagGrass);
             }
         }
@@ -2141,6 +2200,8 @@ namespace BinGames.Sim.TerrainGenV6
         private NativeList<TerrainPropInstance> _tmpScatter;
         private NativeList<TerrainPropInstance> _tmpGrass;
         private NativeList<TerrainPropInstance> _tmpLinear;
+        private NativeList<TerrainPropInstance> _tmpBanks;
+        private NativeList<TerrainPropInstance> _tmpRiverBoulders;
         private NativeArray<MacroZoneV6> _emptyZones;
         private NativeHashMap<long, int2> _emptyBuckets;
         private NativeArray<int> _emptyBucketIndices;
@@ -2157,6 +2218,8 @@ namespace BinGames.Sim.TerrainGenV6
             _tmpScatter = new NativeList<TerrainPropInstance>(128, Allocator.Persistent);
             _tmpGrass = new NativeList<TerrainPropInstance>(256, Allocator.Persistent);
             _tmpLinear = new NativeList<TerrainPropInstance>(96, Allocator.Persistent);
+            _tmpBanks = new NativeList<TerrainPropInstance>(64, Allocator.Persistent);
+            _tmpRiverBoulders = new NativeList<TerrainPropInstance>(80, Allocator.Persistent);
             _emptyZones = new NativeArray<MacroZoneV6>(0, Allocator.Persistent);
             _emptyBuckets = new NativeHashMap<long, int2>(1, Allocator.Persistent);
             _emptyBucketIndices = new NativeArray<int>(0, Allocator.Persistent);
@@ -2269,6 +2332,8 @@ namespace BinGames.Sim.TerrainGenV6
                 OutScatter = _tmpScatter,
                 OutGrass = _tmpGrass,
                 OutLinear = _tmpLinear,
+                OutBanks = _tmpBanks,
+                OutRiverBoulders = _tmpRiverBoulders,
             };
             dsJob.Run();
 
@@ -2282,6 +2347,8 @@ namespace BinGames.Sim.TerrainGenV6
         public int ScatterCount => _tmpScatter.IsCreated ? _tmpScatter.Length : 0;
         public int GrassCount => _tmpGrass.IsCreated ? _tmpGrass.Length : 0;
         public int LinearCount => _tmpLinear.IsCreated ? _tmpLinear.Length : 0;
+        public int BankCount => _tmpBanks.IsCreated ? _tmpBanks.Length : 0;
+        public int RiverBoulderCount => _tmpRiverBoulders.IsCreated ? _tmpRiverBoulders.Length : 0;
 
         public int CopyTrimBytes(byte[] dstBuffer, int dstInstanceOffset, int archetypeFilter = -1) =>
             CopyFilteredBytes(_tmpTrims, dstBuffer, dstInstanceOffset, archetypeFilter);
@@ -2297,6 +2364,12 @@ namespace BinGames.Sim.TerrainGenV6
 
         public int CopyLinearBytes(byte[] dstBuffer, int dstInstanceOffset, int archetypeFilter = -1) =>
             CopyFilteredBytes(_tmpLinear, dstBuffer, dstInstanceOffset, archetypeFilter);
+
+        public int CopyBankBytes(byte[] dstBuffer, int dstInstanceOffset) =>
+            CopyFilteredBytes(_tmpBanks, dstBuffer, dstInstanceOffset, -1);
+
+        public int CopyRiverBoulderBytes(byte[] dstBuffer, int dstInstanceOffset) =>
+            CopyFilteredBytes(_tmpRiverBoulders, dstBuffer, dstInstanceOffset, -1);
 
         /// <summary>将单个 PlannedLandmarkSlot 打包为 32B TerrainPropInstance（使用连续 GroundY 与任意角 YawDegrees）。</summary>
         public static bool WriteLandmarkInstance(
@@ -2387,6 +2460,8 @@ namespace BinGames.Sim.TerrainGenV6
             if (_tmpScatter.IsCreated) _tmpScatter.Dispose();
             if (_tmpGrass.IsCreated) _tmpGrass.Dispose();
             if (_tmpLinear.IsCreated) _tmpLinear.Dispose();
+            if (_tmpBanks.IsCreated) _tmpBanks.Dispose();
+            if (_tmpRiverBoulders.IsCreated) _tmpRiverBoulders.Dispose();
             if (_emptyZones.IsCreated) _emptyZones.Dispose();
             if (_emptyBuckets.IsCreated) _emptyBuckets.Dispose();
             if (_emptyBucketIndices.IsCreated) _emptyBucketIndices.Dispose();

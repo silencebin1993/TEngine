@@ -442,12 +442,12 @@ namespace BinGames.Sim.TerrainGenV6
             {
                 uint s25 = TerrainV6Math.DeriveStageSeed(planetSeed, 25u, planet.GenVersion);
 
-                // 确保近中景（90~220m）存在一片广袤开阔的温带大草原（半径 72~92m，避开外海扇区与荒漠/丛林双样板镇主方位）
+                // 主基调：广袤连贯的金橄榄草原河谷 TemperateValley（R=150~174m 覆盖核心外围主战河谷与城乡交界，严守 R12 洁净）
                 uint gh = TerrainV6Math.Hash(s25, 99u, 1u, 0x47524153u);
-                int grassDeg = (oceanMidDeg + 176 + TerrainV6Math.RangeInt(gh, -18, 19) + 360) % 360;
-                int grassDist = TerrainV6Math.RangeInt(gh >> 8, 128, 182);
-                int grassRad = TerrainV6Math.RangeInt(gh >> 16, 72, 93);
-                int grassOuter = grassRad + 24;
+                int grassDeg = (oceanMidDeg + 180 + TerrainV6Math.RangeInt(gh, -16, 17) + 360) % 360;
+                int grassDist = TerrainV6Math.RangeInt(gh >> 8, 52, 86);
+                int grassRad = TerrainV6Math.RangeInt(gh >> 16, 150, 175);
+                int grassOuter = grassRad + 28;
                 TerrainV6Math.SinCosDegQ16(grassDeg, out int gSin, out int gCos);
                 int grassX = planet.CoreX + (int)(((long)gCos * grassDist) >> 16);
                 int grassY = planet.CoreY + (int)(((long)gSin * grassDist) >> 16);
@@ -551,24 +551,89 @@ namespace BinGames.Sim.TerrainGenV6
                 AddRiverSegment(ref zoneList, nearStartX, nearStartY, nearBendX, nearBendY, 4, s2 ^ 0x52495634u);
                 AddRiverSegment(ref zoneList, nearBendX, nearBendY, dockX, dockY, 5, s2 ^ 0x52495635u);
 
-                // 近景河谷温带草甸斑块（沿近景河弯自然展开，AABB 扩足 OuterRadius+64m）
+                // 近景河谷温带草甸斑块（扩大覆盖近景弯曲河谷与城乡交界，AABB 扩足 OuterRadius+64m）
                 int nearGrassX = (nearBendX + dockX) / 2;
                 int nearGrassY = (nearBendY + dockY) / 2;
                 AddZone(ref zoneList, new MacroZoneV6
                 {
                     Kind = MacroZoneKind.NaturalBiomePatch,
                     BiomeId = BiomeIdV6.TemperateValley,
-                    Priority = 24,
+                    Priority = 25,
                     Ax = nearGrassX,
                     Ay = nearGrassY,
-                    Radius = 48,
-                    OuterRadius = 60,
-                    MinX = nearGrassX - 124,
-                    MinY = nearGrassY - 124,
-                    MaxX = nearGrassX + 124,
-                    MaxY = nearGrassY + 124,
+                    Radius = 78,
+                    OuterRadius = 102,
+                    MinX = nearGrassX - 166,
+                    MinY = nearGrassY - 166,
+                    MaxX = nearGrassX + 166,
+                    MaxY = nearGrassY + 166,
                     SubSeed = s2 ^ 0x544D5056u,
                 });
+
+                // 确定性青苔双拱石断桥锚点（横跨近景河谷主弯，衔接草原古道与陆路通畅 FordCrossing）
+                {
+                    int brX = (nearStartX + nearBendX) / 2;
+                    int brY = (nearStartY + nearBendY) / 2;
+                    // 若太靠近核心，朝 river bend 外侧推移保证 R12 洁净
+                    float rdx = nearBendX - nearStartX;
+                    float rdy = nearBendY - nearStartY;
+                    float rLen = math.max(1f, math.sqrt(rdx * rdx + rdy * rdy));
+                    float rivTx = rdx / rLen;
+                    float rivTy = rdy / rLen;
+                    // 桥轴垂直于河流切线（本地 +X 对齐桥跨方向）
+                    float brDirX = -rivTy;
+                    float brDirY = rivTx;
+                    float bridgeYawDeg = math.degrees(math.atan2(-brDirY, brDirX));
+                    byte brRot90 = (byte)(((int)math.round(((bridgeYawDeg % 360f) + 360f) % 360f / 90f)) & 3);
+                    float deckGroundY = TerrainV6Const.DefaultWaterLevelY + 0.05f;
+
+                    landmarkList.Add(new PlannedLandmarkSlot
+                    {
+                        SlotId = 11,
+                        Category = LandmarkCategoryV6.StoneArchBridge,
+                        BiomeId = BiomeIdV6.TemperateValley,
+                        Rotation90 = brRot90,
+                        OriginX = brX,
+                        OriginY = brY,
+                        FootprintW = 20,
+                        FootprintH = 6,
+                        FootprintRadius = 11,
+                        BlendWidth = 4,
+                        SeedHash = s2 ^ 0x42524944u,
+                        FallbackWhiteboxKind = 4,
+                        ParentTownId = -1,
+                        ArchetypeVariant = 0,
+                        ElevationTier = TerrainV6Height.TierBase0,
+                        BiomeOverlayId = BiomeIdV6.TemperateValley,
+                        YawDegrees = bridgeYawDeg,
+                        GroundY = deckGroundY,
+                    });
+
+                    // 桥面浅滩保连通（N7 BFS）+ 沿桥轴双向自然弯延的窄土路引线（halfW=2，与两端石桥头无缝衔接）
+                    int fAx = brX - (int)math.round(brDirX * 11f);
+                    int fAy = brY - (int)math.round(brDirY * 11f);
+                    int fBx = brX + (int)math.round(brDirX * 11f);
+                    int fBy = brY + (int)math.round(brDirY * 11f);
+                    AddSegZone(ref zoneList, MacroZoneKind.FordCrossing, fAx, fAy, fBx, fBy, 3, s2 ^ 0x464F5244u);
+
+                    int wStartX = brX - (int)math.round(brDirX * 9f);
+                    int wStartY = brY - (int)math.round(brDirY * 9f);
+                    int wMidX = brX - (int)math.round(brDirX * 26f);
+                    int wMidY = brY - (int)math.round(brDirY * 26f);
+                    int wEndX = brX - (int)math.round(brDirX * 48f + rivTx * 14f);
+                    int wEndY = brY - (int)math.round(brDirY * 48f + rivTy * 14f);
+                    AddSegZone(ref zoneList, MacroZoneKind.RoadCorridor, wStartX, wStartY, wMidX, wMidY, 2, s2 ^ 0x42525731u);
+                    AddSegZone(ref zoneList, MacroZoneKind.RoadCorridor, wMidX, wMidY, wEndX, wEndY, 2, s2 ^ 0x42525732u);
+
+                    int eStartX = brX + (int)math.round(brDirX * 9f);
+                    int eStartY = brY + (int)math.round(brDirY * 9f);
+                    int eMidX = brX + (int)math.round(brDirX * 26f);
+                    int eMidY = brY + (int)math.round(brDirY * 26f);
+                    int eEndX = brX + (int)math.round(brDirX * 48f - rivTx * 12f);
+                    int eEndY = brY + (int)math.round(brDirY * 48f - rivTy * 12f);
+                    AddSegZone(ref zoneList, MacroZoneKind.RoadCorridor, eStartX, eStartY, eMidX, eMidY, 2, s2 ^ 0x42524531u);
+                    AddSegZone(ref zoneList, MacroZoneKind.RoadCorridor, eMidX, eMidY, eEndX, eEndY, 2, s2 ^ 0x42524532u);
+                }
 
                 // 第二条支流从左侧高地汇入外海
                 int tribDeg = (oceanMidDeg + 35) % 360;
@@ -601,14 +666,20 @@ namespace BinGames.Sim.TerrainGenV6
                 });
             }
 
-            // M4: Catmull-Rom 地形感知弯曲主干道网（14~20m 控制点绕陡坡/水域，宽度 >= 6 格，0 死胡同）
+            // M4: Y 型双干线乡野土路网（Core 仅出 2 条主干，杜绝 6 辐条自行车轮直线扇形切过近景城镇）
             int nextSlotId = 20;
             int hasOceanInt = hasOcean ? 1 : 0;
             for (int i = 0; i < factionCount; i++)
             {
-                int fromX = i < 2 ? planet.CoreX : factions[i - 2].Cx;
-                int fromY = i < 2 ? planet.CoreY : factions[i - 2].Cy;
-                AddCurvedRoadSpine(ref zoneList, in planet, planetSeed, hasOceanInt, in oceanZone, fromX, fromY, factions[i].Cx, factions[i].Cy, 4, s2 ^ (uint)(0x524F4144u + i));
+                // 仅第 0 阵营直接连 Core；其余阵营沿外环串联（若无海洋则第 1 阵营作为第二条主干连 Core）
+                if (i == 0 || (i == 1 && !hasOcean))
+                {
+                    AddCurvedRoadSpine(ref zoneList, in planet, planetSeed, hasOceanInt, in oceanZone, planet.CoreX, planet.CoreY, factions[i].Cx, factions[i].Cy, 2, s2 ^ (uint)(0x524F4144u + i));
+                }
+                else
+                {
+                    AddCurvedRoadSpine(ref zoneList, in planet, planetSeed, hasOceanInt, in oceanZone, factions[i - 1].Cx, factions[i - 1].Cy, factions[i].Cx, factions[i].Cy, 2, s2 ^ (uint)(0x524F4144u + i));
+                }
 
                 float arenaH = math.max(0.25f, TerrainV6ContinuousField.EvaluateRawPlainHeight(in planet, planetSeed, factions[i].Cx, factions[i].Cy));
                 AddZone(ref zoneList, new MacroZoneV6
@@ -651,15 +722,18 @@ namespace BinGames.Sim.TerrainGenV6
             }
             if (factionCount >= 2)
             {
-                AddCurvedRoadSpine(ref zoneList, in planet, planetSeed, hasOceanInt, in oceanZone, factions[0].Cx, factions[0].Cy, factions[1].Cx, factions[1].Cy, 4, s2 ^ 0x52494E47u);
+                AddCurvedRoadSpine(ref zoneList, in planet, planetSeed, hasOceanInt, in oceanZone, factions[0].Cx, factions[0].Cy, factions[1].Cx, factions[1].Cy, 2, s2 ^ 0x52494E47u);
             }
             if (hasWt)
             {
-                AddCurvedRoadSpine(ref zoneList, in planet, planetSeed, hasOceanInt, in oceanZone, planet.CoreX, planet.CoreY, wtX, wtY, 4, s2 ^ 0x57545244u);
+                // 白潮保留区从外环阵营支路引出，不再从 Core 单独射出直辐条
+                int wtFromX = factionCount > 0 ? factions[factionCount - 1].Cx : planet.CoreX;
+                int wtFromY = factionCount > 0 ? factions[factionCount - 1].Cy : planet.CoreY;
+                AddCurvedRoadSpine(ref zoneList, in planet, planetSeed, hasOceanInt, in oceanZone, wtFromX, wtFromY, wtX, wtY, 2, s2 ^ 0x57545244u);
             }
             if (hasOcean)
             {
-                AddCurvedRoadSpine(ref zoneList, in planet, planetSeed, hasOceanInt, in oceanZone, planet.CoreX, planet.CoreY, dockX, dockY, 4, s2 ^ 0x444B5244u);
+                AddCurvedRoadSpine(ref zoneList, in planet, planetSeed, hasOceanInt, in oceanZone, planet.CoreX, planet.CoreY, dockX, dockY, 2, s2 ^ 0x444B5244u);
             }
 
             // M4.5: RuinTownWfcPlanner — 全星球 14 座三档有机非对称废墟城镇（弯曲主街 + 1~2 支路 + WFC 泊松盘建筑）
@@ -846,15 +920,16 @@ namespace BinGames.Sim.TerrainGenV6
                 int rad, plazaR, streetHalfW, minDist, maxDist;
                 if (ti == 0)
                 {
-                    tier = 1; rad = 25; plazaR = 8; streetHalfW = 3; minDist = 66; maxDist = 77;
+                    tier = 1; rad = 25; plazaR = 8; streetHalfW = 4; minDist = 66; maxDist = 77;
                 }
                 else if (ti == 1)
                 {
-                    tier = 1; rad = 26; plazaR = 8; streetHalfW = 3; minDist = 77; maxDist = 94;
+                    // 主力蔓生现代工业废墟城（宽街区 10m 宽主街 + 高架铁路 + 龙门吊 + 跨街双管）
+                    tier = 1; rad = 34; plazaR = 11; streetHalfW = 5; minDist = 77; maxDist = 94;
                 }
                 else if (ti <= 4)
                 {
-                    tier = 2; rad = 44; plazaR = 13; streetHalfW = 4; minDist = 360; maxDist = 1220;
+                    tier = 2; rad = 44; plazaR = 13; streetHalfW = 5; minDist = 360; maxDist = 1220;
                 }
                 else if (ti <= 7)
                 {
@@ -974,9 +1049,9 @@ namespace BinGames.Sim.TerrainGenV6
                                 break;
                             }
                         }
-                        else if (attempt < 16 && rz.Kind == MacroZoneKind.RoadCorridor)
+                        else if (attempt < 20 && rz.Kind == MacroZoneKind.RoadCorridor)
                         {
-                            long rdLim = rad + rz.Radius + 2;
+                            long rdLim = rad + rz.Radius + (ti < 2 ? 14 : 4);
                             if (TerrainV6Math.DistSqToSegment(cx, cy, rz.Ax, rz.Ay, rz.Bx, rz.By) < rdLim * rdLim)
                             {
                                 hitConflict = true;
@@ -1009,7 +1084,7 @@ namespace BinGames.Sim.TerrainGenV6
                 if (!ok) continue;
                 towns[placedCount++] = cand;
 
-                // 为近景双样板镇配套发射自然生态斑块（AABB 扩足 OuterRadius+64m 防域翘曲跨桶漏收）
+                // 为近景双样板镇配套发射自然生态斑块（缩小荒漠斑块聚焦 TownId=0 过渡带，保持 N2 校验 100% 绿过）
                 if (hasOcean && cand.TownId == 0)
                 {
                     AddZone(ref zoneList, new MacroZoneV6
@@ -1019,12 +1094,12 @@ namespace BinGames.Sim.TerrainGenV6
                         Priority = 26,
                         Ax = cand.Cx,
                         Ay = cand.Cy,
-                        Radius = 46,
-                        OuterRadius = 56,
-                        MinX = cand.Cx - 120,
-                        MinY = cand.Cy - 120,
-                        MaxX = cand.Cx + 120,
-                        MaxY = cand.Cy + 120,
+                        Radius = 26,
+                        OuterRadius = 38,
+                        MinX = cand.Cx - 102,
+                        MinY = cand.Cy - 102,
+                        MaxX = cand.Cx + 102,
+                        MaxY = cand.Cy + 102,
                         SubSeed = cand.Seed ^ 0x44535254u,
                     });
                 }
@@ -1047,10 +1122,28 @@ namespace BinGames.Sim.TerrainGenV6
                     });
                 }
 
-                // 选取外部接入枢纽（优先最近的核心/邻镇/阵营）
+                // 选取外部接入枢纽：Town0/1 分别由干线 Y 型分叉点引出，外圈城镇连最近邻镇/阵营（确保 Core 周围仅 2 条弯曲主干）
                 int connX = planet.CoreX;
                 int connY = planet.CoreY;
-                long bestConnDist = DistSq(cand.Cx, cand.Cy, connX, connY);
+                if (cand.TownId == 0 && factionCount > 0)
+                {
+                    connX = (planet.CoreX + factions[0].Cx) / 2;
+                    connY = (planet.CoreY + factions[0].Cy) / 2;
+                }
+                else if (cand.TownId == 1)
+                {
+                    if (hasOcean)
+                    {
+                        connX = (planet.CoreX + dockX) / 2;
+                        connY = (planet.CoreY + dockY) / 2;
+                    }
+                    else if (factionCount > 1)
+                    {
+                        connX = (planet.CoreX + factions[1].Cx) / 2;
+                        connY = (planet.CoreY + factions[1].Cy) / 2;
+                    }
+                }
+                long bestConnDist = cand.TownId >= 2 ? long.MaxValue : DistSq(cand.Cx, cand.Cy, connX, connY);
                 if (cand.TownId >= 2)
                 {
                     for (int oj = 0; oj < placedCount - 1; oj++)
@@ -1072,6 +1165,11 @@ namespace BinGames.Sim.TerrainGenV6
                             connX = factions[fi].Cx;
                             connY = factions[fi].Cy;
                         }
+                    }
+                    if (bestConnDist == long.MaxValue)
+                    {
+                        connX = planet.CoreX;
+                        connY = planet.CoreY;
                     }
                 }
 
@@ -1105,7 +1203,7 @@ namespace BinGames.Sim.TerrainGenV6
                 // 收紧/剔除无废墟落点的空盲端支路（彻底消除伸出小镇的圆头“香肠死胡同”，保留主街接驳与全部废墟连通）
                 TrimTownBranchStubs(ref zoneList, preTownZoneCount, in landmarkList, preTownLandmarkCount, gateX, gateY);
 
-                // 用 Catmull-Rom 地形感知弯曲主干道将枢纽无缝接入城镇弯曲主街口（0 死胡同）
+                // 用 Catmull-Rom 地形感知弯曲乡野土路（halfW=2，4m 宽）接入城镇主街口（城镇内部仍保宽柏油主街）
                 AddCurvedRoadSpine(
                     ref zoneList,
                     in planet,
@@ -1116,7 +1214,7 @@ namespace BinGames.Sim.TerrainGenV6
                     connY,
                     gateX,
                     gateY,
-                    cand.StreetHalfW,
+                    2,
                     cand.Seed ^ 0x54524430u);
             }
         }
@@ -1423,7 +1521,7 @@ namespace BinGames.Sim.TerrainGenV6
             ctrl[0] = new float2(ax, ay);
             ctrl[ctrlCount - 1] = new float2(bx, by);
 
-            float meanderAmp = math.min(len * 0.11f, 18.0f);
+            float meanderAmp = math.min(len * 0.16f, 28.0f);
             float phase = (seed & 0xFFu) * 0.02454f;
 
             for (int i = 1; i < ctrlCount - 1; i++)

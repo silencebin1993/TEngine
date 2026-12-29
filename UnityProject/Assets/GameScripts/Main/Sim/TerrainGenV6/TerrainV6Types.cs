@@ -84,6 +84,24 @@ namespace BinGames.Sim.TerrainGenV6
         public const byte RuinBlockLarge = 7;
         public const byte RuinBlockMedium = 8;
         public const byte RuinBlockSmall = 9;
+        public const byte StoneArchBridge = 10;
+        public const byte UrbanViaduct = 11;
+        public const byte UrbanGantryCrane = 12;
+        public const byte UrbanPipeBridge = 13;
+    }
+
+    /// <summary>英雄级结构与伴生垂藤/河岸断坎/圆石原型编号（对应独立间接桶 26..33）。</summary>
+    public static class TerrainHeroArchetypeV6
+    {
+        public const ushort StoneArchBridge = 0;   // 桶 26
+        public const ushort EarthRiverBank = 1;    // 桶 27
+        public const ushort UrbanViaductSpan = 2;  // 桶 28
+        public const ushort UrbanGantryCrane = 3;  // 桶 29
+        public const ushort UrbanPipeBridge = 4;   // 桶 30
+        public const ushort UrbanOvergrowthA = 5;  // 桶 31
+        public const ushort UrbanOvergrowthB = 6;  // 桶 32
+        public const ushort RiverBoulder = 7;      // 桶 33
+        public const int Count = 8;
     }
 
     /// <summary>自然风化岩石/岩脊原型编号（复用桶 0..6 槽位，对应 AuxMeta 低 16 位）。</summary>
@@ -158,6 +176,7 @@ namespace BinGames.Sim.TerrainGenV6
         public const byte KindFlagLandmark = 3;
         public const byte KindFlagGrass = 4;
         public const byte KindFlagLinear = 5;
+        public const byte KindFlagHero = 6;
 
         public static uint PackVisual(byte biomeId, byte variant, byte wearSeed, byte fogFlags = 255)
         {

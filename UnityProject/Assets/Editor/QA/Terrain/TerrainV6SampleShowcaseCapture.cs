@@ -362,6 +362,80 @@ namespace BinGames.Editor.QA.Terrain
                     cam.fieldOfView = 38f;
                 }
 
+                // ── 新写实金橄榄草原河谷 × 蔓生现代工业废墟城 专项验收（G:/AI-Work/Output/terrain-pcg-showcase/urban-prairie/） ──
+                string upDir = Path.Combine(OutputDir, "urban-prairie");
+                Directory.CreateDirectory(upDir);
+                try
+                {
+                    // 1. up_01：主力蔓生工业废墟城（TownId=1）宽柏油街 + 2~3层大楼 + 垂藤 + 高架铁轨桥 + 龙门吊 + 跨街双管道（避开高架背挡立面，对齐 img_01）
+                    cam.orthographic = false;
+                    cam.fieldOfView = 38f;
+                    Vector3 urbanLook = town1Pos;
+                    Vector3 urbanCamOff = new Vector3(26f, 16.5f, -30f);
+                    if (presenter.TryFindUrbanViaduct(1, out PlannedLandmarkSlot viaductSlot))
+                    {
+                        float vy = SampleRenderGroundY(presenter, viaductSlot.OriginX, viaductSlot.OriginY);
+                        Vector3 vPos = new Vector3(viaductSlot.OriginX, vy, viaductSlot.OriginY);
+                        float vRad = (viaductSlot.Rotation90 * 90f) * Mathf.Deg2Rad;
+                        Vector3 vFwd = new Vector3(Mathf.Cos(vRad), 0f, Mathf.Sin(vRad));
+                        Vector3 vSide = new Vector3(-vFwd.z, 0f, vFwd.x);
+                        urbanLook = Vector3.Lerp(town1Pos, vPos, 0.35f);
+                        urbanLook.y = SampleRenderGroundY(presenter, urbanLook.x, urbanLook.z);
+                        // 从高架桥侧前方斜望主街，同时露齐大楼立面、高架、龙门吊与跨街双管道
+                        urbanCamOff = vSide * 26f - vFwd * 22f + new Vector3(0f, 16.5f, 0f);
+                    }
+                    else if (presenter.TryFindTownCenter(1, out PlannedLandmarkSlot town1Slot))
+                    {
+                        urbanLook = new Vector3(town1Slot.OriginX, SampleRenderGroundY(presenter, town1Slot.OriginX, town1Slot.OriginY), town1Slot.OriginY);
+                    }
+                    SyncAndApplyDay(presenter, sun, cam, urbanLook, true, viewRadius: 6);
+                    totalMagenta += CaptureViewRaw(cam, rt, readTex, urbanLook + new Vector3(0f, 2.0f, 0f),
+                        urbanLook + urbanCamOff,
+                        Path.Combine(upDir, "up_01_overgrown_urban_street.png"), presenter, out _);
+
+                    // 2. up_02：青苔双拱石断桥 + 落石 + 辫状鹅卵石浅河 + 陡峭黄土河岸（对齐 img_08 3/4 斜俯视）
+                    Vector3 bridgeLook = seamLakeLook;
+                    Vector3 bridgeCamOff = new Vector3(-24f, 16f, -26f);
+                    Vector3 bridgeRiverTangent = new Vector3(0f, 0f, 1f);
+                    if (presenter.TryFindStoneArchBridge(out PlannedLandmarkSlot bridgeSlot))
+                    {
+                        float by = Mathf.Max(SampleRenderGroundY(presenter, bridgeSlot.OriginX, bridgeSlot.OriginY), TerrainV6Const.DefaultWaterLevelY);
+                        bridgeLook = new Vector3(bridgeSlot.OriginX, by, bridgeSlot.OriginY);
+                        float rad = (bridgeSlot.Rotation90 * 90f) * Mathf.Deg2Rad;
+                        Vector3 bridgeFwd = new Vector3(Mathf.Cos(rad), 0f, Mathf.Sin(rad));
+                        Vector3 bridgeSide = new Vector3(-bridgeFwd.z, 0f, bridgeFwd.x);
+                        bridgeRiverTangent = bridgeSide;
+                        bridgeCamOff = (-bridgeFwd * 18f + bridgeSide * 22f) + new Vector3(0f, 16.5f, 0f);
+                    }
+                    SyncAndApplyDay(presenter, sun, cam, bridgeLook, true, viewRadius: 6);
+                    totalMagenta += CaptureViewRaw(cam, rt, readTex, bridgeLook + new Vector3(0f, 1.2f, 0f),
+                        bridgeLook + bridgeCamOff,
+                        Path.Combine(upDir, "up_02_stone_arch_bridge_river.png"), presenter, out _);
+
+                    // 3. up_03：中高空 45°~55° 战略俯瞰“蔓生工业废墟城 ↔ 道路衔接 ↔ 草原河谷与石拱断桥”
+                    Vector3 panLook = Vector3.Lerp(urbanLook, bridgeLook, 0.35f);
+                    panLook.y = SampleRenderGroundY(presenter, panLook.x, panLook.z);
+                    SyncAndApplyDay(presenter, sun, cam, panLook, true, viewRadius: 7);
+                    totalMagenta += CaptureViewRaw(cam, rt, readTex, panLook,
+                        panLook + new Vector3(-56f, 64f, -58f),
+                        Path.Combine(upDir, "up_03_town_to_prairie_panorama.png"), presenter, out _);
+
+                    // 4. up_04：近景肉鸽视角锚定真实弯曲主河谷段（带鹅卵石浅滩 + 金橄榄牧草毯 + 灰白圆石，避开小圆池塘）
+                    cam.orthographic = true;
+                    cam.orthographicSize = 11.5f;
+                    Vector3 prairieBase = bridgeLook + bridgeRiverTangent * 22f;
+                    Vector3 prairieLook = LocateRiverbankPebbleSpot(plan, presenter, prairieBase);
+                    SyncAndApplyDay(presenter, sun, cam, prairieLook, true, viewRadius: 5);
+                    totalMagenta += CaptureViewRaw(cam, rt, readTex, prairieLook,
+                        prairieLook + new Vector3(-34f, 40f, -34f),
+                        Path.Combine(upDir, "up_04_prairie_valley_closeup.png"), presenter, out _);
+                }
+                finally
+                {
+                    cam.orthographic = false;
+                    cam.fieldOfView = 38f;
+                }
+
                 // 切回原点汇总基准统计
                 SyncAndApplyDay(presenter, sun, cam, startLook, true);
 
@@ -370,6 +444,7 @@ namespace BinGames.Editor.QA.Terrain
                               $"  \"shots_count\": 12,\n" +
                               $"  \"dual_cam_shots_count\": 9,\n" +
                               $"  \"sudden_strike_shots_count\": 4,\n" +
+                              $"  \"urban_prairie_shots_count\": 4,\n" +
                               $"  \"active_chunks\": {presenter.ActiveChunkCount},\n" +
                               $"  \"active_buckets\": {presenter.Renderer.ActiveBucketCount},\n" +
                               $"  \"trim_instances\": {presenter.LastTrimInstanceCount},\n" +

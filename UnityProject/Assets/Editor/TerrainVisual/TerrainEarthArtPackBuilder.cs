@@ -109,6 +109,16 @@ namespace BinGames.Editor.TerrainVisual
             "env_earth_prop_battle_wreck.fbx",
         };
 
+        // 桶 26..33：金橄榄草原河谷 × 蔓生现代工业废墟城直连特色网格
+        private const string StoneArchBridgePath = EarthRoot + "/Ruins/env_earth_arch_stone_bridge.fbx";
+        private const string EarthRiverBankPath = EarthRoot + "/Cliffs/env_earth_arch_earth_bank.fbx";
+        private const string UrbanViaductSpanPath = EarthRoot + "/Ruins/env_earth_urban_viaduct_span.fbx";
+        private const string UrbanGantryCranePath = EarthRoot + "/Ruins/env_earth_urban_gantry_crane.fbx";
+        private const string UrbanPipeBridgePath = EarthRoot + "/Ruins/env_earth_urban_pipe_bridge.fbx";
+        private const string UrbanOvergrowthAPath = EarthRoot + "/Props/env_earth_urban_ruin_overgrowth_a.fbx";
+        private const string UrbanOvergrowthBPath = EarthRoot + "/Props/env_earth_urban_ruin_overgrowth_b.fbx";
+        private const string RiverBoulderPath = EarthRoot + "/Cliffs/env_earth_prop_river_boulder.fbx";
+
         [MenuItem("QA/Terrain/打包地球正式地形总包 (PlanetArtPack)", false, 312)]
         public static void BuildFromMenu()
         {
@@ -427,6 +437,21 @@ namespace BinGames.Editor.TerrainVisual
             Mesh[] grassMeshes = LoadFirstMeshesFromPaths(grassPaths, log);
             Mesh[] linearMeshes = LoadFirstMeshesFromPaths(linearPaths, log);
 
+            // 6.5 载入桶 26..33 的 8 个草原河谷 × 蔓生工业城直连网格
+            string[] heroPaths =
+            {
+                StoneArchBridgePath,
+                EarthRiverBankPath,
+                UrbanViaductSpanPath,
+                UrbanGantryCranePath,
+                UrbanPipeBridgePath,
+                UrbanOvergrowthAPath,
+                UrbanOvergrowthBPath,
+                RiverBoulderPath,
+            };
+            Mesh[] heroMeshes = LoadFirstMeshesFromPaths(heroPaths, log);
+            int heroOkCount = CountNonNull(heroMeshes);
+
             // 7. 读取废墟碰撞圆（优先 terrain_catalog.json，其次 env_earth_ruin_colliders.json，最后硬编码兜底）
             Dictionary<string, Vector3[]> ruinCircles = LoadRuinColliders(EarthRoot + "/Ruins/env_earth_ruin_colliders.json", catalogData);
 
@@ -496,6 +521,14 @@ namespace BinGames.Editor.TerrainVisual
             pack.ScatterArchetypeMeshes = propMeshes;
             pack.GrassArchetypeMeshes = grassMeshes;
             pack.LinearArchetypeMeshes = linearMeshes;
+            pack.StoneArchBridgeMesh = heroMeshes[0];
+            pack.EarthRiverBankMesh = heroMeshes[1];
+            pack.UrbanViaductSpanMesh = heroMeshes[2];
+            pack.UrbanGantryCraneMesh = heroMeshes[3];
+            pack.UrbanPipeBridgeMesh = heroMeshes[4];
+            pack.UrbanOvergrowthAMesh = heroMeshes[5];
+            pack.UrbanOvergrowthBMesh = heroMeshes[6];
+            pack.RiverBoulderMesh = heroMeshes[7];
             pack.DecalAtlasMaterial = decalMat;
             pack.DecalQuadMesh = decalQuad;
             pack.Landmarks = lmCatalog;
@@ -504,7 +537,7 @@ namespace BinGames.Editor.TerrainVisual
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
 
-            summary = $"[TerrainEarthArtPackBuilder] PASS | slices={builtA}/{builtN} | detail={builtDA}/{builtDN} | macro={(hasMacroGeo ? "OK" : "MISSING")} | cliffs={CountNonNull(cliffMeshes)}/7 | ruins={CountNonNull(ruinMeshes)}/4 | props={CountNonNull(propMeshes)}/8 | grass={CountNonNull(grassMeshes)}/2 | linear={CountNonNull(linearMeshes)}/4 | artPack={ArtPackPath}" +
+            summary = $"[TerrainEarthArtPackBuilder] PASS | slices={builtA}/{builtN} | detail={builtDA}/{builtDN} | macro={(hasMacroGeo ? "OK" : "MISSING")} | cliffs={CountNonNull(cliffMeshes)}/7 | ruins={CountNonNull(ruinMeshes)}/4 | props={CountNonNull(propMeshes)}/8 | grass={CountNonNull(grassMeshes)}/2 | linear={CountNonNull(linearMeshes)}/4 | hero={heroOkCount}/8 | artPack={ArtPackPath}" +
                       (log.Count > 0 ? "\nWarnings:\n - " + string.Join("\n - ", log) : string.Empty);
             return true;
         }

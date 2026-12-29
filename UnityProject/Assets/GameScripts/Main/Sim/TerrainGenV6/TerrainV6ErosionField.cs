@@ -1096,12 +1096,38 @@ namespace BinGames.Sim.TerrainGenV6
             }
             if (riverDepthMax > 0f)
             {
-                // 二段冲刷河滩：缓漫滩鹅卵石台地 + 平滑入水河床，叠加微量卵石沙洲起伏
-                float shelfT = TerrainV6FastNoise.Smoothstep(0.0f, 0.44f, riverDepthMax);
-                float chanT = TerrainV6FastNoise.Smoothstep(0.38f, 1.0f, riverDepthMax);
+                // 陡峭冲刷黄土河岸 (1.6~2.6m 侵蚀阶坎) + 拓宽辫状鹅卵石浅河谷（局部沙洲微露水面分出 2~3 股浅溪，绝不堵死船坞海路）
+                float outerLip = TerrainV6FastNoise.QuinticSmoothstep(0.04f, 0.28f, riverDepthMax);
+                float chanT = TerrainV6FastNoise.Smoothstep(0.24f, 0.92f, riverDepthMax);
                 float barRipple = TerrainV6FastNoise.OpenSimplex2S(seed + 449, wx * 0.14f, wz * 0.14f) * 0.12f;
-                float targetRiverBed = math.lerp(waterY + 0.26f + barRipple, -1.58f, chanT);
-                h = math.lerp(h, math.min(h, targetRiverBed), math.max(shelfT * 0.74f, chanT));
+
+                // 辫状沙洲隆起（仅在内陆近中景浅河谷中心 distCore < 130m 生效，远离岸肩 >=1.5m 与船坞通航主水道，确保 ShoreShoulder 零误淹）
+                float dCore = math.length(new float2(wx - planet.CoreX, wz - planet.CoreY));
+                float navSafeMask = 1.0f - TerrainV6FastNoise.Smoothstep(115.0f, 132.0f, dCore);
+                float braidAllow = TerrainV6FastNoise.Smoothstep(0.42f, 0.72f, riverDepthMax)
+                                   * navSafeMask
+                                   * (1.0f - oceanBlend)
+                                   * (1.0f - townBlendMax)
+                                   * (1.0f - padBlendMax);
+                float barMask = 0f;
+                if (braidAllow > 0.02f)
+                {
+                    float bn = TerrainV6FastNoise.OpenSimplex2S(seed + 457, wx * 0.085f, wz * 0.085f);
+                    float b2 = TerrainV6FastNoise.OpenSimplex2S(seed + 463, wx * 0.19f, wz * 0.19f) * 0.35f;
+                    float threadCut = math.saturate(math.abs(TerrainV6FastNoise.OpenSimplex2S(seed + 479, wx * 0.065f, wz * 0.065f)) * 2.1f);
+                    barMask = TerrainV6FastNoise.Smoothstep(0.24f, 0.56f, bn + b2) * threadCut * braidAllow;
+                }
+
+                float bankFloor = math.min(h - 0.15f, waterY + 0.30f + barRipple);
+                float targetRiverBed = math.lerp(bankFloor, -1.32f, chanT);
+                if (barMask > 0.01f)
+                {
+                    float islandTop = waterY + math.lerp(0.14f, 0.30f, barMask);
+                    targetRiverBed = math.lerp(targetRiverBed, islandTop, barMask * 0.88f);
+                }
+                // 保持陡峭冲刷岸壁阶感（外缘 0.04..0.28 快速落至鹅卵石滩，平滑过渡无硬跳变误淹岸肩）
+                float carveStrength = math.max(outerLip * 0.90f, chanT);
+                h = math.lerp(h, math.min(h, targetRiverBed), carveStrength);
             }
             if (startOasisDepth > 0f)
             {

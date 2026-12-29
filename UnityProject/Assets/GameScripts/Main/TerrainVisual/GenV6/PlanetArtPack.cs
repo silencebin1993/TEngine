@@ -179,6 +179,16 @@ namespace BinGames.TerrainVisual.GenV6
         /// <summary>线性战地套件原型网格（0=road_barrier, 1=stone_wall, 2=sandbag_fence, 3=battle_wreck）。</summary>
         public Mesh[] LinearArchetypeMeshes = Array.Empty<Mesh>();
 
+        [Header("英雄级废墟城市/草原河谷结构网格（桶 26..33，可空安全降级）")]
+        public Mesh StoneArchBridgeMesh;
+        public Mesh EarthRiverBankMesh;
+        public Mesh UrbanViaductSpanMesh;
+        public Mesh UrbanGantryCraneMesh;
+        public Mesh UrbanPipeBridgeMesh;
+        public Mesh UrbanOvergrowthAMesh;
+        public Mesh UrbanOvergrowthBMesh;
+        public Mesh RiverBoulderMesh;
+
         public Material DecalAtlasMaterial;
         public Mesh DecalQuadMesh;
 
@@ -448,6 +458,56 @@ namespace BinGames.TerrainVisual.GenV6
             mesh = _pack?.Whitebox?.WhiteboxBlockMesh;
             material = _pack?.Whitebox?.WhiteboxTrimMaterial;
             return false;
+        }
+
+        /// <summary>按桶 26..33 英雄下标 (0..7) 解析直连网格与材质（缺失时安全返回 false 降级跳过）。</summary>
+        public bool TryResolveHeroArchetype(int heroIndex, out Mesh mesh, out Material material)
+        {
+            mesh = null;
+            material = null;
+            if (Mode == TerrainVisualMode.Whitebox || _pack == null) return false;
+
+            switch (heroIndex)
+            {
+                case 0: // StoneArchBridge (26)
+                    mesh = _pack.StoneArchBridgeMesh;
+                    material = _pack.RuinStampMaterial;
+                    break;
+                case 1: // EarthRiverBank (27)
+                    mesh = _pack.EarthRiverBankMesh;
+                    material = _pack.CliffTrimMaterial;
+                    break;
+                case 2: // UrbanViaductSpan (28)
+                    mesh = _pack.UrbanViaductSpanMesh;
+                    material = _pack.RuinStampMaterial;
+                    break;
+                case 3: // UrbanGantryCrane (29)
+                    mesh = _pack.UrbanGantryCraneMesh;
+                    material = _pack.RuinStampMaterial;
+                    break;
+                case 4: // UrbanPipeBridge (30)
+                    mesh = _pack.UrbanPipeBridgeMesh;
+                    material = _pack.RuinStampMaterial;
+                    break;
+                case 5: // UrbanOvergrowthA (31)
+                    mesh = _pack.UrbanOvergrowthAMesh;
+                    material = IsUrpCompatibleMaterial(_pack.FoliageAlphaMaterial)
+                        ? _pack.FoliageAlphaMaterial
+                        : _pack.FoliageIndirectMaterial;
+                    break;
+                case 6: // UrbanOvergrowthB (32)
+                    mesh = _pack.UrbanOvergrowthBMesh;
+                    material = IsUrpCompatibleMaterial(_pack.FoliageAlphaMaterial)
+                        ? _pack.FoliageAlphaMaterial
+                        : _pack.FoliageIndirectMaterial;
+                    break;
+                case 7: // RiverBoulder (33)
+                    mesh = _pack.RiverBoulderMesh;
+                    material = _pack.CliffTrimMaterial;
+                    break;
+            }
+
+            return mesh != null && IsUrpCompatibleMaterial(material);
         }
 
         /// <summary>解析 4x2 贴地印花图集间接合批网格与材质。</summary>
