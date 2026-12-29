@@ -2466,7 +2466,15 @@ namespace BinGames.Sim.Combat
         /// 区域颜色取它挂的第一个有外观的状态位的颜色（与头顶图标同源，fg.TbStatusTag）；空数组 = 一律用阵营色。</summary>
         public void PrepareEffects(NativeList<CombatInstance> effects, double2 origin, NativeArray<float2> statusVisuals)
         {
-            var job = new CombatEffectsRenderJob { D = _d, Effects = effects, Origin = origin, Visuals = statusVisuals };
+            var job = new CombatEffectsRenderJob
+            {
+                D = _d,
+                Effects = effects,
+                Origin = origin,
+                Visuals = statusVisuals,
+                HidePitDiscs = CombatKernelPresentationFlags.PlHidePitDiscs ? (byte)1 : (byte)0,
+                HideGroundPatches = CombatKernelPresentationFlags.PlHideGroundPatches ? (byte)1 : (byte)0,
+            };
             job.Run();
         }
 
@@ -4976,7 +4984,7 @@ namespace BinGames.Sim.Combat
         }
     }
 
-    /// <summary>FG2-FW-02：区域与无人机的渲染缓冲（Burst）。B = (半径, 剩余比例, 阵营, 种类 20 = 区域 / 21 = 无人机)。</summary>
+    /// <summary>PL-TER-09 / PL-LIQ-03a 表现层渲染过滤开关（由托管侧调度 Job 时透传进 Burst Job，禁止在 Burst 内直接读取非 readonly 静态字段）。</summary>
     public static class CombatKernelPresentationFlags
     {
         /// <summary>PL-TER-09：隐藏内核熔坑圆片（默认 false）。</summary>
@@ -4985,6 +4993,7 @@ namespace BinGames.Sim.Combat
         public static bool PlHideGroundPatches;
     }
 
+    /// <summary>FG2-FW-02：区域与无人机的渲染缓冲（Burst）。B = (半径, 剩余比例, 阵营, 种类 20 = 区域 / 21 = 无人机)。</summary>
     [BurstCompile(CompileSynchronously = true)]
     internal struct CombatEffectsRenderJob : IJob
     {
@@ -4992,6 +5001,8 @@ namespace BinGames.Sim.Combat
         public NativeList<CombatInstance> Effects;
         public double2 Origin;
         [ReadOnly] public NativeArray<float2> Visuals;
+        public byte HidePitDiscs;
+        public byte HideGroundPatches;
 
         private static int FactionColor(CombatFaction f) =>
             f == CombatFaction.Player ? CombatConst.EffectFriendColor : f == CombatFaction.Hostile ? CombatConst.EffectFoeColor : CombatConst.EffectNeutralColor;
@@ -5057,7 +5068,7 @@ namespace BinGames.Sim.Combat
                 }
             }
             // EMG4-TER-01（FGR-EMG-152）：熔坑——近黑网格圆片（占位外观，美术阶段替换；与区域同一次绘制调用），外圈满 = 长期存在。
-            if (!CombatKernelPresentationFlags.PlHidePitDiscs)
+            if (HidePitDiscs == 0)
             for (int p = 0; p < D.Pits.Length; p++)
             {
                 EmgPit pit = D.Pits[p];
@@ -5096,7 +5107,7 @@ namespace BinGames.Sim.Combat
                     continue;
                 }
                 EmgMatter mt = D.EmgMatters[pz.Matter];
-                if (CombatKernelPresentationFlags.PlHideGroundPatches && mt.Layer == 0) continue;
+                if (HideGroundPatches != 0 && mt.Layer == 0) continue;
                 double2 p = pz.Pos - Origin;
                 float leftP = (pz.PFlags & EmgMatterConst.FlagWorld) != 0 ? 1f : (float)math.saturate((pz.Until - now) / math.max(0.001, pz.Until - pz.Born));
                 Effects.Add(new CombatInstance

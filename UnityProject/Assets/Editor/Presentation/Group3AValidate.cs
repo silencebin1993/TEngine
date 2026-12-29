@@ -55,9 +55,53 @@ namespace GameLogic.EditorTools
             Expect(scars.ActiveCount == 0, "战痕清除后 0.6s 完全淡出归零");
 
             bool prevPit = CombatKernelPresentationFlags.PlHidePitDiscs;
-            CombatKernelPresentationFlags.PlHidePitDiscs = false;
-            Expect(!CombatKernelPresentationFlags.PlHidePitDiscs, "PlHidePitDiscs 默认关且可安全复位");
-            CombatKernelPresentationFlags.PlHidePitDiscs = prevPit;
+            bool prevPatch = CombatKernelPresentationFlags.PlHideGroundPatches;
+            var cfg = CombatConfig.Default;
+            cfg.EmgPatchOn = 1;
+            cfg.EmgPatchCapacity = EmgMatterConst.DefaultCapacity;
+            cfg.EmgPatchSpawnPerStep = EmgMatterConst.DefaultSpawnPerStep;
+            var matters = new EmgMatter[EmgMatterConst.Count + 1];
+            for (int m = 1; m <= EmgMatterConst.Count; m++)
+            {
+                matters[m] = new EmgMatter
+                {
+                    Life = 10f,
+                    Layer = m == EmgMatterConst.Smoke ? EmgMatterConst.LayerGas : EmgMatterConst.LayerGround,
+                    CoatBit = -1,
+                    Quota = 64,
+                    Color = 0xFFFFFF,
+                };
+            }
+            var effects = new NativeList<CombatInstance>(8, Allocator.TempJob);
+            using var kernel = new CombatKernel(in cfg, 8);
+            try
+            {
+                CombatKernelPresentationFlags.PlHidePitDiscs = false;
+                CombatKernelPresentationFlags.PlHideGroundPatches = false;
+                Expect(!CombatKernelPresentationFlags.PlHidePitDiscs && !CombatKernelPresentationFlags.PlHideGroundPatches,
+                    "PlHidePitDiscs 与 PlHideGroundPatches 默认关且可安全复位");
+
+                bool tableOk = kernel.SetMatters(matters);
+                bool oilOk = kernel.SpawnPatch(EmgMatterConst.Oil, new double2(1.0, 1.0), 1.2f, 1f, 5f);
+                bool smokeOk = kernel.SpawnPatch(EmgMatterConst.Smoke, new double2(4.0, 1.0), 1.2f, 1f, 5f);
+
+                kernel.PrepareEffects(effects, double2.zero);
+                int countAll = effects.Length;
+
+                CombatKernelPresentationFlags.PlHideGroundPatches = true;
+                CombatKernelPresentationFlags.PlHidePitDiscs = true;
+                kernel.PrepareEffects(effects, double2.zero);
+                int countFiltered = effects.Length;
+
+                Expect(tableOk && oilOk && smokeOk && countAll == 2 && countFiltered == 1,
+                    $"CombatEffectsRenderJob Burst 透传开关生效（未隐藏={countAll}, 隐藏地面斑块后={countFiltered}）");
+            }
+            finally
+            {
+                effects.Dispose();
+                CombatKernelPresentationFlags.PlHidePitDiscs = prevPit;
+                CombatKernelPresentationFlags.PlHideGroundPatches = prevPatch;
+            }
         }
 
         public static void FogSoftEdge()
