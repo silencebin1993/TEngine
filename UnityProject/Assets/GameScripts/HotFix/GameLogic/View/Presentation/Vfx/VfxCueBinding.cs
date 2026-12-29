@@ -157,10 +157,36 @@ namespace GameLogic.View.Presentation.Vfx
         private static readonly Dictionary<string, string> CarrierPrefabs = BuildCarrierMap();
         private static readonly Dictionary<string, string> LogisticsPrefabs = BuildLogisticsMap();
 
-        private const int MaxPooledPerBucket = 8;
+        private const int MaxPooledPerBucket = 32;
         private const int ActiveMapSize = 1024; // 2 的幂，开放寻址零 GC 查找
         private const int ActiveMapMask = ActiveMapSize - 1;
         private const string PoolRootName = "[VfxPool]";
+        private static readonly int FlashAlphaScalePropId = Shader.PropertyToID("_FlashAlphaScale");
+        private static readonly MaterialPropertyBlock SharedFlashMpb = new MaterialPropertyBlock();
+
+        private readonly struct FlashLightSpec
+        {
+            public readonly Color Color;
+            public readonly float Intensity;
+            public readonly float Range;
+            public readonly float Duration;
+            public readonly int Priority;
+            public readonly float HeightOffset;
+            public readonly bool Enabled;
+
+            public FlashLightSpec(Color color, float intensity, float range, float duration, int priority, float heightOffset)
+            {
+                Color = color;
+                Intensity = intensity;
+                Range = range;
+                Duration = duration;
+                Priority = priority;
+                HeightOffset = heightOffset;
+                Enabled = true;
+            }
+        }
+
+        private static readonly FlashLightSpec[] FlashLightByRecipe = BuildFlashLightTable();
 
         private sealed class VisualNode
         {
@@ -168,6 +194,7 @@ namespace GameLogic.View.Presentation.Vfx
             public GameObject Go;
             public Transform Transform;
             public ParticleSystem[] Systems;
+            public Renderer[] FlashScaleRenderers;
             public ParticleSystemGradientMode[] ColorModes;
             public Color[] BaseColorMin;
             public Color[] BaseColorMax;
@@ -267,6 +294,7 @@ namespace GameLogic.View.Presentation.Vfx
             if (VfxPool.OnCleared == HandlePoolCleared) VfxPool.OnCleared = null;
             Array.Clear(ClaimedMoments, 0, ClaimedMoments.Length);
             VfxPool.Clear();
+            TransientExplosionLightPool.Clear();
             DestroyAllVisualNodes();
             ReleaseAllPrefabs();
         }
@@ -658,6 +686,7 @@ namespace GameLogic.View.Presentation.Vfx
             if (InsertActiveHandle(instance.Handle, node))
             {
                 _activeVisualCount++;
+                TrySpawnFlashLight(rid, node.Transform.position, scale, instance.AlphaScale);
             }
             else
             {
@@ -680,6 +709,7 @@ namespace GameLogic.View.Presentation.Vfx
 
         private static void HandlePoolCleared()
         {
+            TransientExplosionLightPool.Clear();
             if (_activeVisualCount <= 0)
             {
                 return;
@@ -803,12 +833,29 @@ namespace GameLogic.View.Presentation.Vfx
                 }
             }
 
+            Renderer[] allRenderers = inst.GetComponentsInChildren<Renderer>(true);
+            var flashRendererList = new List<Renderer>(allRenderers.Length);
+            for (int i = 0; i < allRenderers.Length; i++)
+            {
+                Renderer r = allRenderers[i];
+                if (r == null || r is ParticleSystemRenderer)
+                {
+                    continue;
+                }
+                Material sm = r.sharedMaterial;
+                if (sm != null && sm.HasProperty(FlashAlphaScalePropId))
+                {
+                    flashRendererList.Add(r);
+                }
+            }
+
             var node = new VisualNode
             {
                 RecipeId = recipeId,
                 Go = inst,
                 Transform = inst.transform,
                 Systems = systems,
+                FlashScaleRenderers = flashRendererList.Count > 0 ? flashRendererList.ToArray() : null,
                 ColorModes = colorModes,
                 BaseColorMin = baseMin,
                 BaseColorMax = baseMax,
@@ -841,11 +888,32 @@ namespace GameLogic.View.Presentation.Vfx
 
         private static void ApplyNodeFlashScale(VisualNode node, float alphaScale)
         {
-            if (node.Systems == null || Mathf.Approximately(node.LastAppliedAlphaScale, alphaScale))
+            if (Mathf.Approximately(node.LastAppliedAlphaScale, alphaScale))
             {
                 return;
             }
             node.LastAppliedAlphaScale = alphaScale;
+
+            // 同步网格弹片 / 预警环 / 油污贴花 / 电弧光束等非纯 ParticleSystem 渲染器的 _FlashAlphaScale。
+            if (node.FlashScaleRenderers != null)
+            {
+                for (int i = 0; i < node.FlashScaleRenderers.Length; i++)
+                {
+                    Renderer r = node.FlashScaleRenderers[i];
+                    if (r == null)
+                    {
+                        continue;
+                    }
+                    r.GetPropertyBlock(SharedFlashMpb);
+                    SharedFlashMpb.SetFloat(FlashAlphaScalePropId, alphaScale);
+                    r.SetPropertyBlock(SharedFlashMpb);
+                }
+            }
+
+            if (node.Systems == null)
+            {
+                return;
+            }
             for (int i = 0; i < node.Systems.Length; i++)
             {
                 ParticleSystem ps = node.Systems[i];
@@ -1081,6 +1149,47 @@ namespace GameLogic.View.Presentation.Vfx
             }
             prefabName = null;
             return false;
+        }
+
+        private static void TrySpawnFlashLight(int recipeId, Vector3 worldViewPos, float scale, float alphaScale)
+        {
+            if (recipeId < 0 || recipeId >= FlashLightByRecipe.Length)
+            {
+                return;
+            }
+            ref readonly FlashLightSpec spec = ref FlashLightByRecipe[recipeId];
+            if (!spec.Enabled)
+            {
+                return;
+            }
+            float clampedScale = Mathf.Clamp(scale, 0.7f, 2.2f);
+            Vector3 lightPos = new Vector3(worldViewPos.x, worldViewPos.y + spec.HeightOffset, worldViewPos.z);
+            TransientExplosionLightPool.SpawnFlash(
+                lightPos,
+                spec.Color,
+                spec.Intensity,
+                spec.Range * clampedScale,
+                spec.Duration,
+                spec.Priority,
+                alphaScale);
+        }
+
+        private static FlashLightSpec[] BuildFlashLightTable()
+        {
+            var table = new FlashLightSpec[ExpectedPrefabCount];
+            if (PrefabToRecipeId.TryGetValue("vfx_attack_explosion", out int expId))
+            {
+                table[expId] = new FlashLightSpec(new Color(1.0f, 0.56f, 0.18f), 8.0f, 16.0f, 0.38f, 2, 1.2f);
+            }
+            if (PrefabToRecipeId.TryGetValue("vfx_reaction_fuel_blast", out int fuelId))
+            {
+                table[fuelId] = new FlashLightSpec(new Color(1.0f, 0.44f, 0.12f), 10.0f, 20.0f, 0.48f, 3, 1.4f);
+            }
+            if (PrefabToRecipeId.TryGetValue("vfx_reaction_deflagrate", out int deflagId))
+            {
+                table[deflagId] = new FlashLightSpec(new Color(1.0f, 0.48f, 0.15f), 9.0f, 18.0f, 0.45f, 2, 1.3f);
+            }
+            return table;
         }
 
         private static Dictionary<string, int> BuildPrefabIndex()

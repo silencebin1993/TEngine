@@ -23,19 +23,35 @@ namespace GameLogic.View.Presentation.Combat
     public sealed class CombatFormModule : IPresentationModule
     {
         private const int MaxBatchSize = 1023;
-        private const int MaxProjectilesDrawn = 1024;
+        private const int MaxProjectilesDrawn = 1536;
+        private const string TracerMeshAssetPath = "Assets/GameRes/Raw/Effects/Meshes/vfx_mesh_tracer_bolt.fbx";
         private static readonly Color AllyColor = new Color(0.25f, 0.85f, 0.95f, 1f);
         private static readonly Color EnemyColor = new Color(0.98f, 0.45f, 0.18f, 1f);
         private static readonly Color ProjColor = new Color(1.0f, 0.88f, 0.52f, 1f);
+        private static readonly int FlashAlphaScalePropId = Shader.PropertyToID("_FlashAlphaScale");
+        private static readonly int BaseColorPropId = Shader.PropertyToID("_BaseColor");
+        private static readonly int CoreIntensityPropId = Shader.PropertyToID("_CoreIntensity");
 
         private CombatFormRenderer _renderer;
         private int _lastRevision = int.MinValue;
+        private int _lastProjRevision = int.MinValue;
+        private int _cachedProjCount = -1;
         private readonly Dictionary<int, float> _prevHealth = new Dictionary<int, float>(256);
         private readonly Dictionary<int, FormInstance> _prevAlive = new Dictionary<int, FormInstance>(256);
         private readonly HashSet<int> _seenAlive = new HashSet<int>(256);
+        private readonly List<int> _toRemove = new List<int>(64);
         private readonly Matrix4x4[] _batchMatrices = new Matrix4x4[MaxBatchSize];
         private readonly Matrix4x4[] _projMatrices = new Matrix4x4[MaxProjectilesDrawn];
+        private readonly Plane[] _frustumPlanes = new Plane[6];
+        private List<Matrix4x4>[] _allyBuckets;
+        private List<Matrix4x4>[] _enemyBuckets;
+        private Material _allyMat;
+        private Material _enemyMat;
+        private Material _projMat;
+        private bool _projMatOwned;
+        private float _lastProjFlashScale = -1f;
         private Mesh _projMesh;
+        private bool _projMeshOwned;
 
         public string Id => PresentationFeatureRegistry.CmbFormsId;
 
@@ -46,7 +62,10 @@ namespace GameLogic.View.Presentation.Combat
             _renderer ??= new CombatFormRenderer();
             FormLibrary.EnsureInitialized();
             EnsureProjMesh();
+            EnsureMaterials();
             _lastRevision = int.MinValue;
+            _lastProjRevision = int.MinValue;
+            _cachedProjCount = -1;
             CombatRenderer.PresentationHideUnits = true;
             CombatRenderer.PresentationHideProjectiles = true;
         }
@@ -59,12 +78,19 @@ namespace GameLogic.View.Presentation.Combat
             _prevHealth.Clear();
             _prevAlive.Clear();
             _seenAlive.Clear();
+            _toRemove.Clear();
             _lastRevision = int.MinValue;
-            if (_projMesh != null)
+            _lastProjRevision = int.MinValue;
+            _cachedProjCount = -1;
+            _allyMat = null;
+            _enemyMat = null;
+            ReleaseProjMaterial();
+            if (_projMesh != null && _projMeshOwned)
             {
                 UnityEngine.Object.DestroyImmediate(_projMesh);
-                _projMesh = null;
             }
+            _projMesh = null;
+            _projMeshOwned = false;
             if (_renderer != null)
             {
                 _renderer.Dispose();
@@ -74,7 +100,7 @@ namespace GameLogic.View.Presentation.Combat
 
         public void Tick(in PresentationFrame frame)
         {
-            if (_renderer == null)
+            if (_renderer == null || !frame.InWorld)
             {
                 return;
             }
@@ -93,12 +119,14 @@ namespace GameLogic.View.Presentation.Combat
             if (!frame.Paused)
             {
                 _renderer.StepAndBuildMatrices(frame.GameDt, frame.StepAlpha);
+                TransientExplosionLightPool.Tick(frame.GameDt);
             }
 
             if (frame.Camera != null && SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null)
             {
+                GeometryUtility.CalculateFrustumPlanes(frame.Camera, _frustumPlanes);
                 DrawUnits(frame.Camera);
-                DrawProjectiles(kernel, frame.Camera, frame.StepAlpha);
+                DrawProjectiles(kernel, frame.Camera, frame.StepAlpha, frame.Paused);
             }
         }
 
@@ -109,7 +137,13 @@ namespace GameLogic.View.Presentation.Combat
             _prevHealth.Clear();
             _prevAlive.Clear();
             _seenAlive.Clear();
+            _toRemove.Clear();
             _lastRevision = int.MinValue;
+            _lastProjRevision = int.MinValue;
+            _cachedProjCount = -1;
+            _allyMat = null;
+            _enemyMat = null;
+            ReleaseProjMaterial();
         }
 
         private void SyncUnitsFromKernel(CombatKernel kernel, float dt)
@@ -152,7 +186,7 @@ namespace GameLogic.View.Presentation.Combat
 
             if (_prevAlive.Count != _seenAlive.Count)
             {
-                var toRemove = new List<int>();
+                _toRemove.Clear();
                 foreach (KeyValuePair<int, FormInstance> kv in _prevAlive)
                 {
                     if (!_seenAlive.Contains(kv.Key))
@@ -165,13 +199,14 @@ namespace GameLogic.View.Presentation.Combat
                             Position = kv.Value.Position,
                             YawRad = kv.Value.YawRad,
                         });
-                        toRemove.Add(kv.Key);
+                        _toRemove.Add(kv.Key);
                     }
                 }
-                for (int i = 0; i < toRemove.Count; i++)
+                for (int i = 0; i < _toRemove.Count; i++)
                 {
-                    _prevAlive.Remove(toRemove[i]);
-                    _prevHealth.Remove(toRemove[i]);
+                    int key = _toRemove[i];
+                    _prevAlive.Remove(key);
+                    _prevHealth.Remove(key);
                 }
             }
         }
@@ -218,69 +253,218 @@ namespace GameLogic.View.Presentation.Combat
             }
         }
 
+        private void EnsureMaterials()
+        {
+            if (_allyMat == null) _allyMat = PresentationMaterials.Get(PresentationMaterialUse.Lit, AllyColor);
+            if (_enemyMat == null) _enemyMat = PresentationMaterials.Get(PresentationMaterialUse.Lit, EnemyColor);
+            if (_projMat == null)
+            {
+                Shader tracerShader = PresentationMaterials.FindProjectileTracerShader();
+                if (tracerShader != null && string.Equals(tracerShader.name, PresentationMaterials.ProjectileTracerShader, StringComparison.Ordinal))
+                {
+                    _projMat = new Material(tracerShader)
+                    {
+                        name = "PL_ProjectileTracer_Runtime",
+                        hideFlags = HideFlags.DontSave,
+                        enableInstancing = true,
+                    };
+                    if (_projMat.HasProperty(BaseColorPropId)) _projMat.SetColor(BaseColorPropId, ProjColor);
+                    if (_projMat.HasProperty(CoreIntensityPropId)) _projMat.SetFloat(CoreIntensityPropId, 3.0f);
+                    _projMatOwned = true;
+                    _lastProjFlashScale = -1f;
+                }
+                else
+                {
+                    _projMat = PresentationMaterials.Get(PresentationMaterialUse.Glow, ProjColor);
+                    _projMatOwned = false;
+                }
+            }
+            if (_projMatOwned && _projMat != null && _projMat.HasProperty(FlashAlphaScalePropId))
+            {
+                float flashScale = PresentationAccess.FlashReduction ? VfxPool.FlashReducedAlphaScale : 1f;
+                if (!Mathf.Approximately(_lastProjFlashScale, flashScale))
+                {
+                    _projMat.SetFloat(FlashAlphaScalePropId, flashScale);
+                    _lastProjFlashScale = flashScale;
+                }
+            }
+        }
+
+        private void ReleaseProjMaterial()
+        {
+            if (_projMat != null && _projMatOwned)
+            {
+                UnityEngine.Object.DestroyImmediate(_projMat);
+            }
+            _projMat = null;
+            _projMatOwned = false;
+            _lastProjFlashScale = -1f;
+        }
+
+        private void EnsureBuckets(int formCount)
+        {
+            if (_allyBuckets != null && _allyBuckets.Length >= formCount)
+            {
+                return;
+            }
+            int oldLen = _allyBuckets?.Length ?? 0;
+            Array.Resize(ref _allyBuckets, formCount);
+            Array.Resize(ref _enemyBuckets, formCount);
+            for (int i = oldLen; i < formCount; i++)
+            {
+                _allyBuckets[i] = new List<Matrix4x4>(64);
+                _enemyBuckets[i] = new List<Matrix4x4>(64);
+            }
+        }
+
+        private bool IsSphereVisible(Vector3 center, float radius)
+        {
+            for (int p = 0; p < 6; p++)
+            {
+                if (_frustumPlanes[p].GetDistanceToPoint(center) < -radius)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private void FlushBucket(List<Matrix4x4> bucket, Mesh mesh, Material mat, Camera cam)
+        {
+            int count = bucket.Count;
+            if (count == 0 || mesh == null || mat == null)
+            {
+                return;
+            }
+            var rp = new RenderParams(mat)
+            {
+                camera = cam,
+                shadowCastingMode = ShadowCastingMode.Off,
+                receiveShadows = false,
+            };
+            for (int offset = 0; offset < count; offset += MaxBatchSize)
+            {
+                int batchCount = Mathf.Min(MaxBatchSize, count - offset);
+                bucket.CopyTo(offset, _batchMatrices, 0, batchCount);
+                Graphics.RenderMeshInstanced(rp, mesh, 0, _batchMatrices, batchCount);
+            }
+        }
+
         private void DrawUnits(Camera cam)
         {
             int total = _renderer.InstanceCount;
             if (total <= 0) return;
 
+            EnsureMaterials();
             int formCount = FormLibrary.Count;
-            Material allyMat = PresentationMaterials.Get(PresentationMaterialUse.Lit, AllyColor);
-            Material enemyMat = PresentationMaterials.Get(PresentationMaterialUse.Lit, EnemyColor);
+            if (formCount <= 0) return;
+            EnsureBuckets(formCount);
 
             for (int f = 0; f < formCount; f++)
             {
-                int nAlly = 0;
-                int nEnemy = 0;
-                for (int i = 0; i < total; i++)
+                _allyBuckets[f].Clear();
+                _enemyBuckets[f].Clear();
+            }
+
+            // 单次 O(N) 按 FormId 分桶并执行视锥球剔除，替代原先 O(F × N) 嵌套扫描
+            for (int i = 0; i < total; i++)
+            {
+                if (!_renderer.TryGetInstance(i, out FormInstance inst)) continue;
+                int f = inst.FormId;
+                if (f < 0 || f >= formCount) continue;
+                if (!IsSphereVisible(new Vector3(inst.Position.x, inst.Position.y, inst.Position.z), 3.0f)) continue;
+                Matrix4x4 mat = _renderer.GetMatrix(i);
+                if (inst.Faction == 0)
                 {
-                    if (!_renderer.TryGetInstance(i, out FormInstance inst) || inst.FormId != f) continue;
-                    Matrix4x4 mat = _renderer.GetMatrix(i);
-                    if (inst.Faction == 0)
-                    {
-                        if (nAlly < MaxBatchSize) _batchMatrices[nAlly++] = mat;
-                    }
-                    else
-                    {
-                        if (nEnemy < MaxBatchSize) _batchMatrices[nEnemy++] = mat;
-                    }
+                    _allyBuckets[f].Add(mat);
                 }
+                else
+                {
+                    _enemyBuckets[f].Add(mat);
+                }
+            }
+
+            for (int f = 0; f < formCount; f++)
+            {
+                List<Matrix4x4> ally = _allyBuckets[f];
+                List<Matrix4x4> enemy = _enemyBuckets[f];
+                if (ally.Count == 0 && enemy.Count == 0) continue;
                 Mesh mesh = FormLibrary.GetMesh(f);
-                if (nAlly > 0)
-                {
-                    Graphics.RenderMeshInstanced(new RenderParams(allyMat) { camera = cam, shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false }, mesh, 0, _batchMatrices, nAlly);
-                }
-                if (nEnemy > 0)
-                {
-                    Graphics.RenderMeshInstanced(new RenderParams(enemyMat) { camera = cam, shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false }, mesh, 0, _batchMatrices, nEnemy);
-                }
+                FlushBucket(ally, mesh, _allyMat, cam);
+                FlushBucket(enemy, mesh, _enemyMat, cam);
             }
         }
 
-        private void DrawProjectiles(CombatKernel kernel, Camera cam, float alpha)
+        private void DrawProjectiles(CombatKernel kernel, Camera cam, float alpha, bool paused)
         {
-            int pc = math.min(kernel.ProjectileCount, MaxProjectilesDrawn);
-            if (pc <= 0 || _projMesh == null) return;
-            float a = Mathf.Clamp01(alpha);
-            int drawn = 0;
-            for (int i = 0; i < pc; i++)
+            if (_projMesh == null) return;
+            EnsureMaterials();
+
+            int drawn;
+            if (paused && _cachedProjCount >= 0 && _lastProjRevision == kernel.Revision)
             {
-                if (!kernel.TryGetProjectile(i, out CombatProjectile p)) continue;
-                float2 pos = math.lerp(new float2((float)p.Prev.x, (float)p.Prev.y), new float2((float)p.Pos.x, (float)p.Pos.y), a);
-                float yaw = math.lengthsq(p.Vel) > 1e-4f ? math.atan2(p.Vel.x, p.Vel.y) : 0f;
-                float len = Mathf.Clamp(0.28f + math.length(p.Vel) * 0.025f, 0.28f, 1.1f);
-                _projMatrices[drawn++] = Matrix4x4.TRS(new Vector3(pos.x, 0.65f, pos.y), Quaternion.Euler(0f, yaw * Mathf.Rad2Deg, 0f), new Vector3(0.14f, 0.14f, len));
+                drawn = _cachedProjCount;
             }
+            else
+            {
+                int pc = math.min(kernel.ProjectileCount, MaxProjectilesDrawn);
+                if (pc <= 0)
+                {
+                    _lastProjRevision = kernel.Revision;
+                    _cachedProjCount = 0;
+                    return;
+                }
+                float a = Mathf.Clamp01(alpha);
+                drawn = 0;
+                for (int i = 0; i < pc; i++)
+                {
+                    if (!kernel.TryGetProjectile(i, out CombatProjectile p)) continue;
+                    float2 pos = math.lerp(new float2((float)p.Prev.x, (float)p.Prev.y), new float2((float)p.Pos.x, (float)p.Pos.y), a);
+                    var worldPos = new Vector3(pos.x, 0.65f, pos.y);
+                    if (!IsSphereVisible(worldPos, 1.5f)) continue;
+                    float yaw = math.lengthsq(p.Vel) > 1e-4f ? math.atan2(p.Vel.x, p.Vel.y) : 0f;
+                    float len = Mathf.Clamp(0.28f + math.length(p.Vel) * 0.025f, 0.28f, 1.1f);
+                    _projMatrices[drawn++] = Matrix4x4.TRS(worldPos, Quaternion.Euler(0f, yaw * Mathf.Rad2Deg, 0f), new Vector3(0.14f, 0.14f, len));
+                }
+                _lastProjRevision = kernel.Revision;
+                _cachedProjCount = drawn;
+            }
+
             if (drawn > 0)
             {
-                Material pMat = PresentationMaterials.Get(PresentationMaterialUse.Glow, ProjColor);
-                Graphics.RenderMeshInstanced(new RenderParams(pMat) { camera = cam, shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false }, _projMesh, 0, _projMatrices, drawn);
+                var rp = new RenderParams(_projMat)
+                {
+                    camera = cam,
+                    shadowCastingMode = ShadowCastingMode.Off,
+                    receiveShadows = false,
+                };
+                for (int offset = 0; offset < drawn; offset += MaxBatchSize)
+                {
+                    int batchCount = Mathf.Min(MaxBatchSize, drawn - offset);
+                    Array.Copy(_projMatrices, offset, _batchMatrices, 0, batchCount);
+                    Graphics.RenderMeshInstanced(rp, _projMesh, 0, _batchMatrices, batchCount);
+                }
             }
         }
 
         private void EnsureProjMesh()
         {
             if (_projMesh != null) return;
+#if UNITY_EDITOR
+            GameObject fbxGo = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(TracerMeshAssetPath);
+            if (fbxGo != null)
+            {
+                MeshFilter mf = fbxGo.GetComponentInChildren<MeshFilter>(true);
+                if (mf != null && mf.sharedMesh != null)
+                {
+                    _projMesh = mf.sharedMesh;
+                    _projMeshOwned = false;
+                    return;
+                }
+            }
+#endif
             _projMesh = new Mesh { name = "PL_ProjectileSlug", hideFlags = HideFlags.DontSave };
+            _projMeshOwned = true;
             _projMesh.vertices = new[]
             {
                 new Vector3(0f, 0f, 0.5f), new Vector3(0.5f, 0f, 0f), new Vector3(-0.5f, 0f, 0f),

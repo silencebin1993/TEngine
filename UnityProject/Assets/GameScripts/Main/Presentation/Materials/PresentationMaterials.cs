@@ -33,6 +33,10 @@ namespace BinGames.Presentation
 
         /// <summary>URP PBR 每实例履带带面 UV 滚动着色器（已加入 AlwaysIncludedShaders 防 Player Build 剥离）。</summary>
         public const string TrackScrollShader = "BinGames/UrpTrackScrollLit";
+        public const string SmokeSixWayShader = "BinGames/UrpSmokeSixWay";
+        public const string ProjectileTracerShader = "BinGames/UrpProjectileTracer";
+        public const string WarningDecalShader = "BinGames/UrpWarningDecal";
+        public const string IndustrialArcBeamShader = "BinGames/UrpIndustrialArcBeam";
         public static readonly int TrackScrollPropId = Shader.PropertyToID("_TrackScroll");
         public static readonly int TrackTileLengthPropId = Shader.PropertyToID("_TrackTileLength");
         public static readonly int TrackDeformOffsetPropId = Shader.PropertyToID("_TrackDeformOffset");
@@ -112,6 +116,62 @@ namespace BinGames.Presentation
                 }
             }
             return FindShader(PresentationMaterialUse.Lit);
+        }
+
+        /// <summary>返回支持 URP Forward+ 6-Way 多向光照与黑体火芯的烟雾着色器（找不到退回柔光着色器）。</summary>
+        public static Shader FindSmokeSixWayShader()
+        {
+            if (!IsBuiltIn)
+            {
+                Shader s = Shader.Find(SmokeSixWayShader);
+                if (s != null)
+                {
+                    return s;
+                }
+            }
+            return FindSoftParticleShader();
+        }
+
+        /// <summary>返回支持 RenderMeshInstanced 的高热曳光弹道着色器（找不到退回柔光着色器）。</summary>
+        public static Shader FindProjectileTracerShader()
+        {
+            if (!IsBuiltIn)
+            {
+                Shader s = Shader.Find(ProjectileTracerShader);
+                if (s != null)
+                {
+                    return s;
+                }
+            }
+            return FindSoftParticleShader();
+        }
+
+        /// <summary>返回 Transparent+50 (3050) 防烟雾遮挡的地面倒计时预警贴花着色器（找不到退回柔光着色器）。</summary>
+        public static Shader FindWarningDecalShader()
+        {
+            if (!IsBuiltIn)
+            {
+                Shader s = Shader.Find(WarningDecalShader);
+                if (s != null)
+                {
+                    return s;
+                }
+            }
+            return FindSoftParticleShader();
+        }
+
+        /// <summary>返回支持 UV 滚动与锯齿抖动的工业电弧/切割光束着色器（找不到退回柔光着色器）。</summary>
+        public static Shader FindIndustrialArcBeamShader()
+        {
+            if (!IsBuiltIn)
+            {
+                Shader s = Shader.Find(IndustrialArcBeamShader);
+                if (s != null)
+                {
+                    return s;
+                }
+            }
+            return FindSoftParticleShader();
         }
 
         /// <summary>PL 唯一具名着色器查找入口：禁止在其它 PL 文件直接调用 Shader.Find。</summary>
