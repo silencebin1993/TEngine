@@ -691,10 +691,10 @@ namespace BinGames.Sim.TerrainGenV6
                         float asymBias = math.clamp(TerrainV6FastNoise.OpenSimplex2S(seed + 419, lagPt.x * 0.020f, lagPt.y * 0.020f) * 1.45f, -1.0f, 1.0f);
                         float gentleSide01 = math.saturate(0.5f + 0.5f * sideSign * asymBias);
 
-                        // 放宽外弯冲刷断层触发（gentleSide01 <= 0.42 且弯曲度门槛放宽至 -0.14），覆盖更多可见外弯陡岸
+                        // 严格仅对真正的连续陡切外弯（gentleSide01 <= 0.34）投 3D 断层，缓坡绝不贴黑顶切片穿帮
                         float effBendCurv = -(1.0f - gentleSide01 * 2.0f) * 0.55f;
-                        float minBendThresh = math.max(eco.CutbankMinBendCurv, -0.14f);
-                        if (gentleSide01 > 0.42f || effBendCurv > minBendThresh)
+                        float minBendThresh = math.max(eco.CutbankMinBendCurv, -0.18f);
+                        if (gentleSide01 > 0.34f || effBendCurv > minBendThresh)
                         {
                             runValid.Add(0);
                             runPos.Add(float3.zero);
@@ -709,10 +709,10 @@ namespace BinGames.Sim.TerrainGenV6
                         float meander = TerrainV6FastNoise.OpenSimplex2S(seed + 401, center.x * 0.036f, center.y * 0.036f) * 2.6f;
                         float bankScallop = TerrainV6FastNoise.OpenSimplex2S(seed + 433, center.x * 0.095f, center.y * 0.095f) * 1.60f;
                         float effHalfW = math.max(2.4f, baseHalfW + meander * 0.45f + bankScallop * 0.48f);
-                        float bankW = math.lerp(4.4f, 12.8f, gentleSide01);
+                        float bankW = math.lerp(1.9f, 12.8f, math.saturate((gentleSide01 - 0.14f) / 0.86f));
 
                         float2 outFromCenter = leftPerp * sideSign;
-                        float2 toePt = center + outFromCenter * (effHalfW + bankW * 0.14f);
+                        float2 toePt = center + outFromCenter * (effHalfW + bankW * 0.12f);
                         float2 topPt = center + outFromCenter * (effHalfW + bankW * 0.96f);
 
                         if (topPt.x < minX - 14f || topPt.x > maxX + 14f || topPt.y < minZ - 14f || topPt.y > maxZ + 14f)
@@ -735,11 +735,11 @@ namespace BinGames.Sim.TerrainGenV6
                             in planet, planetSeed, hasOceanZone, in oceanZone, in zones, localZones.AsArray(), in runtimeOverrides,
                             toePt.x, toePt.y, out _, out float rToe, out _, out _, out _, out _, out _, out _, out _, out _);
 
-                        float horizSpan = math.max(2.0f, math.length(topPt - toePt));
+                        float horizSpan = math.max(1.8f, math.length(topPt - toePt));
                         float drop = hTop - hToe;
                         float slopeDeg = math.degrees(math.atan(math.max(0f, drop) / horizSpan));
-                        // 放宽外弯陡坎触发门槛（drop >= 1.40m, slopeDeg >= 19°, hTop >= WaterY + 1.25m）
-                        if (isOcTop != 0 || rTop > 0.05f || rToe > 0.08f || pTop > 0.10f || drop < 1.40f || slopeDeg < 19.0f || hTop < WaterY + 1.25f)
+                        // 严苛触发门槛（drop >= 1.75m, slopeDeg >= 30°），宁缺毋滥，杜绝缓坡腰部冒出孤立黑顶切片
+                        if (isOcTop != 0 || rTop > 0.05f || rToe > 0.08f || pTop > 0.10f || drop < 1.75f || slopeDeg < 30.0f || hTop < WaterY + 1.45f)
                         {
                             runValid.Add(0);
                             runPos.Add(float3.zero);
@@ -751,8 +751,8 @@ namespace BinGames.Sim.TerrainGenV6
                             continue;
                         }
 
-                        // 沿 toePt..topPt 精确搜索陡坎真实折肩沿（h ≈ hTop - 0.28..0.42m 的真崖唇，严禁退进平草坡 2m 凸成减速带！）
-                        float hLipTarget = hTop - math.clamp(drop * 0.15f, 0.28f, 0.42f);
+                        // 沿 toePt..topPt 精确搜索草坡顶缘真实崖唇（h ≈ hTop - 0.10..0.22m），严禁滑进黄土斜坡半腰凸出！
+                        float hLipTarget = hTop - math.clamp(drop * 0.08f, 0.10f, 0.22f);
                         float2 shoulderPt = math.lerp(toePt, topPt, 0.56f);
                         float2 prevPt = math.lerp(toePt, topPt, 0.88f);
                         float prevH = TerrainV6ContinuousField.EvaluatePointCore(
@@ -799,12 +799,17 @@ namespace BinGames.Sim.TerrainGenV6
                         float2 downGrad = new float2(-(hPx - hSm), -(hPz - hSm));
                         float2 faceToRiver = math.normalizesafe(math.lerp(-outFromCenter, math.normalizesafe(downGrad, -outFromCenter), 0.65f), -outFromCenter);
 
-                        // 略增向岸内缩 0.28m 锚定崖唇，避免孤立绿楔片凸出暗褐岸面
-                        float2 embeddedPt = shoulderPt - faceToRiver * 0.28f;
+                        // 紧贴草坡顶缘真实崖唇（轻内嵌 0.18m + 仅下沉 0.12m），确保草皮连续咬合不滑落坡腰
+                        float2 embeddedPt = shoulderPt - faceToRiver * 0.18f;
                         float hShoulder = TerrainV6ContinuousField.EvaluatePointCore(
                             in planet, planetSeed, hasOceanZone, in oceanZone, in zones, localZones.AsArray(), in runtimeOverrides,
                             embeddedPt.x, embeddedPt.y, out _, out float rMid, out _, out float padM, out _, out _, out byte isOc, out _, out _, out _);
-                        if (isOc != 0 || rMid > 0.05f || padM > 0.10f)
+                        // 前缘防悬空校验：朝河 0.85m 处严禁直接落进深水，彻底消灭凌空探出水面的黑顶切片
+                        float2 waterCheckPt = embeddedPt + faceToRiver * 0.85f;
+                        float hWaterCheck = TerrainV6ContinuousField.EvaluatePointCore(
+                            in planet, planetSeed, hasOceanZone, in oceanZone, in zones, localZones.AsArray(), in runtimeOverrides,
+                            waterCheckPt.x, waterCheckPt.y, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
+                        if (isOc != 0 || rMid > 0.05f || padM > 0.10f || hWaterCheck < WaterY + 0.02f)
                         {
                             runValid.Add(0);
                             runPos.Add(float3.zero);
@@ -816,9 +821,8 @@ namespace BinGames.Sim.TerrainGenV6
                             continue;
                         }
 
-                        // ScaleY 严格限幅 [0.80, 1.38]；顶唇回沉至 -0.24*scY 与草坡自然咬合（避免突出亮绿纸带穿帮）
                         float scY = math.clamp(drop / 1.95f, 0.80f, 1.38f);
-                        float seatY = hShoulder - 0.24f * scY;
+                        float seatY = hShoulder - 0.12f * scY;
 
                         runValid.Add(1);
                         runPos.Add(new float3(embeddedPt.x, seatY, embeddedPt.y));
@@ -843,7 +847,8 @@ namespace BinGames.Sim.TerrainGenV6
                         int runLen = runEnd - runStart + 1;
                         runCursor++;
 
-                        if (runLen < 1) continue;
+                        // 严格剔除孤立单段与短双段 (runLen < 3)，绝不投放断开留缝的黑顶切片
+                        if (runLen < 3) continue;
 
                         for (int ri = runStart; ri <= runEnd; ri++)
                         {
@@ -854,23 +859,7 @@ namespace BinGames.Sim.TerrainGenV6
                             byte kind;
                             bool shifted = false;
 
-                            if (runLen == 1)
-                            {
-                                // 单段外弯也投放轻度内嵌的收口断层，避免可见红框河岸整段留光
-                                emitXZ -= faceDir * 0.22f;
-                                kind = (byte)EcoCutbankModuleKind.CurveOut6m;
-                                shifted = true;
-                            }
-                            else if (runLen == 2)
-                            {
-                                // 2 段连续外弯：两块 CurveOut6m 各向中点靠拢 0.35m 形成 ~2m 稳定中心轻叠，两端弧弯自然埋进土坡
-                                int otherIdx = (ri == runStart) ? runEnd : runStart;
-                                float2 toOther = math.normalizesafe(new float2(runPos[otherIdx].x - basePos.x, runPos[otherIdx].z - basePos.z), float2.zero);
-                                emitXZ += toOther * 0.35f;
-                                kind = (byte)EcoCutbankModuleKind.CurveOut6m;
-                                shifted = true;
-                            }
-                            else if (ri == runStart || ri == runEnd)
+                            if (ri == runStart || ri == runEnd)
                             {
                                 int neighborIdx = (ri == runStart) ? (ri + 1) : (ri - 1);
                                 float2 toNeighbor = math.normalizesafe(new float2(runPos[neighborIdx].x - basePos.x, runPos[neighborIdx].z - basePos.z), float2.zero);
@@ -906,7 +895,7 @@ namespace BinGames.Sim.TerrainGenV6
                                     in planet, planetSeed, hasOceanZone, in oceanZone, in zones, localZones.AsArray(), in runtimeOverrides,
                                     emitXZ.x, emitXZ.y, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
                             }
-                            float emitY = hAnchor - 0.24f * scY;
+                            float emitY = hAnchor - 0.12f * scY;
 
                             uint h = FastNoiseLite.HashUint(unchecked((uint)z.SubSeed), (uint)(ri * 2 + sideIdx), 0x43555442u, planetSeed);
                             outCutbanks.Add(new EcoCutbankPlacement
@@ -919,8 +908,8 @@ namespace BinGames.Sim.TerrainGenV6
                                 WearSeed = (byte)((h >> 8) & 0xFFu),
                             });
 
-                            // 崖脚崩塌滑坡土扇：直接锚定在真崖唇与真崖脚之间 80% 处，稳贴陡坎底脚
-                            if (((ri - runStart) & 1) == 0 || runCurv[ri] > 0.38f)
+                            // 崖脚崩塌滑坡土扇：仅在连续陡坎中段（ri > runStart && ri < runEnd）锚定，绝不孤立贴在缓坡上
+                            if (ri > runStart && ri < runEnd && (((ri - runStart) & 1) == 0 || runCurv[ri] > 0.38f))
                             {
                                 float2 fanXZ = math.lerp(emitXZ, runToePt[ri], 0.80f);
                                 if (fanXZ.x >= minX && fanXZ.x <= maxX && fanXZ.y >= minZ && fanXZ.y <= maxZ)

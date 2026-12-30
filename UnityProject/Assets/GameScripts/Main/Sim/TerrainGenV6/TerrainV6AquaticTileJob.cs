@@ -355,11 +355,11 @@ namespace BinGames.Sim.TerrainGenV6
                     byte flowSpdByte = (byte)math.clamp((int)math.round(flowSpeed01 * 255.0f), 0, 255);
                     byte depthByte = (byte)math.clamp((int)math.round(math.saturate(depthM / 1.6f) * 255.0f), 0, 255);
 
-                    // ── 层 1: 沉水摆动水草（水深 0.10..0.95m，低中流速，河槽边沿与浅湾成丛）──
-                    if (isOc == 0 && depthM >= 0.10f && depthM <= 0.95f && flowSpeed01 < 0.70f && cSub < OutSubmerged.Length)
+                    // ── 层 1: 沉水摆动水草（水深 0.12..0.90m，低中流速，河槽边沿与浅湾成丛；避开急流主航道中央）──
+                    if (isOc == 0 && depthM >= 0.12f && depthM <= 0.90f && flowSpeed01 < 0.58f && cSub < OutSubmerged.Length)
                     {
                         float subProb = FastNoiseLite.Smoothstep(0.32f, 0.70f, patchMask)
-                                      * (1.0f - FastNoiseLite.Smoothstep(0.45f, 0.70f, flowSpeed01))
+                                      * (1.0f - FastNoiseLite.Smoothstep(0.38f, 0.58f, flowSpeed01))
                                       * (0.55f + 0.45f * math.sin(math.saturate((depthM - 0.10f) / 0.85f) * 3.14159f))
                                       * 0.86f * math.min(densityMult, 1.45f);
                         if (roll01 < subProb)
@@ -405,13 +405,15 @@ namespace BinGames.Sim.TerrainGenV6
                         }
                     }
 
-                    // ── 层 3: 近岸与浅滩密集挺水植物（HAND -0.28..+0.95m；外弯陡蚀断层脚留白保土壤剥离感！）──
-                    if (handM >= -0.28f && handM <= 0.95f && slopeDeg < 29.0f)
+                    // ── 层 3: 近岸与浅滩密集挺水植物（HAND -0.22..+0.95m；严守浅滩/岸缘/砾石洲缓边与古河槽，绝不刷进急流主航道中央！）──
+                    bool inFastMainChannel = handM < -0.02f && flowSpeed01 > 0.52f;
+                    bool tooDeepForFastFlow = handM < -0.10f && flowSpeed01 > 0.38f;
+                    if (!inFastMainChannel && !tooDeepForFastFlow && handM >= -0.22f && handM <= 0.95f && slopeDeg < 29.0f)
                     {
                         // 外弯冲刷崖脚刻意稀疏留白，内弯缓岸与古河槽 3~5 倍加密
                         float cutbankSuppress = (gentleSide01 < 0.30f && slopeDeg > 16.0f && handM > -0.02f) ? 0.16f : 1.0f;
                         float slopeFade = 1.0f - FastNoiseLite.Smoothstep(20.0f, 29.0f, slopeDeg);
-                        float edgeEnvelope = FastNoiseLite.Smoothstep(-0.29f, -0.08f, handM) * (1.0f - FastNoiseLite.Smoothstep(0.55f, 0.95f, handM));
+                        float edgeEnvelope = FastNoiseLite.Smoothstep(-0.23f, -0.06f, handM) * (1.0f - FastNoiseLite.Smoothstep(0.55f, 0.95f, handM));
                         float clumpGate = FastNoiseLite.Smoothstep(0.20f, 0.62f, patchMask);
                         float baseProb = math.max(edgeEnvelope * clumpGate, paleo01 * 0.72f) * slopeFade * cutbankSuppress * math.min(densityMult * 0.92f, 1.35f);
 

@@ -158,7 +158,7 @@ namespace GameLogic.Terrain
                 EcologyProfile = profile;
                 TerrainEcologyProfileBridge.SyncToRuntime(profile);
             }
-            SyncPostProcessingFromEcology();
+            SyncPostProcessingFromEcology(applyPostFromProfile: true);
             ApplyAtmosphereToScene();
         }
 
@@ -171,7 +171,7 @@ namespace GameLogic.Terrain
             }
             _grassStreamer?.InvalidateAllTiles();
             _ecoPropStreamer?.InvalidateAllTiles();
-            SyncPostProcessingFromEcology();
+            SyncPostProcessingFromEcology(applyPostFromProfile: true);
         }
 
         private void HandleRegenerateEcoTerrain(TerrainEcologyProfile profile)
@@ -185,24 +185,29 @@ namespace GameLogic.Terrain
             RebuildWorld(_seed, resetCamera: false);
         }
 
-        private void SyncPostProcessingFromEcology()
+        private void SyncPostProcessingFromEcology(bool applyPostFromProfile = false)
         {
             TerrainEcologyParamsBlittable eco = EcologyProfile != null
                 ? TerrainEcologyProfileBridge.ToBlittable(EcologyProfile)
                 : TerrainEcologySharedParams.Get();
-            if (_colorAdjustments != null)
+            // 启动/重建时保留 ter_earth_realistic_volume.asset 精心调校的电影级后期参数，
+            // 仅在用户于实时调参台主动拖动滑条时才用 Profile 数值实时覆盖。
+            if (applyPostFromProfile)
             {
-                _colorAdjustments.postExposure.Override(eco.PostExposure);
-                _colorAdjustments.contrast.Override(eco.PostContrast);
-                _colorAdjustments.saturation.Override(eco.PostSaturation);
-            }
-            if (_bloom != null)
-            {
-                _bloom.intensity.Override(eco.PostBloomIntensity);
-            }
-            if (_vignette != null)
-            {
-                _vignette.intensity.Override(eco.PostVignetteIntensity);
+                if (_colorAdjustments != null)
+                {
+                    _colorAdjustments.postExposure.Override(eco.PostExposure);
+                    _colorAdjustments.contrast.Override(eco.PostContrast);
+                    _colorAdjustments.saturation.Override(eco.PostSaturation);
+                }
+                if (_bloom != null)
+                {
+                    _bloom.intensity.Override(eco.PostBloomIntensity);
+                }
+                if (_vignette != null)
+                {
+                    _vignette.intensity.Override(eco.PostVignetteIntensity);
+                }
             }
             if (_presenter?.AmbientWindFx != null)
             {
@@ -427,29 +432,30 @@ namespace GameLogic.Terrain
                     var tm = _volumeProfile.Add<Tonemapping>(true);
                     tm.mode.Override(TonemappingMode.ACES);
                     var ca = _volumeProfile.Add<ColorAdjustments>(true);
-                    TerrainEcologyParamsBlittable eco = TerrainEcologySharedParams.Get();
-                    ca.postExposure.Override(eco.PostExposure);
-                    ca.contrast.Override(eco.PostContrast);
-                    ca.saturation.Override(eco.PostSaturation);
-                    ca.colorFilter.Override(new Color(1.0f, 0.992f, 0.978f, 1f));
+                    ca.postExposure.Override(0.16f);
+                    ca.contrast.Override(22.0f);
+                    ca.saturation.Override(6.0f);
+                    ca.colorFilter.Override(new Color(1.01f, 0.992f, 0.955f, 1f));
                     var wb = _volumeProfile.Add<WhiteBalance>(true);
-                    wb.temperature.Override(4f);
+                    wb.temperature.Override(7.0f);
+                    wb.tint.Override(-2.0f);
                     var st = _volumeProfile.Add<SplitToning>(true);
-                    st.shadows.Override(new Color(0.42f, 0.48f, 0.56f, 1f));
-                    st.highlights.Override(new Color(0.56f, 0.52f, 0.46f, 1f));
-                    st.balance.Override(-12f);
+                    st.shadows.Override(new Color(0.32f, 0.44f, 0.60f, 1f));
+                    st.highlights.Override(new Color(0.66f, 0.57f, 0.42f, 1f));
+                    st.balance.Override(-16f);
                     var smh = _volumeProfile.Add<ShadowsMidtonesHighlights>(true);
-                    smh.shadows.Override(new Vector4(0.95f, 0.96f, 1.00f, -0.02f));
-                    smh.midtones.Override(new Vector4(1.00f, 1.00f, 1.00f, 0.00f));
-                    smh.highlights.Override(new Vector4(1.02f, 1.00f, 0.97f, 0.00f));
+                    smh.shadows.Override(new Vector4(0.88f, 0.92f, 0.98f, -0.08f));
+                    smh.midtones.Override(new Vector4(1.00f, 1.00f, 0.98f, 0.02f));
+                    smh.highlights.Override(new Vector4(1.06f, 1.02f, 0.94f, 0.05f));
                     var bl = _volumeProfile.Add<Bloom>(true);
-                    bl.threshold.Override(1.02f);
-                    bl.intensity.Override(eco.PostBloomIntensity);
-                    bl.scatter.Override(0.62f);
+                    bl.threshold.Override(0.76f);
+                    bl.intensity.Override(0.46f);
+                    bl.scatter.Override(0.68f);
+                    bl.clamp.Override(6.5f);
                     bl.highQualityFiltering.Override(true);
                     var vig = _volumeProfile.Add<Vignette>(true);
-                    vig.intensity.Override(eco.PostVignetteIntensity);
-                    vig.smoothness.Override(0.55f);
+                    vig.intensity.Override(0.24f);
+                    vig.smoothness.Override(0.52f);
 
                     _volumeGo = new GameObject("TerrainLab_GlobalVolume_Runtime");
                     _volumeGo.transform.SetParent(_runtimeRoot.transform, false);
@@ -635,41 +641,39 @@ namespace GameLogic.Terrain
             Vector2 sunXZ = new Vector2(sunToLight.x, sunToLight.z).normalized;
 
             float bestPeakScore = -1e6f;
-            float peakX = 240f, peakZ = -210f, peakH = 48f;
+            float peakX = 135f, peakZ = -95f, peakH = 22f;
 
-            // 扩大搜索圈至 110..500m，优先锁定阿尔卑斯主刃脊积雪高峰（55~92m）
-            for (int gz = -480; gz <= 480; gz += 24)
+            // 直接锁定活跃场景内的棱角硬岩雪山（19~31m），不再指向远景 FarRing 背景板
+            for (int gz = -220; gz <= 220; gz += 12)
             {
-                for (int gx = -480; gx <= 480; gx += 24)
+                for (int gx = -220; gx <= 220; gx += 12)
                 {
                     float dist = Mathf.Sqrt(gx * gx + gz * gz);
-                    if (dist < 110f || dist > 500f) continue;
+                    if (dist < 72f || dist > 220f) continue;
                     ContinuousTerrainSample s = TerrainV6ContinuousField.Sample(plan, gx, gz);
-                    if (s.IsOcean != 0) continue;
-                    float liftedH = TerrainV6ContinuousField.ApplyFarAlpineLift(in plan.Planet, plan.PlanetSeed, gx, gz, s.Height, 0f);
-                    if (liftedH < 24.0f) continue;
+                    if (s.IsOcean != 0 || s.Height < 10.0f) continue;
 
-                    float score = liftedH * 1.95f - Mathf.Abs(dist - 360f) * 0.05f;
+                    float score = s.Height * 1.90f + Mathf.Min(s.SlopeGrade, 1.4f) * 9.0f - Mathf.Abs(dist - 140f) * 0.03f;
                     if (score > bestPeakScore)
                     {
                         bestPeakScore = score;
                         peakX = gx;
                         peakZ = gz;
-                        peakH = liftedH;
+                        peakH = s.Height;
                     }
                 }
             }
 
-            // 朝核心侧/向阳面选取低仰平视机位，完整框入“山脚草坡松林 → 陡峭岩壁 → 积雪刃脊”
+            // 朝核心侧/向阳面选取低仰近中景机位，看清场景内硬朗岩面折角与山顶积雪
             Vector2 toCore = new Vector2(-peakX, -peakZ);
             if (toCore.sqrMagnitude < 1e-4f) toCore = new Vector2(-0.72f, -0.69f);
             toCore.Normalize();
             Vector2 bestOutDir = (toCore * 0.65f + sunXZ * 0.35f).normalized;
 
-            float aimY = Mathf.Max(12f, peakH * 0.46f);
+            float aimY = Mathf.Max(6f, peakH * 0.56f);
             lookAt = new Vector3(peakX, aimY, peakZ);
-            float viewDist = Mathf.Clamp(peakH * 2.15f, 120f, 165f);
-            float camRise = Mathf.Clamp(peakH * 0.24f - aimY + 18f, -12f, 16f);
+            float viewDist = Mathf.Clamp(peakH * 2.15f, 44f, 78f);
+            float camRise = Mathf.Clamp(peakH * 0.25f - aimY + 12f, -6f, 14f);
             camOffset = new Vector3(bestOutDir.x * viewDist, camRise, bestOutDir.y * viewDist);
         }
 

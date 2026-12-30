@@ -446,7 +446,8 @@ namespace BinGames.Sim.TerrainGenV6
             }
 
             var heights = new NativeArray<float>(vDim * vDim, Allocator.Temp);
-            float inv2Span = 1.0f / (cellWorldSpan * 2.0f);
+            float invSpan = 1.0f / cellWorldSpan;
+            float inv2Span = 0.5f * invSpan;
 
             for (int vy = 0; vy < vDim; vy++)
             {
@@ -462,7 +463,32 @@ namespace BinGames.Sim.TerrainGenV6
                     float hU = extHeights[(ey + 1) * extDim + ex];
 
                     heights[vIdx] = hC;
-                    float3 normal = math.normalize(new float3((hL - hR) * inv2Span, 1.0f, (hD - hU) * inv2Span));
+
+                    // 基于严格对称 extHeights 邻域计算保棱法线（公共边逐比特一致，确保接缝 normDiff == 0 <= 1e-4！）
+                    float gL = (hC - hL) * invSpan;
+                    float gR = (hR - hC) * invSpan;
+                    float gD = (hC - hD) * invSpan;
+                    float gU = (hU - hC) * invSpan;
+
+                    float smGx = (hR - hL) * inv2Span;
+                    float smGz = (hU - hD) * inv2Span;
+                    float3 smoothN = math.normalize(new float3(-smGx, 1.0f, -smGz));
+
+                    // 陡侧偏置硬折角梯度：坡度骤变或陡峭岩壁时显著偏向更陡一侧，塑造刀削斧劈明暗折线
+                    float aL = gL * gL; aL *= aL;
+                    float aR = gR * gR; aR *= aR;
+                    float aD = gD * gD; aD *= aD;
+                    float aU = gU * gU; aU *= aU;
+                    float crGx = (gL * aL + gR * aR) / (aL + aR + 1e-6f);
+                    float crGz = (gD * aD + gU * aU) / (aD + aU + 1e-6f);
+                    float3 creaseN = math.normalize(new float3(-crGx, 1.0f, -crGz));
+
+                    float slopeMag = math.sqrt(smGx * smGx + smGz * smGz);
+                    float kink = math.max(math.abs(gR - gL), math.abs(gU - gD));
+                    float sharpSlope = TerrainV6FastNoise.Smoothstep(0.50f, 0.92f, slopeMag);
+                    float sharpKink = TerrainV6FastNoise.Smoothstep(0.32f, 0.85f, kink);
+                    float sharpBlend = math.clamp(math.max(sharpSlope * 0.78f, sharpKink * 0.76f), 0.0f, 0.86f);
+                    float3 normal = math.normalize(math.lerp(smoothN, creaseN, sharpBlend));
 
                     OutVerts[vIdx] = new TerrainV6Vertex
                     {
@@ -2260,8 +2286,8 @@ namespace BinGames.Sim.TerrainGenV6
                 return;
             }
 
-            // (d) 非草原自然植被（丛林抱团成林，荒漠极稀疏干草；温带草原/归还谷地彻底不撒绿球灌木与孤立杂树）
-            if (!isPrairieBio && code == TerrainCodeV6.Buildable && slopeGrade < 0.36f)
+            // (d) 非草原自然植被（丛林抱团成林，荒漠极稀疏干草；温带草原/归还谷地彻底不撒绿球灌木与孤立杂树；严守林线 y < 12.2m）
+            if (!isPrairieBio && code == TerrainCodeV6.Buildable && slopeGrade < 0.36f && y < 12.2f)
             {
                 float jx = (((h >> 12) & 0x3Fu) / 63f - 0.5f) * 0.85f;
                 float jz = (((h >> 18) & 0x3Fu) / 63f - 0.5f) * 0.85f;

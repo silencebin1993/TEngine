@@ -115,6 +115,11 @@ namespace BinGames.TerrainVisual.GenV6
         public Mesh AquaticCattail;
         public Mesh AmbientTumbleweed;
 
+        [Header("场景内高面数硬朗棱角岩雪山峰套件（可选，缺省安全降级）")]
+        public Mesh CragPeakA;
+        public Mesh CragPeakB;
+        public Mesh CragRidgeSpur;
+
         [Header("老林 5%~10% 倒木 / 枯立木 / 残桩（可选，缺失安全跳过）")]
         public Material DeadwoodMaterial;
         public Mesh DeadSnagMesh;
