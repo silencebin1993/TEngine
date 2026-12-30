@@ -27,7 +27,7 @@ namespace GameLogic.Terrain
         private const string IndirectKeyword = "_TERRAIN_INDIRECT_BUFFER";
         private const string SolidBladeKeyword = "_GRASS_SOLID_BLADE";
 
-        private static readonly int[] BucketHardCaps = { 10240, 6144, 4096, 4096, 4096, 4096 };
+        private static readonly int[] BucketHardCaps = { 14336, 7168, 4096, 4096, 4096, 4096 };
         private static int _activeStreamerCount;
 
         private sealed class IndirectGrassBucket : IDisposable

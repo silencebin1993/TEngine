@@ -18,6 +18,15 @@ namespace BinGames.Sim.TerrainEcologyKit
     }
 
     /// <summary>
+    /// 两套可一键切换的非草非水场景构图与风格预设（与 4 套生态预设正交叠加）。
+    /// </summary>
+    public enum TerrainCompositionStylePreset : byte
+    {
+        StylizedOrganizedSemiReal = 0, // 预设 A · 半写实艺术整理（推荐默认）
+        CleanStylizedPrairie = 1,      // 预设 B · 清爽风格化（备选）
+    }
+
+    /// <summary>
     /// 独立可移植的 60 项后人类自然生态规则与视觉全开放参数结构体（全 Blittable、0 托管引用、Burst 安全）。
     /// 严禁引用任何项目业务类型，可直接整夹复制到其他游戏项目中复用。
     /// </summary>
@@ -129,6 +138,28 @@ namespace BinGames.Sim.TerrainEcologyKit
         public float GrassSilkSpecStrength;    // #81 default 0.50  [0.00, 1.50]
         public float GrassSkySheenStrength;    // #82 default 0.34  [0.00, 1.20]
 
+        // ── 组 9：构图留白、三级林缘与边缘藏缝（10 项 · ECO-R13~R15 / R17，末尾追加保布局） ──
+        public float OpenMeadowWhitespaceRatio;  // #83 default 0.72  [0.50, 0.90]
+        public float EdgeAnchorClustering;       // #84 default 0.70  [0.20, 1.00]
+        public float ForestTierHeightSpread;     // #85 default 0.24  [0.10, 0.40]
+        public float ForestEdgeShrubSkirtRatio;  // #86 default 0.58  [0.20, 0.85]
+        public float CutbankTopHideRatio;        // #87 default 0.55  [0.20, 0.80]
+        public float CutbankBaseRubbleDensity;   // #88 default 1.10  [0.30, 1.80]
+        public float CutbankSaturationScale;     // #89 default 0.78  [0.45, 1.20]
+        public float CutbankMinAmbientFloor;     // #90 default 0.42  [0.25, 0.72]
+        public int RockClusterMinChildren;       // #91 default 2     [1, 4]
+        public float RockRoadClearanceM;         // #92 default 0.90  [0.50, 2.00]
+
+        // ── 组 10：雪线绝生区、河岸聚团与故事引导（8 项 · ECO-R16~R19） ──
+        public float SnowlineNoFloraY;           // #93 default 11.5  [9.5, 15.0]
+        public float SteepRockNoFloraSlopeDeg;   // #94 default 34.0  [26.0, 45.0]
+        public float CragArmorClusterDensity;    // #95 default 1.00  [0.30, 1.60]
+        public float BankFloraClusterCoverage;   // #96 default 0.40  [0.15, 0.70]
+        public float ReedPlumeMaxSat;            // #97 default 0.34  [0.18, 0.55]
+        public float RoadsideStoryDensity;       // #98 default 0.65  [0.00, 1.50]
+        public float BarePatchBreakupStrength;   // #99 default 0.55  [0.20, 0.85]
+        public float StylizedSilhouetteSimplify; // #100 default 0.35 [0.00, 1.00]
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public float2 GetPrevailingWindDir()
         {
@@ -238,13 +269,84 @@ namespace BinGames.Sim.TerrainEcologyKit
                 AmbientTumbleweedDensity = 1.00f,
 
                 // 扩展：风吹麦浪静态流场、3D 湍流与双路丝绸高光
-                GrassFlowStrength = 0.72f,
-                GrassFlowScaleM = 13.0f,
-                GrassRidgeContrast = 0.68f,
-                GrassTurbulenceScaleM = 16.5f,
-                GrassSilkSpecStrength = 0.50f,
-                GrassSkySheenStrength = 0.34f,
+                GrassFlowStrength = 0.88f,
+                GrassFlowScaleM = 12.0f,
+                GrassRidgeContrast = 0.82f,
+                GrassTurbulenceScaleM = 16.0f,
+                GrassSilkSpecStrength = 0.78f,
+                GrassSkySheenStrength = 0.52f,
+
+                // 组 9：构图留白、三级林缘与边缘藏缝（预设 A · 半写实艺术整理）
+                OpenMeadowWhitespaceRatio = 0.72f,
+                EdgeAnchorClustering = 0.70f,
+                ForestTierHeightSpread = 0.24f,
+                ForestEdgeShrubSkirtRatio = 0.58f,
+                CutbankTopHideRatio = 0.55f,
+                CutbankBaseRubbleDensity = 1.10f,
+                CutbankSaturationScale = 0.78f,
+                CutbankMinAmbientFloor = 0.42f,
+                RockClusterMinChildren = 2,
+                RockRoadClearanceM = 0.90f,
+
+                // 组 10：雪线绝生区、河岸聚团与故事引导（预设 A · 半写实艺术整理）
+                SnowlineNoFloraY = 11.5f,
+                SteepRockNoFloraSlopeDeg = 34.0f,
+                CragArmorClusterDensity = 1.00f,
+                BankFloraClusterCoverage = 0.40f,
+                ReedPlumeMaxSat = 0.34f,
+                RoadsideStoryDensity = 0.65f,
+                BarePatchBreakupStrength = 0.55f,
+                StylizedSilhouetteSimplify = 0.35f,
             };
+        }
+
+        /// <summary>正交切换非草非水构图风格预设（预设 A 半写实艺术整理 / 预设 B 清爽风格化）。</summary>
+        public void ApplyCompositionStyle(TerrainCompositionStylePreset style)
+        {
+            if (style == TerrainCompositionStylePreset.CleanStylizedPrairie)
+            {
+                OpenMeadowWhitespaceRatio = 0.80f;
+                EdgeAnchorClustering = 0.82f;
+                ForestTierHeightSpread = 0.28f;
+                ForestEdgeShrubSkirtRatio = 0.48f;
+                CutbankTopHideRatio = 0.45f;
+                CutbankBaseRubbleDensity = 0.75f;
+                CutbankSaturationScale = 0.88f;
+                CutbankMinAmbientFloor = 0.55f;
+                RockClusterMinChildren = 2;
+                RockRoadClearanceM = 1.10f;
+
+                SnowlineNoFloraY = 11.5f;
+                SteepRockNoFloraSlopeDeg = 32.0f;
+                CragArmorClusterDensity = 0.78f;
+                BankFloraClusterCoverage = 0.32f;
+                ReedPlumeMaxSat = 0.38f;
+                RoadsideStoryDensity = 0.85f;
+                BarePatchBreakupStrength = 0.42f;
+                StylizedSilhouetteSimplify = 0.78f;
+            }
+            else
+            {
+                OpenMeadowWhitespaceRatio = 0.72f;
+                EdgeAnchorClustering = 0.70f;
+                ForestTierHeightSpread = 0.24f;
+                ForestEdgeShrubSkirtRatio = 0.58f;
+                CutbankTopHideRatio = 0.55f;
+                CutbankBaseRubbleDensity = 1.10f;
+                CutbankSaturationScale = 0.78f;
+                CutbankMinAmbientFloor = 0.42f;
+                RockClusterMinChildren = 2;
+                RockRoadClearanceM = 0.90f;
+
+                SnowlineNoFloraY = 11.5f;
+                SteepRockNoFloraSlopeDeg = 34.0f;
+                CragArmorClusterDensity = 1.00f;
+                BankFloraClusterCoverage = 0.40f;
+                ReedPlumeMaxSat = 0.34f;
+                RoadsideStoryDensity = 0.65f;
+                BarePatchBreakupStrength = 0.55f;
+                StylizedSilhouetteSimplify = 0.35f;
+            }
         }
 
         public static TerrainEcologyParamsBlittable DenseForestValley()
@@ -494,24 +596,67 @@ namespace BinGames.Sim.TerrainEcologyKit
             // 兼容旧零值结构体（末尾 6 字段尚未序列化时自动回退至安全写实默认）
             if (p.GrassFlowScaleM <= 0.001f && p.GrassTurbulenceScaleM <= 0.001f)
             {
-                p.GrassFlowStrength = 0.72f;
-                p.GrassFlowScaleM = 13.0f;
-                p.GrassRidgeContrast = 0.68f;
-                p.GrassTurbulenceScaleM = 16.5f;
-                p.GrassSilkSpecStrength = 0.50f;
-                p.GrassSkySheenStrength = 0.34f;
+                p.GrassFlowStrength = 0.88f;
+                p.GrassFlowScaleM = 12.0f;
+                p.GrassRidgeContrast = 0.82f;
+                p.GrassTurbulenceScaleM = 16.0f;
+                p.GrassSilkSpecStrength = 0.78f;
+                p.GrassSkySheenStrength = 0.52f;
             }
             else
             {
-                if (p.GrassFlowScaleM <= 0.001f) p.GrassFlowScaleM = 13.0f;
-                if (p.GrassTurbulenceScaleM <= 0.001f) p.GrassTurbulenceScaleM = 16.5f;
+                if (p.GrassFlowScaleM <= 0.001f) p.GrassFlowScaleM = 12.0f;
+                if (p.GrassTurbulenceScaleM <= 0.001f) p.GrassTurbulenceScaleM = 16.0f;
             }
             p.GrassFlowStrength = math.clamp(p.GrassFlowStrength, 0.00f, 1.50f);
             p.GrassFlowScaleM = math.clamp(p.GrassFlowScaleM, 8.0f, 60.0f);
             p.GrassRidgeContrast = math.clamp(p.GrassRidgeContrast, 0.00f, 1.20f);
             p.GrassTurbulenceScaleM = math.clamp(p.GrassTurbulenceScaleM, 10.0f, 80.0f);
-            p.GrassSilkSpecStrength = math.clamp(p.GrassSilkSpecStrength, 0.00f, 1.50f);
+            p.GrassSilkSpecStrength = math.clamp(p.GrassSilkSpecStrength, 0.00f, 1.80f);
             p.GrassSkySheenStrength = math.clamp(p.GrassSkySheenStrength, 0.00f, 1.20f);
+
+            // 兼容旧零值结构体（末尾 18 项构图参数尚未序列化时自动回退至预设 A 默认值）
+            if (p.SnowlineNoFloraY <= 0.001f && p.OpenMeadowWhitespaceRatio <= 0.001f)
+            {
+                p.ApplyCompositionStyle(TerrainCompositionStylePreset.StylizedOrganizedSemiReal);
+            }
+            else
+            {
+                if (p.OpenMeadowWhitespaceRatio <= 0.001f) p.OpenMeadowWhitespaceRatio = 0.72f;
+                if (p.EdgeAnchorClustering <= 0.001f) p.EdgeAnchorClustering = 0.70f;
+                if (p.ForestTierHeightSpread <= 0.001f) p.ForestTierHeightSpread = 0.24f;
+                if (p.ForestEdgeShrubSkirtRatio <= 0.001f) p.ForestEdgeShrubSkirtRatio = 0.58f;
+                if (p.CutbankTopHideRatio <= 0.001f) p.CutbankTopHideRatio = 0.55f;
+                if (p.CutbankBaseRubbleDensity <= 0.001f) p.CutbankBaseRubbleDensity = 1.10f;
+                if (p.CutbankSaturationScale <= 0.001f) p.CutbankSaturationScale = 0.78f;
+                if (p.CutbankMinAmbientFloor <= 0.001f) p.CutbankMinAmbientFloor = 0.42f;
+                if (p.RockClusterMinChildren <= 0) p.RockClusterMinChildren = 2;
+                if (p.RockRoadClearanceM <= 0.001f) p.RockRoadClearanceM = 0.90f;
+                if (p.SnowlineNoFloraY <= 0.001f) p.SnowlineNoFloraY = 11.5f;
+                if (p.SteepRockNoFloraSlopeDeg <= 0.001f) p.SteepRockNoFloraSlopeDeg = 34.0f;
+                if (p.CragArmorClusterDensity <= 0.001f) p.CragArmorClusterDensity = 1.00f;
+                if (p.BankFloraClusterCoverage <= 0.001f) p.BankFloraClusterCoverage = 0.40f;
+                if (p.ReedPlumeMaxSat <= 0.001f) p.ReedPlumeMaxSat = 0.34f;
+                if (p.BarePatchBreakupStrength <= 0.001f) p.BarePatchBreakupStrength = 0.55f;
+            }
+            p.OpenMeadowWhitespaceRatio = math.clamp(p.OpenMeadowWhitespaceRatio, 0.50f, 0.90f);
+            p.EdgeAnchorClustering = math.clamp(p.EdgeAnchorClustering, 0.20f, 1.00f);
+            p.ForestTierHeightSpread = math.clamp(p.ForestTierHeightSpread, 0.10f, 0.40f);
+            p.ForestEdgeShrubSkirtRatio = math.clamp(p.ForestEdgeShrubSkirtRatio, 0.20f, 0.85f);
+            p.CutbankTopHideRatio = math.clamp(p.CutbankTopHideRatio, 0.20f, 0.80f);
+            p.CutbankBaseRubbleDensity = math.clamp(p.CutbankBaseRubbleDensity, 0.30f, 1.80f);
+            p.CutbankSaturationScale = math.clamp(p.CutbankSaturationScale, 0.45f, 1.20f);
+            p.CutbankMinAmbientFloor = math.clamp(p.CutbankMinAmbientFloor, 0.25f, 0.72f);
+            p.RockClusterMinChildren = math.clamp(p.RockClusterMinChildren, 1, 4);
+            p.RockRoadClearanceM = math.clamp(p.RockRoadClearanceM, 0.50f, 2.00f);
+            p.SnowlineNoFloraY = math.clamp(p.SnowlineNoFloraY, 9.5f, 15.0f);
+            p.SteepRockNoFloraSlopeDeg = math.clamp(p.SteepRockNoFloraSlopeDeg, 26.0f, 45.0f);
+            p.CragArmorClusterDensity = math.clamp(p.CragArmorClusterDensity, 0.30f, 1.60f);
+            p.BankFloraClusterCoverage = math.clamp(p.BankFloraClusterCoverage, 0.15f, 0.70f);
+            p.ReedPlumeMaxSat = math.clamp(p.ReedPlumeMaxSat, 0.18f, 0.55f);
+            p.RoadsideStoryDensity = math.clamp(p.RoadsideStoryDensity, 0.00f, 1.50f);
+            p.BarePatchBreakupStrength = math.clamp(p.BarePatchBreakupStrength, 0.20f, 0.85f);
+            p.StylizedSilhouetteSimplify = math.clamp(p.StylizedSilhouetteSimplify, 0.00f, 1.00f);
             return p;
         }
     }
@@ -522,12 +667,12 @@ namespace BinGames.Sim.TerrainEcologyKit
     /// </summary>
     public static class TerrainEcologySharedParams
     {
-        // 结构体从 77 字段扩充至 83 字段（末尾追加 6 项草浪参数），升级 Key 类型避免热重载时撞上旧尺寸 SharedStatic 槽位。
-        private sealed class ParamsKeyV3_82 { }
+        // 结构体从 82 字段扩充至 100 字段（末尾追加 18 项非草非水构图美学参数），升级 Key 类型避免热重载时撞上旧尺寸 SharedStatic 槽位。
+        private sealed class ParamsKeyV4_100 { }
         private sealed class VersionKey { }
 
         private static readonly SharedStatic<TerrainEcologyParamsBlittable> CurrentStorage =
-            SharedStatic<TerrainEcologyParamsBlittable>.GetOrCreate<ParamsKeyV3_82>();
+            SharedStatic<TerrainEcologyParamsBlittable>.GetOrCreate<ParamsKeyV4_100>();
 
         private static readonly SharedStatic<int> VersionStorage =
             SharedStatic<int>.GetOrCreate<VersionKey>();

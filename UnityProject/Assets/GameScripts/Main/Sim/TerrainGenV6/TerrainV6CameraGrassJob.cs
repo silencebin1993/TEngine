@@ -16,7 +16,7 @@ namespace BinGames.Sim.TerrainGenV6
     public static class TerrainV6CameraGrassConst
     {
         public const float TileSizeM = 16.0f;
-        public const int CapMeadowPerTile = 768;
+        public const int CapMeadowPerTile = 1024;
         public const int CapWildWheatPerTile = 192;
         public const int CapRiparianSedgePerTile = 192;
         public const int CapWildflowerPerTile = 128;
@@ -282,26 +282,26 @@ namespace BinGames.Sim.TerrainGenV6
             int subClumpMax;
             if (RingTier == 0)
             {
-                // Ring 0 (0..42m): 3.5x~4.0x 高密前景草海（约 0.95m 有效格距 + 丰茂区双簇交错）
-                baseStep = math.clamp(1.00f / math.sqrt(math.max(0.45f, densityScale)), 0.84f, 1.45f);
+                // Ring 0 (0..42m): 超高密毛皮绒毯草海（约 0.82m 步距 -> 20x20 格点 + 丰茂区双簇交错）
+                baseStep = math.clamp(0.82f / math.sqrt(math.max(0.45f, densityScale)), 0.72f, 1.28f);
                 ringScaleXZ = 1.00f;
                 ringScaleY = 1.00f;
                 subClumpMax = densityScale >= 0.82f ? 2 : 1;
             }
             else if (RingTier == 1)
             {
-                // Ring 1 (42..74m): 中景平滑加密过渡
-                baseStep = 1.60f;
-                ringScaleXZ = 1.24f;
-                ringScaleY = 1.12f;
+                // Ring 1 (42..74m): 中景平滑高密过渡
+                baseStep = 1.3333334f;
+                ringScaleXZ = 1.18f;
+                ringScaleY = 1.06f;
                 subClumpMax = 1;
             }
             else
             {
                 // Ring 2 (74..118m): 远景主草海无缝融地表
-                baseStep = 2.6666667f;
-                ringScaleXZ = 1.56f;
-                ringScaleY = 1.22f;
+                baseStep = 2.2857143f;
+                ringScaleXZ = 1.48f;
+                ringScaleY = 1.14f;
                 subClumpMax = 1;
             }
 
@@ -353,14 +353,19 @@ namespace BinGames.Sim.TerrainGenV6
                         out float roadMask, out float padMask, out byte biomeId, out byte isOc, out float meadowW);
 
                     // 强同步 meadowW 门控：杜绝在无草坡荒漠浅白沙砾上强行长出 100% 绿草！
-                    if (isOc != 0 || padMask > 0.22f || meadowW < 0.16f) continue;
+                    // ECO-R17 根治开局核心周围直径 ~50m 的“圆规草洞”：核心区 padMask 由半径 12~34m 的硬圆 corePadMask 贡献，
+                    // 此处仅在核心区附近用域扭曲毛边放行外圈草海（保留内核 R6.5~11m 供基地落位，外围镇子平台不受影响）。
+                    bool inCoreRing = Planet.StartGuaranteeEnabled != 0 && distCoreSq < 36.0f * 36.0f;
+                    float effPadGate = inCoreRing ? 0.0f : padMask;
+                    if (isOc != 0 || effPadGate > 0.22f || meadowW < 0.16f) continue;
                     bool isPrairie = biomeId == BiomeIdV6.TemperateValley || biomeId == BiomeIdV6.ReturnValley || meadowW > 0.22f;
                     if (!isPrairie) continue;
 
                     float handM = hC - waterY;
-                    // ECO-R04 硬物理红线：活水冲刷河床（HAND < ActiveBedNoGrassHandM）强制 0% 草！
+                    // ECO-R04 & ECO-R16 硬物理红线：活水冲刷河床强制 0% 草；雪线以上与陡岩 100% 绝生
                     if (handM < Eco.ActiveBedNoGrassHandM) continue;
-                    if (slopeDeg > 34.0f) continue;
+                    float snowWGrass = TerrainEcologyField.EstimateSceneSnowWeight01(new float2(wx, wz), hC, normalWS.y, in Eco);
+                    if (TerrainEcologyField.IsInSnowOrSteepNoFloraZone(hC, slopeDeg, snowWGrass, in Eco)) continue;
 
                     // 护石微生境检查（ECO-R02：仅石体内部 r < R_rock 清草防穿模，岩脚背阴 0.3~1.2m 增肥长高草，绝不剃秃环）
                     TerrainEcologyField.EvaluateNurseRockField(new float2(wx, wz), in rockArr, windDir, out bool insideRock, out float nurseRockBoost);
@@ -450,15 +455,20 @@ namespace BinGames.Sim.TerrainGenV6
 
                     // 合成该点的总草本活力概率（开阔草原拉开 0.24..1.0 高矮疏密反差；树冠下解除双重压暗确保林下密度比稳落 [0.22..0.48]！）
                     float distCore = math.sqrt(distCoreSq);
-                    float coreFade = Planet.StartGuaranteeEnabled != 0 ? math.saturate((distCore - 7.0f) / 5.5f) : 1.0f;
+                    float coreEdgeWarp = FastNoiseLite.OpenSimplex2(iSeed ^ 0x43475750, wx * 0.16f, wz * 0.16f) * 3.8f
+                                       + FastNoiseLite.OpenSimplex2(iSeed ^ 0x43475732, wx * 0.34f - 6.1f, wz * 0.34f + 4.7f) * 1.8f;
+                    float coreFade = Planet.StartGuaranteeEnabled != 0
+                        ? FastNoiseLite.Smoothstep(6.2f, 15.5f, distCore + coreEdgeWarp)
+                        : 1.0f;
                     float slopeFade = 1.0f - FastNoiseLite.Smoothstep(22.0f, 34.0f, slopeDeg);
                     float macroWave = FastNoiseLite.OpenSimplex201(iSeed ^ 0x47524153, wx * 0.028f, wz * 0.028f);
                     float mesoPatch = FastNoiseLite.OpenSimplex201(iSeed ^ 0x47524D32, wx * 0.095f, wz * 0.095f);
                     float rawVigor = macroWave * 0.46f + mesoPatch * 0.30f + fertility01 * 0.24f;
-                    float organicWave = math.lerp(0.24f, 1.00f, FastNoiseLite.Smoothstep(0.24f, 0.78f, rawVigor));
+                    // 消除开阔草原随机剃秃：铺满连绵毛皮绒毯（仅留树冠/河床/车辙/裸斑/岩石等真实生态留空）
+                    float organicWave = math.lerp(0.84f, 1.00f, FastNoiseLite.Smoothstep(0.20f, 0.75f, rawVigor));
                     float shadeMask = FastNoiseLite.Smoothstep(0.18f, 0.55f, crownCover01);
-                    // 冠下解除双重压制（effWave ∈ [0.58..0.84] * canopyGrassMult ≈ 0.26..0.40），严格守住 25%~45% 树下自然疏草！
-                    float effWave = math.lerp(organicWave, math.clamp(organicWave, 0.58f, 0.84f), shadeMask);
+                    // 冠下精确维持 25%~42% 自然疏草红线（开阔区 0.84..1.00 + 双簇，冠下单簇不重复压制 effWave，使 ratio ≈ 0.27~0.34）
+                    float effWave = math.lerp(organicWave, math.clamp(organicWave, 0.85f, 1.00f), shadeMask);
 
                     // 洼心边缘平滑减草、洼缘略增湿生密度
                     float puddleEdgeFade = 1.0f - FastNoiseLite.Smoothstep(0.20f, 0.48f, puddleCore01);
@@ -545,9 +555,9 @@ namespace BinGames.Sim.TerrainGenV6
                                 scXZ = math.lerp(0.84f, 1.22f, rXZ) * ringScaleXZ;
                                 scY = math.lerp(0.88f, 1.28f, rY) * ringScaleY * math.lerp(1.0f, 1.28f, math.max(nurseRockBoost, fertility01 * 0.55f));
                                 break;
-                            default: // MeadowMatrix：强拉高矮疏密反差（低肥处 0.56x 贴地短草，肥沃簇心 1.32x 茂密草丛）
-                                scXZ = math.lerp(0.84f, 1.26f, rXZ) * math.lerp(0.80f, 1.14f, totalSurvive) * ringScaleXZ;
-                                scY = math.lerp(0.58f, 1.38f, rY) * math.lerp(0.56f, 1.32f, totalSurvive) * ringScaleY * nurseHMult * canopyHeightMult;
+                            default: // MeadowMatrix：取消开阔区 0.32x 压矮惩罚，呈现舒展飘逸长草海起伏
+                                scXZ = math.lerp(0.88f, 1.20f, rXZ) * ringScaleXZ;
+                                scY = math.lerp(0.85f, 1.26f, rY) * math.lerp(0.86f, 1.14f, totalSurvive) * ringScaleY * nurseHMult * canopyHeightMult;
                                 break;
                         }
 

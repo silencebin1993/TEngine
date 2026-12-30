@@ -184,7 +184,7 @@ namespace GameLogic.Terrain
             float rawDeflect = rawField.w > 0.001f ? rawField.w : 1.08f;
             float maxDeflect = Mathf.Min(Mathf.Clamp(rawDeflect, 0.1f, 1.22173f), 1.08f);
             float driftSpeed = rawPatch.z > 0.0005f ? rawPatch.z : 0.055f;
-            float invTurbScale = rawFlow.w > 0.0005f ? Mathf.Clamp(rawFlow.w, 1f / 100f, 1f / 8f) : (1f / 16.5f);
+            float invTurbScale = rawFlow.w > 0.0005f ? Mathf.Clamp(rawFlow.w, 1f / 100f, 1f / 8f) : (1f / 16.0f);
 
             // 全局缓慢漂移主风向角（±19° 柔和演变，逐系数对齐 PlanetGrassV6.shader）
             float theta0 = baseAngle
@@ -205,7 +205,7 @@ namespace GameLogic.Terrain
             float nGust2 = GrassDetValueNoise3D(along * (invTurbScale * 2.45f) - time * 0.16f, across * (invTurbScale * 1.35f) + warpPerp * 0.85f, time * 0.54f, 953);
 
             float rawTurb = nGust1 * 0.64f + nGust2 * 0.36f;
-            float gustEnv = Mathf.Pow(SmoothStep(0.30f, 0.72f, rawTurb), 1.25f);
+            float gustEnv = Mathf.Pow(SmoothStep(0.25f, 0.68f, rawTurb), 1.15f);
 
             // 连续 3D 湍流风向偏转（严格限幅 ±maxDeflect 绝不 180° 顶牛）
             float nDir1 = GrassDetValueNoise3D(advectXZ.x * (invTurbScale * 0.58f), advectXZ.y * (invTurbScale * 0.58f), time * 0.18f, 967);

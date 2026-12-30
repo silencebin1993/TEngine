@@ -18,7 +18,7 @@ namespace BinGames.TerrainVisual.Editor
         private string _statusMessage = "";
         private MessageType _statusType = MessageType.Info;
 
-        private readonly bool[] _groupExpanded = { true, true, true, true, true, true, true, true };
+        private readonly bool[] _groupExpanded = { true, true, true, true, true, true, true, true, true, true };
         private static readonly string[] GroupTitles =
         {
             "1. 地质产土、裸斑与重力碎石 (8 项 · ECO-R01/R02)",
@@ -29,6 +29,8 @@ namespace BinGames.TerrainVisual.Editor
             "6. 荒废双道车辙与百年遗迹返野 (7 项 · ECO-R11/R12)",
             "7. 写实日照光影、雪峰高度雾与画面后期 (16 项)",
             "8. 动态阵风倒伏、麦浪流场高光、飘叶风滚草与水波氛围 (18 项)",
+            "9. 构图留白、三级林缘与边缘藏缝 (10 项 · ECO-R13~R15/R17)",
+            "10. 雪线绝生区、河岸聚团与故事引导 (8 项 · ECO-R16~R19)",
         };
 
         private string _searchFilter = "";
@@ -230,8 +232,38 @@ namespace BinGames.TerrainVisual.Editor
                 SliderFloat("草地风梳流场跨度(m)", "单道顺风梳理丝带的横向跨度大小", ref _profile.GrassFlowScaleM, 8.0f, 60.0f, "即时 0ms", ref anyLiveChanged);
                 SliderFloat("风梳亮脊与暗缝反差", "拉大草叶汇集亮脊与分开露根暗缝的立体层次", ref _profile.GrassRidgeContrast, 0.00f, 1.20f, "即时 0ms", ref anyLiveChanged);
                 SliderFloat("3D 阵风湍流波带尺度(m)", "控制大阵风连绵扫过草海时的波带宽度", ref _profile.GrassTurbulenceScaleM, 10.0f, 80.0f, "即时 0ms", ref anyLiveChanged);
-                SliderFloat("阳光草尖丝绸高光强度", "草尖随风泛起的暖橄榄金丝绸亮带强度", ref _profile.GrassSilkSpecStrength, 0.00f, 1.50f, "即时 0ms", ref anyLiveChanged, 0.00f, 0.65f, "建议保持 <= 0.65，过高会让草地泛白压低白机甲辨识度");
+                SliderFloat("阳光草尖丝绸高光强度", "草尖随风泛起的暖橄榄金丝绸亮带强度", ref _profile.GrassSilkSpecStrength, 0.00f, 1.80f, "即时 0ms", ref anyLiveChanged, 0.00f, 1.00f, "建议保持 <= 1.00，过高会让草地泛白压低白机甲辨识度");
                 SliderFloat("天光冷青丝绒反光强度", "草叶被风压弯朝向天空时泛起的冷青丝绒质感", ref _profile.GrassSkySheenStrength, 0.00f, 1.20f, "即时 0ms", ref anyLiveChanged);
+                EndGroup();
+            }
+
+            // ── 组 9：构图留白、三级林缘与边缘藏缝（10 项 · ECO-R13~R15 / R17） ──
+            if (BeginGroup(8))
+            {
+                SliderFloatBoth("开阔地目标留白比例", "保持开阔草原通透清爽（0.72~0.80），把细节聚到边缘角落", ref _profile.OpenMeadowWhitespaceRatio, 0.50f, 0.90f, "瓦片+重建", ref anyTileChanged, ref anyRegenChanged);
+                SliderFloat("道具向边缘锚点聚拢强度", "林缘/路弯/岩脚/水湾/遗迹边集中摆放中大型非草道具", ref _profile.EdgeAnchorClustering, 0.20f, 1.00f, "瓦片 <2ms", ref anyTileChanged);
+                SliderFloat("林团高度三级离散差", "主/次/幼三级高矮错落对比，消除等高克隆树干墙", ref _profile.ForestTierHeightSpread, 0.10f, 0.40f, "需点重建", ref anyRegenChanged);
+                SliderFloat("林缘灌木裙覆盖率", "林团面向草坡外圈灌木裙覆盖弧长比例", ref _profile.ForestEdgeShrubSkirtRatio, 0.20f, 0.85f, "瓦片 <2ms", ref anyTileChanged);
+                SliderFloat("陡坎顶灌木与垂藤遮缝率", "遮盖陡坎刀切上沿的比例（保留部分自然断层露面）", ref _profile.CutbankTopHideRatio, 0.20f, 0.80f, "瓦片 <2ms", ref anyTileChanged);
+                SliderFloat("陡坎脚滚石与碎石裙密度", "陡坎坡脚半埋咬合滚石与碎石裙收口密度", ref _profile.CutbankBaseRubbleDensity, 0.30f, 1.80f, "瓦片 <2ms", ref anyTileChanged);
+                SliderFloat("陡坎材质去黄压暗系数", "降低土黄饱和度，消除刺眼拉丝黄年糕观感", ref _profile.CutbankSaturationScale, 0.45f, 1.20f, "即时 0ms", ref anyLiveChanged);
+                SliderFloat("陡坎背阴最低环境光底线", "抬升陡坎背阴天光底线，彻底消灭死黑炭条", ref _profile.CutbankMinAmbientFloor, 0.25f, 0.72f, "即时 0ms", ref anyLiveChanged);
+                SliderInt("岩石群最少贴身子岩数量", "每块主岩强制搭配的咬合子岩数量（告别孤立灰土豆）", ref _profile.RockClusterMinChildren, 1, 4, "瓦片 <2ms", ref anyTileChanged);
+                SliderFloatBoth("岩石距道路中心额外净距(m)", "防止任何主岩或子岩卡进车辙/侵占路面", ref _profile.RockRoadClearanceM, 0.50f, 2.00f, "瓦片+重建", ref anyTileChanged, ref anyRegenChanged, 0.70f, 1.60f, "低于 0.7m 可能导致大石头擦边车辙");
+                EndGroup();
+            }
+
+            // ── 组 10：雪线绝生区、河岸聚团与故事引导（8 项 · ECO-R16~R19） ──
+            if (BeginGroup(9))
+            {
+                SliderFloatBoth("高山雪线绝生海拔(m)", "高于此海拔 100% 禁生草、绿灌木、藤蔓、栅栏与杂物", ref _profile.SnowlineNoFloraY, 9.5f, 15.0f, "瓦片+重建", ref anyTileChanged, ref anyRegenChanged, 10.5f, 14.0f, "过高会让雪顶长草或插栅栏");
+                SliderFloat("陡岩禁生坡度阈值(度)", "比此更陡的裸岩面禁止一切立式植物", ref _profile.SteepRockNoFloraSlopeDeg, 26.0f, 45.0f, "瓦片 <2ms", ref anyTileChanged, 28.0f, 40.0f, "过高会让绝壁长出小灌木");
+                SliderFloat("尖山包棱角岩块包覆密度", "平滑尖峰三阶棱角岩块+碎石扇叠搭密度", ref _profile.CragArmorClusterDensity, 0.30f, 1.60f, "需点重建", ref anyRegenChanged);
+                SliderFloat("河岸挺水植物允许覆盖占比", "强制保留 55%~65% 干净卵石/湿砂透气岸线", ref _profile.BankFloraClusterCoverage, 0.15f, 0.70f, "瓦片 <2ms", ref anyTileChanged);
+                SliderFloat("芦苇羽穗去荧光饱和上限", "压住羽穗饱和度，拒绝荧光亮黄火柴棍", ref _profile.ReedPlumeMaxSat, 0.18f, 0.55f, "即时 0ms", ref anyLiveChanged, 0.18f, 0.42f, "高于 0.42 羽穗会显得发亮荧光");
+                SliderFloat("路弯桥头故事配景稀疏度", "仅限 5 类锚点断续摆放残栅栏/矮石墙/路标（<3%）", ref _profile.RoadsideStoryDensity, 0.00f, 1.50f, "瓦片 <2ms", ref anyTileChanged);
+                SliderFloat("裸斑去正圆破碎度", "增强域扭曲与尖角锐化，禁止直径>3m正圆白秃盘", ref _profile.BarePatchBreakupStrength, 0.20f, 0.85f, "即时 0ms", ref anyLiveChanged);
+                SliderFloatBoth("场景整体轮廓概括度开关", "0=半写实细腻质感，1=清爽风格化干净大块面", ref _profile.StylizedSilhouetteSimplify, 0.00f, 1.00f, "即时+瓦片", ref anyLiveChanged, ref anyTileChanged);
                 EndGroup();
             }
 
@@ -314,6 +346,15 @@ namespace BinGames.TerrainVisual.Editor
 
             EditorGUILayout.Space(2f);
             EditorGUILayout.BeginHorizontal();
+            GUILayout.Label("构图风格预设：", GUILayout.Width(86f));
+            if (GUILayout.Button($"半写实艺术整理（推荐）{(_profile.CompositionStyleLabel == "半写实艺术整理" ? " ✓" : "")}"))
+                ApplyCompositionStyleAndRebuild(TerrainCompositionStyleVisualPreset.StylizedOrganizedSemiReal);
+            if (GUILayout.Button($"清爽风格化（备选）{(_profile.CompositionStyleLabel == "清爽风格化" ? " ✓" : "")}"))
+                ApplyCompositionStyleAndRebuild(TerrainCompositionStyleVisualPreset.CleanStylizedPrairie);
+            EditorGUILayout.EndHorizontal();
+
+            EditorGUILayout.Space(2f);
+            EditorGUILayout.BeginHorizontal();
             if (GUILayout.Button("恢复默认"))
             {
                 Undo.RecordObject(_profile, "恢复生态默认参数");
@@ -347,6 +388,17 @@ namespace BinGames.TerrainVisual.Editor
             _pendingTerrainRegen = false;
             _profile.RequestRegenerateTerrain();
             SetStatus($"已切换至预设「{TerrainEcologyProfile.GetPresetDisplayName(preset)}」并同步应用规则与画面。", MessageType.Info);
+            SceneView.RepaintAll();
+        }
+
+        private void ApplyCompositionStyleAndRebuild(TerrainCompositionStyleVisualPreset style)
+        {
+            Undo.RecordObject(_profile, "切换构图风格预设");
+            _profile.ApplyCompositionStyle(style);
+            EditorUtility.SetDirty(_profile);
+            _pendingTerrainRegen = false;
+            _profile.RequestRegenerateTerrain();
+            SetStatus($"已切换构图风格为「{TerrainEcologyProfile.GetCompositionStyleDisplayName(style)}」并重建当前场景地形。", MessageType.Info);
             SceneView.RepaintAll();
         }
 

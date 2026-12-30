@@ -45,12 +45,12 @@ namespace BinGames.Editor.QA.Terrain
 
         private static readonly GrassFbxSpec[] GrassFbxSpecs =
         {
-            new GrassFbxSpec { FileName = "env_earth_prop_grass_meadow_lod0.fbx", MaxTris = 680, MinBladeTypes = 4 },
-            new GrassFbxSpec { FileName = "env_earth_prop_grass_meadow_lod1.fbx", MaxTris = 460, MinBladeTypes = 4 },
-            new GrassFbxSpec { FileName = "env_earth_prop_grass_meadow_patch.fbx", MaxTris = 360, MinBladeTypes = 4 },
-            new GrassFbxSpec { FileName = "env_earth_prop_wild_wheat_tall.fbx", MaxTris = 380, MinBladeTypes = 2 },
-            new GrassFbxSpec { FileName = "env_earth_prop_riparian_sedge.fbx", MaxTris = 400, MinBladeTypes = 1 },
-            new GrassFbxSpec { FileName = "env_earth_prop_wildflower_herb.fbx", MaxTris = 400, MinBladeTypes = 2 },
+            new GrassFbxSpec { FileName = "env_earth_prop_grass_meadow_lod0.fbx", MaxTris = 1480, MinBladeTypes = 4 },
+            new GrassFbxSpec { FileName = "env_earth_prop_grass_meadow_lod1.fbx", MaxTris = 760, MinBladeTypes = 4 },
+            new GrassFbxSpec { FileName = "env_earth_prop_grass_meadow_patch.fbx", MaxTris = 400, MinBladeTypes = 4 },
+            new GrassFbxSpec { FileName = "env_earth_prop_wild_wheat_tall.fbx", MaxTris = 440, MinBladeTypes = 2 },
+            new GrassFbxSpec { FileName = "env_earth_prop_riparian_sedge.fbx", MaxTris = 440, MinBladeTypes = 1 },
+            new GrassFbxSpec { FileName = "env_earth_prop_wildflower_herb.fbx", MaxTris = 440, MinBladeTypes = 2 },
         };
 
         private static FieldInfo _cachedBucketsField;
@@ -340,12 +340,12 @@ namespace BinGames.Editor.QA.Terrain
             TerrainEcologyProfileBridge.PushBlittableLiveGlobals(in defEco);
             Vector4 flowP = Shader.GetGlobalVector(TerrainEcologyProfile.PropEcoGrassFlowParams);
             Vector4 sheenP = Shader.GetGlobalVector(TerrainEcologyProfile.PropEcoGrassSheenParams);
-            if (Mathf.Abs(flowP.x - 0.72f) > 1e-3f
-                || Mathf.Abs(flowP.y - 1f / 13.0f) > 1e-3f
-                || Mathf.Abs(flowP.z - 0.68f) > 1e-3f
-                || Mathf.Abs(flowP.w - 1f / 16.5f) > 1e-3f
-                || Mathf.Abs(sheenP.x - 0.50f) > 1e-3f
-                || Mathf.Abs(sheenP.y - 0.34f) > 1e-3f
+            if (Mathf.Abs(flowP.x - 0.88f) > 1e-3f
+                || Mathf.Abs(flowP.y - 1f / 12.0f) > 1e-3f
+                || Mathf.Abs(flowP.z - 0.82f) > 1e-3f
+                || Mathf.Abs(flowP.w - 1f / 16.0f) > 1e-3f
+                || Mathf.Abs(sheenP.x - 0.78f) > 1e-3f
+                || Mathf.Abs(sheenP.y - 0.52f) > 1e-3f
                 || sheenP.z < 0.5f)
             {
                 failures.Add($"全局草浪 Uniform 推送异常: flow={flowP}, sheen={sheenP}");
@@ -656,6 +656,8 @@ namespace BinGames.Editor.QA.Terrain
             Texture2D tex55T0 = null;
             Texture2D tex55T15 = null;
             Texture2D tex78 = null;
+            Texture2D tex18T0 = null;
+            Texture2D tex18T15 = null;
             VolumeProfile volProfile = null;
             TerrainV6WorldPresenter presenter = null;
             TerrainV6CameraGrassStreamer grassStreamer = null;
@@ -750,10 +752,12 @@ namespace BinGames.Editor.QA.Terrain
                 // 3/4 侧逆光视角：最清晰呈现阳光暖橄榄金丝绸高光 + 天光冷青丝绒 + 暗缝亮脊立体层次
                 Vector2 camDirXZ = (-sunDirXZ * 0.55f + sunPerpXZ * 0.835f).normalized;
 
+                const float tan18 = 0.324920f;
                 const float tan32 = 0.624869f;
                 const float tan55 = 1.428148f;
                 const float tan78 = 4.704630f;
 
+                Vector3 cam18Pos = meadowLook + new Vector3(camDirXZ.x * 11.5f, 11.5f * tan18 + 0.65f, camDirXZ.y * 11.5f);
                 Vector3 cam32Pos = meadowLook + new Vector3(camDirXZ.x * 12.5f, 12.5f * tan32 + 0.35f, camDirXZ.y * 12.5f);
                 Vector3 cam55Pos = meadowLook + new Vector3(camDirXZ.x * 24.0f, 24.0f * tan55, camDirXZ.y * 24.0f);
                 Vector3 cam78Pos = meadowLook + new Vector3(camDirXZ.x * 10.5f, 10.5f * tan78, camDirXZ.y * 10.5f);
@@ -767,11 +771,15 @@ namespace BinGames.Editor.QA.Terrain
                 tex55T0 = new Texture2D(CaptureWidth, CaptureHeight, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave };
                 tex55T15 = new Texture2D(CaptureWidth, CaptureHeight, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave };
                 tex78 = new Texture2D(CaptureWidth, CaptureHeight, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave };
+                tex18T0 = new Texture2D(CaptureWidth, CaptureHeight, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave };
+                tex18T15 = new Texture2D(CaptureWidth, CaptureHeight, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave };
 
                 string p32 = Path.Combine(EvidenceOutputDir, "01_grass_32deg_closeup.png");
                 string p55T0 = Path.Combine(EvidenceOutputDir, "02_grass_55deg_oblique_t0.png");
                 string p55T15 = Path.Combine(EvidenceOutputDir, "03_grass_55deg_oblique_t15.png");
                 string p78 = Path.Combine(EvidenceOutputDir, "04_grass_78deg_topdown.png");
+                string p18T0 = Path.Combine(EvidenceOutputDir, "05_grass_18deg_low_wave.png");
+                string p18T15 = Path.Combine(EvidenceOutputDir, "06_grass_18deg_low_wave_t15.png");
 
                 // 注意：_GlobalCustomTime > 0.001 生效，故 t=0.0s 使用 0.01f，t=1.5s 使用 1.51f（精确 Δt=1.50s）
                 Shader.SetGlobalFloat("_GlobalCustomTime", 0.01f);
@@ -796,16 +804,28 @@ namespace BinGames.Editor.QA.Terrain
                 RenderIsolatedShot(baseCam, rt, tex78, meadowLook, cam78Pos, presenter, grassStreamer, ecoPropStreamer, tempGos);
                 File.WriteAllBytes(p78, tex78.EncodeToPNG());
 
+                Shader.SetGlobalFloat("_GlobalCustomTime", 0.01f);
+                RenderIsolatedShot(baseCam, rt, tex18T0, meadowLook + new Vector3(0f, 0.45f, 0f), cam18Pos, presenter, grassStreamer, ecoPropStreamer, tempGos);
+                File.WriteAllBytes(p18T0, tex18T0.EncodeToPNG());
+
+                Shader.SetGlobalFloat("_GlobalCustomTime", 1.51f);
+                RenderIsolatedShot(baseCam, rt, tex18T15, meadowLook + new Vector3(0f, 0.45f, 0f), cam18Pos, presenter, grassStreamer, ecoPropStreamer, tempGos);
+                File.WriteAllBytes(p18T15, tex18T15.EncodeToPNG());
+
                 MeasureGrassImageStats(tex32, out float vMean32, out float p10_32, out float p90_32, out int mag32);
                 MeasureGrassImageStats(tex55T0, out float vMean55, out float p10_55, out float p90_55, out int mag55T0);
                 MeasureGrassImageStats(tex55T15, out _, out _, out _, out int mag55T15);
                 MeasureGrassImageStats(tex78, out float vMean78, out float p10_78, out float p90_78, out int mag78);
+                MeasureGrassImageStats(tex18T0, out float vMean18, out float p10_18, out float p90_18, out int mag18T0);
+                MeasureGrassImageStats(tex18T15, out _, out _, out _, out int mag18T15);
                 MeasureFrameDiff(tex55T0, tex55T15, out float meanAbsDiffPct, out float changedPxPct);
+                MeasureFrameDiff(tex18T0, tex18T15, out float meanAbsDiff18Pct, out float changedPx18Pct);
 
-                int totalMagenta = mag32 + mag55T0 + mag55T15 + mag78;
+                int totalMagenta = mag32 + mag55T0 + mag55T15 + mag78 + mag18T0 + mag18T15;
                 float spread32 = p90_32 - p10_32;
                 float spread55 = p90_55 - p10_55;
                 float spread78 = p90_78 - p10_78;
+                float spread18 = p90_18 - p10_18;
 
                 string metricsJson = string.Format(
                     CultureInfo.InvariantCulture,
@@ -816,31 +836,39 @@ namespace BinGames.Editor.QA.Terrain
                     "  \"v_mean_32deg\": {10:F4},\n" +
                     "  \"v_mean_55deg\": {11:F4},\n" +
                     "  \"v_mean_78deg\": {12:F4},\n" +
+                    "  \"v_mean_18deg\": {13:F4},\n" +
                     "  \"v_mean_limit\": 0.48,\n" +
-                    "  \"contrast_p90_p10_32deg\": {13:F4},\n" +
-                    "  \"contrast_p90_p10_55deg\": {14:F4},\n" +
-                    "  \"contrast_p90_p10_78deg\": {15:F4},\n" +
-                    "  \"dynamic_diff_mean_abs_pct\": {16:F3},\n" +
-                    "  \"dynamic_diff_changed_px_pct\": {17:F2},\n" +
-                    "  \"total_magenta_pixels\": {18},\n" +
+                    "  \"contrast_p90_p10_32deg\": {14:F4},\n" +
+                    "  \"contrast_p90_p10_55deg\": {15:F4},\n" +
+                    "  \"contrast_p90_p10_78deg\": {16:F4},\n" +
+                    "  \"contrast_p90_p10_18deg\": {17:F4},\n" +
+                    "  \"dynamic_diff_mean_abs_pct\": {18:F3},\n" +
+                    "  \"dynamic_diff_changed_px_pct\": {19:F2},\n" +
+                    "  \"dynamic_diff_18deg_mean_abs_pct\": {20:F3},\n" +
+                    "  \"dynamic_diff_18deg_changed_px_pct\": {21:F2},\n" +
+                    "  \"total_magenta_pixels\": {22},\n" +
                     "  \"shots\": [\n" +
-                    "    \"{19}\",\n" +
-                    "    \"{20}\",\n" +
-                    "    \"{21}\",\n" +
-                    "    \"{22}\"\n" +
+                    "    \"{23}\",\n" +
+                    "    \"{24}\",\n" +
+                    "    \"{25}\",\n" +
+                    "    \"{26}\",\n" +
+                    "    \"{27}\",\n" +
+                    "    \"{28}\"\n" +
                     "  ]\n" +
                     "}}\n",
                     TestSeed,
                     meadowLook.x, meadowLook.y, meadowLook.z,
                     lod0Cnt, lod1Cnt, lod2Cnt, wheatCnt, sedgeCnt, flowerCnt,
-                    vMean32, vMean55, vMean78,
-                    spread32, spread55, spread78,
+                    vMean32, vMean55, vMean78, vMean18,
+                    spread32, spread55, spread78, spread18,
                     meanAbsDiffPct, changedPxPct,
+                    meanAbsDiff18Pct, changedPx18Pct,
                     totalMagenta,
-                    p32.Replace('\\', '/'), p55T0.Replace('\\', '/'), p55T15.Replace('\\', '/'), p78.Replace('\\', '/'));
+                    p32.Replace('\\', '/'), p55T0.Replace('\\', '/'), p55T15.Replace('\\', '/'),
+                    p78.Replace('\\', '/'), p18T0.Replace('\\', '/'), p18T15.Replace('\\', '/'));
                 File.WriteAllText(Path.Combine(EvidenceOutputDir, "grass_wave_metrics.json"), metricsJson);
 
-                bool vMeanOk = vMean32 <= 0.48f && vMean55 <= 0.48f && vMean78 <= 0.48f;
+                bool vMeanOk = vMean32 <= 0.48f && vMean55 <= 0.48f && vMean78 <= 0.48f && vMean18 <= 0.48f;
                 bool diffOk = changedPxPct >= 3.0f && meanAbsDiffPct >= 0.40f;
                 bool ok = totalMagenta == 0 && vMeanOk && diffOk;
 
@@ -848,11 +876,11 @@ namespace BinGames.Editor.QA.Terrain
                     $"[FgGrassWaveSelfCheck.CaptureEvidence] {(ok ? "PASS" : "WARN")} | out={EvidenceOutputDir}\n" +
                     $"  meadowSpot=({meadowLook.x:F1},{meadowLook.y:F2},{meadowLook.z:F1}) | " +
                     $"buckets=(lod0:{lod0Cnt}, lod1:{lod1Cnt}, lod2:{lod2Cnt}, wheat:{wheatCnt}, sedge:{sedgeCnt}, flower:{flowerCnt})\n" +
-                    $"  V_mean: 32°={vMean32:F4}, 55°={vMean55:F4}, 78°={vMean78:F4} (护栏 <= 0.48 -> {(vMeanOk ? "OK" : "EXCEED")})\n" +
-                    $"  亮暗分位差(P90-P10): 32°={spread32:F4}, 55°={spread55:F4}, 78°={spread78:F4}\n" +
-                    $"  动态风浪帧差(t=0s vs t=1.5s): meanAbsDiff={meanAbsDiffPct:F2}%, changedPixels(>3%)={changedPxPct:F2}%\n" +
+                    $"  V_mean: 18°={vMean18:F4}, 32°={vMean32:F4}, 55°={vMean55:F4}, 78°={vMean78:F4} (护栏 <= 0.48 -> {(vMeanOk ? "OK" : "EXCEED")})\n" +
+                    $"  亮暗分位差(P90-P10): 18°={spread18:F4}, 32°={spread32:F4}, 55°={spread55:F4}, 78°={spread78:F4}\n" +
+                    $"  动态风浪帧差(t=0s vs t=1.5s): 55° meanAbs={meanAbsDiffPct:F2}% changed(>3%)={changedPxPct:F2}% | 18° meanAbs={meanAbsDiff18Pct:F2}% changed(>3%)={changedPx18Pct:F2}%\n" +
                     $"  magentaPixels={totalMagenta}\n" +
-                    $"  files: {p32} | {p55T0} | {p55T15} | {p78}";
+                    $"  files: {p32} | {p55T0} | {p55T15} | {p78} | {p18T0} | {p18T15}";
                 return ok;
             }
             finally
@@ -872,6 +900,8 @@ namespace BinGames.Editor.QA.Terrain
                 if (tex55T0 != null) UnityEngine.Object.DestroyImmediate(tex55T0);
                 if (tex55T15 != null) UnityEngine.Object.DestroyImmediate(tex55T15);
                 if (tex78 != null) UnityEngine.Object.DestroyImmediate(tex78);
+                if (tex18T0 != null) UnityEngine.Object.DestroyImmediate(tex18T0);
+                if (tex18T15 != null) UnityEngine.Object.DestroyImmediate(tex18T15);
 
                 // 100% 恢复被临时剔除 Layer 30 的场景既有灯光 cullingMask（绝不标脏场景）
                 for (int li = 0; li < maskedLights.Count; li++)

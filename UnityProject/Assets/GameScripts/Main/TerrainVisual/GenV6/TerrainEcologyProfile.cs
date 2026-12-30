@@ -15,6 +15,15 @@ namespace BinGames.TerrainVisual.GenV6
     }
 
     /// <summary>
+    /// 两套可一键切换的非草非水场景构图风格预设（纯 UnityEngine 层，与 4 套生态预设正交叠加）。
+    /// </summary>
+    public enum TerrainCompositionStyleVisualPreset : byte
+    {
+        StylizedOrganizedSemiReal = 0, // 预设 A · 半写实艺术整理（推荐默认）
+        CleanStylizedPrairie = 1,      // 预设 B · 清爽风格化（备选）
+    }
+
+    /// <summary>
     /// 独立可移植的后人类自然生态规则与实时调参配置资产（60 项全开放参数，按 8 大主题中文分组）。
     /// - 零业务/Sim 程序集依赖：纯 UnityEngine 层，编译顺序最先，可随时独立拷给其他游戏；
     /// - 画面/材质参数通过 ApplyLiveShaderGlobals() 推送全部 _Eco* 全局 Uniform（0ms 即时生效）；
@@ -66,6 +75,11 @@ namespace BinGames.TerrainVisual.GenV6
         public static readonly int PropEcoHeightFogParams = Shader.PropertyToID("_EcoHeightFogParams");
         public static readonly int PropEcoGrassFlowParams = Shader.PropertyToID("_EcoGrassFlowParams");
         public static readonly int PropEcoGrassSheenParams = Shader.PropertyToID("_EcoGrassSheenParams");
+        public static readonly int PropEcoCutbankSatScale = Shader.PropertyToID("_EcoCutbankSatScale");
+        public static readonly int PropEcoCutbankMinAmbient = Shader.PropertyToID("_EcoCutbankMinAmbient");
+        public static readonly int PropEcoReedPlumeMaxSat = Shader.PropertyToID("_EcoReedPlumeMaxSat");
+        public static readonly int PropEcoBareBreakup = Shader.PropertyToID("_EcoBareBreakup");
+        public static readonly int PropEcoSilhouetteSimplify = Shader.PropertyToID("_EcoSilhouetteSimplify");
 
         public static Vector2 ActiveWindDir { get; private set; } = new Vector2(0.819152f, 0.573576f); // 35°
         public static TerrainEcologyProfile ActiveProfile { get; private set; }
@@ -77,6 +91,7 @@ namespace BinGames.TerrainVisual.GenV6
         public static event Action<TerrainEcologyProfile> OnCaptureCompareRequested;
 
         public string PresetLabel = "3A写实默认草原河谷";
+        public string CompositionStyleLabel = "半写实艺术整理";
 
         [Header("1. 地质产土、裸斑与重力碎石 (ECO-R01 / R02)")]
         [Tooltip("谷底最大稳态土层深度(m) [RegenTerrain]")]
@@ -250,17 +265,57 @@ namespace BinGames.TerrainVisual.GenV6
 
         [Header("10. 风吹麦浪静态流场、3D 湍流与双路丝绸高光")]
         [Tooltip("多层扭曲噪声静态风梳流场梳理强度 [LiveShader]")]
-        [Range(0.00f, 1.50f)] public float GrassFlowStrength = 0.72f;
+        [Range(0.00f, 1.50f)] public float GrassFlowStrength = 0.88f;
         [Tooltip("静态风梳流场波纹跨度(m) [LiveShader]")]
-        [Range(8.0f, 60.0f)] public float GrassFlowScaleM = 13.0f;
+        [Range(8.0f, 60.0f)] public float GrassFlowScaleM = 12.0f;
         [Tooltip("风梳亮脊拱起与暗缝露根对比度 [LiveShader]")]
-        [Range(0.00f, 1.20f)] public float GrassRidgeContrast = 0.68f;
+        [Range(0.00f, 1.20f)] public float GrassRidgeContrast = 0.82f;
         [Tooltip("连续 3D 阵风湍流波带尺度(m) [LiveShader]")]
-        [Range(10.0f, 80.0f)] public float GrassTurbulenceScaleM = 16.5f;
-        [Tooltip("Kajiya-Kay 阳光暖橄榄金草尖丝绸高光强度（建议 <=0.65 保瓷白机甲可读性）[LiveShader]")]
-        [Range(0.00f, 1.50f)] public float GrassSilkSpecStrength = 0.50f;
+        [Range(10.0f, 80.0f)] public float GrassTurbulenceScaleM = 16.0f;
+        [Tooltip("Kajiya-Kay 阳光暖橄榄金草尖丝绸高光强度（建议 <=1.00 保瓷白机甲可读性）[LiveShader]")]
+        [Range(0.00f, 1.80f)] public float GrassSilkSpecStrength = 0.78f;
         [Tooltip("Kajiya-Kay 天光冷青丝绒副高光强度 [LiveShader]")]
-        [Range(0.00f, 1.20f)] public float GrassSkySheenStrength = 0.34f;
+        [Range(0.00f, 1.20f)] public float GrassSkySheenStrength = 0.52f;
+
+        [Header("11. 场景构图留白、三级林缘与边缘藏缝 (ECO-R13~R15 / R17)")]
+        [Tooltip("开阔草原目标留白比例 [LiveTile + RegenTerrain]")]
+        [Range(0.50f, 0.90f)] public float OpenMeadowWhitespaceRatio = 0.72f;
+        [Tooltip("中大型非草道具向林缘/路弯/岩脚/水湾/遗迹锚点聚拢强度 [LiveTile]")]
+        [Range(0.20f, 1.00f)] public float EdgeAnchorClustering = 0.70f;
+        [Tooltip("树林大中小三级体量高度离散差 [RegenTerrain]")]
+        [Range(0.10f, 0.40f)] public float ForestTierHeightSpread = 0.24f;
+        [Tooltip("林缘外圈面向草坡弧段灌木裙覆盖率 [LiveTile]")]
+        [Range(0.20f, 0.85f)] public float ForestEdgeShrubSkirtRatio = 0.58f;
+        [Tooltip("陡坎顶沿低灌木与垂藤遮缝率 [LiveTile]")]
+        [Range(0.20f, 0.80f)] public float CutbankTopHideRatio = 0.55f;
+        [Tooltip("陡坎脚半埋滚石与碎石裙密度 [LiveTile]")]
+        [Range(0.30f, 1.80f)] public float CutbankBaseRubbleDensity = 1.10f;
+        [Tooltip("陡坎材质去黄压暗系数（避免刺眼亮黄）[LiveShader]")]
+        [Range(0.45f, 1.20f)] public float CutbankSaturationScale = 0.78f;
+        [Tooltip("陡坎背阴面最低环境光底线（消灭死黑炭条）[LiveShader]")]
+        [Range(0.25f, 0.72f)] public float CutbankMinAmbientFloor = 0.42f;
+        [Tooltip("每组岩石群最少贴身子岩数量（告别孤立灰土豆）[LiveTile]")]
+        [Range(1, 4)] public int RockClusterMinChildren = 2;
+        [Tooltip("岩石距道路中心额外安全净距(m) [Guard] [LiveTile + RegenTerrain]")]
+        [Range(0.50f, 2.00f)] public float RockRoadClearanceM = 0.90f;
+
+        [Header("12. 雪线绝生区、河岸聚团与故事引导 (ECO-R16~R19)")]
+        [Tooltip("高山雪线绝生海拔(m)：以上 100% 禁生植被/栅栏/杂物 [Guard] [LiveTile + RegenTerrain]")]
+        [Range(9.5f, 15.0f)] public float SnowlineNoFloraY = 11.5f;
+        [Tooltip("陡岩禁生坡度阈值(度)：以上 100% 禁生立式植物 [Guard] [LiveTile]")]
+        [Range(26.0f, 45.0f)] public float SteepRockNoFloraSlopeDeg = 34.0f;
+        [Tooltip("尖山包棱角岩块三阶包覆密度 [RegenTerrain]")]
+        [Range(0.30f, 1.60f)] public float CragArmorClusterDensity = 1.00f;
+        [Tooltip("河岸挺水植物允许覆盖占比（留白 55%~65%）[LiveTile]")]
+        [Range(0.15f, 0.70f)] public float BankFloraClusterCoverage = 0.40f;
+        [Tooltip("芦苇羽穗去荧光饱和度上限 [LiveShader]")]
+        [Range(0.18f, 0.55f)] public float ReedPlumeMaxSat = 0.34f;
+        [Tooltip("路弯/桥头/坡缘故事引导点缀稀疏度 [LiveTile]")]
+        [Range(0.00f, 1.50f)] public float RoadsideStoryDensity = 0.65f;
+        [Tooltip("地面裸斑去正圆破碎度 [LiveShader]")]
+        [Range(0.20f, 0.85f)] public float BarePatchBreakupStrength = 0.55f;
+        [Tooltip("场景整体轮廓概括度开关（0=写实细腻, 1=清爽大块面）[LiveShader + LiveTile]")]
+        [Range(0.00f, 1.00f)] public float StylizedSilhouetteSimplify = 0.35f;
 
         public void ResetToDefault()
         {
@@ -341,12 +396,67 @@ namespace BinGames.TerrainVisual.GenV6
             PostVignetteIntensity = 0.15f;
             AmbientLeavesDensity = 1.00f;
             AmbientTumbleweedDensity = 1.00f;
-            GrassFlowStrength = 0.72f;
-            GrassFlowScaleM = 13.0f;
-            GrassRidgeContrast = 0.68f;
-            GrassTurbulenceScaleM = 16.5f;
-            GrassSilkSpecStrength = 0.50f;
-            GrassSkySheenStrength = 0.34f;
+            GrassFlowStrength = 0.88f;
+            GrassFlowScaleM = 12.0f;
+            GrassRidgeContrast = 0.82f;
+            GrassTurbulenceScaleM = 16.0f;
+            GrassSilkSpecStrength = 0.78f;
+            GrassSkySheenStrength = 0.52f;
+            ApplyCompositionStyle(TerrainCompositionStyleVisualPreset.StylizedOrganizedSemiReal);
+        }
+
+        public void ApplyCompositionStyle(TerrainCompositionStyleVisualPreset style)
+        {
+            CompositionStyleLabel = GetCompositionStyleDisplayName(style);
+            if (style == TerrainCompositionStyleVisualPreset.CleanStylizedPrairie)
+            {
+                OpenMeadowWhitespaceRatio = 0.80f;
+                EdgeAnchorClustering = 0.82f;
+                ForestTierHeightSpread = 0.28f;
+                ForestEdgeShrubSkirtRatio = 0.48f;
+                CutbankTopHideRatio = 0.45f;
+                CutbankBaseRubbleDensity = 0.75f;
+                CutbankSaturationScale = 0.88f;
+                CutbankMinAmbientFloor = 0.55f;
+                RockClusterMinChildren = 2;
+                RockRoadClearanceM = 1.10f;
+                SnowlineNoFloraY = 11.5f;
+                SteepRockNoFloraSlopeDeg = 32.0f;
+                CragArmorClusterDensity = 0.78f;
+                BankFloraClusterCoverage = 0.32f;
+                ReedPlumeMaxSat = 0.38f;
+                RoadsideStoryDensity = 0.85f;
+                BarePatchBreakupStrength = 0.42f;
+                StylizedSilhouetteSimplify = 0.78f;
+            }
+            else
+            {
+                OpenMeadowWhitespaceRatio = 0.72f;
+                EdgeAnchorClustering = 0.70f;
+                ForestTierHeightSpread = 0.24f;
+                ForestEdgeShrubSkirtRatio = 0.58f;
+                CutbankTopHideRatio = 0.55f;
+                CutbankBaseRubbleDensity = 1.10f;
+                CutbankSaturationScale = 0.78f;
+                CutbankMinAmbientFloor = 0.42f;
+                RockClusterMinChildren = 2;
+                RockRoadClearanceM = 0.90f;
+                SnowlineNoFloraY = 11.5f;
+                SteepRockNoFloraSlopeDeg = 34.0f;
+                CragArmorClusterDensity = 1.00f;
+                BankFloraClusterCoverage = 0.40f;
+                ReedPlumeMaxSat = 0.34f;
+                RoadsideStoryDensity = 0.65f;
+                BarePatchBreakupStrength = 0.55f;
+                StylizedSilhouetteSimplify = 0.35f;
+            }
+        }
+
+        public static string GetCompositionStyleDisplayName(TerrainCompositionStyleVisualPreset style)
+        {
+            return style == TerrainCompositionStyleVisualPreset.CleanStylizedPrairie
+                ? "清爽风格化"
+                : "半写实艺术整理";
         }
 
         public void ApplyPreset(TerrainEcologyVisualPreset preset)
@@ -590,6 +700,49 @@ namespace BinGames.TerrainVisual.GenV6
             GrassTurbulenceScaleM = Mathf.Clamp(GrassTurbulenceScaleM, 10.0f, 80.0f);
             GrassSilkSpecStrength = Mathf.Clamp(GrassSilkSpecStrength, 0.00f, 1.50f);
             GrassSkySheenStrength = Mathf.Clamp(GrassSkySheenStrength, 0.00f, 1.20f);
+
+            // 旧资产反序列化零值安全迁移（绝不把 18 项新构图参数当 0 跑）
+            if (SnowlineNoFloraY <= 0.001f && OpenMeadowWhitespaceRatio <= 0.001f)
+            {
+                ApplyCompositionStyle(TerrainCompositionStyleVisualPreset.StylizedOrganizedSemiReal);
+            }
+            else
+            {
+                if (OpenMeadowWhitespaceRatio <= 0.001f) OpenMeadowWhitespaceRatio = 0.72f;
+                if (EdgeAnchorClustering <= 0.001f) EdgeAnchorClustering = 0.70f;
+                if (ForestTierHeightSpread <= 0.001f) ForestTierHeightSpread = 0.24f;
+                if (ForestEdgeShrubSkirtRatio <= 0.001f) ForestEdgeShrubSkirtRatio = 0.58f;
+                if (CutbankTopHideRatio <= 0.001f) CutbankTopHideRatio = 0.55f;
+                if (CutbankBaseRubbleDensity <= 0.001f) CutbankBaseRubbleDensity = 1.10f;
+                if (CutbankSaturationScale <= 0.001f) CutbankSaturationScale = 0.78f;
+                if (CutbankMinAmbientFloor <= 0.001f) CutbankMinAmbientFloor = 0.42f;
+                if (RockClusterMinChildren <= 0) RockClusterMinChildren = 2;
+                if (RockRoadClearanceM <= 0.001f) RockRoadClearanceM = 0.90f;
+                if (SnowlineNoFloraY <= 0.001f) SnowlineNoFloraY = 11.5f;
+                if (SteepRockNoFloraSlopeDeg <= 0.001f) SteepRockNoFloraSlopeDeg = 34.0f;
+                if (CragArmorClusterDensity <= 0.001f) CragArmorClusterDensity = 1.00f;
+                if (BankFloraClusterCoverage <= 0.001f) BankFloraClusterCoverage = 0.40f;
+                if (ReedPlumeMaxSat <= 0.001f) ReedPlumeMaxSat = 0.34f;
+                if (BarePatchBreakupStrength <= 0.001f) BarePatchBreakupStrength = 0.55f;
+            }
+            OpenMeadowWhitespaceRatio = Mathf.Clamp(OpenMeadowWhitespaceRatio, 0.50f, 0.90f);
+            EdgeAnchorClustering = Mathf.Clamp(EdgeAnchorClustering, 0.20f, 1.00f);
+            ForestTierHeightSpread = Mathf.Clamp(ForestTierHeightSpread, 0.10f, 0.40f);
+            ForestEdgeShrubSkirtRatio = Mathf.Clamp(ForestEdgeShrubSkirtRatio, 0.20f, 0.85f);
+            CutbankTopHideRatio = Mathf.Clamp(CutbankTopHideRatio, 0.20f, 0.80f);
+            CutbankBaseRubbleDensity = Mathf.Clamp(CutbankBaseRubbleDensity, 0.30f, 1.80f);
+            CutbankSaturationScale = Mathf.Clamp(CutbankSaturationScale, 0.45f, 1.20f);
+            CutbankMinAmbientFloor = Mathf.Clamp(CutbankMinAmbientFloor, 0.25f, 0.72f);
+            RockClusterMinChildren = Mathf.Clamp(RockClusterMinChildren, 1, 4);
+            RockRoadClearanceM = Mathf.Clamp(RockRoadClearanceM, 0.50f, 2.00f);
+            SnowlineNoFloraY = Mathf.Clamp(SnowlineNoFloraY, 9.5f, 15.0f);
+            SteepRockNoFloraSlopeDeg = Mathf.Clamp(SteepRockNoFloraSlopeDeg, 26.0f, 45.0f);
+            CragArmorClusterDensity = Mathf.Clamp(CragArmorClusterDensity, 0.30f, 1.60f);
+            BankFloraClusterCoverage = Mathf.Clamp(BankFloraClusterCoverage, 0.15f, 0.70f);
+            ReedPlumeMaxSat = Mathf.Clamp(ReedPlumeMaxSat, 0.18f, 0.55f);
+            RoadsideStoryDensity = Mathf.Clamp(RoadsideStoryDensity, 0.00f, 1.50f);
+            BarePatchBreakupStrength = Mathf.Clamp(BarePatchBreakupStrength, 0.20f, 0.85f);
+            StylizedSilhouetteSimplify = Mathf.Clamp(StylizedSilhouetteSimplify, 0.00f, 1.00f);
         }
 
         /// <summary>将全部实时 Shader 全局变量推送给 GPU（0ms 零 GC 即时生效）。</summary>
@@ -610,7 +763,9 @@ namespace BinGames.TerrainVisual.GenV6
                 AlpineSnowLineY, AlpineSnowSlopeMax, AlpineSnowStrength, AlpineRockFacetStrength,
                 HeightFogFalloff, HeightFogMaxOpacity,
                 GrassFlowStrength, GrassFlowScaleM, GrassRidgeContrast, GrassTurbulenceScaleM,
-                GrassSilkSpecStrength, GrassSkySheenStrength);
+                GrassSilkSpecStrength, GrassSkySheenStrength,
+                CutbankSaturationScale, CutbankMinAmbientFloor, ReedPlumeMaxSat,
+                BarePatchBreakupStrength, StylizedSilhouetteSimplify);
         }
 
         public static void PushLiveShaderGlobals(
@@ -685,6 +840,42 @@ namespace BinGames.TerrainVisual.GenV6
             float grassFlowStrength, float grassFlowScaleM, float grassRidgeContrast, float grassTurbulenceScaleM,
             float grassSilkSpecStrength, float grassSkySheenStrength)
         {
+            PushLiveShaderGlobals(
+                soilBareCutoff, bareThreshold, bareSharpness,
+                cutbankCavityAO, cutbankWetRise, barAnisoRatio, barFlowFreq,
+                activeBedHand, shoreWetDarken, shoreWetSmooth,
+                understoryLitter, understoryMoss, understoryAO, nurseLogMoss,
+                grassRing0M, grassRing1M,
+                roadHalfGauge, roadRutHalfW, roadPersist, roadEncroach, ruinMoss,
+                postSaturation, postContrast, sunIntensity, shadowBlue, dayFogStartM,
+                canopySmooth, canopySSS,
+                windYawDeg, cloudStrength, cloudScaleM, grassWaveSSS, waterCaustics,
+                windBaseLean, windGustStrength, windGustSpeed, windMaxDeflectDeg, windDriftSpeed,
+                alpineSnowLineY, alpineSnowSlopeMax, alpineSnowStrength, alpineRockFacetStrength,
+                heightFogFalloff, heightFogMaxOpacity,
+                grassFlowStrength, grassFlowScaleM, grassRidgeContrast, grassTurbulenceScaleM,
+                grassSilkSpecStrength, grassSkySheenStrength,
+                0.78f, 0.42f, 0.34f, 0.55f, 0.35f);
+        }
+
+        public static void PushLiveShaderGlobals(
+            float soilBareCutoff, float bareThreshold, float bareSharpness,
+            float cutbankCavityAO, float cutbankWetRise, float barAnisoRatio, float barFlowFreq,
+            float activeBedHand, float shoreWetDarken, float shoreWetSmooth,
+            float understoryLitter, float understoryMoss, float understoryAO, float nurseLogMoss,
+            float grassRing0M, float grassRing1M,
+            float roadHalfGauge, float roadRutHalfW, float roadPersist, float roadEncroach, float ruinMoss,
+            float postSaturation, float postContrast, float sunIntensity, float shadowBlue, float dayFogStartM,
+            float canopySmooth, float canopySSS,
+            float windYawDeg, float cloudStrength, float cloudScaleM, float grassWaveSSS, float waterCaustics,
+            float windBaseLean, float windGustStrength, float windGustSpeed, float windMaxDeflectDeg, float windDriftSpeed,
+            float alpineSnowLineY, float alpineSnowSlopeMax, float alpineSnowStrength, float alpineRockFacetStrength,
+            float heightFogFalloff, float heightFogMaxOpacity,
+            float grassFlowStrength, float grassFlowScaleM, float grassRidgeContrast, float grassTurbulenceScaleM,
+            float grassSilkSpecStrength, float grassSkySheenStrength,
+            float cutbankSatScale, float cutbankMinAmbient, float reedPlumeMaxSat,
+            float barePatchBreakup, float silhouetteSimplify)
+        {
             Shader.SetGlobalFloat(PropEcoEnabled, 1.0f);
             Shader.SetGlobalFloat(PropEcoSoilBareCutoff, soilBareCutoff);
             Shader.SetGlobalFloat(PropEcoBareThreshold, bareThreshold);
@@ -757,6 +948,12 @@ namespace BinGames.TerrainVisual.GenV6
                 Mathf.Clamp(grassSkySheenStrength, 0.0f, 1.2f),
                 1.0f,
                 0.0f));
+
+            Shader.SetGlobalFloat(PropEcoCutbankSatScale, Mathf.Clamp(cutbankSatScale, 0.45f, 1.20f));
+            Shader.SetGlobalFloat(PropEcoCutbankMinAmbient, Mathf.Clamp(cutbankMinAmbient, 0.25f, 0.72f));
+            Shader.SetGlobalFloat(PropEcoReedPlumeMaxSat, Mathf.Clamp(reedPlumeMaxSat, 0.18f, 0.55f));
+            Shader.SetGlobalFloat(PropEcoBareBreakup, Mathf.Clamp(barePatchBreakup, 0.20f, 0.85f));
+            Shader.SetGlobalFloat(PropEcoSilhouetteSimplify, Mathf.Clamp(silhouetteSimplify, 0.00f, 1.00f));
         }
 
         public void ApplyToRuntime(bool notifyLive = true, bool notifyTiles = false)
