@@ -91,6 +91,12 @@ namespace GameLogic.Terrain
                 PostVignetteIntensity = profile.PostVignetteIntensity,
                 AmbientLeavesDensity = profile.AmbientLeavesDensity,
                 AmbientTumbleweedDensity = profile.AmbientTumbleweedDensity,
+                GrassFlowStrength = profile.GrassFlowStrength,
+                GrassFlowScaleM = profile.GrassFlowScaleM,
+                GrassRidgeContrast = profile.GrassRidgeContrast,
+                GrassTurbulenceScaleM = profile.GrassTurbulenceScaleM,
+                GrassSilkSpecStrength = profile.GrassSilkSpecStrength,
+                GrassSkySheenStrength = profile.GrassSkySheenStrength,
             };
             return p.Sanitized();
         }
@@ -110,7 +116,9 @@ namespace GameLogic.Terrain
                 p.PrevailingWindYawDeg, p.CloudShadowStrength, p.CloudScaleM, p.GrassWaveSSS, p.WaterCausticsIntensity,
                 p.WindBaseLean, p.WindGustStrength, p.WindGustSpeed, p.WindMaxDeflectDeg, p.WindDriftSpeed,
                 p.AlpineSnowLineY, p.AlpineSnowSlopeMax, p.AlpineSnowStrength, p.AlpineRockFacetStrength,
-                p.HeightFogFalloff, p.HeightFogMaxOpacity);
+                p.HeightFogFalloff, p.HeightFogMaxOpacity,
+                p.GrassFlowStrength, p.GrassFlowScaleM, p.GrassRidgeContrast, p.GrassTurbulenceScaleM,
+                p.GrassSilkSpecStrength, p.GrassSkySheenStrength);
         }
 
         public static TerrainEcologyParamsBlittable SyncToRuntime(TerrainEcologyProfile profile)

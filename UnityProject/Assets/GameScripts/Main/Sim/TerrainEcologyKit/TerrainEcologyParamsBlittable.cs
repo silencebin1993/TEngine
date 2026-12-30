@@ -121,6 +121,14 @@ namespace BinGames.Sim.TerrainEcologyKit
         public float AmbientLeavesDensity;     // #75 default 1.00  [0.00, 2.00]
         public float AmbientTumbleweedDensity; // #76 default 1.00  [0.00, 2.00]
 
+        // ── 扩展 6 项：风吹麦浪静态流场、3D 湍流风浪与双路丝绸高光（末尾追加保顺序） ──
+        public float GrassFlowStrength;        // #77 default 0.72  [0.00, 1.50]
+        public float GrassFlowScaleM;          // #78 default 13.0  [8.0, 60.0]
+        public float GrassRidgeContrast;       // #79 default 0.68  [0.00, 1.20]
+        public float GrassTurbulenceScaleM;    // #80 default 16.5  [10.0, 80.0]
+        public float GrassSilkSpecStrength;    // #81 default 0.50  [0.00, 1.50]
+        public float GrassSkySheenStrength;    // #82 default 0.34  [0.00, 1.20]
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public float2 GetPrevailingWindDir()
         {
@@ -228,6 +236,14 @@ namespace BinGames.Sim.TerrainEcologyKit
                 PostVignetteIntensity = 0.15f,
                 AmbientLeavesDensity = 1.00f,
                 AmbientTumbleweedDensity = 1.00f,
+
+                // 扩展：风吹麦浪静态流场、3D 湍流与双路丝绸高光
+                GrassFlowStrength = 0.72f,
+                GrassFlowScaleM = 13.0f,
+                GrassRidgeContrast = 0.68f,
+                GrassTurbulenceScaleM = 16.5f,
+                GrassSilkSpecStrength = 0.50f,
+                GrassSkySheenStrength = 0.34f,
             };
         }
 
@@ -269,6 +285,10 @@ namespace BinGames.Sim.TerrainEcologyKit
             p.AmbientLeavesDensity = 1.45f;
             p.AmbientTumbleweedDensity = 0.35f;
             p.HeightFogMaxOpacity = 0.62f;
+            p.GrassFlowStrength = 0.60f;
+            p.GrassRidgeContrast = 0.58f;
+            p.GrassSilkSpecStrength = 0.40f;
+            p.GrassSkySheenStrength = 0.38f;
             return p;
         }
 
@@ -311,6 +331,9 @@ namespace BinGames.Sim.TerrainEcologyKit
             p.AlpineRockFacetStrength = 0.85f;
             p.AmbientLeavesDensity = 0.55f;
             p.AmbientTumbleweedDensity = 1.55f;
+            p.GrassFlowStrength = 0.80f;
+            p.GrassTurbulenceScaleM = 14.5f;
+            p.GrassSilkSpecStrength = 0.54f;
             return p;
         }
 
@@ -352,6 +375,10 @@ namespace BinGames.Sim.TerrainEcologyKit
             p.WindGustSpeed = 4.30f;
             p.AmbientLeavesDensity = 1.25f;
             p.AmbientTumbleweedDensity = 1.20f;
+            p.GrassFlowStrength = 0.88f;
+            p.GrassRidgeContrast = 0.78f;
+            p.GrassSilkSpecStrength = 0.56f;
+            p.GrassSkySheenStrength = 0.40f;
             return p;
         }
 
@@ -463,6 +490,28 @@ namespace BinGames.Sim.TerrainEcologyKit
             p.PostVignetteIntensity = math.clamp(p.PostVignetteIntensity, 0.00f, 0.45f);
             p.AmbientLeavesDensity = math.clamp(p.AmbientLeavesDensity, 0.00f, 2.00f);
             p.AmbientTumbleweedDensity = math.clamp(p.AmbientTumbleweedDensity, 0.00f, 2.00f);
+
+            // 兼容旧零值结构体（末尾 6 字段尚未序列化时自动回退至安全写实默认）
+            if (p.GrassFlowScaleM <= 0.001f && p.GrassTurbulenceScaleM <= 0.001f)
+            {
+                p.GrassFlowStrength = 0.72f;
+                p.GrassFlowScaleM = 13.0f;
+                p.GrassRidgeContrast = 0.68f;
+                p.GrassTurbulenceScaleM = 16.5f;
+                p.GrassSilkSpecStrength = 0.50f;
+                p.GrassSkySheenStrength = 0.34f;
+            }
+            else
+            {
+                if (p.GrassFlowScaleM <= 0.001f) p.GrassFlowScaleM = 13.0f;
+                if (p.GrassTurbulenceScaleM <= 0.001f) p.GrassTurbulenceScaleM = 16.5f;
+            }
+            p.GrassFlowStrength = math.clamp(p.GrassFlowStrength, 0.00f, 1.50f);
+            p.GrassFlowScaleM = math.clamp(p.GrassFlowScaleM, 8.0f, 60.0f);
+            p.GrassRidgeContrast = math.clamp(p.GrassRidgeContrast, 0.00f, 1.20f);
+            p.GrassTurbulenceScaleM = math.clamp(p.GrassTurbulenceScaleM, 10.0f, 80.0f);
+            p.GrassSilkSpecStrength = math.clamp(p.GrassSilkSpecStrength, 0.00f, 1.50f);
+            p.GrassSkySheenStrength = math.clamp(p.GrassSkySheenStrength, 0.00f, 1.20f);
             return p;
         }
     }
@@ -473,12 +522,12 @@ namespace BinGames.Sim.TerrainEcologyKit
     /// </summary>
     public static class TerrainEcologySharedParams
     {
-        // 结构体从 61 字段扩充至 77 字段（末尾追加 16 项），升级 Key 类型避免热重载时撞上旧尺寸 SharedStatic 槽位。
-        private sealed class ParamsKeyV2_76 { }
+        // 结构体从 77 字段扩充至 83 字段（末尾追加 6 项草浪参数），升级 Key 类型避免热重载时撞上旧尺寸 SharedStatic 槽位。
+        private sealed class ParamsKeyV3_82 { }
         private sealed class VersionKey { }
 
         private static readonly SharedStatic<TerrainEcologyParamsBlittable> CurrentStorage =
-            SharedStatic<TerrainEcologyParamsBlittable>.GetOrCreate<ParamsKeyV2_76>();
+            SharedStatic<TerrainEcologyParamsBlittable>.GetOrCreate<ParamsKeyV3_82>();
 
         private static readonly SharedStatic<int> VersionStorage =
             SharedStatic<int>.GetOrCreate<VersionKey>();

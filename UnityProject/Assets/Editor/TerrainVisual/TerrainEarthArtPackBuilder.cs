@@ -103,6 +103,16 @@ namespace BinGames.Editor.TerrainVisual
             "env_earth_prop_shore_reeds.fbx",
         };
 
+        private static readonly string[] GrassWaveLodFbxRelativePaths =
+        {
+            EarthRoot + "/Props/env_earth_prop_grass_meadow_lod0.fbx",
+            EarthRoot + "/Props/env_earth_prop_grass_meadow_lod1.fbx",
+            EarthRoot + "/Props/env_earth_prop_grass_meadow_patch.fbx",
+            EarthRoot + "/Props/env_earth_prop_wild_wheat_tall.fbx",
+            EarthRoot + "/Props/env_earth_prop_riparian_sedge.fbx",
+            EarthRoot + "/Props/env_earth_prop_wildflower_herb.fbx",
+        };
+
         private static readonly string[] LinearFiles =
         {
             "env_earth_prop_road_barrier.fbx",
@@ -135,6 +145,106 @@ namespace BinGames.Editor.TerrainVisual
             bool ok = Build(out string summary);
             Debug.Log(summary);
             if (!ok) EditorApplication.Exit(1);
+        }
+
+        /// <summary>
+        /// 防冲突草地专项同步工具：仅配置 6 个草地 FBX 导入器（关闭光照贴图 UV2 生成保护 UV1/UV2、启用可读）
+        /// 并仅更新 planet_earth_eco_pack.asset 的 3 档草海 LOD 与不合群草槽位，绝不触碰水体、地表或当前场景！
+        /// </summary>
+        public static string SyncGrassLodAssetsOnly()
+        {
+            SyncGrassLodAssetsOnly(out string summary);
+            Debug.Log(summary);
+            return summary;
+        }
+
+        public static bool SyncGrassLodAssetsOnly(out string summary)
+        {
+            int importedCount = 0;
+            int updatedImporters = 0;
+            var missing = new List<string>();
+
+            for (int i = 0; i < GrassWaveLodFbxRelativePaths.Length; i++)
+            {
+                string assetPath = GrassWaveLodFbxRelativePaths[i];
+                if (!File.Exists(assetPath))
+                {
+                    missing.Add(assetPath);
+                    continue;
+                }
+                AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceSynchronousImport);
+                importedCount++;
+                var mi = AssetImporter.GetAtPath(assetPath) as ModelImporter;
+                if (mi != null && ConfigureGrassModelImporter(mi))
+                {
+                    mi.SaveAndReimport();
+                    updatedImporters++;
+                }
+            }
+
+            var ecoPack = AssetDatabase.LoadAssetAtPath<PlanetEcoPackV6>(PlanetEcoPackV6.DefaultAssetPath);
+            if (ecoPack == null)
+            {
+                summary = $"[TerrainEarthArtPackBuilder.SyncGrassLodAssetsOnly] FAIL | 未找到 {PlanetEcoPackV6.DefaultAssetPath}";
+                return false;
+            }
+
+            ecoPack.MeadowGrassLod0Mesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_grass_meadow_lod0.fbx" });
+            ecoPack.MeadowGrassLod1Mesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_grass_meadow_lod1.fbx" });
+            ecoPack.MeadowGrassMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_grass_meadow_patch.fbx" });
+            ecoPack.WildWheatTallMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_wild_wheat_tall.fbx" });
+            ecoPack.RiparianSedgeMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_riparian_sedge.fbx", EarthRoot + "/Props/env_earth_prop_shore_reeds.fbx" });
+            ecoPack.WildflowerHerbMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_wildflower_herb.fbx" });
+
+            EditorUtility.SetDirty(ecoPack);
+            AssetDatabase.SaveAssetIfDirty(ecoPack);
+
+            int bound = (ecoPack.MeadowGrassLod0Mesh != null ? 1 : 0)
+                        + (ecoPack.MeadowGrassLod1Mesh != null ? 1 : 0)
+                        + (ecoPack.MeadowGrassMesh != null ? 1 : 0)
+                        + (ecoPack.WildWheatTallMesh != null ? 1 : 0)
+                        + (ecoPack.RiparianSedgeMesh != null ? 1 : 0)
+                        + (ecoPack.WildflowerHerbMesh != null ? 1 : 0);
+
+            summary = $"[TerrainEarthArtPackBuilder.SyncGrassLodAssetsOnly] {(missing.Count == 0 && bound == 6 ? "PASS" : "WARN")} | " +
+                      $"imported={importedCount}/6 | importersUpdated={updatedImporters} | bound={bound}/6 | " +
+                      $"lod0={(ecoPack.MeadowGrassLod0Mesh != null ? ecoPack.MeadowGrassLod0Mesh.triangles.Length / 3 : 0)}t, " +
+                      $"lod1={(ecoPack.MeadowGrassLod1Mesh != null ? ecoPack.MeadowGrassLod1Mesh.triangles.Length / 3 : 0)}t, " +
+                      $"lod2={(ecoPack.MeadowGrassMesh != null ? ecoPack.MeadowGrassMesh.triangles.Length / 3 : 0)}t, " +
+                      $"wheat={(ecoPack.WildWheatTallMesh != null ? ecoPack.WildWheatTallMesh.triangles.Length / 3 : 0)}t, " +
+                      $"sedge={(ecoPack.RiparianSedgeMesh != null ? ecoPack.RiparianSedgeMesh.triangles.Length / 3 : 0)}t, " +
+                      $"flower={(ecoPack.WildflowerHerbMesh != null ? ecoPack.WildflowerHerbMesh.triangles.Length / 3 : 0)}t" +
+                      (missing.Count > 0 ? " | missing=" + string.Join(", ", missing) : string.Empty);
+            return missing.Count == 0 && bound == 6;
+        }
+
+        private static bool IsGrassFbxPath(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            string name = Path.GetFileName(path);
+            return name.StartsWith("env_earth_prop_grass_", StringComparison.OrdinalIgnoreCase)
+                   || name.Equals("env_earth_prop_wild_wheat_tall.fbx", StringComparison.OrdinalIgnoreCase)
+                   || name.Equals("env_earth_prop_riparian_sedge.fbx", StringComparison.OrdinalIgnoreCase)
+                   || name.Equals("env_earth_prop_wildflower_herb.fbx", StringComparison.OrdinalIgnoreCase)
+                   || name.Equals("env_earth_prop_shore_reeds.fbx", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool ConfigureGrassModelImporter(ModelImporter mi)
+        {
+            bool dirty = false;
+            if (mi.addCollider) { mi.addCollider = false; dirty = true; }
+            if (mi.importAnimation) { mi.importAnimation = false; dirty = true; }
+            if (mi.importNormals != ModelImporterNormals.Import) { mi.importNormals = ModelImporterNormals.Import; dirty = true; }
+            if (mi.materialImportMode != ModelImporterMaterialImportMode.None)
+            {
+                mi.materialImportMode = ModelImporterMaterialImportMode.None;
+                dirty = true;
+            }
+            // 保护 UV1 (UVBladeRoot) 与 UV2 (UVBladeMeta) 严禁被 Unity 光照贴图 UV2 生成覆写！
+            if (mi.generateSecondaryUV) { mi.generateSecondaryUV = false; dirty = true; }
+            // 允许运行时纯 3D 实体草 Early-Z 判定与编辑器专项自检读取顶点/UV/顶点色（6 网格总计 < 120KB）
+            if (!mi.isReadable) { mi.isReadable = true; dirty = true; }
+            return dirty;
         }
 
         public static bool Build(out string summary)
@@ -479,6 +589,7 @@ namespace BinGames.Editor.TerrainVisual
                 mat.SetFloat("_UseNormalMap", folNrm != null ? 1.0f : 0.0f);
                 mat.SetFloat("_AlphaCutoff", 0.44f);
                 mat.SetFloat("_MipAlphaBoost", 0.55f);
+                mat.SetFloat("_AlphaToMaskOn", 1.0f);
                 mat.SetFloat("_UseIndirectBuffer", 1.0f);
                 mat.SetFloat("_GrassFadeNear", 85.0f);
                 mat.SetFloat("_GrassFadeFar", 125.0f);
@@ -716,6 +827,8 @@ namespace BinGames.Editor.TerrainVisual
             ecoPack.CutbankSlumpFanMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Cliffs/env_earth_cutbank_slump_fan.fbx" });
 
             ecoPack.GrassSeaMaterial = grassSeaMat;
+            ecoPack.MeadowGrassLod0Mesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_grass_meadow_lod0.fbx" });
+            ecoPack.MeadowGrassLod1Mesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_grass_meadow_lod1.fbx" });
             ecoPack.MeadowGrassMesh = grassMeshes.Length > 0 ? grassMeshes[0] : LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_grass_meadow_patch.fbx" });
             ecoPack.WildWheatTallMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_wild_wheat_tall.fbx" });
             ecoPack.RiparianSedgeMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_riparian_sedge.fbx", EarthRoot + "/Props/env_earth_prop_shore_reeds.fbx" });
@@ -832,13 +945,20 @@ namespace BinGames.Editor.TerrainVisual
                     var mi = AssetImporter.GetAtPath(path) as ModelImporter;
                     if (mi == null) continue;
                     bool dirty = false;
-                    if (mi.addCollider) { mi.addCollider = false; dirty = true; }
-                    if (mi.importAnimation) { mi.importAnimation = false; dirty = true; }
-                    if (mi.importNormals != ModelImporterNormals.Import) { mi.importNormals = ModelImporterNormals.Import; dirty = true; }
-                    if (mi.materialImportMode != ModelImporterMaterialImportMode.None)
+                    if (IsGrassFbxPath(path))
                     {
-                        mi.materialImportMode = ModelImporterMaterialImportMode.None;
-                        dirty = true;
+                        dirty = ConfigureGrassModelImporter(mi);
+                    }
+                    else
+                    {
+                        if (mi.addCollider) { mi.addCollider = false; dirty = true; }
+                        if (mi.importAnimation) { mi.importAnimation = false; dirty = true; }
+                        if (mi.importNormals != ModelImporterNormals.Import) { mi.importNormals = ModelImporterNormals.Import; dirty = true; }
+                        if (mi.materialImportMode != ModelImporterMaterialImportMode.None)
+                        {
+                            mi.materialImportMode = ModelImporterMaterialImportMode.None;
+                            dirty = true;
+                        }
                     }
                     if (dirty) mi.SaveAndReimport();
                 }

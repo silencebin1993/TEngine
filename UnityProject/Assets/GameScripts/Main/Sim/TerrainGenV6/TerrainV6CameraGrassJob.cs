@@ -306,23 +306,37 @@ namespace BinGames.Sim.TerrainGenV6
             }
 
             int gridCount = math.max(1, (int)math.round(TileSize / baseStep));
-            float step = TileSize / gridCount;
+            int totalSamples = gridCount * gridCount;
             const float waterY = TerrainV6Const.DefaultWaterLevelY;
 
-            for (int iz = 0; iz < gridCount; iz++)
-            {
-                for (int ix = 0; ix < gridCount; ix++)
-                {
-                    int globalIx = TileX * gridCount + ix;
-                    int globalIz = TileZ * gridCount + iz;
-                    uint h = FastNoiseLite.HashUint(unchecked((uint)globalIx), unchecked((uint)globalIz), (uint)(0x47525330 + RingTier), PlanetSeed);
+            // R2 黄金比例准随机低差异序列（φ₂ = 1.324717957244746, α₁ = 1/φ₂, α₂ = 1/φ₂²）
+            // 保持每瓦片完全相同样本预算与确定性世界锚定，零网格条纹、零镜头移动游泳、更自然均匀铺满！
+            const double R2Alpha1 = 0.75487766624669276; // 1.0 / 1.324717957244746
+            const double R2Alpha2 = 0.56984029099805327; // 1.0 / (1.324717957244746^2)
+            uint tileSeedHash = FastNoiseLite.HashUint(
+                unchecked((uint)TileX),
+                unchecked((uint)TileZ),
+                (uint)(0x47525330 + RingTier),
+                PlanetSeed);
+            double r2OffX = (tileSeedHash & 0xFFFFu) * (1.0 / 65536.0);
+            double r2OffZ = ((tileSeedHash >> 16) & 0xFFFFu) * (1.0 / 65536.0);
 
-                    float jx = (((h & 0xFFu) * (1.0f / 255.0f)) - 0.5f) * 0.86f;
-                    float jz = ((((h >> 8) & 0xFFu) * (1.0f / 255.0f)) - 0.5f) * 0.86f;
-                    float lx = math.clamp((ix + 0.5f + jx) * step, 0.02f, TileSize - 0.02f);
-                    float lz = math.clamp((iz + 0.5f + jz) * step, 0.02f, TileSize - 0.02f);
-                    float wx = minWx + lx;
-                    float wz = minWz + lz;
+            for (int sampleIdx = 0; sampleIdx < totalSamples; sampleIdx++)
+            {
+                double uRaw = r2OffX + (sampleIdx + 1) * R2Alpha1;
+                double vRaw = r2OffZ + (sampleIdx + 1) * R2Alpha2;
+                float u01 = (float)(uRaw - math.floor(uRaw));
+                float v01 = (float)(vRaw - math.floor(vRaw));
+                float lx = math.clamp(u01 * TileSize, 0.02f, TileSize - 0.02f);
+                float lz = math.clamp(v01 * TileSize, 0.02f, TileSize - 0.02f);
+                float wx = minWx + lx;
+                float wz = minWz + lz;
+
+                uint h = FastNoiseLite.HashUint(
+                    unchecked((uint)TileX * 73856093u ^ (uint)sampleIdx),
+                    unchecked((uint)TileZ * 19349663u ^ unchecked((uint)(sampleIdx * 2654435761u))),
+                    (uint)(0x47525330 + RingTier),
+                    PlanetSeed);
 
                     // 开局 R7.0m 基地核中心留净空，外围柔和切入
                     float dxCore = wx - Planet.CoreX;
@@ -443,8 +457,8 @@ namespace BinGames.Sim.TerrainGenV6
                     float rawVigor = macroWave * 0.46f + mesoPatch * 0.30f + fertility01 * 0.24f;
                     float organicWave = math.lerp(0.24f, 1.00f, FastNoiseLite.Smoothstep(0.24f, 0.78f, rawVigor));
                     float shadeMask = FastNoiseLite.Smoothstep(0.18f, 0.55f, crownCover01);
-                    // 冠下按实测比例校准至 ~0.29（配合 canopyGrassMult 令林下/开阔草密度比稳落 0.32~0.42，居中于 0.22~0.48 目标区间！）
-                    float effWave = math.lerp(organicWave, math.clamp(organicWave, 0.24f, 0.32f), shadeMask);
+                    // 冠下解除双重压制（effWave ∈ [0.58..0.84] * canopyGrassMult ≈ 0.26..0.40），严格守住 25%~45% 树下自然疏草！
+                    float effWave = math.lerp(organicWave, math.clamp(organicWave, 0.58f, 0.84f), shadeMask);
 
                     // 洼心边缘平滑减草、洼缘略增湿生密度
                     float puddleEdgeFade = 1.0f - FastNoiseLite.Smoothstep(0.20f, 0.48f, puddleCore01);
@@ -563,7 +577,6 @@ namespace BinGames.Sim.TerrainGenV6
                                 break;
                         }
                     }
-                }
             }
 
             OutCounts[0] = cMeadow;

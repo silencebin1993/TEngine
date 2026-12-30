@@ -64,6 +64,8 @@ namespace BinGames.TerrainVisual.GenV6
         public static readonly int PropEcoWindPatchParams = Shader.PropertyToID("_EcoWindPatchParams");
         public static readonly int PropEcoAlpineSnowParams = Shader.PropertyToID("_EcoAlpineSnowParams");
         public static readonly int PropEcoHeightFogParams = Shader.PropertyToID("_EcoHeightFogParams");
+        public static readonly int PropEcoGrassFlowParams = Shader.PropertyToID("_EcoGrassFlowParams");
+        public static readonly int PropEcoGrassSheenParams = Shader.PropertyToID("_EcoGrassSheenParams");
 
         public static Vector2 ActiveWindDir { get; private set; } = new Vector2(0.819152f, 0.573576f); // 35°
         public static TerrainEcologyProfile ActiveProfile { get; private set; }
@@ -246,6 +248,20 @@ namespace BinGames.TerrainVisual.GenV6
         [Tooltip("草原贴地滚动风滚草密度倍率 [LiveShader]")]
         [Range(0.00f, 2.00f)] public float AmbientTumbleweedDensity = 1.00f;
 
+        [Header("10. 风吹麦浪静态流场、3D 湍流与双路丝绸高光")]
+        [Tooltip("多层扭曲噪声静态风梳流场梳理强度 [LiveShader]")]
+        [Range(0.00f, 1.50f)] public float GrassFlowStrength = 0.72f;
+        [Tooltip("静态风梳流场波纹跨度(m) [LiveShader]")]
+        [Range(8.0f, 60.0f)] public float GrassFlowScaleM = 13.0f;
+        [Tooltip("风梳亮脊拱起与暗缝露根对比度 [LiveShader]")]
+        [Range(0.00f, 1.20f)] public float GrassRidgeContrast = 0.68f;
+        [Tooltip("连续 3D 阵风湍流波带尺度(m) [LiveShader]")]
+        [Range(10.0f, 80.0f)] public float GrassTurbulenceScaleM = 16.5f;
+        [Tooltip("Kajiya-Kay 阳光暖橄榄金草尖丝绸高光强度（建议 <=0.65 保瓷白机甲可读性）[LiveShader]")]
+        [Range(0.00f, 1.50f)] public float GrassSilkSpecStrength = 0.50f;
+        [Tooltip("Kajiya-Kay 天光冷青丝绒副高光强度 [LiveShader]")]
+        [Range(0.00f, 1.20f)] public float GrassSkySheenStrength = 0.34f;
+
         public void ResetToDefault()
         {
             PresetLabel = "3A写实默认草原河谷";
@@ -325,6 +341,12 @@ namespace BinGames.TerrainVisual.GenV6
             PostVignetteIntensity = 0.15f;
             AmbientLeavesDensity = 1.00f;
             AmbientTumbleweedDensity = 1.00f;
+            GrassFlowStrength = 0.72f;
+            GrassFlowScaleM = 13.0f;
+            GrassRidgeContrast = 0.68f;
+            GrassTurbulenceScaleM = 16.5f;
+            GrassSilkSpecStrength = 0.50f;
+            GrassSkySheenStrength = 0.34f;
         }
 
         public void ApplyPreset(TerrainEcologyVisualPreset preset)
@@ -369,6 +391,10 @@ namespace BinGames.TerrainVisual.GenV6
                     AmbientLeavesDensity = 1.45f;
                     AmbientTumbleweedDensity = 0.35f;
                     HeightFogMaxOpacity = 0.62f;
+                    GrassFlowStrength = 0.60f;
+                    GrassRidgeContrast = 0.58f;
+                    GrassSilkSpecStrength = 0.40f;
+                    GrassSkySheenStrength = 0.38f;
                     break;
                 case TerrainEcologyVisualPreset.RockyBraidedShoal:
                     SoilSlopeDecayLambda = 3.60f;
@@ -407,6 +433,9 @@ namespace BinGames.TerrainVisual.GenV6
                     AlpineRockFacetStrength = 0.85f;
                     AmbientLeavesDensity = 0.55f;
                     AmbientTumbleweedDensity = 1.55f;
+                    GrassFlowStrength = 0.80f;
+                    GrassTurbulenceScaleM = 14.5f;
+                    GrassSilkSpecStrength = 0.54f;
                     break;
                 case TerrainEcologyVisualPreset.WildOvergrownMeadow:
                     SoilSlopeDecayLambda = 2.20f;
@@ -444,6 +473,10 @@ namespace BinGames.TerrainVisual.GenV6
                     WindGustSpeed = 4.30f;
                     AmbientLeavesDensity = 1.25f;
                     AmbientTumbleweedDensity = 1.20f;
+                    GrassFlowStrength = 0.88f;
+                    GrassRidgeContrast = 0.78f;
+                    GrassSilkSpecStrength = 0.56f;
+                    GrassSkySheenStrength = 0.40f;
                     break;
             }
         }
@@ -537,6 +570,26 @@ namespace BinGames.TerrainVisual.GenV6
             PostVignetteIntensity = Mathf.Clamp(PostVignetteIntensity, 0.00f, 0.45f);
             AmbientLeavesDensity = Mathf.Clamp(AmbientLeavesDensity, 0.00f, 2.00f);
             AmbientTumbleweedDensity = Mathf.Clamp(AmbientTumbleweedDensity, 0.00f, 2.00f);
+            if (GrassFlowScaleM <= 0.001f && GrassTurbulenceScaleM <= 0.001f)
+            {
+                GrassFlowStrength = 0.72f;
+                GrassFlowScaleM = 13.0f;
+                GrassRidgeContrast = 0.68f;
+                GrassTurbulenceScaleM = 16.5f;
+                GrassSilkSpecStrength = 0.50f;
+                GrassSkySheenStrength = 0.34f;
+            }
+            else
+            {
+                if (GrassFlowScaleM <= 0.001f) GrassFlowScaleM = 13.0f;
+                if (GrassTurbulenceScaleM <= 0.001f) GrassTurbulenceScaleM = 16.5f;
+            }
+            GrassFlowStrength = Mathf.Clamp(GrassFlowStrength, 0.00f, 1.50f);
+            GrassFlowScaleM = Mathf.Clamp(GrassFlowScaleM, 8.0f, 60.0f);
+            GrassRidgeContrast = Mathf.Clamp(GrassRidgeContrast, 0.00f, 1.20f);
+            GrassTurbulenceScaleM = Mathf.Clamp(GrassTurbulenceScaleM, 10.0f, 80.0f);
+            GrassSilkSpecStrength = Mathf.Clamp(GrassSilkSpecStrength, 0.00f, 1.50f);
+            GrassSkySheenStrength = Mathf.Clamp(GrassSkySheenStrength, 0.00f, 1.20f);
         }
 
         /// <summary>将全部实时 Shader 全局变量推送给 GPU（0ms 零 GC 即时生效）。</summary>
@@ -555,7 +608,9 @@ namespace BinGames.TerrainVisual.GenV6
                 PrevailingWindYawDeg, CloudShadowStrength, CloudScaleM, GrassWaveSSS, WaterCausticsIntensity,
                 WindBaseLean, WindGustStrength, WindGustSpeed, WindMaxDeflectDeg, WindDriftSpeed,
                 AlpineSnowLineY, AlpineSnowSlopeMax, AlpineSnowStrength, AlpineRockFacetStrength,
-                HeightFogFalloff, HeightFogMaxOpacity);
+                HeightFogFalloff, HeightFogMaxOpacity,
+                GrassFlowStrength, GrassFlowScaleM, GrassRidgeContrast, GrassTurbulenceScaleM,
+                GrassSilkSpecStrength, GrassSkySheenStrength);
         }
 
         public static void PushLiveShaderGlobals(
@@ -597,6 +652,38 @@ namespace BinGames.TerrainVisual.GenV6
             float windBaseLean, float windGustStrength, float windGustSpeed, float windMaxDeflectDeg, float windDriftSpeed,
             float alpineSnowLineY, float alpineSnowSlopeMax, float alpineSnowStrength, float alpineRockFacetStrength,
             float heightFogFalloff, float heightFogMaxOpacity)
+        {
+            PushLiveShaderGlobals(
+                soilBareCutoff, bareThreshold, bareSharpness,
+                cutbankCavityAO, cutbankWetRise, barAnisoRatio, barFlowFreq,
+                activeBedHand, shoreWetDarken, shoreWetSmooth,
+                understoryLitter, understoryMoss, understoryAO, nurseLogMoss,
+                grassRing0M, grassRing1M,
+                roadHalfGauge, roadRutHalfW, roadPersist, roadEncroach, ruinMoss,
+                postSaturation, postContrast, sunIntensity, shadowBlue, dayFogStartM,
+                canopySmooth, canopySSS,
+                windYawDeg, cloudStrength, cloudScaleM, grassWaveSSS, waterCaustics,
+                windBaseLean, windGustStrength, windGustSpeed, windMaxDeflectDeg, windDriftSpeed,
+                alpineSnowLineY, alpineSnowSlopeMax, alpineSnowStrength, alpineRockFacetStrength,
+                heightFogFalloff, heightFogMaxOpacity,
+                0.72f, 13.0f, 0.68f, 16.5f, 0.50f, 0.34f);
+        }
+
+        public static void PushLiveShaderGlobals(
+            float soilBareCutoff, float bareThreshold, float bareSharpness,
+            float cutbankCavityAO, float cutbankWetRise, float barAnisoRatio, float barFlowFreq,
+            float activeBedHand, float shoreWetDarken, float shoreWetSmooth,
+            float understoryLitter, float understoryMoss, float understoryAO, float nurseLogMoss,
+            float grassRing0M, float grassRing1M,
+            float roadHalfGauge, float roadRutHalfW, float roadPersist, float roadEncroach, float ruinMoss,
+            float postSaturation, float postContrast, float sunIntensity, float shadowBlue, float dayFogStartM,
+            float canopySmooth, float canopySSS,
+            float windYawDeg, float cloudStrength, float cloudScaleM, float grassWaveSSS, float waterCaustics,
+            float windBaseLean, float windGustStrength, float windGustSpeed, float windMaxDeflectDeg, float windDriftSpeed,
+            float alpineSnowLineY, float alpineSnowSlopeMax, float alpineSnowStrength, float alpineRockFacetStrength,
+            float heightFogFalloff, float heightFogMaxOpacity,
+            float grassFlowStrength, float grassFlowScaleM, float grassRidgeContrast, float grassTurbulenceScaleM,
+            float grassSilkSpecStrength, float grassSkySheenStrength)
         {
             Shader.SetGlobalFloat(PropEcoEnabled, 1.0f);
             Shader.SetGlobalFloat(PropEcoSoilBareCutoff, soilBareCutoff);
@@ -657,6 +744,19 @@ namespace BinGames.TerrainVisual.GenV6
                 heightFogFalloff,
                 heightFogMaxOpacity,
                 1.0f));
+
+            float safeFlowScale = Mathf.Clamp(grassFlowScaleM > 0.001f ? grassFlowScaleM : 13.0f, 8.0f, 60.0f);
+            float safeTurbScale = Mathf.Clamp(grassTurbulenceScaleM > 0.001f ? grassTurbulenceScaleM : 16.5f, 10.0f, 80.0f);
+            Shader.SetGlobalVector(PropEcoGrassFlowParams, new Vector4(
+                Mathf.Clamp(grassFlowStrength, 0.0f, 1.5f),
+                1.0f / safeFlowScale,
+                Mathf.Clamp(grassRidgeContrast, 0.0f, 1.2f),
+                1.0f / safeTurbScale));
+            Shader.SetGlobalVector(PropEcoGrassSheenParams, new Vector4(
+                Mathf.Clamp(grassSilkSpecStrength, 0.0f, 1.5f),
+                Mathf.Clamp(grassSkySheenStrength, 0.0f, 1.2f),
+                1.0f,
+                0.0f));
         }
 
         public void ApplyToRuntime(bool notifyLive = true, bool notifyTiles = false)

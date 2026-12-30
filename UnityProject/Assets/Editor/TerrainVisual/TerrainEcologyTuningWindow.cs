@@ -28,7 +28,7 @@ namespace BinGames.TerrainVisual.Editor
             "5. 镜头加密草、3 类“不合群草”与护石微生境 (8 项 · ECO-R02/R09)",
             "6. 荒废双道车辙与百年遗迹返野 (7 项 · ECO-R11/R12)",
             "7. 写实日照光影、雪峰高度雾与画面后期 (16 项)",
-            "8. 动态阵风倒伏、飘叶风滚草与水波氛围 (12 项)",
+            "8. 动态阵风倒伏、麦浪流场高光、飘叶风滚草与水波氛围 (18 项)",
         };
 
         private string _searchFilter = "";
@@ -226,6 +226,12 @@ namespace BinGames.TerrainVisual.Editor
                 SliderFloat("流动云影单云团直径(m)", "每朵云影在大地上投射的物理跨度", ref _profile.CloudScaleM, 120.0f, 450.0f, "即时 0ms", ref anyLiveChanged);
                 SliderFloat("35~65m 风吹麦浪波峰透光", "草海迎风波峰暖金次表面散射提亮强度", ref _profile.GrassWaveSSS, 0.00f, 0.80f, "即时 0ms", ref anyLiveChanged);
                 SliderFloat("浅滩水底双层实时焦散强度", "浅水鹅卵石底的日光折射水波光斑强度", ref _profile.WaterCausticsIntensity, 0.00f, 0.90f, "即时 0ms", ref anyLiveChanged);
+                SliderFloat("草地风梳流场梳理强度", "无风时也保留顺滑梳理的麦浪纹理感", ref _profile.GrassFlowStrength, 0.00f, 1.50f, "即时 0ms", ref anyLiveChanged);
+                SliderFloat("草地风梳流场跨度(m)", "单道顺风梳理丝带的横向跨度大小", ref _profile.GrassFlowScaleM, 8.0f, 60.0f, "即时 0ms", ref anyLiveChanged);
+                SliderFloat("风梳亮脊与暗缝反差", "拉大草叶汇集亮脊与分开露根暗缝的立体层次", ref _profile.GrassRidgeContrast, 0.00f, 1.20f, "即时 0ms", ref anyLiveChanged);
+                SliderFloat("3D 阵风湍流波带尺度(m)", "控制大阵风连绵扫过草海时的波带宽度", ref _profile.GrassTurbulenceScaleM, 10.0f, 80.0f, "即时 0ms", ref anyLiveChanged);
+                SliderFloat("阳光草尖丝绸高光强度", "草尖随风泛起的暖橄榄金丝绸亮带强度", ref _profile.GrassSilkSpecStrength, 0.00f, 1.50f, "即时 0ms", ref anyLiveChanged, 0.00f, 0.65f, "建议保持 <= 0.65，过高会让草地泛白压低白机甲辨识度");
+                SliderFloat("天光冷青丝绒反光强度", "草叶被风压弯朝向天空时泛起的冷青丝绒质感", ref _profile.GrassSkySheenStrength, 0.00f, 1.20f, "即时 0ms", ref anyLiveChanged);
                 EndGroup();
             }
 

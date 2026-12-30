@@ -15,16 +15,19 @@ namespace GameLogic.Terrain
 {
     public sealed class TerrainV6CameraGrassStreamer : IDisposable
     {
-        private const int BucketCount = 4;
+        // 6 桶布局：0=MeadowLod0[Ring0], 1=MeadowLod1[Ring1], 2=MeadowLod2[Ring2], 3=WildWheat, 4=RiparianSedge, 5=Wildflower
+        private const int BucketCount = 6;
         private const int MaxCachedTiles = 128;
         private const int MaxRebuildsPerFrame = 6;
         private const float TileSizeM = TerrainV6CameraGrassConst.TileSizeM;
 
         private static readonly int PropPropInstances = Shader.PropertyToID("_TerrainPropInstances");
         private static readonly int PropViewOriginOffset = Shader.PropertyToID("_TerrainViewOriginOffset");
+        private static readonly int PropAlphaToMaskOn = Shader.PropertyToID("_AlphaToMaskOn");
         private const string IndirectKeyword = "_TERRAIN_INDIRECT_BUFFER";
+        private const string SolidBladeKeyword = "_GRASS_SOLID_BLADE";
 
-        private static readonly int[] BucketHardCaps = { 16384, 4096, 4096, 4096 };
+        private static readonly int[] BucketHardCaps = { 10240, 6144, 4096, 4096, 4096, 4096 };
         private static int _activeStreamerCount;
 
         private sealed class IndirectGrassBucket : IDisposable
@@ -39,8 +42,37 @@ namespace GameLogic.Terrain
             public int Capacity;
             public int ActiveCount;
             public Bounds WorldBounds;
+            private bool _solidEarlyZConfigured;
+            private bool _solidEarlyZState;
+            private Mesh _cachedSolidCheckMesh;
+            private bool _cachedSolidCheckResult;
 
-            public void EnsureCapacity(int required, int hardCap, Material srcMat)
+            public bool ResolveIsSolid3DMesh(Mesh mesh)
+            {
+                if (mesh == null) return false;
+                if (mesh == _cachedSolidCheckMesh) return _cachedSolidCheckResult;
+                _cachedSolidCheckMesh = mesh;
+                // 旧镂空芦苇卡（shore_reeds）严禁启用实体 Early-Z，保持 AlphaToMask + clip 向下兼容
+                if (mesh.name.IndexOf("shore_reeds", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    _cachedSolidCheckResult = false;
+                    return false;
+                }
+                if (mesh.isReadable)
+                {
+                    Color32[] cols = mesh.colors32;
+                    if (cols != null && cols.Length > 0)
+                    {
+                        _cachedSolidCheckResult = cols[0].a < 128;
+                        return _cachedSolidCheckResult;
+                    }
+                }
+                // 默认新管线 6 类草均为纯 3D 实体草叶（除非显式回退至 shore_reeds）
+                _cachedSolidCheckResult = true;
+                return true;
+            }
+
+            public void EnsureCapacity(int required, int hardCap, Material srcMat, bool enableSolidEarlyZ)
             {
                 int target = Mathf.Clamp(Mathf.Max(256, Mathf.NextPowerOfTwo(Mathf.Max(1, required))), 256, hardCap);
                 if (InstanceBuffer == null || Capacity < target)
@@ -73,6 +105,27 @@ namespace GameLogic.Terrain
                     };
                     OwnedMaterial.EnableKeyword(IndirectKeyword);
                     OwnedMaterial.SetBuffer(PropPropInstances, InstanceBuffer);
+                    _solidEarlyZConfigured = false;
+                }
+                if (OwnedMaterial != null && (!_solidEarlyZConfigured || _solidEarlyZState != enableSolidEarlyZ))
+                {
+                    _solidEarlyZConfigured = true;
+                    _solidEarlyZState = enableSolidEarlyZ;
+                    if (enableSolidEarlyZ)
+                    {
+                        // 纯 3D 实体草通道：关闭 AlphaToMask + 切 Geometry 队列 + 编译期剔除 clip()，恢复硬件 Early-Z！
+                        OwnedMaterial.EnableKeyword(SolidBladeKeyword);
+                        if (OwnedMaterial.HasProperty(PropAlphaToMaskOn))
+                            OwnedMaterial.SetFloat(PropAlphaToMaskOn, 0.0f);
+                        OwnedMaterial.renderQueue = (int)RenderQueue.Geometry;
+                    }
+                    else
+                    {
+                        OwnedMaterial.DisableKeyword(SolidBladeKeyword);
+                        if (OwnedMaterial.HasProperty(PropAlphaToMaskOn))
+                            OwnedMaterial.SetFloat(PropAlphaToMaskOn, 1.0f);
+                        OwnedMaterial.renderQueue = (int)RenderQueue.AlphaTest;
+                    }
                 }
             }
 
@@ -167,10 +220,13 @@ namespace GameLogic.Terrain
         private bool _forceReupload = true;
         private bool _disposed;
 
-        public int LastMeadowCount => _buckets[0]?.ActiveCount ?? 0;
-        public int LastWildWheatCount => _buckets[1]?.ActiveCount ?? 0;
-        public int LastRiparianSedgeCount => _buckets[2]?.ActiveCount ?? 0;
-        public int LastWildflowerCount => _buckets[3]?.ActiveCount ?? 0;
+        public int LastMeadowLod0Count => _buckets[0]?.ActiveCount ?? 0;
+        public int LastMeadowLod1Count => _buckets[1]?.ActiveCount ?? 0;
+        public int LastMeadowLod2Count => _buckets[2]?.ActiveCount ?? 0;
+        public int LastMeadowCount => LastMeadowLod0Count + LastMeadowLod1Count + LastMeadowLod2Count;
+        public int LastWildWheatCount => _buckets[3]?.ActiveCount ?? 0;
+        public int LastRiparianSedgeCount => _buckets[4]?.ActiveCount ?? 0;
+        public int LastWildflowerCount => _buckets[5]?.ActiveCount ?? 0;
         public int LastTotalGrassCount => LastMeadowCount + LastWildWheatCount + LastRiparianSedgeCount + LastWildflowerCount;
         public int LastVisibleTileCount { get; private set; }
         public int LastCacheRebuiltCount { get; private set; }
@@ -404,20 +460,19 @@ namespace GameLogic.Terrain
             if (grassMat == null) return;
 
             Bounds drawBounds = new Bounds(worldCenter, new Vector3(boundsRadius * 2f, 96f, boundsRadius * 2f));
-            _bucketCounts[0] = 0;
-            _bucketCounts[1] = 0;
-            _bucketCounts[2] = 0;
-            _bucketCounts[3] = 0;
+            for (int i = 0; i < BucketCount; i++) _bucketCounts[i] = 0;
+
             for (int i = 0; i < _visibleTiles.Count; i++)
             {
                 CachedTile t = _visibleTiles[i];
-                _bucketCounts[0] += t.Counts[0];
-                _bucketCounts[1] += t.Counts[1];
-                _bucketCounts[2] += t.Counts[2];
-                _bucketCounts[3] += t.Counts[3];
+                int meadowBucket = t.RingTier == 0 ? 0 : (t.RingTier == 1 ? 1 : 2);
+                _bucketCounts[meadowBucket] += t.Counts[0];
+                _bucketCounts[3] += t.Counts[1];
+                _bucketCounts[4] += t.Counts[2];
+                _bucketCounts[5] += t.Counts[3];
             }
 
-            Mesh fallbackMeadow = ResolveGrassMesh(0);
+            Mesh fallbackMeadow = ResolveGrassMesh(2);
             for (int bi = 0; bi < BucketCount; bi++)
             {
                 Mesh mesh = ResolveGrassMesh(bi) ?? fallbackMeadow;
@@ -428,7 +483,8 @@ namespace GameLogic.Terrain
                     continue;
                 }
 
-                _buckets[bi].EnsureCapacity(total, BucketHardCaps[bi], grassMat);
+                bool solidEarlyZ = _buckets[bi].ResolveIsSolid3DMesh(mesh);
+                _buckets[bi].EnsureCapacity(total, BucketHardCaps[bi], grassMat, solidEarlyZ);
                 int cursor = 0;
                 int cap = _buckets[bi].Capacity;
                 TerrainPropInstance[] dst = _buckets[bi].Staging;
@@ -436,9 +492,22 @@ namespace GameLogic.Terrain
                 for (int ti = 0; ti < _visibleTiles.Count && cursor < cap; ti++)
                 {
                     CachedTile tile = _visibleTiles[ti];
-                    int len = tile.Counts[bi];
+                    int len;
+                    TerrainPropInstance[] src;
+                    if (bi <= 2)
+                    {
+                        int tileMeadowBucket = tile.RingTier == 0 ? 0 : (tile.RingTier == 1 ? 1 : 2);
+                        if (tileMeadowBucket != bi) continue;
+                        len = tile.Counts[0];
+                        src = tile.Meadow;
+                    }
+                    else
+                    {
+                        int slot = bi - 2; // bi=3->slot 1(WildWheat), bi=4->slot 2(RiparianSedge), bi=5->slot 3(Wildflower)
+                        len = tile.Counts[slot];
+                        src = GetTileArray(tile, slot);
+                    }
                     if (len <= 0) continue;
-                    TerrainPropInstance[] src = GetTileArray(tile, bi);
                     int toCopy = Mathf.Min(len, cap - cursor);
                     Array.Copy(src, 0, dst, cursor, toCopy);
                     cursor += toCopy;
@@ -448,9 +517,9 @@ namespace GameLogic.Terrain
             }
         }
 
-        private static TerrainPropInstance[] GetTileArray(CachedTile t, int bucketIdx)
+        private static TerrainPropInstance[] GetTileArray(CachedTile t, int slotIdx)
         {
-            switch (bucketIdx)
+            switch (slotIdx)
             {
                 case 1: return t.WildWheat;
                 case 2: return t.RiparianSedge;
@@ -473,10 +542,27 @@ namespace GameLogic.Terrain
             {
                 switch (bucketIdx)
                 {
-                    case 0: if (_ecoPack.MeadowGrassMesh != null) return _ecoPack.MeadowGrassMesh; break;
-                    case 1: if (_ecoPack.WildWheatTallMesh != null) return _ecoPack.WildWheatTallMesh; break;
-                    case 2: if (_ecoPack.RiparianSedgeMesh != null) return _ecoPack.RiparianSedgeMesh; break;
-                    case 3: if (_ecoPack.WildflowerHerbMesh != null) return _ecoPack.WildflowerHerbMesh; break;
+                    case 0:
+                        if (_ecoPack.MeadowGrassLod0Mesh != null) return _ecoPack.MeadowGrassLod0Mesh;
+                        if (_ecoPack.MeadowGrassLod1Mesh != null) return _ecoPack.MeadowGrassLod1Mesh;
+                        if (_ecoPack.MeadowGrassMesh != null) return _ecoPack.MeadowGrassMesh;
+                        break;
+                    case 1:
+                        if (_ecoPack.MeadowGrassLod1Mesh != null) return _ecoPack.MeadowGrassLod1Mesh;
+                        if (_ecoPack.MeadowGrassMesh != null) return _ecoPack.MeadowGrassMesh;
+                        break;
+                    case 2:
+                        if (_ecoPack.MeadowGrassMesh != null) return _ecoPack.MeadowGrassMesh;
+                        break;
+                    case 3:
+                        if (_ecoPack.WildWheatTallMesh != null) return _ecoPack.WildWheatTallMesh;
+                        break;
+                    case 4:
+                        if (_ecoPack.RiparianSedgeMesh != null) return _ecoPack.RiparianSedgeMesh;
+                        break;
+                    case 5:
+                        if (_ecoPack.WildflowerHerbMesh != null) return _ecoPack.WildflowerHerbMesh;
+                        break;
                 }
             }
             if (_artPack != null && _artPack.GrassArchetypeMeshes != null && _artPack.GrassArchetypeMeshes.Length > 0)

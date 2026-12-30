@@ -31,6 +31,7 @@ namespace GameLogic.Terrain
         private static readonly int PropEcoWindDir = Shader.PropertyToID("_EcoWindDir");
         private static readonly int PropEcoWindFieldParams = Shader.PropertyToID("_EcoWindFieldParams");
         private static readonly int PropEcoWindPatchParams = Shader.PropertyToID("_EcoWindPatchParams");
+        private static readonly int PropEcoGrassFlowParams = Shader.PropertyToID("_EcoGrassFlowParams");
         private static readonly int PropBaseColor = Shader.PropertyToID("_BaseColor");
         private static readonly int PropColor = Shader.PropertyToID("_Color");
 
@@ -157,8 +158,8 @@ namespace GameLogic.Terrain
         }
 
         /// <summary>
-        /// 与 PlanetGrassV6 / PlanetFoliageV6 / PlanetGroundV6 / PlanetAquaticV6 严格逐系数同源的连续无 180° 反向阵风场。
-        /// 使用相同的确定性噪声种子（911/919/929/937）与相位公式，确保飘叶、风滚草与草浪/树冠一丝不差同向同步。
+        /// 与 PlanetGrassV6.shader 中 EvalTurbulentWindField3D 严格逐系数同源的连续 3D 湍流无 180° 反向阵风场。
+        /// 使用完全相同的确定性 3D 噪声种子（941/947/953/967/971）、平流速度与垂直切向扭曲，确保飘叶、风滚草与草浪一丝不差同步。
         /// </summary>
         public static void EvaluateWindAt(
             Vector2 worldXZ,
@@ -170,6 +171,7 @@ namespace GameLogic.Terrain
             Vector4 rawDir = Shader.GetGlobalVector(PropEcoWindDir);
             Vector4 rawField = Shader.GetGlobalVector(PropEcoWindFieldParams);
             Vector4 rawPatch = Shader.GetGlobalVector(PropEcoWindPatchParams);
+            Vector4 rawFlow = Shader.GetGlobalVector(PropEcoGrassFlowParams);
 
             float rawX = rawDir.w > 0.5f ? rawDir.x : 0.819152f;
             float rawY = rawDir.w > 0.5f ? rawDir.y : 0.573576f;
@@ -178,41 +180,42 @@ namespace GameLogic.Terrain
 
             float baseLean = rawField.x > 0.001f ? Mathf.Clamp(rawField.x, 0f, 0.65f) : 0.22f;
             float gustStr = rawField.y > 0.001f ? Mathf.Clamp(rawField.y, 0f, 1.50f) : 0.78f;
-            float gustSpeed = rawField.z > 0.001f ? Mathf.Clamp(rawField.z, 0.1f, 12.0f) : 3.80f;
-            float maxDeflect = rawField.w > 0.001f ? Mathf.Clamp(rawField.w, 0.1f, 1.26f) : 1.08f;
-
-            float macroFreq = rawPatch.x > 0.0005f ? rawPatch.x : (1f / 82f);
-            float mesoFreq = rawPatch.y > 0.0005f ? rawPatch.y : (1f / 46f);
+            float gustSpeed = rawField.z > 0.001f ? Mathf.Clamp(rawField.z, 0.2f, 12.0f) : 3.80f;
+            float rawDeflect = rawField.w > 0.001f ? rawField.w : 1.08f;
+            float maxDeflect = Mathf.Min(Mathf.Clamp(rawDeflect, 0.1f, 1.22173f), 1.08f);
             float driftSpeed = rawPatch.z > 0.0005f ? rawPatch.z : 0.055f;
+            float invTurbScale = rawFlow.w > 0.0005f ? Mathf.Clamp(rawFlow.w, 1f / 100f, 1f / 8f) : (1f / 16.5f);
 
-            // 全局缓慢漂移主风向角（±26° 持续演变，逐系数对齐 PlanetGrassV6.shader）
+            // 全局缓慢漂移主风向角（±19° 柔和演变，逐系数对齐 PlanetGrassV6.shader）
             float theta0 = baseAngle
-                           + 0.30f * Mathf.Sin(time * driftSpeed)
-                           + 0.16f * Mathf.Sin(time * (driftSpeed * 0.42f) + 1.7f);
+                           + 0.22f * Mathf.Sin(time * driftSpeed)
+                           + 0.11f * Mathf.Sin(time * (driftSpeed * 0.43f) + 1.7f);
             float c0 = Mathf.Cos(theta0);
             float s0 = Mathf.Sin(theta0);
             Vector2 d0 = new Vector2(c0, s0);
             Vector2 p0 = new Vector2(-s0, c0);
 
-            // 82m + 46m 双频连续低频方向偏转场（噪声种子 911 / 919）
-            float nDir = GrassDetValueNoise(worldXZ.x * macroFreq - d0.x * (time * 0.016f),
-                                            worldXZ.y * macroFreq - d0.y * (time * 0.016f), 911) * 0.65f
-                       + GrassDetValueNoise(worldXZ.x * mesoFreq - d0.x * (time * 0.028f) + 17.3f,
-                                            worldXZ.y * mesoFreq - d0.y * (time * 0.028f) - 11.9f, 919) * 0.35f;
-            float deltaTheta = (nDir * 2f - 1f) * maxDeflect;
-            float finalAngle = theta0 + deltaTheta;
-            windDir = new Vector2(Mathf.Cos(finalAngle), Mathf.Sin(finalAngle));
+            Vector2 advectXZ = worldXZ - d0 * (time * (gustSpeed * 1.15f));
+            float along = advectXZ.x * d0.x + advectXZ.y * d0.y;
+            float across = advectXZ.x * p0.x + advectXZ.y * p0.y;
 
-            // 非对称行进阵风波包（噪声种子 929 / 937，沿 +d0 同向推进）
-            float along = worldXZ.x * d0.x + worldXZ.y * d0.y;
-            float across = worldXZ.x * p0.x + worldXZ.y * p0.y;
-            float gx = along * 0.024f - time * (gustSpeed * 0.026f);
-            float gy = across * 0.042f + Mathf.Sin(along * 0.018f) * 0.35f;
-            float uGust = GrassDetValueNoise(gx, gy, 929) * 0.62f
-                        + GrassDetValueNoise(gx * 2.15f - time * 0.045f, gy * 2.15f + 7.1f, 937) * 0.38f;
-            float gustRaw = SmoothStep(0.24f, 0.88f, uGust);
-            gust01 = Mathf.Pow(gustRaw, 1.35f);
-            strength = Mathf.Clamp01(baseLean + gustStr * gust01);
+            // 层 1 + 层 2 各向异性 3D 湍流平流 + 垂直切向扭曲（与 PlanetGrassV6.shader 逐系数同源）
+            float warpPerp = (GrassDetValueNoise3D(along * (invTurbScale * 0.72f), across * (invTurbScale * 0.48f), time * 0.22f, 941) - 0.5f) * 1.15f;
+            float nGust1 = GrassDetValueNoise3D(along * (invTurbScale * 1.25f) + warpPerp * 0.55f, across * (invTurbScale * 0.62f) + warpPerp, time * 0.28f, 947);
+            float nGust2 = GrassDetValueNoise3D(along * (invTurbScale * 2.45f) - time * 0.16f, across * (invTurbScale * 1.35f) + warpPerp * 0.85f, time * 0.54f, 953);
+
+            float rawTurb = nGust1 * 0.64f + nGust2 * 0.36f;
+            float gustEnv = Mathf.Pow(SmoothStep(0.30f, 0.72f, rawTurb), 1.25f);
+
+            // 连续 3D 湍流风向偏转（严格限幅 ±maxDeflect 绝不 180° 顶牛）
+            float nDir1 = GrassDetValueNoise3D(advectXZ.x * (invTurbScale * 0.58f), advectXZ.y * (invTurbScale * 0.58f), time * 0.18f, 967);
+            float nDir2 = GrassDetValueNoise3D(advectXZ.x * (invTurbScale * 1.35f) + 11.3f, advectXZ.y * (invTurbScale * 1.35f) - 7.9f, time * 0.34f, 971);
+            float dirNoise = (nDir1 * 0.68f + nDir2 * 0.32f) * 2.0f - 1.0f;
+            float gustAngle = theta0 + dirNoise * maxDeflect;
+
+            windDir = new Vector2(Mathf.Cos(gustAngle), Mathf.Sin(gustAngle));
+            gust01 = Mathf.Clamp01(gustEnv);
+            strength = Mathf.Clamp01(baseLean * 0.60f + gustStr * gust01);
         }
 
         private void Awake()
@@ -822,30 +825,42 @@ namespace GameLogic.Terrain
             return t * t * (3f - 2f * t);
         }
 
-        private static float GrassDetValueNoise(float x, float y, int seed)
+        private static float GrassDetValueNoise3D(float x, float y, float z, int seed)
         {
             int ix = Mathf.FloorToInt(x);
             int iy = Mathf.FloorToInt(y);
+            int iz = Mathf.FloorToInt(z);
             float fx = x - ix;
             float fy = y - iy;
+            float fz = z - iz;
             float ux = fx * fx * (3f - 2f * fx);
             float uy = fy * fy * (3f - 2f * fy);
+            float uz = fz * fz * (3f - 2f * fz);
 
-            float a = GrassDetCellHash(ix, iy, seed);
-            float b = GrassDetCellHash(ix + 1, iy, seed);
-            float c = GrassDetCellHash(ix, iy + 1, seed);
-            float d = GrassDetCellHash(ix + 1, iy + 1, seed);
-            return Mathf.Lerp(Mathf.Lerp(a, b, ux), Mathf.Lerp(c, d, ux), uy);
+            float c000 = GrassDetCellHash3D(ix, iy, iz, seed);
+            float c100 = GrassDetCellHash3D(ix + 1, iy, iz, seed);
+            float c010 = GrassDetCellHash3D(ix, iy + 1, iz, seed);
+            float c110 = GrassDetCellHash3D(ix + 1, iy + 1, iz, seed);
+            float c001 = GrassDetCellHash3D(ix, iy, iz + 1, seed);
+            float c101 = GrassDetCellHash3D(ix + 1, iy, iz + 1, seed);
+            float c011 = GrassDetCellHash3D(ix, iy + 1, iz + 1, seed);
+            float c111 = GrassDetCellHash3D(ix + 1, iy + 1, iz + 1, seed);
+
+            float x00 = Mathf.Lerp(c000, c100, ux);
+            float x10 = Mathf.Lerp(c010, c110, ux);
+            float x01 = Mathf.Lerp(c001, c101, ux);
+            float x11 = Mathf.Lerp(c011, c111, ux);
+            return Mathf.Lerp(Mathf.Lerp(x00, x10, uy), Mathf.Lerp(x01, x11, uy), uz);
         }
 
-        private static float GrassDetCellHash(int x, int y, int seed)
+        private static float GrassDetCellHash3D(int x, int y, int z, int seed)
         {
             unchecked
             {
-                uint h = (uint)(x * 374761393 + y * 668265263 + seed * 1442695041);
+                uint h = (uint)x * 374761393u + (uint)y * 668265263u + (uint)z * 1597334677u + (uint)seed * 1442695041u;
                 h = (h ^ (h >> 13)) * 1274126177u;
                 h = h ^ (h >> 16);
-                return (h & 0x00FFFFFFu) / 16777215f;
+                return (h & 0x00FFFFFFu) * (1.0f / 16777215.0f);
             }
         }
 

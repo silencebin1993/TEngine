@@ -133,8 +133,12 @@ namespace BinGames.TerrainVisual.GenV6
         public Mesh CutbankEnd3mMesh;
         public Mesh CutbankSlumpFanMesh;
 
-        [Header("视锥高密 4 类真 3D 草海（主草海 + 3 类不合群草）")]
+        [Header("视锥高密 4 类真 3D 草海（主草海 3 档 LOD + 3 类不合群草）")]
         public Material GrassSeaMaterial;
+        [Tooltip("近景 Ring0 高精 5 段曲线草海（env_earth_prop_grass_meadow_lod0，缺省自动回退 MeadowGrassMesh）")]
+        public Mesh MeadowGrassLod0Mesh;
+        [Tooltip("中景 Ring1 均衡 3 段曲线草海（env_earth_prop_grass_meadow_lod1，缺省自动回退 MeadowGrassMesh）")]
+        public Mesh MeadowGrassLod1Mesh;
         public Mesh MeadowGrassMesh;
         public Mesh WildWheatTallMesh;
         public Mesh RiparianSedgeMesh;
