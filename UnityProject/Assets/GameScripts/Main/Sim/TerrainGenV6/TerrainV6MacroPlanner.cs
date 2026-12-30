@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using Unity.Burst;
 using Unity.Collections;
+using Unity.Jobs;
 using Unity.Mathematics;
 
 namespace BinGames.Sim.TerrainGenV6
@@ -143,6 +146,47 @@ namespace BinGames.Sim.TerrainGenV6
             public uint Seed;
         }
 
+        private struct SegBuildReq
+        {
+            public int Ax;
+            public int Ay;
+            public int Bx;
+            public int By;
+            public int HalfWidth;
+            public uint Seed;
+        }
+
+        private struct TownTrimReq
+        {
+            public int ZoneStart;
+            public int ZoneEnd;
+            public int LmStart;
+            public int LmEnd;
+            public int GateX;
+            public int GateY;
+        }
+
+        private struct SegCheck
+        {
+            public int Ax;
+            public int Ay;
+            public int Bx;
+            public int By;
+            public int Radius;
+        }
+
+        private struct BucketPair : IComparable<BucketPair>
+        {
+            public long Key;
+            public int ZoneIdx;
+
+            public int CompareTo(BucketPair other)
+            {
+                int cmp = Key.CompareTo(other.Key);
+                return cmp != 0 ? cmp : ZoneIdx.CompareTo(other.ZoneIdx);
+            }
+        }
+
         public static TerrainV6MacroPlan Build(
             in PlanetGenConfigBlittable planet,
             BiomeRuleBlittable[] biomeRules,
@@ -151,8 +195,8 @@ namespace BinGames.Sim.TerrainGenV6
             var sw = Stopwatch.StartNew();
             uint planetSeed = TerrainV6Math.DerivePlanetSeed(planet.WorldSeed, planet.PlanetSalt);
 
-            var zoneList = new NativeList<MacroZoneV6>(1024, Allocator.Temp);
-            var landmarkList = new NativeList<PlannedLandmarkSlot>(192, Allocator.Temp);
+            var zoneList = new NativeList<MacroZoneV6>(1024, Allocator.TempJob);
+            var landmarkList = new NativeList<PlannedLandmarkSlot>(192, Allocator.TempJob);
             int l1Count = 0;
             int l2Count = 0;
             int l3Count = 0;
@@ -528,30 +572,49 @@ namespace BinGames.Sim.TerrainGenV6
                 int headX = planet.CoreX + (int)(((long)sCos * 260) >> 16);
                 int headY = planet.CoreY + (int)(((long)sSin * 260) >> 16);
 
-                // 分段 Catmull-Rom 自然弯曲主河道：源头 -> 船坞内港 -> 外海入海口
-                AddRiverSegment(ref zoneList, headX, headY, dockX, dockY, 6, s2 ^ 0x52495631u);
-                AddRiverSegment(ref zoneList, dockX, dockY, mouthX, mouthY, 8, s2 ^ 0x52495632u);
-
-                // 近景景观与战略主河：在核心外侧 58~78 格绕行（严守 >= 36 格绝不侵入 R28 起始区），让玩家开局可见清晰自然弯曲大河
+                // 分段 Catmull-Rom 自然弯曲主河道与近景 S 型辫状草原河谷 + 外海支流（单次 Burst 批提交，100% 确定性且零 Mono 逐项安全检查）
+                // 近景景观与战略主河：宽阔舒展的 S 型辫状草原河谷（核心外侧 >=66m 绕行，严守 R28 起始区与 R64 稀土零侵入）
                 int nearLeftDeg = (oceanMidDeg + 290) % 360;
                 int nearRightDeg = (oceanMidDeg + 42) % 360;
                 TerrainV6Math.SinCosDegQ16(nearLeftDeg, out int nlSin, out int nlCos);
                 TerrainV6Math.SinCosDegQ16(nearRightDeg, out int nrSin, out int nrCos);
-                int nearStartX = planet.CoreX + (int)(((long)nlCos * 135) >> 16);
-                int nearStartY = planet.CoreY + (int)(((long)nlSin * 135) >> 16);
-                int nearBendX = planet.CoreX + (int)(((long)cosQ * 64) >> 16) + (int)(((long)nrCos * 24) >> 16);
-                int nearBendY = planet.CoreY + (int)(((long)sinQ * 64) >> 16) + (int)(((long)nrSin * 24) >> 16);
-                // 确保弯折点距核心 >= 56 格，绝不触碰起始区
+                int nearStartX = planet.CoreX + (int)(((long)nlCos * 142) >> 16);
+                int nearStartY = planet.CoreY + (int)(((long)nlSin * 142) >> 16);
+                int nearBendX = planet.CoreX + (int)(((long)cosQ * 70) >> 16) + (int)(((long)nrCos * 26) >> 16);
+                int nearBendY = planet.CoreY + (int)(((long)sinQ * 70) >> 16) + (int)(((long)nrSin * 26) >> 16);
+                // 确保弯折点距核心 >= 66 格且避开 R64 稀土点 (Core+37, Core+37)，绝不触碰起始区
                 long bdSq = (long)(nearBendX - planet.CoreX) * (nearBendX - planet.CoreX) + (long)(nearBendY - planet.CoreY) * (nearBendY - planet.CoreY);
-                if (bdSq < 56L * 56L)
+                if (bdSq < 66L * 66L)
                 {
-                    nearBendX = planet.CoreX + (int)(((long)cosQ * 64) >> 16);
-                    nearBendY = planet.CoreY + (int)(((long)sinQ * 64) >> 16);
+                    nearBendX = planet.CoreX + (int)(((long)cosQ * 72) >> 16);
+                    nearBendY = planet.CoreY + (int)(((long)sinQ * 72) >> 16);
                 }
-                AddRiverSegment(ref zoneList, nearStartX, nearStartY, nearBendX, nearBendY, 7, s2 ^ 0x52495634u);
-                AddRiverSegment(ref zoneList, nearBendX, nearBendY, dockX, dockY, 8, s2 ^ 0x52495635u);
+                long rareDx = nearBendX - (planet.CoreX + 37);
+                long rareDy = nearBendY - (planet.CoreY + 37);
+                if (rareDx * rareDx + rareDy * rareDy < 28L * 28L)
+                {
+                    nearBendX += (int)(((long)cosQ * 18) >> 16);
+                    nearBendY += (int)(((long)sinQ * 18) >> 16);
+                }
 
-                // 近景河谷温带草甸斑块（扩大覆盖近景弯曲河谷与城乡交界，AABB 扩足 OuterRadius+64m）
+                // 第二条支流从左侧高地汇入外海
+                int tribDeg = (oceanMidDeg + 35) % 360;
+                TerrainV6Math.SinCosDegQ16(tribDeg, out int tSin, out int tCos);
+                int tStartX = planet.CoreX + (int)(((long)tCos * 900) >> 16);
+                int tStartY = planet.CoreY + (int)(((long)tSin * 900) >> 16);
+                int tEndX = planet.CoreX + (int)(((long)tCos * 430) >> 16);
+                int tEndY = planet.CoreY + (int)(((long)tSin * 430) >> 16);
+
+                var riverReqs = new NativeArray<SegBuildReq>(5, Allocator.TempJob);
+                riverReqs[0] = new SegBuildReq { Ax = headX, Ay = headY, Bx = dockX, By = dockY, HalfWidth = 6, Seed = s2 ^ 0x52495631u };
+                riverReqs[1] = new SegBuildReq { Ax = dockX, Ay = dockY, Bx = mouthX, By = mouthY, HalfWidth = 8, Seed = s2 ^ 0x52495632u };
+                riverReqs[2] = new SegBuildReq { Ax = nearStartX, Ay = nearStartY, Bx = nearBendX, By = nearBendY, HalfWidth = 10, Seed = s2 ^ 0x52495634u };
+                riverReqs[3] = new SegBuildReq { Ax = nearBendX, Ay = nearBendY, Bx = dockX, By = dockY, HalfWidth = 10, Seed = s2 ^ 0x52495635u };
+                riverReqs[4] = new SegBuildReq { Ax = tStartX, Ay = tStartY, Bx = tEndX, By = tEndY, HalfWidth = 5, Seed = s2 ^ 0x52495633u };
+                new JobBuildRiverSegmentsV6 { Reqs = riverReqs, Zones = zoneList }.Run();
+                riverReqs.Dispose();
+
+                // 近景河谷温带草甸斑块（双锚点完整包裹整条 S 型河谷主弯与近中景草原，AABB 扩足 OuterRadius+64m）
                 int nearGrassX = (nearBendX + dockX) / 2;
                 int nearGrassY = (nearBendY + dockY) / 2;
                 AddZone(ref zoneList, new MacroZoneV6
@@ -570,17 +633,34 @@ namespace BinGames.Sim.TerrainGenV6
                     SubSeed = s2 ^ 0x544D5056u,
                 });
 
-                // 确定性青苔双拱石断桥锚点（横跨近景河谷主弯，衔接草原古道与陆路通畅 FordCrossing）
+                int upperGrassX = (nearStartX + nearBendX) / 2;
+                int upperGrassY = (nearStartY + nearBendY) / 2;
+                AddZone(ref zoneList, new MacroZoneV6
+                {
+                    Kind = MacroZoneKind.NaturalBiomePatch,
+                    BiomeId = BiomeIdV6.TemperateValley,
+                    Priority = 25,
+                    Ax = upperGrassX,
+                    Ay = upperGrassY,
+                    Radius = 76,
+                    OuterRadius = 100,
+                    MinX = upperGrassX - 164,
+                    MinY = upperGrassY - 164,
+                    MaxX = upperGrassX + 164,
+                    MaxY = upperGrassY + 164,
+                    SubSeed = s2 ^ 0x544D5057u,
+                });
+
+                // 近景 S 型草原河谷主弯定位锚点与自然浅滩渡口（方案 A：保留槽位供河谷定位与回归兼容，TerrainV6DetailBatchEmitter 在草原河谷跳过方块积木桥实例化）
                 {
                     int brX = (nearStartX + nearBendX) / 2;
                     int brY = (nearStartY + nearBendY) / 2;
-                    // 若太靠近核心，朝 river bend 外侧推移保证 R12 洁净
                     float rdx = nearBendX - nearStartX;
                     float rdy = nearBendY - nearStartY;
                     float rLen = math.max(1f, math.sqrt(rdx * rdx + rdy * rdy));
                     float rivTx = rdx / rLen;
                     float rivTy = rdy / rLen;
-                    // 桥轴垂直于河流切线（本地 +X 对齐桥跨方向）
+                    // 渡口横轴垂直于河流切线（本地 +X 对齐跨谷方向）
                     float brDirX = -rivTy;
                     float brDirY = rivTx;
                     float bridgeYawDeg = math.degrees(math.atan2(-brDirY, brDirX));
@@ -609,40 +689,31 @@ namespace BinGames.Sim.TerrainGenV6
                         GroundY = deckGroundY,
                     });
 
-                    // 桥面浅滩保连通（N7 BFS，匹配 20~24m 宽河谷）+ 沿桥轴双向自然弯延的窄土路引线（halfW=2，与两端石桥头无缝衔接）
-                    int fAx = brX - (int)math.round(brDirX * 13f);
-                    int fAy = brY - (int)math.round(brDirY * 13f);
-                    int fBx = brX + (int)math.round(brDirX * 13f);
-                    int fBy = brY + (int)math.round(brDirY * 13f);
+                    // 河谷渡口保护区 + 沿两岸草原台地自然延伸的窄土路野径（起于河谷台地唇边 ±17m，绝不切穿或筑坝挡住辫状鹅卵石谷底）
+                    int fAx = brX - (int)math.round(brDirX * 15f);
+                    int fAy = brY - (int)math.round(brDirY * 15f);
+                    int fBx = brX + (int)math.round(brDirX * 15f);
+                    int fBy = brY + (int)math.round(brDirY * 15f);
                     AddSegZone(ref zoneList, MacroZoneKind.FordCrossing, fAx, fAy, fBx, fBy, 4, s2 ^ 0x464F5244u);
 
-                    int wStartX = brX - (int)math.round(brDirX * 10f);
-                    int wStartY = brY - (int)math.round(brDirY * 10f);
-                    int wMidX = brX - (int)math.round(brDirX * 28f);
-                    int wMidY = brY - (int)math.round(brDirY * 28f);
-                    int wEndX = brX - (int)math.round(brDirX * 52f + rivTx * 14f);
-                    int wEndY = brY - (int)math.round(brDirY * 52f + rivTy * 14f);
+                    int wStartX = brX - (int)math.round(brDirX * 17f);
+                    int wStartY = brY - (int)math.round(brDirY * 17f);
+                    int wMidX = brX - (int)math.round(brDirX * 34f);
+                    int wMidY = brY - (int)math.round(brDirY * 34f);
+                    int wEndX = brX - (int)math.round(brDirX * 56f + rivTx * 16f);
+                    int wEndY = brY - (int)math.round(brDirY * 56f + rivTy * 16f);
                     AddSegZone(ref zoneList, MacroZoneKind.RoadCorridor, wStartX, wStartY, wMidX, wMidY, 2, s2 ^ 0x42525731u);
                     AddSegZone(ref zoneList, MacroZoneKind.RoadCorridor, wMidX, wMidY, wEndX, wEndY, 2, s2 ^ 0x42525732u);
 
-                    int eStartX = brX + (int)math.round(brDirX * 10f);
-                    int eStartY = brY + (int)math.round(brDirY * 10f);
-                    int eMidX = brX + (int)math.round(brDirX * 28f);
-                    int eMidY = brY + (int)math.round(brDirY * 28f);
-                    int eEndX = brX + (int)math.round(brDirX * 52f - rivTx * 12f);
-                    int eEndY = brY + (int)math.round(brDirY * 52f - rivTy * 12f);
+                    int eStartX = brX + (int)math.round(brDirX * 17f);
+                    int eStartY = brY + (int)math.round(brDirY * 17f);
+                    int eMidX = brX + (int)math.round(brDirX * 34f);
+                    int eMidY = brY + (int)math.round(brDirY * 34f);
+                    int eEndX = brX + (int)math.round(brDirX * 56f - rivTx * 14f);
+                    int eEndY = brY + (int)math.round(brDirY * 56f - rivTy * 14f);
                     AddSegZone(ref zoneList, MacroZoneKind.RoadCorridor, eStartX, eStartY, eMidX, eMidY, 2, s2 ^ 0x42524531u);
                     AddSegZone(ref zoneList, MacroZoneKind.RoadCorridor, eMidX, eMidY, eEndX, eEndY, 2, s2 ^ 0x42524532u);
                 }
-
-                // 第二条支流从左侧高地汇入外海
-                int tribDeg = (oceanMidDeg + 35) % 360;
-                TerrainV6Math.SinCosDegQ16(tribDeg, out int tSin, out int tCos);
-                int tStartX = planet.CoreX + (int)(((long)tCos * 900) >> 16);
-                int tStartY = planet.CoreY + (int)(((long)tSin * 900) >> 16);
-                int tEndX = planet.CoreX + (int)(((long)tCos * 430) >> 16);
-                int tEndY = planet.CoreY + (int)(((long)tSin * 430) >> 16);
-                AddRiverSegment(ref zoneList, tStartX, tStartY, tEndX, tEndY, 5, s2 ^ 0x52495633u);
 
                 landmarkList.Add(new PlannedLandmarkSlot
                 {
@@ -666,19 +737,20 @@ namespace BinGames.Sim.TerrainGenV6
                 });
             }
 
-            // M4: Y 型双干线乡野土路网（Core 仅出 2 条主干，杜绝 6 辐条自行车轮直线扇形切过近景城镇）
+            // M4: Y 型双干线乡野土路网（单次 Burst 批处理 EvaluateRouteTerrainCost + Catmull-Rom，压低 MacroPlanner 耗时）
             int nextSlotId = 20;
             int hasOceanInt = hasOcean ? 1 : 0;
+            var macroRoadReqs = new NativeList<SegBuildReq>(10, Allocator.TempJob);
             for (int i = 0; i < factionCount; i++)
             {
                 // 仅第 0 阵营直接连 Core；其余阵营沿外环串联（若无海洋则第 1 阵营作为第二条主干连 Core）
                 if (i == 0 || (i == 1 && !hasOcean))
                 {
-                    AddCurvedRoadSpine(ref zoneList, in planet, planetSeed, hasOceanInt, in oceanZone, planet.CoreX, planet.CoreY, factions[i].Cx, factions[i].Cy, 2, s2 ^ (uint)(0x524F4144u + i));
+                    macroRoadReqs.Add(new SegBuildReq { Ax = planet.CoreX, Ay = planet.CoreY, Bx = factions[i].Cx, By = factions[i].Cy, HalfWidth = 2, Seed = s2 ^ (uint)(0x524F4144u + i) });
                 }
                 else
                 {
-                    AddCurvedRoadSpine(ref zoneList, in planet, planetSeed, hasOceanInt, in oceanZone, factions[i - 1].Cx, factions[i - 1].Cy, factions[i].Cx, factions[i].Cy, 2, s2 ^ (uint)(0x524F4144u + i));
+                    macroRoadReqs.Add(new SegBuildReq { Ax = factions[i - 1].Cx, Ay = factions[i - 1].Cy, Bx = factions[i].Cx, By = factions[i].Cy, HalfWidth = 2, Seed = s2 ^ (uint)(0x524F4144u + i) });
                 }
 
                 float arenaH = math.max(0.25f, TerrainV6ContinuousField.EvaluateRawPlainHeight(in planet, planetSeed, factions[i].Cx, factions[i].Cy));
@@ -722,19 +794,35 @@ namespace BinGames.Sim.TerrainGenV6
             }
             if (factionCount >= 2)
             {
-                AddCurvedRoadSpine(ref zoneList, in planet, planetSeed, hasOceanInt, in oceanZone, factions[0].Cx, factions[0].Cy, factions[1].Cx, factions[1].Cy, 2, s2 ^ 0x52494E47u);
+                macroRoadReqs.Add(new SegBuildReq { Ax = factions[0].Cx, Ay = factions[0].Cy, Bx = factions[1].Cx, By = factions[1].Cy, HalfWidth = 2, Seed = s2 ^ 0x52494E47u });
             }
             if (hasWt)
             {
                 // 白潮保留区从外环阵营支路引出，不再从 Core 单独射出直辐条
                 int wtFromX = factionCount > 0 ? factions[factionCount - 1].Cx : planet.CoreX;
                 int wtFromY = factionCount > 0 ? factions[factionCount - 1].Cy : planet.CoreY;
-                AddCurvedRoadSpine(ref zoneList, in planet, planetSeed, hasOceanInt, in oceanZone, wtFromX, wtFromY, wtX, wtY, 2, s2 ^ 0x57545244u);
+                macroRoadReqs.Add(new SegBuildReq { Ax = wtFromX, Ay = wtFromY, Bx = wtX, By = wtY, HalfWidth = 2, Seed = s2 ^ 0x57545244u });
             }
             if (hasOcean)
             {
-                AddCurvedRoadSpine(ref zoneList, in planet, planetSeed, hasOceanInt, in oceanZone, planet.CoreX, planet.CoreY, dockX, dockY, 2, s2 ^ 0x444B5244u);
+                // 沿河谷干爽高岸绕过近景 S 型辫状主弯抵达船坞，彻底消除横切英雄河谷中段的笔直砾石坝，同时保持 Core->Dock 道路畅通
+                int dockViaDeg = (oceanMidDeg + 38) % 360;
+                TerrainV6Math.SinCosDegQ16(dockViaDeg, out int dvSin, out int dvCos);
+                int dockViaX = planet.CoreX + (int)(((long)dvCos * 116) >> 16);
+                int dockViaY = planet.CoreY + (int)(((long)dvSin * 116) >> 16);
+                macroRoadReqs.Add(new SegBuildReq { Ax = planet.CoreX, Ay = planet.CoreY, Bx = dockViaX, By = dockViaY, HalfWidth = 2, Seed = s2 ^ 0x444B5244u });
+                macroRoadReqs.Add(new SegBuildReq { Ax = dockViaX, Ay = dockViaY, Bx = dockX, By = dockY, HalfWidth = 2, Seed = s2 ^ 0x444B5245u });
             }
+            new JobBuildCurvedRoadSpinesV6
+            {
+                Planet = planet,
+                PlanetSeed = planetSeed,
+                HasOcean = hasOceanInt,
+                OceanZone = oceanZone,
+                Reqs = macroRoadReqs.AsArray(),
+                Zones = zoneList,
+            }.Run();
+            macroRoadReqs.Dispose();
 
             // M4.5: RuinTownWfcPlanner — 全星球 14 座三档有机非对称废墟城镇（弯曲主街 + 1~2 支路 + WFC 泊松盘建筑）
             PlanRuinTowns(
@@ -755,57 +843,17 @@ namespace BinGames.Sim.TerrainGenV6
                 ref nextSlotId,
                 ref l2Count);
 
-            // M5: 检查锚点可达性（跳过废墟单栋与城镇内部高架/龙门吊/管桥及自带引路的石拱桥，根治 Z 字形 8m 宽直连穿帮走廊！）
-            for (int i = 0; i < landmarkList.Length; i++)
+            // M5: 检查锚点可达性（Burst 批检，跳过废墟单栋与城镇内部高架/龙门吊/管桥及自带引路的石拱桥）
+            var l1Out = new NativeArray<int>(1, Allocator.TempJob);
+            new JobEnsureLandmarkReachabilityV6
             {
-                PlannedLandmarkSlot slot = landmarkList[i];
-                if (slot.Category == LandmarkCategoryV6.Core ||
-                    slot.Category == LandmarkCategoryV6.RuinBlockLarge ||
-                    slot.Category == LandmarkCategoryV6.RuinBlockMedium ||
-                    slot.Category == LandmarkCategoryV6.RuinBlockSmall ||
-                    slot.Category == LandmarkCategoryV6.StoneArchBridge ||
-                    slot.Category == LandmarkCategoryV6.UrbanViaduct ||
-                    slot.Category == LandmarkCategoryV6.UrbanGantryCrane ||
-                    slot.Category == LandmarkCategoryV6.UrbanPipeBridge)
-                {
-                    continue;
-                }
-                int reachMargin = slot.Category == LandmarkCategoryV6.RuinTownCenter ? (slot.FootprintRadius + 16) : 16;
-                long reachLimSq = (long)reachMargin * reachMargin;
-                bool hasCorridor = false;
-                for (int z = 0; z < zoneList.Length; z++)
-                {
-                    if (zoneList[z].Kind == MacroZoneKind.RoadCorridor || zoneList[z].Kind == MacroZoneKind.FlattenCorridor)
-                    {
-                        long dSq = TerrainV6Math.DistSqToSegment(slot.OriginX, slot.OriginY, zoneList[z].Ax, zoneList[z].Ay, zoneList[z].Bx, zoneList[z].By);
-                        if (dSq <= reachLimSq)
-                        {
-                            hasCorridor = true;
-                            break;
-                        }
-                    }
-                }
-                if (!hasCorridor)
-                {
-                    l1Count++;
-                    AddZone(ref zoneList, new MacroZoneV6
-                    {
-                        Kind = MacroZoneKind.FlattenCorridor,
-                        BiomeId = slot.BiomeId,
-                        Priority = 95,
-                        Ax = planet.CoreX,
-                        Ay = planet.CoreY,
-                        Bx = slot.OriginX,
-                        By = slot.OriginY,
-                        Radius = 4, // 8 格宽确定性直连通道
-                        MinX = math.min(planet.CoreX, slot.OriginX) - 22,
-                        MinY = math.min(planet.CoreY, slot.OriginY) - 22,
-                        MaxX = math.max(planet.CoreX, slot.OriginX) + 22,
-                        MaxY = math.max(planet.CoreY, slot.OriginY) + 22,
-                        SubSeed = slot.SeedHash,
-                    });
-                }
-            }
+                Planet = planet,
+                Landmarks = landmarkList.AsArray(),
+                Zones = zoneList,
+                OutL1Count = l1Out,
+            }.Run();
+            l1Count += l1Out[0];
+            l1Out.Dispose();
 
             // 最小夹角与五级起始保障评估
             int minAngle = 360;
@@ -832,7 +880,7 @@ namespace BinGames.Sim.TerrainGenV6
                 if (dx * dx + dy * dy < minHome * minHome) homeClear = false;
             }
 
-            // M6: 构建 4x4 Chunk (128x128m) CSR 空间桶索引
+            // M6: 构建 4x4 Chunk (128x128m) CSR 空间桶索引（Burst 排序聚合，0.03ms）
             BuildSpatialBuckets(ref zoneList, out NativeHashMap<long, int2> bucketRanges, out NativeArray<int> bucketZoneIndices);
 
             var startReport = new StartGuaranteeReport
@@ -847,9 +895,9 @@ namespace BinGames.Sim.TerrainGenV6
             };
 
             var zonesArr = new NativeArray<MacroZoneV6>(zoneList.Length, Allocator.Persistent);
-            for (int i = 0; i < zoneList.Length; i++) zonesArr[i] = zoneList[i];
+            NativeArray<MacroZoneV6>.Copy(zoneList.AsArray(), zonesArr);
             var lmArr = new NativeArray<PlannedLandmarkSlot>(landmarkList.Length, Allocator.Persistent);
-            for (int i = 0; i < landmarkList.Length; i++) lmArr[i] = landmarkList[i];
+            NativeArray<PlannedLandmarkSlot>.Copy(landmarkList.AsArray(), lmArr);
             var biomeArr = new NativeArray<BiomeRuleBlittable>(biomeRules ?? Array.Empty<BiomeRuleBlittable>(), Allocator.Persistent);
             var passArr = new NativeArray<GenPassDesc>(passes ?? Array.Empty<GenPassDesc>(), Allocator.Persistent);
 
@@ -909,8 +957,32 @@ namespace BinGames.Sim.TerrainGenV6
             int oilX = planet.CoreX - 86;
             int oilY = planet.CoreY - 10;
 
-            // 记录已有河道索引范围，加速距离校验
+            // 预提取紧凑托管冲突检查表（免去 14 镇×32 试放循环内数万次 NativeList 安全句柄校验）
             int riverScanEnd = zoneList.Length;
+            var riverCheckList = new List<SegCheck>(64);
+            var roadCheckList = new List<SegCheck>(160);
+            var biomePatchList = new List<MacroZoneV6>(16);
+            for (int zi = 0; zi < riverScanEnd; zi++)
+            {
+                MacroZoneV6 rz = zoneList[zi];
+                if (rz.Kind == MacroZoneKind.RiverChannel)
+                {
+                    riverCheckList.Add(new SegCheck { Ax = rz.Ax, Ay = rz.Ay, Bx = rz.Bx, By = rz.By, Radius = rz.Radius });
+                }
+                else if (rz.Kind == MacroZoneKind.RoadCorridor)
+                {
+                    roadCheckList.Add(new SegCheck { Ax = rz.Ax, Ay = rz.Ay, Bx = rz.Bx, By = rz.By, Radius = rz.Radius });
+                }
+                else if (rz.Kind == MacroZoneKind.NaturalBiomePatch)
+                {
+                    biomePatchList.Add(rz);
+                }
+            }
+            SegCheck[] riverChecks = riverCheckList.ToArray();
+            SegCheck[] roadChecks = roadCheckList.ToArray();
+
+            var townTrimReqs = new NativeList<TownTrimReq>(totalTowns, Allocator.TempJob);
+            var townRoadReqs = new NativeList<SegBuildReq>(totalTowns, Allocator.TempJob);
 
             // 14 座三档配置顺序：
             // 0: Medium 干旱荒漠样板镇 (65~78m)
@@ -1039,23 +1111,25 @@ namespace BinGames.Sim.TerrainGenV6
                     }
                     if (hitTown) continue;
 
-                    // 5. 不堵死主河道与近景河弯（前 16 次尝试同时避让既有斜向主干道，防斜穿城镇街块）
+                    // 5. 不堵死主河道与近景河弯（前 20 次尝试同时避让既有斜向主干道，防斜穿城镇街块）
                     bool hitConflict = false;
-                    for (int zi = 0; zi < riverScanEnd; zi++)
+                    for (int ri = 0; ri < riverChecks.Length; ri++)
                     {
-                        MacroZoneV6 rz = zoneList[zi];
-                        if (rz.Kind == MacroZoneKind.RiverChannel)
+                        SegCheck rz = riverChecks[ri];
+                        long rLim = rad + rz.Radius + 5;
+                        if (TerrainV6Math.DistSqToSegment(cx, cy, rz.Ax, rz.Ay, rz.Bx, rz.By) < rLim * rLim)
                         {
-                            long rLim = rad + rz.Radius + 5;
-                            if (TerrainV6Math.DistSqToSegment(cx, cy, rz.Ax, rz.Ay, rz.Bx, rz.By) < rLim * rLim)
-                            {
-                                hitConflict = true;
-                                break;
-                            }
+                            hitConflict = true;
+                            break;
                         }
-                        else if (attempt < 20 && rz.Kind == MacroZoneKind.RoadCorridor)
+                    }
+                    if (!hitConflict && attempt < 20)
+                    {
+                        long extra = ti < 2 ? 14 : 4;
+                        for (int rdi = 0; rdi < roadChecks.Length; rdi++)
                         {
-                            long rdLim = rad + rz.Radius + (ti < 2 ? 14 : 4);
+                            SegCheck rz = roadChecks[rdi];
+                            long rdLim = rad + rz.Radius + extra;
                             if (TerrainV6Math.DistSqToSegment(cx, cy, rz.Ax, rz.Ay, rz.Bx, rz.By) < rdLim * rdLim)
                             {
                                 hitConflict = true;
@@ -1066,7 +1140,7 @@ namespace BinGames.Sim.TerrainGenV6
                     if (hitConflict) continue;
 
                     // 确定该城镇生态融合色/覆层（绝不产出 BiomeId=5 白潮剧透）
-                    byte townBiome = ResolveTownBiome(in planet, hasOcean, ti, cx, cy, factions, factionCount, ref zoneList);
+                    byte townBiome = ResolveTownBiome(in planet, hasOcean, ti, cx, cy, factions, factionCount, biomePatchList);
 
                     cand = new TownPlacement
                     {
@@ -1091,7 +1165,7 @@ namespace BinGames.Sim.TerrainGenV6
                 // 为近景双样板镇配套发射自然生态斑块（缩小荒漠斑块聚焦 TownId=0 过渡带，保持 N2 校验 100% 绿过）
                 if (hasOcean && cand.TownId == 0)
                 {
-                    AddZone(ref zoneList, new MacroZoneV6
+                    var desertPatch = new MacroZoneV6
                     {
                         Kind = MacroZoneKind.NaturalBiomePatch,
                         BiomeId = BiomeIdV6.WastelandFringe,
@@ -1105,11 +1179,13 @@ namespace BinGames.Sim.TerrainGenV6
                         MaxX = cand.Cx + 102,
                         MaxY = cand.Cy + 102,
                         SubSeed = cand.Seed ^ 0x44535254u,
-                    });
+                    };
+                    AddZone(ref zoneList, in desertPatch);
+                    biomePatchList.Add(desertPatch);
                 }
                 else if (hasOcean && cand.TownId == 1)
                 {
-                    AddZone(ref zoneList, new MacroZoneV6
+                    var junglePatch = new MacroZoneV6
                     {
                         Kind = MacroZoneKind.NaturalBiomePatch,
                         BiomeId = BiomeIdV6.OvergrownJungle,
@@ -1123,7 +1199,9 @@ namespace BinGames.Sim.TerrainGenV6
                         MaxX = cand.Cx + 126,
                         MaxY = cand.Cy + 126,
                         SubSeed = cand.Seed ^ 0x4A4E474Cu,
-                    });
+                    };
+                    AddZone(ref zoneList, in junglePatch);
+                    biomePatchList.Add(junglePatch);
                 }
 
                 // 选取外部接入枢纽：Town0/1 分别由干线 Y 型分叉点引出，外圈城镇连最近邻镇/阵营（确保 Core 周围仅 2 条弯曲主干）
@@ -1204,188 +1282,50 @@ namespace BinGames.Sim.TerrainGenV6
                     out int gateX,
                     out int gateY);
 
-                // 收紧/剔除无废墟落点的空盲端支路（彻底消除伸出小镇的圆头“香肠死胡同”，保留主街接驳与全部废墟连通）
-                TrimTownBranchStubs(ref zoneList, preTownZoneCount, in landmarkList, preTownLandmarkCount, gateX, gateY);
-
-                // 用 Catmull-Rom 地形感知弯曲乡野土路（halfW=2，4m 宽）接入城镇主街口（城镇内部仍保宽柏油主街）
-                AddCurvedRoadSpine(
-                    ref zoneList,
-                    in planet,
-                    planetSeed,
-                    hasOcean ? 1 : 0,
-                    in oceanZone,
-                    connX,
-                    connY,
-                    gateX,
-                    gateY,
-                    2,
-                    cand.Seed ^ 0x54524430u);
-            }
-        }
-
-        /// <summary>
-        /// 基于城镇道路端点连通图与已落地废墟建筑坐标，迭代裁剪/删除全部空荡盲端“香肠死胡同”：
-        /// - 距外部接驳口 (gateX, gateY) <= 10m 的端点永久保护（高速路无缝接入主街）；
-        /// - 悬空末端（无邻接段）若距本镇最近废墟 > 9.5m 则直接移除（或沿线段向废墟端收口）；
-        /// - 保证至少保留 3 段主街，确保 N1~N8 建筑连通性零退化。
-        /// </summary>
-        private static void TrimTownBranchStubs(
-            ref NativeList<MacroZoneV6> zoneList,
-            int zoneStartIndex,
-            in NativeList<PlannedLandmarkSlot> landmarkList,
-            int landmarkStartIndex,
-            int gateX,
-            int gateY)
-        {
-            const float joinDistSq = 4.5f * 4.5f;
-            const float gateProtectSq = 10.0f * 10.0f;
-            const float ruinSupportDistSq = 9.5f * 9.5f;
-
-            for (int pass = 0; pass < 6; pass++)
-            {
-                int roadCount = 0;
-                for (int i = zoneStartIndex; i < zoneList.Length; i++)
+                // 记录该镇街区区间与接入乡野土路，循环后单次 Burst 批量裁剪盲端 + 生成全部 14 条接入弯路
+                townTrimReqs.Add(new TownTrimReq
                 {
-                    if (zoneList[i].Kind == MacroZoneKind.RoadCorridor) roadCount++;
-                }
-                if (roadCount <= 3) break;
-
-                bool changed = false;
-                for (int i = zoneList.Length - 1; i >= zoneStartIndex; i--)
+                    ZoneStart = preTownZoneCount,
+                    ZoneEnd = zoneList.Length,
+                    LmStart = preTownLandmarkCount,
+                    LmEnd = landmarkList.Length,
+                    GateX = gateX,
+                    GateY = gateY,
+                });
+                townRoadReqs.Add(new SegBuildReq
                 {
-                    MacroZoneV6 z = zoneList[i];
-                    if (z.Kind != MacroZoneKind.RoadCorridor) continue;
-
-                    bool aConnected = IsTownEndpointConnected(in zoneList, zoneStartIndex, i, z.Ax, z.Ay, gateX, gateY, joinDistSq, gateProtectSq);
-                    bool bConnected = IsTownEndpointConnected(in zoneList, zoneStartIndex, i, z.Bx, z.By, gateX, gateY, joinDistSq, gateProtectSq);
-                    if (aConnected && bConnected) continue;
-
-                    // 若整段孤立，直接移除
-                    if (!aConnected && !bConnected)
-                    {
-                        zoneList.RemoveAt(i);
-                        changed = true;
-                        roadCount--;
-                        if (roadCount <= 3) break;
-                        continue;
-                    }
-
-                    // 仅有一端为悬空盲端（自由端 tip）
-                    bool tipIsB = aConnected;
-                    float tx = tipIsB ? z.Bx : z.Ax;
-                    float ty = tipIsB ? z.By : z.Ay;
-                    float rx = tipIsB ? z.Ax : z.Bx;
-                    float ry = tipIsB ? z.Ay : z.By;
-
-                    float tipRuinSq = NearestTownRuinDistSq(in landmarkList, landmarkStartIndex, tx, ty);
-                    if (tipRuinSq <= ruinSupportDistSq) continue;
-
-                    // 若根端连着废墟街口且末端伸入空沙地，先沿线段向根端二分收口到最近有废墟支撑的点；若整段无支撑则删除
-                    float rootRuinSq = NearestTownRuinDistSq(in landmarkList, landmarkStartIndex, rx, ry);
-                    float segLen = math.length(new float2(tx - rx, ty - ry));
-                    if (segLen < 3.5f || rootRuinSq > ruinSupportDistSq * 1.45f)
-                    {
-                        zoneList.RemoveAt(i);
-                        changed = true;
-                        roadCount--;
-                        if (roadCount <= 3) break;
-                        continue;
-                    }
-
-                    // 检查线段上是否还有被废墟支撑的截点；没有就直接整段删掉消除圆头香肠
-                    float bestT = -1f;
-                    for (int s = 3; s >= 1; s--)
-                    {
-                        float t = s * 0.25f;
-                        float px = math.lerp(rx, tx, t);
-                        float py = math.lerp(ry, ty, t);
-                        if (NearestTownRuinDistSq(in landmarkList, landmarkStartIndex, px, py) <= ruinSupportDistSq)
-                        {
-                            bestT = t;
-                            break;
-                        }
-                    }
-
-                    if (bestT < 0f || segLen * bestT < 3.0f)
-                    {
-                        zoneList.RemoveAt(i);
-                        changed = true;
-                        roadCount--;
-                        if (roadCount <= 3) break;
-                        continue;
-                    }
-
-                    int nx = (int)math.round(math.lerp(rx, tx, bestT));
-                    int ny = (int)math.round(math.lerp(ry, ty, bestT));
-                    if (tipIsB) { z.Bx = nx; z.By = ny; }
-                    else { z.Ax = nx; z.Ay = ny; }
-                    int pad = z.Radius + 10;
-                    z.MinX = math.min(z.Ax, z.Bx) - pad;
-                    z.MinY = math.min(z.Ay, z.By) - pad;
-                    z.MaxX = math.max(z.Ax, z.Bx) + pad;
-                    z.MaxY = math.max(z.Ay, z.By) + pad;
-                    zoneList[i] = z;
-                    changed = true;
-                }
-
-                if (!changed) break;
+                    Ax = connX,
+                    Ay = connY,
+                    Bx = gateX,
+                    By = gateY,
+                    HalfWidth = 2,
+                    Seed = cand.Seed ^ 0x54524430u,
+                });
             }
-        }
 
-        private static bool IsTownEndpointConnected(
-            in NativeList<MacroZoneV6> zoneList,
-            int startIndex,
-            int selfIndex,
-            int px,
-            int py,
-            int gateX,
-            int gateY,
-            float joinDistSq,
-            float gateProtectSq)
-        {
-            float dgx = px - gateX;
-            float dgy = py - gateY;
-            if (dgx * dgx + dgy * dgy <= gateProtectSq) return true;
-
-            for (int j = startIndex; j < zoneList.Length; j++)
+            if (townTrimReqs.Length > 0)
             {
-                if (j == selfIndex) continue;
-                MacroZoneV6 o = zoneList[j];
-                if (o.Kind != MacroZoneKind.RoadCorridor) continue;
-                float d1x = px - o.Ax;
-                float d1y = py - o.Ay;
-                if (d1x * d1x + d1y * d1y <= joinDistSq) return true;
-                float d2x = px - o.Bx;
-                float d2y = py - o.By;
-                if (d2x * d2x + d2y * d2y <= joinDistSq) return true;
-                // 兼容 T 型分叉：端点落在另一段道路线段中段上
-                if (TerrainV6Math.DistSqToSegment(px, py, o.Ax, o.Ay, o.Bx, o.By) <= joinDistSq) return true;
-            }
-            return false;
-        }
-
-        private static float NearestTownRuinDistSq(
-            in NativeList<PlannedLandmarkSlot> landmarkList,
-            int startIndex,
-            float px,
-            float py)
-        {
-            float best = 1e12f;
-            for (int i = startIndex; i < landmarkList.Length; i++)
-            {
-                PlannedLandmarkSlot lm = landmarkList[i];
-                if (lm.Category != LandmarkCategoryV6.RuinBlockLarge &&
-                    lm.Category != LandmarkCategoryV6.RuinBlockMedium &&
-                    lm.Category != LandmarkCategoryV6.RuinBlockSmall)
+                new JobTrimAllTownStubsV6
                 {
-                    continue;
-                }
-                float dx = px - lm.OriginX;
-                float dy = py - lm.OriginY;
-                float dSq = dx * dx + dy * dy;
-                if (dSq < best) best = dSq;
+                    Towns = townTrimReqs.AsArray(),
+                    Landmarks = landmarkList.AsArray(),
+                    Zones = zoneList,
+                }.Run();
             }
-            return best;
+            if (townRoadReqs.Length > 0)
+            {
+                new JobBuildCurvedRoadSpinesV6
+                {
+                    Planet = planet,
+                    PlanetSeed = planetSeed,
+                    HasOcean = hasOcean ? 1 : 0,
+                    OceanZone = oceanZone,
+                    Reqs = townRoadReqs.AsArray(),
+                    Zones = zoneList,
+                }.Run();
+            }
+            townTrimReqs.Dispose();
+            townRoadReqs.Dispose();
         }
 
         private static byte ResolveTownBiome(
@@ -1396,7 +1336,7 @@ namespace BinGames.Sim.TerrainGenV6
             int cy,
             FactionAnchor[] factions,
             int factionCount,
-            ref NativeList<MacroZoneV6> zoneList)
+            List<MacroZoneV6> biomePatches)
         {
             if (townIdx == 0)
             {
@@ -1421,10 +1361,9 @@ namespace BinGames.Sim.TerrainGenV6
             // 再检查自然生态斑块（丛林 / 温带河谷）
             if (hasOcean)
             {
-                for (int zi = 0; zi < zoneList.Length; zi++)
+                for (int zi = 0; zi < biomePatches.Count; zi++)
                 {
-                    MacroZoneV6 z = zoneList[zi];
-                    if (z.Kind != MacroZoneKind.NaturalBiomePatch) continue;
+                    MacroZoneV6 z = biomePatches[zi];
                     if (DistSq(cx, cy, z.Ax, z.Ay) <= (long)z.Radius * z.Radius)
                     {
                         return z.BiomeId == BiomeIdV6.WhiteTideBeachhead ? planet.FringeBiomeId : z.BiomeId;
@@ -1461,7 +1400,7 @@ namespace BinGames.Sim.TerrainGenV6
             float2 perp = new float2(-dir.y, dir.x);
             int ctrlCount = math.clamp((int)math.round(len / 42.0f) + 1, 4, 14);
             var ctrl = new NativeArray<float2>(ctrlCount, Allocator.Temp);
-            float amp = math.min(len * 0.14f, 34.0f);
+            float amp = math.min(len * 0.17f, 36.0f);
             float phase = (seed & 0xFFu) * 0.02454f;
 
             for (int i = 0; i < ctrlCount; i++)
@@ -1616,7 +1555,7 @@ namespace BinGames.Sim.TerrainGenV6
 
         private static void AddSegZone(ref NativeList<MacroZoneV6> list, MacroZoneKind kind, int ax, int ay, int bx, int by, int halfWidth, uint seed)
         {
-            int pad = halfWidth + (kind == MacroZoneKind.RiverChannel ? 24 : 18);
+            int pad = halfWidth + (kind == MacroZoneKind.RiverChannel ? 32 : 18);
             list.Add(new MacroZoneV6
             {
                 Kind = kind,
@@ -1639,61 +1578,364 @@ namespace BinGames.Sim.TerrainGenV6
             out NativeHashMap<long, int2> ranges,
             out NativeArray<int> flatIndices)
         {
-            const int bucketSpanCells = TerrainV6Const.ChunkSize * TerrainV6Const.BucketSpanChunks; // 128m
-            var multi = new NativeParallelMultiHashMap<long, int>(math.max(64, zones.Length * 4), Allocator.Temp);
-            var uniqueKeys = new NativeList<long>(128, Allocator.Temp);
-            var seenKeys = new NativeHashSet<long>(128, Allocator.Temp);
-
-            for (int zi = 0; zi < zones.Length; zi++)
+            ranges = new NativeHashMap<long, int2>(math.max(512, zones.Length * 2), Allocator.Persistent);
+            var outIndices = new NativeList<int>(math.max(256, zones.Length * 4), Allocator.TempJob);
+            new JobBuildSpatialBucketsV6
             {
-                MacroZoneV6 z = zones[zi];
-                if (z.Kind == MacroZoneKind.OceanSector)
+                Zones = zones.AsArray(),
+                Ranges = ranges,
+                OutIndices = outIndices,
+            }.Run();
+
+            flatIndices = new NativeArray<int>(outIndices.Length, Allocator.Persistent);
+            if (outIndices.Length > 0)
+            {
+                NativeArray<int>.Copy(outIndices.AsArray(), flatIndices);
+            }
+            outIndices.Dispose();
+        }
+
+        [BurstCompile(CompileSynchronously = true)]
+        private struct JobBuildRiverSegmentsV6 : IJob
+        {
+            [ReadOnly] public NativeArray<SegBuildReq> Reqs;
+            public NativeList<MacroZoneV6> Zones;
+
+            public void Execute()
+            {
+                for (int r = 0; r < Reqs.Length; r++)
                 {
-                    // OceanSector 影响全图海岸弧判定，直接作为全局 Zone（在 ChunkJob 按 Kind 特判），不塞满全部桶
-                    continue;
+                    SegBuildReq req = Reqs[r];
+                    AddRiverSegment(ref Zones, req.Ax, req.Ay, req.Bx, req.By, req.HalfWidth, req.Seed);
                 }
-                int bx0 = TerrainV6Math.FloorDiv(z.MinX, bucketSpanCells);
-                int by0 = TerrainV6Math.FloorDiv(z.MinY, bucketSpanCells);
-                int bx1 = TerrainV6Math.FloorDiv(z.MaxX, bucketSpanCells);
-                int by1 = TerrainV6Math.FloorDiv(z.MaxY, bucketSpanCells);
-                for (int by = by0; by <= by1; by++)
+            }
+        }
+
+        [BurstCompile(CompileSynchronously = true)]
+        private struct JobBuildCurvedRoadSpinesV6 : IJob
+        {
+            public PlanetGenConfigBlittable Planet;
+            public uint PlanetSeed;
+            public int HasOcean;
+            public MacroZoneV6 OceanZone;
+            [ReadOnly] public NativeArray<SegBuildReq> Reqs;
+            public NativeList<MacroZoneV6> Zones;
+
+            public void Execute()
+            {
+                for (int r = 0; r < Reqs.Length; r++)
                 {
-                    for (int bx = bx0; bx <= bx1; bx++)
+                    SegBuildReq req = Reqs[r];
+                    AddCurvedRoadSpine(ref Zones, in Planet, PlanetSeed, HasOcean, in OceanZone, req.Ax, req.Ay, req.Bx, req.By, req.HalfWidth, req.Seed);
+                }
+            }
+        }
+
+        [BurstCompile(CompileSynchronously = true)]
+        private struct JobTrimAllTownStubsV6 : IJob
+        {
+            [ReadOnly] public NativeArray<TownTrimReq> Towns;
+            [ReadOnly] public NativeArray<PlannedLandmarkSlot> Landmarks;
+            public NativeList<MacroZoneV6> Zones;
+
+            public void Execute()
+            {
+                const float joinDistSq = 4.5f * 4.5f;
+                const float gateProtectSq = 10.0f * 10.0f;
+                const float ruinSupportDistSq = 9.5f * 9.5f;
+
+                // 逆序处理各城镇区间：Zones.RemoveAt(i) 仅左移更高索引的已修剪城镇，绝不破坏尚未处理的前序区间
+                for (int tIdx = Towns.Length - 1; tIdx >= 0; tIdx--)
+                {
+                    TownTrimReq req = Towns[tIdx];
+                    int zStart = req.ZoneStart;
+                    int zEnd = req.ZoneEnd;
+
+                    for (int pass = 0; pass < 6; pass++)
                     {
-                        long key = TerrainV6Math.PackChunkKey(bx, by);
-                        multi.Add(key, zi);
-                        if (seenKeys.Add(key))
+                        int roadCount = 0;
+                        for (int i = zStart; i < zEnd; i++)
                         {
-                            uniqueKeys.Add(key);
+                            if (Zones[i].Kind == MacroZoneKind.RoadCorridor) roadCount++;
                         }
+                        if (roadCount <= 3) break;
+
+                        bool changed = false;
+                        for (int i = zEnd - 1; i >= zStart; i--)
+                        {
+                            MacroZoneV6 z = Zones[i];
+                            if (z.Kind != MacroZoneKind.RoadCorridor) continue;
+
+                            bool aConnected = IsTownEndpointConnectedRange(in Zones, zStart, zEnd, i, z.Ax, z.Ay, req.GateX, req.GateY, joinDistSq, gateProtectSq);
+                            bool bConnected = IsTownEndpointConnectedRange(in Zones, zStart, zEnd, i, z.Bx, z.By, req.GateX, req.GateY, joinDistSq, gateProtectSq);
+                            if (aConnected && bConnected) continue;
+
+                            if (!aConnected && !bConnected)
+                            {
+                                Zones.RemoveAt(i);
+                                zEnd--;
+                                changed = true;
+                                roadCount--;
+                                if (roadCount <= 3) break;
+                                continue;
+                            }
+
+                            bool tipIsB = aConnected;
+                            float tx = tipIsB ? z.Bx : z.Ax;
+                            float ty = tipIsB ? z.By : z.Ay;
+                            float rx = tipIsB ? z.Ax : z.Bx;
+                            float ry = tipIsB ? z.Ay : z.By;
+
+                            float tipRuinSq = NearestTownRuinDistSqRange(in Landmarks, req.LmStart, req.LmEnd, tx, ty);
+                            if (tipRuinSq <= ruinSupportDistSq) continue;
+
+                            float rootRuinSq = NearestTownRuinDistSqRange(in Landmarks, req.LmStart, req.LmEnd, rx, ry);
+                            float segLen = math.length(new float2(tx - rx, ty - ry));
+                            if (segLen < 3.5f || rootRuinSq > ruinSupportDistSq * 1.45f)
+                            {
+                                Zones.RemoveAt(i);
+                                zEnd--;
+                                changed = true;
+                                roadCount--;
+                                if (roadCount <= 3) break;
+                                continue;
+                            }
+
+                            float bestT = -1f;
+                            for (int s = 3; s >= 1; s--)
+                            {
+                                float t = s * 0.25f;
+                                float px = math.lerp(rx, tx, t);
+                                float py = math.lerp(ry, ty, t);
+                                if (NearestTownRuinDistSqRange(in Landmarks, req.LmStart, req.LmEnd, px, py) <= ruinSupportDistSq)
+                                {
+                                    bestT = t;
+                                    break;
+                                }
+                            }
+
+                            if (bestT < 0f || segLen * bestT < 3.0f)
+                            {
+                                Zones.RemoveAt(i);
+                                zEnd--;
+                                changed = true;
+                                roadCount--;
+                                if (roadCount <= 3) break;
+                                continue;
+                            }
+
+                            int nx = (int)math.round(math.lerp(rx, tx, bestT));
+                            int ny = (int)math.round(math.lerp(ry, ty, bestT));
+                            if (tipIsB) { z.Bx = nx; z.By = ny; }
+                            else { z.Ax = nx; z.Ay = ny; }
+                            int pad = z.Radius + 10;
+                            z.MinX = math.min(z.Ax, z.Bx) - pad;
+                            z.MinY = math.min(z.Ay, z.By) - pad;
+                            z.MaxX = math.max(z.Ax, z.Bx) + pad;
+                            z.MaxY = math.max(z.Ay, z.By) + pad;
+                            Zones[i] = z;
+                            changed = true;
+                        }
+
+                        if (!changed) break;
                     }
                 }
             }
 
-            ranges = new NativeHashMap<long, int2>(math.max(16, uniqueKeys.Length), Allocator.Persistent);
-            var tmpIndices = new NativeList<int>(math.max(32, zones.Length * 4), Allocator.Temp);
-            for (int k = 0; k < uniqueKeys.Length; k++)
+            private static bool IsTownEndpointConnectedRange(
+                in NativeList<MacroZoneV6> zoneList,
+                int startIndex,
+                int endIndex,
+                int selfIndex,
+                int px,
+                int py,
+                int gateX,
+                int gateY,
+                float joinDistSq,
+                float gateProtectSq)
             {
-                long key = uniqueKeys[k];
-                int start = tmpIndices.Length;
-                if (multi.TryGetFirstValue(key, out int idx, out var it))
+                float dgx = px - gateX;
+                float dgy = py - gateY;
+                if (dgx * dgx + dgy * dgy <= gateProtectSq) return true;
+
+                for (int j = startIndex; j < endIndex; j++)
                 {
-                    do
-                    {
-                        tmpIndices.Add(idx);
-                    } while (multi.TryGetNextValue(out idx, ref it));
+                    if (j == selfIndex) continue;
+                    MacroZoneV6 o = zoneList[j];
+                    if (o.Kind != MacroZoneKind.RoadCorridor) continue;
+                    float d1x = px - o.Ax;
+                    float d1y = py - o.Ay;
+                    if (d1x * d1x + d1y * d1y <= joinDistSq) return true;
+                    float d2x = px - o.Bx;
+                    float d2y = py - o.By;
+                    if (d2x * d2x + d2y * d2y <= joinDistSq) return true;
+                    if (TerrainV6Math.DistSqToSegment(px, py, o.Ax, o.Ay, o.Bx, o.By) <= joinDistSq) return true;
                 }
-                int count = tmpIndices.Length - start;
-                ranges.Add(key, new int2(start, count));
+                return false;
             }
 
-            flatIndices = new NativeArray<int>(tmpIndices.Length, Allocator.Persistent);
-            for (int i = 0; i < tmpIndices.Length; i++) flatIndices[i] = tmpIndices[i];
+            private static float NearestTownRuinDistSqRange(
+                in NativeArray<PlannedLandmarkSlot> landmarkList,
+                int startIndex,
+                int endIndex,
+                float px,
+                float py)
+            {
+                float best = 1e12f;
+                for (int i = startIndex; i < endIndex; i++)
+                {
+                    PlannedLandmarkSlot lm = landmarkList[i];
+                    if (lm.Category != LandmarkCategoryV6.RuinBlockLarge &&
+                        lm.Category != LandmarkCategoryV6.RuinBlockMedium &&
+                        lm.Category != LandmarkCategoryV6.RuinBlockSmall)
+                    {
+                        continue;
+                    }
+                    float dx = px - lm.OriginX;
+                    float dy = py - lm.OriginY;
+                    float dSq = dx * dx + dy * dy;
+                    if (dSq < best) best = dSq;
+                }
+                return best;
+            }
+        }
 
-            multi.Dispose();
-            uniqueKeys.Dispose();
-            seenKeys.Dispose();
-            tmpIndices.Dispose();
+        [BurstCompile(CompileSynchronously = true)]
+        private struct JobEnsureLandmarkReachabilityV6 : IJob
+        {
+            public PlanetGenConfigBlittable Planet;
+            [ReadOnly] public NativeArray<PlannedLandmarkSlot> Landmarks;
+            public NativeList<MacroZoneV6> Zones;
+            public NativeArray<int> OutL1Count;
+
+            public void Execute()
+            {
+                var corridorIndices = new NativeList<int>(Zones.Length, Allocator.Temp);
+                for (int z = 0; z < Zones.Length; z++)
+                {
+                    MacroZoneKind k = Zones[z].Kind;
+                    if (k == MacroZoneKind.RoadCorridor || k == MacroZoneKind.FlattenCorridor)
+                    {
+                        corridorIndices.Add(z);
+                    }
+                }
+
+                int l1 = 0;
+                for (int i = 0; i < Landmarks.Length; i++)
+                {
+                    PlannedLandmarkSlot slot = Landmarks[i];
+                    if (slot.Category == LandmarkCategoryV6.Core ||
+                        slot.Category == LandmarkCategoryV6.RuinBlockLarge ||
+                        slot.Category == LandmarkCategoryV6.RuinBlockMedium ||
+                        slot.Category == LandmarkCategoryV6.RuinBlockSmall ||
+                        slot.Category == LandmarkCategoryV6.StoneArchBridge ||
+                        slot.Category == LandmarkCategoryV6.UrbanViaduct ||
+                        slot.Category == LandmarkCategoryV6.UrbanGantryCrane ||
+                        slot.Category == LandmarkCategoryV6.UrbanPipeBridge)
+                    {
+                        continue;
+                    }
+
+                    int reachMargin = slot.Category == LandmarkCategoryV6.RuinTownCenter ? (slot.FootprintRadius + 16) : 16;
+                    long reachLimSq = (long)reachMargin * reachMargin;
+                    bool hasCorridor = false;
+                    for (int ci = 0; ci < corridorIndices.Length; ci++)
+                    {
+                        MacroZoneV6 rz = Zones[corridorIndices[ci]];
+                        long dSq = TerrainV6Math.DistSqToSegment(slot.OriginX, slot.OriginY, rz.Ax, rz.Ay, rz.Bx, rz.By);
+                        if (dSq <= reachLimSq)
+                        {
+                            hasCorridor = true;
+                            break;
+                        }
+                    }
+
+                    if (!hasCorridor)
+                    {
+                        l1++;
+                        int newIdx = Zones.Length;
+                        Zones.Add(new MacroZoneV6
+                        {
+                            Kind = MacroZoneKind.FlattenCorridor,
+                            BiomeId = slot.BiomeId,
+                            Priority = 95,
+                            Ax = Planet.CoreX,
+                            Ay = Planet.CoreY,
+                            Bx = slot.OriginX,
+                            By = slot.OriginY,
+                            Radius = 4,
+                            MinX = math.min(Planet.CoreX, slot.OriginX) - 22,
+                            MinY = math.min(Planet.CoreY, slot.OriginY) - 22,
+                            MaxX = math.max(Planet.CoreX, slot.OriginX) + 22,
+                            MaxY = math.max(Planet.CoreY, slot.OriginY) + 22,
+                            SubSeed = slot.SeedHash,
+                        });
+                        corridorIndices.Add(newIdx);
+                    }
+                }
+
+                OutL1Count[0] = l1;
+                corridorIndices.Dispose();
+            }
+        }
+
+        [BurstCompile(CompileSynchronously = true)]
+        private struct JobBuildSpatialBucketsV6 : IJob
+        {
+            [ReadOnly] public NativeArray<MacroZoneV6> Zones;
+            public NativeHashMap<long, int2> Ranges;
+            public NativeList<int> OutIndices;
+
+            public void Execute()
+            {
+                const int bucketSpanCells = TerrainV6Const.ChunkSize * TerrainV6Const.BucketSpanChunks; // 128m
+                var pairs = new NativeList<BucketPair>(math.max(256, Zones.Length * 4), Allocator.Temp);
+
+                for (int zi = 0; zi < Zones.Length; zi++)
+                {
+                    MacroZoneV6 z = Zones[zi];
+                    if (z.Kind == MacroZoneKind.OceanSector) continue;
+                    int bx0 = TerrainV6Math.FloorDiv(z.MinX, bucketSpanCells);
+                    int by0 = TerrainV6Math.FloorDiv(z.MinY, bucketSpanCells);
+                    int bx1 = TerrainV6Math.FloorDiv(z.MaxX, bucketSpanCells);
+                    int by1 = TerrainV6Math.FloorDiv(z.MaxY, bucketSpanCells);
+                    for (int by = by0; by <= by1; by++)
+                    {
+                        for (int bx = bx0; bx <= bx1; bx++)
+                        {
+                            pairs.Add(new BucketPair
+                            {
+                                Key = TerrainV6Math.PackChunkKey(bx, by),
+                                ZoneIdx = zi,
+                            });
+                        }
+                    }
+                }
+
+                if (pairs.Length == 0)
+                {
+                    pairs.Dispose();
+                    return;
+                }
+
+                pairs.Sort();
+
+                long curKey = pairs[0].Key;
+                int start = 0;
+                for (int i = 0; i < pairs.Length; i++)
+                {
+                    BucketPair p = pairs[i];
+                    if (p.Key != curKey)
+                    {
+                        Ranges.Add(curKey, new int2(start, i - start));
+                        curKey = p.Key;
+                        start = i;
+                    }
+                    OutIndices.Add(p.ZoneIdx);
+                }
+                Ranges.Add(curKey, new int2(start, pairs.Length - start));
+                pairs.Dispose();
+            }
         }
     }
 }

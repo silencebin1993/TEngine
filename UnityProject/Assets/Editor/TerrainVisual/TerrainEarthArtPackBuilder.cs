@@ -197,24 +197,30 @@ namespace BinGames.Editor.TerrainVisual
                 mat.SetFloat("_WorldTileScale", 0.24f);
                 mat.SetFloat("_HexScale", 0.42f);
                 mat.SetFloat("_HexBlendSharpness", 2.8f);
-                mat.SetFloat("_HeightBlendContrast", 0.20f);
+                mat.SetFloat("_HeightBlendContrast", 0.10f);
                 mat.SetFloat("_EdgeWarpAmplitude", 0.42f);
                 mat.SetFloat("_MacroTileRatio", 0.27f);
-                mat.SetFloat("_MacroToneStrength", 0.12f);
+                mat.SetFloat("_MacroToneStrength", 0.09f);
                 mat.SetFloat("_ScreeSlopeStart", 0.15f);
                 mat.SetFloat("_ScreeSlopePeak", 0.26f);
+                mat.SetFloat("_LoessBankSliceIndex", 5.0f);
+                mat.SetFloat("_LoessSlopeStart", 0.088f);
+                mat.SetFloat("_LoessSlopeFull", 0.165f);
+                mat.SetFloat("_LoessStrataScaleY", 2.15f);
+                mat.SetFloat("_CliffNormalStrength", 1.45f);
                 mat.SetFloat("_CliffSlopeThreshold", 0.28f);
                 mat.SetFloat("_CliffSliceIndex", 6.0f);
                 mat.SetFloat("_JungleCliffSliceIndex", 15.0f);
+                mat.SetFloat("_RiverbedSliceIndex", 11.0f);
                 mat.SetFloat("_PurifiedSliceIndex", 4.0f);
                 mat.SetFloat("_CliffStrataScaleY", 1.55f);
                 mat.SetColor("_CliffAlbedoColor", new Color(0.640f, 0.515f, 0.405f, 1.0f));
                 mat.SetFloat("_MicroReliefAmplitude", 0.03f);
                 mat.SetFloat("_WaterLevelY", -0.45f);
-                // 新增粗砂颗粒、海滩拍岸潮湿带与连续程序化路肩车辙参数（对齐 PlanetGroundV6）
+                // 粗砂颗粒、河滩水线外 2.0~3.0m 湿润浸润带与连续程序化路肩车辙参数（对齐 PlanetGroundV6）
                 mat.SetFloat("_MicroGrainStrength", 1.05f);
                 mat.SetFloat("_MicroGrainScale", 13.5f);
-                mat.SetFloat("_BeachWetSwashWidth", 1.45f);
+                mat.SetFloat("_BeachWetSwashWidth", 2.60f);
                 mat.SetFloat("_RoadShoulderWidth", 0.42f);
                 mat.SetFloat("_RoadRutStrength", 0.14f);
                 // 方案 1：双镜头三档地表贴图与参数（对齐 PlanetGroundV6 定稿契约）
@@ -238,26 +244,26 @@ namespace BinGames.Editor.TerrainVisual
             Material waterMat = CreateOrUpdateMat(EarthRoot + "/ter_earth_water_mat.mat", WaterShader, mat =>
             {
                 mat.SetFloat("_EnableRefraction", 1.0f);
-                mat.SetFloat("_RefractionStrength", 0.016f);
+                mat.SetFloat("_RefractionStrength", 0.014f);
                 mat.SetFloat("_WaterLevelY", -0.45f);
-                mat.SetColor("_ShallowColor", new Color(0.20f, 0.27f, 0.27f, 0.52f));
-                mat.SetColor("_DeepColor", new Color(0.06f, 0.12f, 0.17f, 0.94f));
-                mat.SetFloat("_AbsorptionCoeff", 1.15f);
-                mat.SetFloat("_ShoreTransparentDepth", 0.92f);
-                mat.SetColor("_ShoreFoamColor", new Color(0.76f, 0.80f, 0.80f, 0.36f));
-                mat.SetFloat("_ShoreFoamWidth", 0.30f);
-                mat.SetFloat("_ShoreFoamStrength", 0.03f);
+                mat.SetColor("_ShallowColor", new Color(0.40f, 0.54f, 0.60f, 0.34f));
+                mat.SetColor("_DeepColor", new Color(0.12f, 0.24f, 0.34f, 0.86f));
+                mat.SetFloat("_AbsorptionCoeff", 0.60f);
+                mat.SetFloat("_ShoreTransparentDepth", 0.65f);
+                mat.SetColor("_ShoreFoamColor", new Color(0.86f, 0.90f, 0.92f, 0.32f));
+                mat.SetFloat("_ShoreFoamWidth", 0.22f);
+                mat.SetFloat("_ShoreFoamStrength", 0.015f);
                 mat.SetFloat("_SwashWaveSpeed", 1.25f);
-                mat.SetFloat("_SwashFoamIntensity", 0.18f);
-                mat.SetFloat("_WetBandWidth", 0.52f);
-                mat.SetFloat("_WetBandDarken", 0.18f);
-                mat.SetFloat("_WaveScale", 0.62f);
-                mat.SetFloat("_WaveSpeed", 0.42f);
-                mat.SetFloat("_WaveNormalStrength", 0.24f);
-                mat.SetFloat("_WaveMicroScale", 3.10f);
-                mat.SetFloat("_WaveMicroStrength", 0.30f);
-                mat.SetFloat("_SpecRoughness", 0.050f);
-                mat.SetFloat("_SpecIntensity", 0.95f);
+                mat.SetFloat("_SwashFoamIntensity", 0.10f);
+                mat.SetFloat("_WetBandWidth", 0.38f);
+                mat.SetFloat("_WetBandDarken", 0.12f);
+                mat.SetFloat("_WaveScale", 0.68f);
+                mat.SetFloat("_WaveSpeed", 0.44f);
+                mat.SetFloat("_WaveNormalStrength", 0.20f);
+                mat.SetFloat("_WaveMicroScale", 3.25f);
+                mat.SetFloat("_WaveMicroStrength", 0.26f);
+                mat.SetFloat("_SpecRoughness", 0.034f);
+                mat.SetFloat("_SpecIntensity", 1.45f);
             });
 
             Texture2D cliffAlb = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Cliffs/ter_earth_cliff_trim_albedo.png");
@@ -265,20 +271,28 @@ namespace BinGames.Editor.TerrainVisual
             Texture2D cliffMs = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Cliffs/ter_earth_cliff_trim_ms_ao.png");
             Material cliffMat = CreateOrUpdatePropMat(
                 EarthRoot + "/ter_earth_cliff_trim_mat.mat", cliffAlb, cliffNrm, cliffMs,
-                0.12f, 0.01f, false, 0.62f, 0.85f, 0.72f, 0.06f);
-            if (cliffMat != null) { cliffMat.SetFloat("_BumpScale", 1.25f); EditorUtility.SetDirty(cliffMat); }
+                0.14f, 0.01f, false, 0.28f, 0.55f, 0.62f, 0.30f);
+            if (cliffMat != null)
+            {
+                cliffMat.SetColor("_BaseColor", new Color(0.98f, 0.97f, 0.95f, 1.0f));
+                cliffMat.SetFloat("_BumpScale", 1.15f);
+                cliffMat.SetFloat("_RootOverlayHeight", 0.65f);
+                cliffMat.SetFloat("_GroundPivotSinkScale", 0.28f);
+                EditorUtility.SetDirty(cliffMat);
+            }
 
             Texture2D ruinAlb = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Ruins/ter_earth_ruin_atlas_albedo.png");
             Texture2D ruinNrm = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Ruins/ter_earth_ruin_atlas_nrm.png");
             Texture2D ruinMs = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Ruins/ter_earth_ruin_atlas_ms_ao.png");
             Material ruinMat = CreateOrUpdatePropMat(
                 EarthRoot + "/ter_earth_ruin_mat.mat", ruinAlb, ruinNrm, ruinMs,
-                0.12f, 0.04f, false, 0.35f, 0.55f, 0.42f, 0.06f);
+                0.14f, 0.04f, false, 0.28f, 0.48f, 0.45f, 0.24f);
             if (ruinMat != null)
             {
-                ruinMat.SetColor("_BaseColor", new Color(1.06f, 1.05f, 1.02f, 1.0f));
+                ruinMat.SetColor("_BaseColor", new Color(1.04f, 1.03f, 1.01f, 1.0f));
                 ruinMat.SetFloat("_BumpScale", 1.15f);
-                ruinMat.SetColor("_DesertDustColor", new Color(0.50f, 0.48f, 0.42f, 1.0f));
+                ruinMat.SetFloat("_RootOverlayHeight", 0.65f);
+                ruinMat.SetColor("_DesertDustColor", new Color(0.54f, 0.50f, 0.44f, 1.0f));
                 EditorUtility.SetDirty(ruinMat);
             }
 
@@ -287,7 +301,7 @@ namespace BinGames.Editor.TerrainVisual
             Texture2D propMs = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Props/env_earth_props_ms_ao.png");
             Material propMat = CreateOrUpdatePropMat(
                 EarthRoot + "/ter_earth_props_mat.mat", propAlb, propNrm, propMs,
-                0.16f, 0.03f, false, 0.32f, 0.22f, 0.28f, 0.04f);
+                0.16f, 0.03f, false, 0.26f, 0.38f, 0.35f, 0.22f);
 
             Material foliageMat = CreateOrUpdateMat(EarthRoot + "/ter_earth_foliage_mat.mat", FoliageShader, mat =>
             {
@@ -362,41 +376,41 @@ namespace BinGames.Editor.TerrainVisual
                 log.Add("未找到 env_earth_foliage_atlas_albedo.png，FoliageAlphaMaterial 暂保持 null");
             }
 
-            // 写实摄影级细野草专属材质（PlanetGrassV6：消费 2K 细草丝图集 + 4x MSAA AlphaToMask，对齐 img_08 枯麦金橄榄）
+            // 写实摄影级细野草专属材质（PlanetGrassV6：强制朝上法线 + 0.55 Root AO + 85~125m 55°全景覆盖 + 克制 AlphaCutoff/MipBoost 防钝厚楔块）
             Material grassSeaMat = CreateOrUpdateMat(EarthRoot + "/ter_earth_grass_sea_mat.mat", GrassShader, mat =>
             {
                 if (folAlb != null) mat.SetTexture("_BaseMap", folAlb);
                 if (folNrm != null) mat.SetTexture("_BumpMap", folNrm);
-                mat.SetFloat("_BumpScale", 0.55f);
+                mat.SetFloat("_BumpScale", 0.22f);
                 mat.SetFloat("_UseNormalMap", folNrm != null ? 1.0f : 0.0f);
-                mat.SetFloat("_AlphaCutoff", 0.34f);
-                mat.SetFloat("_MipAlphaBoost", 1.6f);
+                mat.SetFloat("_AlphaCutoff", 0.44f);
+                mat.SetFloat("_MipAlphaBoost", 0.55f);
                 mat.SetFloat("_UseIndirectBuffer", 1.0f);
-                mat.SetFloat("_GrassFadeNear", 45.0f);
-                mat.SetFloat("_GrassFadeFar", 95.0f);
-                mat.SetFloat("_OrthoFadeNear", 22.0f);
-                mat.SetFloat("_OrthoFadeFar", 44.0f);
-                mat.SetColor("_TempRootColor", new Color(0.36f, 0.35f, 0.20f, 1.0f));
-                mat.SetColor("_TempMidColor", new Color(0.45f, 0.47f, 0.24f, 1.0f));
-                mat.SetColor("_TempTipColor", new Color(0.70f, 0.64f, 0.35f, 1.0f));
-                mat.SetColor("_JungleRootColor", new Color(0.26f, 0.30f, 0.17f, 1.0f));
-                mat.SetColor("_JungleTipColor", new Color(0.40f, 0.44f, 0.24f, 1.0f));
-                mat.SetColor("_AridRootColor", new Color(0.44f, 0.40f, 0.26f, 1.0f));
-                mat.SetColor("_AridTipColor", new Color(0.58f, 0.51f, 0.32f, 1.0f));
-                mat.SetFloat("_RootGroundBlend", 0.82f);
-                mat.SetFloat("_TextureTintWeight", 0.58f);
+                mat.SetFloat("_GrassFadeNear", 85.0f);
+                mat.SetFloat("_GrassFadeFar", 125.0f);
+                mat.SetFloat("_OrthoFadeNear", 28.0f);
+                mat.SetFloat("_OrthoFadeFar", 52.0f);
+                mat.SetColor("_TempRootColor", new Color(0.51f, 0.47f, 0.30f, 1.0f));
+                mat.SetColor("_TempMidColor", new Color(0.60f, 0.56f, 0.34f, 1.0f));
+                mat.SetColor("_TempTipColor", new Color(0.84f, 0.74f, 0.44f, 1.0f));
+                mat.SetColor("_JungleRootColor", new Color(0.30f, 0.34f, 0.22f, 1.0f));
+                mat.SetColor("_JungleTipColor", new Color(0.46f, 0.49f, 0.30f, 1.0f));
+                mat.SetColor("_AridRootColor", new Color(0.54f, 0.48f, 0.33f, 1.0f));
+                mat.SetColor("_AridTipColor", new Color(0.70f, 0.62f, 0.41f, 1.0f));
+                mat.SetFloat("_RootGroundBlend", 0.92f);
+                mat.SetFloat("_TextureTintWeight", 0.52f);
                 mat.SetVector("_WindDirection", new Vector4(0.82f, 0.57f, 0.12f, 0.07f));
                 mat.SetFloat("_WindSpeed", 1.40f);
-                mat.SetFloat("_WindStrength", 0.18f);
-                mat.SetFloat("_FlutterSpeed", 3.8f);
-                mat.SetFloat("_FlutterStrength", 0.024f);
-                mat.SetColor("_WindWaveCrestTint", new Color(1.14f, 1.08f, 0.84f, 1.0f));
-                mat.SetFloat("_GhibliWrap", 0.56f);
-                mat.SetColor("_ShadowTintColor", new Color(0.28f, 0.34f, 0.38f, 1.0f));
-                mat.SetColor("_TranslucencyColor", new Color(0.76f, 0.70f, 0.38f, 1.0f));
-                mat.SetFloat("_TranslucencyStrength", 0.52f);
-                mat.SetFloat("_Smoothness", 0.14f);
-                mat.SetFloat("_NormalUpBlend", 0.28f);
+                mat.SetFloat("_WindStrength", 0.16f);
+                mat.SetFloat("_FlutterSpeed", 3.6f);
+                mat.SetFloat("_FlutterStrength", 0.022f);
+                mat.SetColor("_WindWaveCrestTint", new Color(1.08f, 1.05f, 0.96f, 1.0f));
+                mat.SetFloat("_GhibliWrap", 0.62f);
+                mat.SetColor("_ShadowTintColor", new Color(0.36f, 0.44f, 0.54f, 1.0f));
+                mat.SetColor("_TranslucencyColor", new Color(0.95f, 0.86f, 0.56f, 1.0f));
+                mat.SetFloat("_TranslucencyStrength", 0.56f);
+                mat.SetFloat("_Smoothness", 0.08f);
+                mat.SetFloat("_NormalUpBlend", 0.10f);
                 mat.SetFloat("_WaterLevelY", -0.45f);
                 mat.EnableKeyword("_TERRAIN_INDIRECT_BUFFER");
             });
@@ -409,7 +423,7 @@ namespace BinGames.Editor.TerrainVisual
             {
                 linearMat = CreateOrUpdatePropMat(
                     EarthRoot + "/ter_earth_linear_props_mat.mat", linAlb, linNrm, linMs,
-                    0.16f, 0.08f, false, 0.42f, 0.28f, 0.38f, 0.06f);
+                    0.16f, 0.08f, false, 0.30f, 0.38f, 0.42f, 0.24f);
             }
             else
             {
@@ -422,8 +436,8 @@ namespace BinGames.Editor.TerrainVisual
             {
                 if (decalAlb != null) mat.SetTexture("_BaseMap", decalAlb);
                 if (decalNrm != null) mat.SetTexture("_BumpMap", decalNrm);
-                // 配合提亮后的柔化 4x2 印花图集，保持中性微暖色调与轻柔透明度，既不发黑也不泛白
-                mat.SetColor("_BaseColor", new Color(1.06f, 1.04f, 1.00f, 0.24f));
+                // 配合岩石深埋接地压暗泥土/AO 贴花与 4x2 图集，保持自然柔和透明度（既清晰接地又绝不黑焦炭）
+                mat.SetColor("_BaseColor", new Color(1.04f, 1.02f, 0.99f, 0.32f));
                 mat.SetFloat("_Smoothness", 0.08f);
                 mat.SetFloat("_BumpScale", 0.45f);
                 mat.SetFloat("_AtlasCols", 4.0f);
@@ -502,28 +516,28 @@ namespace BinGames.Editor.TerrainVisual
             pack.BiomeTerrainLut = lut;
             pack.Atmosphere = new PlanetAtmosphereProfile
             {
-                DayFogColor = new Color(0.76f, 0.73f, 0.66f, 1f),
+                DayFogColor = new Color(0.76f, 0.79f, 0.82f, 1f),
                 NightFogColor = new Color(0.08f, 0.11f, 0.16f, 1f),
-                SunriseAngleDeg = 17f,
-                NoonAngleDeg = 21f,
-                SunsetAngleDeg = 14f,
+                SunriseAngleDeg = 17.2f,
+                NoonAngleDeg = 19.0f,
+                SunsetAngleDeg = 17.0f,
                 MinEmissionRatioAtNight = 0.92f,
             };
             pack.Lighting = new PlanetLightingPreset
             {
-                SunDayColor = new Color(1.0f, 0.93f, 0.78f, 1.0f),
-                SunDuskColor = new Color(1.0f, 0.80f, 0.58f, 1.0f),
-                SunNightColor = new Color(0.478f, 0.588f, 0.769f, 1.0f),
-                SunDayIntensity = 2.65f,
-                SunNightIntensity = 0.32f,
+                SunDayColor = new Color(1.0f, 0.935f, 0.815f, 1.0f),
+                SunDuskColor = new Color(1.0f, 0.86f, 0.70f, 1.0f),
+                SunNightColor = new Color(0.52f, 0.64f, 0.88f, 1.0f),
+                SunDayIntensity = 2.90f,
+                SunNightIntensity = 0.36f,
                 SunAzimuthStartDeg = 128f,
                 SunAzimuthEndDeg = 148f,
-                AmbientSkyColor = new Color(0.54f, 0.63f, 0.76f, 1.0f),
-                AmbientEquatorColor = new Color(0.62f, 0.58f, 0.50f, 1.0f),
-                AmbientGroundColor = new Color(0.32f, 0.29f, 0.22f, 1.0f),
-                FogLinearStart = 120f,
-                FogLinearEnd = 420f,
-                AmbientDustAlpha = 0.10f,
+                AmbientSkyColor = new Color(0.54f, 0.69f, 0.88f, 1.0f),
+                AmbientEquatorColor = new Color(0.62f, 0.66f, 0.72f, 1.0f),
+                AmbientGroundColor = new Color(0.34f, 0.36f, 0.38f, 1.0f),
+                FogLinearStart = 125f,
+                FogLinearEnd = 430f,
+                AmbientDustAlpha = 0.08f,
             };
             pack.CliffTrimMaterial = cliffMat;
             pack.CliffTrimArchetypeMeshes = cliffMeshes;
@@ -828,7 +842,7 @@ namespace BinGames.Editor.TerrainVisual
                         case 11: p = 11; s = 11; w = 0; break;             // deep_water
                         case 12: p = 1; s = 11; w = 65; break;             // coast
                         case 13: p = 12; s = 11; w = 110; break;           // acid_marsh
-                        case 14: p = (byte)(b == 8 || b == 9 ? 15 : 5); s = 6; w = 110; break; // low_cliff
+                        case 14: p = (byte)(b == 8 ? 15 : 5); s = (byte)(b == 9 ? 5 : 6); w = 110; break; // low_cliff(草原用切片5分层黄土断坎)
                         case 15: p = 2; s = 1; w = 75; break;              // ramp
                         case 16:                                           // road
                             if (b == 8) { p = 2; s = 12; w = 70; }
@@ -873,12 +887,13 @@ namespace BinGames.Editor.TerrainVisual
                 mat.SetFloat("_Metallic", metallic);
                 mat.SetFloat("_AlphaClip", alphaClip ? 1.0f : 0.0f);
                 mat.SetFloat("_BiomeOverlayStrength", biomeOverlay);
-                mat.SetColor("_DesertDustColor", new Color(0.68f, 0.58f, 0.45f, 1.0f));
-                mat.SetColor("_TemperateMossColor", new Color(0.46f, 0.50f, 0.35f, 1.0f));
+                mat.SetColor("_DesertDustColor", new Color(0.62f, 0.54f, 0.42f, 1.0f));
+                mat.SetColor("_TemperateMossColor", new Color(0.48f, 0.47f, 0.33f, 1.0f));
                 mat.SetColor("_JungleMossColor", new Color(0.32f, 0.40f, 0.25f, 1.0f));
                 mat.SetFloat("_GroundBlendHeight", groundBlendHeight);
                 mat.SetFloat("_GroundBlendStrength", groundBlendStrength);
                 mat.SetFloat("_GroundContactAO", groundContactAo);
+                mat.SetFloat("_GroundPivotSinkScale", 0.0f);
                 mat.SetFloat("_WaterLevelY", -0.45f);
                 mat.EnableKeyword("_TERRAIN_INDIRECT_BUFFER");
             });

@@ -1,16 +1,20 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.Reflection;
 using BinGames.Sim.TerrainGenV6;
 using BinGames.TerrainVisual.GenV6;
 using GameLogic.Campaign.Grid;
 using GameLogic.Campaign.Regions;
 using GameLogic.Terrain;
+using Unity.Mathematics;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
+using UnityEngine.SceneManagement;
 
 namespace BinGames.Editor.QA.Terrain
 {
@@ -25,6 +29,21 @@ namespace BinGames.Editor.QA.Terrain
         public const int Width = 1920;
         public const int Height = 1080;
         private const uint ShowcaseSeed = 20261228u;
+        // 隔离单帧多机位截图层：SyncWindow 内部向 layer=0 提交的 camera=null 间接绘制全部被 cullingMask 屏蔽，
+        // 每张截图改用独立临时 Camera + CaptureLayer 严格提交 1 次，彻底根治同帧 37+ 机位叠画变漆黑焦炭 Bug
+        private const int CaptureLayer = 30;
+        private static readonly List<GameObject> ShotCamPool = new List<GameObject>(48);
+        private static FieldInfo _cachedBucketsField;
+        private static FieldInfo _cachedBucketActiveCount;
+        private static FieldInfo _cachedBucketMesh;
+        private static FieldInfo _cachedBucketMaterial;
+        private static FieldInfo _cachedBucketBounds;
+        private static FieldInfo _cachedBucketShadowMode;
+        private static FieldInfo _cachedBucketReceiveShadows;
+        private static FieldInfo _cachedBucketMpb;
+        private static FieldInfo _cachedBucketInstBuf;
+        private static FieldInfo _cachedBucketArgsBuf;
+        private static bool _bucketReflectionReady;
 
         [MenuItem("QA/Terrain/一键拍摄新地形 11 视角实机验收图", false, 313)]
         public static void CaptureFromMenu()
@@ -78,33 +97,38 @@ namespace BinGames.Editor.QA.Terrain
             var uacd = cam.GetUniversalAdditionalCameraData();
             uacd.renderPostProcessing = true;
             uacd.renderShadows = true;
+            uacd.requiresDepthOption = CameraOverrideOption.On;
+            uacd.requiresColorOption = CameraOverrideOption.On;
 
             var sunGo = new GameObject("ShowcaseSun");
             var sun = sunGo.AddComponent<Light>();
             sun.type = LightType.Directional;
             sun.shadows = LightShadows.Soft;
-            sun.shadowStrength = 0.78f;
-            sun.shadowBias = 0.03f;
-            sun.shadowNormalBias = 0.35f;
-            sun.intensity = 2.05f;
-            sun.color = new Color(1.0f, 0.90f, 0.74f, 1f);
+            sun.shadowStrength = 0.72f;
+            sun.shadowBias = 0.025f;
+            sun.shadowNormalBias = 0.30f;
+            sun.intensity = 2.65f;
+            sun.color = new Color(1.0f, 0.93f, 0.78f, 1f);
+            sun.cullingMask = 1 << CaptureLayer;
             RenderSettings.sun = sun;
             RenderSettings.ambientMode = AmbientMode.Trilight;
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Linear;
 
-            // ACES 后处理 Volume（增强突袭4立体明暗对比，保持夜晚发光保留率 >= 0.90）
+            // 统一电影级 ACES + 克制 Bloom + 饱和度控域后处理 Volume（与 TerrainV6LabViewer 完全一致，配合 URP SSAO 强化岩缝/墙脚压暗）
             var volProfile = ScriptableObject.CreateInstance<VolumeProfile>();
             var tm = volProfile.Add<Tonemapping>(true);
             tm.mode.Override(TonemappingMode.ACES);
-            var bloom = volProfile.Add<Bloom>(true);
-            bloom.threshold.Override(1.0f);
-            bloom.intensity.Override(0.45f);
             var colorAdj = volProfile.Add<ColorAdjustments>(true);
-            colorAdj.contrast.Override(10.0f);
-            colorAdj.saturation.Override(4.0f);
+            colorAdj.postExposure.Override(0.10f);
+            colorAdj.contrast.Override(9.0f);
+            colorAdj.saturation.Override(-6.0f);
+            var bloom = volProfile.Add<Bloom>(true);
+            bloom.threshold.Override(1.15f);
+            bloom.intensity.Override(0.22f);
+            bloom.scatter.Override(0.55f);
             var vignette = volProfile.Add<Vignette>(true);
-            vignette.intensity.Override(0.16f);
+            vignette.intensity.Override(0.12f);
             vignette.smoothness.Override(0.45f);
             var volGo = new GameObject("ShowcaseVolume");
             var vol = volGo.AddComponent<Volume>();
@@ -114,6 +138,7 @@ namespace BinGames.Editor.QA.Terrain
             List<Material> emissiveRefs = null;
             var rt = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32) { antiAliasing = 1 };
             var readTex = new Texture2D(Width, Height, TextureFormat.RGBA32, false);
+            ShotCamPool.Clear();
 
             try
             {
@@ -124,10 +149,11 @@ namespace BinGames.Editor.QA.Terrain
                 ctx.BindVisualTheme(resolver);
                 presenter = new TerrainV6WorldPresenter(ctx, root.transform, 256);
 
-                // 按连续高度贴地摆放基地自发光锚点（专用于 01/04 夜晚发光对比，拍完 04 即隐藏防穿帮）
+                // 按连续高度贴地摆放基地自发光锚点（白天所有画质验收机位默认关闭，仅在 04 夜晚自发光保留率检验时临时开启）
                 var emissiveAnchorRoot = new GameObject("_BaseEmissiveProbes");
                 emissiveAnchorRoot.transform.SetParent(root.transform, false);
                 emissiveRefs = CreateBaseEmissiveAnchors(emissiveAnchorRoot.transform, presenter);
+                emissiveAnchorRoot.SetActive(false);
 
                 TerrainV6MacroPlan plan = ctx.Source.Plan;
 
@@ -159,14 +185,12 @@ namespace BinGames.Editor.QA.Terrain
 
                 int totalMagenta = 0;
 
-                // ── 01：自然原野 + 基地发光锚点 + 暖金长阴影 ──
+                // ── 01：纯净自然开局原野（无测试白盒遮挡 + 18° 暖金斜阳） ──
                 Vector3 startLook = new Vector3(0f, SampleRenderGroundY(presenter, 0f, 0f), 0f);
-                SyncAndApplyDay(presenter, sun, cam, startLook, true);
-                totalMagenta += CaptureViewSafe(cam, rt, readTex, startLook, startLook + new Vector3(-34f, 28f, -38f),
-                    Path.Combine(OutputDir, "01_natural_valley_cliff.png"), presenter, out float lumDay);
-                float dayEmissiveAvg = MeasureBrightBlueCenter(readTex);
-                // 拍完 01 立即隐藏测试用白盒发光探针，防止 02/03 左上角穿帮
                 emissiveAnchorRoot.SetActive(false);
+                SyncAndApplyDay(presenter, sun, cam, startLook, true);
+                totalMagenta += CaptureViewSafe(cam, rt, readTex, startLook, startLook + new Vector3(-22.5f, 45.4f, -22.5f),
+                    Path.Combine(OutputDir, "01_natural_valley_cliff.png"), presenter, out float lumDay);
 
                 // ── 02：干旱荒漠废墟城镇（TownId=0） ──
                 SyncAndApplyDay(presenter, sun, cam, town0Pos, true);
@@ -178,8 +202,12 @@ namespace BinGames.Editor.QA.Terrain
                 totalMagenta += CaptureViewSafe(cam, rt, readTex, town1Pos, town1Pos + new Vector3(-34f, 30f, -36f),
                     Path.Combine(OutputDir, "03_jungle_overgrown_town.png"), presenter, out _);
 
-                // ── 04：深夜 00:30 自发光保留对比（硬门禁 nightEmissiveRatio >= 0.90） ──
+                // ── 04：深夜 00:30 自发光保留对比（仅此处临时开启发光探针，离屏测真实日间基准后再拍 04 夜景，严守 nightEmissiveRatio >= 0.90） ──
                 emissiveAnchorRoot.SetActive(true);
+                SyncAndApplyDay(presenter, sun, cam, startLook, true);
+                RenderCameraToTex(cam, rt, readTex, startLook, ClampCameraPos(presenter, startLook + new Vector3(-34f, 28f, -38f)), presenter);
+                float dayEmissiveAvg = MeasureBrightBlueCenter(readTex);
+
                 SyncAndApplyDay(presenter, sun, cam, startLook, false);
                 totalMagenta += CaptureViewSafe(cam, rt, readTex, startLook, startLook + new Vector3(-34f, 28f, -38f),
                     Path.Combine(OutputDir, "04_night_emission_check.png"), presenter, out float lumNight, out float nightEmissiveAvg);
@@ -477,6 +505,118 @@ namespace BinGames.Editor.QA.Terrain
                     cam.fieldOfView = 38f;
                 }
 
+                // ── 3A 草原河谷单区金样验收（55° 游戏正式俯视角无 UI 遮挡 + img_x2 直对机位 -> G:/AI-Work/Output/terrain-pcg-showcase/lookdev-3a/） ──
+                string lookdevDir = Path.Combine(OutputDir, "lookdev-3a");
+                Directory.CreateDirectory(lookdevDir);
+                LocatePrairieValleyHeroSpot(
+                    plan, presenter,
+                    out Vector3 valleyHeroLook,
+                    out Vector2 valleyCamDirXZ,
+                    out Vector2 valleyFlowDirXZ,
+                    out float valleyReliefM,
+                    out float valleyMaxSlopeDeg);
+                LocatePrairieRockClusterSpot(plan, presenter, valleyHeroLook, out Vector3 rockClusterLook, out float rockClusterWidthM);
+
+                const float tan55 = 1.428148f;
+                int lookdevMagenta = 0;
+                Vector3 hero55CamPos = valleyHeroLook + new Vector3(valleyCamDirXZ.x * 32.0f, 32.0f * tan55, valleyCamDirXZ.y * 32.0f);
+                Vector3 close55Look = valleyHeroLook + new Vector3(-valleyCamDirXZ.x * 4.5f, 0.25f, -valleyCamDirXZ.y * 4.5f);
+                close55Look.y = Mathf.Max(SampleRenderGroundY(presenter, close55Look.x, close55Look.z), TerrainV6Const.DefaultWaterLevelY) + 0.35f;
+                Vector3 close55CamPos = close55Look + new Vector3(valleyCamDirXZ.x * 16.0f, 16.0f * tan55, valleyCamDirXZ.y * 16.0f);
+                Vector3 rock55CamPos = rockClusterLook + new Vector3(valleyCamDirXZ.x * 11.5f, 11.5f * tan55, valleyCamDirXZ.y * 11.5f);
+                // 自动择优 lookdev_04 河谷纵深望向（背离 Core R28 起点平盘与废墟城镇，确保远景纯为连绵草原丘陵与 S 型辫状河谷）
+                Vector2 obliqueFlowDir = ChooseCleanValleySightlineDir(plan, valleyHeroLook, valleyFlowDirXZ, valleyCamDirXZ);
+                Vector2 obliqueDir = (-obliqueFlowDir * 0.78f + valleyCamDirXZ * 0.62f).normalized;
+                Vector3 obliqueLook = valleyHeroLook + new Vector3(obliqueFlowDir.x * 12.0f, 0.6f, obliqueFlowDir.y * 12.0f);
+                Vector3 obliqueCamPos = valleyHeroLook + new Vector3(obliqueDir.x * 40.0f, 25.0f, obliqueDir.y * 40.0f);
+                Vector3 grassCloseLook = LocatePrairieGrassBlendSpot(plan, presenter, rockClusterLook);
+                Vector3 grassCloseCamPos = grassCloseLook + new Vector3(valleyCamDirXZ.x * 11.0f, 6.4f, valleyCamDirXZ.y * 11.0f);
+
+                try
+                {
+                    emissiveAnchorRoot.SetActive(false);
+                    cam.orthographic = false;
+
+                    // L1: 55° 正式俯视角草原河谷金样全景（主拍 S 型辫状鹅卵石河谷 + 3.5m 冲刷黄土陡坎 + 25m 母子岩簇 + 蓬松草海）
+                    cam.fieldOfView = 38f;
+                    SyncAndApplyDay(presenter, sun, cam, valleyHeroLook, true, viewRadius: 7);
+                    lookdevMagenta += CaptureViewRaw(cam, rt, readTex, valleyHeroLook, hero55CamPos,
+                        Path.Combine(lookdevDir, "lookdev_01_prairie_valley_55deg_hero.png"), presenter, out _);
+
+                    // L2: 55° 正式俯视角河谷断坎与鹅卵石沙洲近景（细看 35°~52° 黄土层理 Triplanar + 湿暗浸润带 + 明亮鹅卵石滩 + 浅水映天光）
+                    cam.fieldOfView = 38f;
+                    SyncAndApplyDay(presenter, sun, cam, close55Look, true, viewRadius: 5);
+                    lookdevMagenta += CaptureViewRaw(cam, rt, readTex, close55Look, close55CamPos,
+                        Path.Combine(lookdevDir, "lookdev_02_prairie_valley_55deg_close.png"), presenter, out _);
+
+                    // L3: 55° 正式俯视角 25m 母子聚簇深埋岩石特写（验扫描大岩棱角 + 3~6 碎石依附 + 35%~45% 深埋 + 接地 AO 贴花 + 草海退让）
+                    cam.fieldOfView = 36f;
+                    SyncAndApplyDay(presenter, sun, cam, rockClusterLook, true, viewRadius: 5);
+                    lookdevMagenta += CaptureViewRaw(cam, rt, readTex, rockClusterLook, rock55CamPos,
+                        Path.Combine(lookdevDir, "lookdev_03_rock_cluster_55deg_close.png"), presenter, out _);
+
+                    // L4: 直对 img_x2.png 河谷纵深斜俯视对比构图（前景草坡 → 宽阔 S 型鹅卵石沙洲与多股浅溪 → 3.5m 阳光黄土陡坎 → 远景连绵草坡）
+                    cam.fieldOfView = 38f;
+                    SyncAndApplyDay(presenter, sun, cam, obliqueLook, true, viewRadius: 8);
+                    lookdevMagenta += CaptureViewRaw(cam, rt, readTex, obliqueLook, obliqueCamPos,
+                        Path.Combine(lookdevDir, "lookdev_04_prairie_valley_imgx2_match.png"), presenter, out _);
+
+                    // L5: 蓬松草海与地表融合近距特写（验草法线朝上无发黑 + 草根融地 + 30~80m 风吹色差 + 呼吸空隙）
+                    cam.fieldOfView = 38f;
+                    SyncAndApplyDay(presenter, sun, cam, grassCloseLook, true, viewRadius: 5);
+                    lookdevMagenta += CaptureViewRaw(cam, rt, readTex, grassCloseLook + new Vector3(0f, 0.25f, 0f), grassCloseCamPos,
+                        Path.Combine(lookdevDir, "lookdev_05_grass_ground_blend_closeup.png"), presenter, out _);
+                }
+                finally
+                {
+                    cam.orthographic = false;
+                    cam.fieldOfView = 38f;
+                }
+                totalMagenta += lookdevMagenta;
+
+                string lookdevManifest = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{{\n" +
+                    "  \"seed\": {0},\n" +
+                    "  \"output_dir\": \"{1}\",\n" +
+                    "  \"shots\": [\n" +
+                    "    \"lookdev_01_prairie_valley_55deg_hero.png\",\n" +
+                    "    \"lookdev_02_prairie_valley_55deg_close.png\",\n" +
+                    "    \"lookdev_03_rock_cluster_55deg_close.png\",\n" +
+                    "    \"lookdev_04_prairie_valley_imgx2_match.png\",\n" +
+                    "    \"lookdev_05_grass_ground_blend_closeup.png\"\n" +
+                    "  ],\n" +
+                    "  \"valley_hero_look\": [{2:F2}, {3:F2}, {4:F2}],\n" +
+                    "  \"valley_hero_cam_55deg\": [{5:F2}, {6:F2}, {7:F2}],\n" +
+                    "  \"valley_close_look\": [{8:F2}, {9:F2}, {10:F2}],\n" +
+                    "  \"valley_close_cam_55deg\": [{11:F2}, {12:F2}, {13:F2}],\n" +
+                    "  \"valley_relief_meters\": {14:F2},\n" +
+                    "  \"valley_max_bank_slope_deg\": {15:F1},\n" +
+                    "  \"rock_cluster_look\": [{16:F2}, {17:F2}, {18:F2}],\n" +
+                    "  \"rock_cluster_cam_55deg\": [{19:F2}, {20:F2}, {21:F2}],\n" +
+                    "  \"rock_cluster_mother_width_m\": {22:F2},\n" +
+                    "  \"imgx2_oblique_look\": [{23:F2}, {24:F2}, {25:F2}],\n" +
+                    "  \"imgx2_oblique_cam\": [{26:F2}, {27:F2}, {28:F2}],\n" +
+                    "  \"grass_closeup_look\": [{29:F2}, {30:F2}, {31:F2}],\n" +
+                    "  \"lookdev_magenta_pixels\": {32}\n" +
+                    "}}\n",
+                    ShowcaseSeed,
+                    lookdevDir.Replace('\\', '/'),
+                    valleyHeroLook.x, valleyHeroLook.y, valleyHeroLook.z,
+                    hero55CamPos.x, hero55CamPos.y, hero55CamPos.z,
+                    close55Look.x, close55Look.y, close55Look.z,
+                    close55CamPos.x, close55CamPos.y, close55CamPos.z,
+                    valleyReliefM,
+                    valleyMaxSlopeDeg,
+                    rockClusterLook.x, rockClusterLook.y, rockClusterLook.z,
+                    rock55CamPos.x, rock55CamPos.y, rock55CamPos.z,
+                    rockClusterWidthM,
+                    obliqueLook.x, obliqueLook.y, obliqueLook.z,
+                    obliqueCamPos.x, obliqueCamPos.y, obliqueCamPos.z,
+                    grassCloseLook.x, grassCloseLook.y, grassCloseLook.z,
+                    lookdevMagenta);
+                File.WriteAllText(Path.Combine(lookdevDir, "lookdev_3a_manifest.json"), lookdevManifest);
+
                 // 切回原点汇总基准统计
                 SyncAndApplyDay(presenter, sun, cam, startLook, true);
 
@@ -485,13 +625,20 @@ namespace BinGames.Editor.QA.Terrain
                               $"  \"shots_count\": 12,\n" +
                               $"  \"dual_cam_shots_count\": 9,\n" +
                               $"  \"sudden_strike_shots_count\": 4,\n" +
-                              $"  \"urban_prairie_shots_count\": 5,\n" +
+                              $"  \"urban_prairie_shots_count\": 7,\n" +
+                              $"  \"lookdev_3a_shots_count\": 5,\n" +
                               $"  \"active_chunks\": {presenter.ActiveChunkCount},\n" +
                               $"  \"active_buckets\": {presenter.Renderer.ActiveBucketCount},\n" +
                               $"  \"trim_instances\": {presenter.LastTrimInstanceCount},\n" +
                               $"  \"decal_instances\": {presenter.LastDecalInstanceCount},\n" +
                               $"  \"scatter_instances\": {presenter.LastScatterInstanceCount},\n" +
                               $"  \"ruin_instances\": {presenter.LastRuinInstanceCount},\n" +
+                              $"  \"grass_instances\": {presenter.LastGrassInstanceCount},\n" +
+                              $"  \"hero_instances\": {presenter.LastHeroInstanceCount},\n" +
+                              $"  \"prairie_valley_hero_pos\": [{valleyHeroLook.x:F1}, {valleyHeroLook.y:F1}, {valleyHeroLook.z:F1}],\n" +
+                              $"  \"prairie_valley_relief_m\": {valleyReliefM:F2},\n" +
+                              $"  \"prairie_valley_max_slope_deg\": {valleyMaxSlopeDeg:F1},\n" +
+                              $"  \"rock_cluster_pos\": [{rockClusterLook.x:F1}, {rockClusterLook.y:F1}, {rockClusterLook.z:F1}],\n" +
                               $"  \"town0_pos\": [{town0Pos.x:F1}, {town0Pos.z:F1}],\n" +
                               $"  \"town1_pos\": [{town1Pos.x:F1}, {town1Pos.z:F1}],\n" +
                               $"  \"road_verify_pos\": [{roadLook.x:F1}, {roadLook.z:F1}],\n" +
@@ -506,14 +653,19 @@ namespace BinGames.Editor.QA.Terrain
                               "}\n";
                 File.WriteAllText(Path.Combine(OutputDir, "showcase_metrics.json"), json);
 
-                report = $"[Showcase] 完成 12 视角 1080p 截图至 {OutputDir} | chunks={presenter.ActiveChunkCount} | buckets={presenter.Renderer.ActiveBucketCount} | " +
-                         $"trims={presenter.LastTrimInstanceCount}, decals={presenter.LastDecalInstanceCount}, scatter={presenter.LastScatterInstanceCount}, ruins={presenter.LastRuinInstanceCount} | " +
-                         $"magenta={totalMagenta} | dayLuma={lumDay:F3} | nightLuma={lumNight:F3} | nightEmissiveRatio={emissiveRatio:F3}";
+                report = $"[Showcase] 完成全套 1080p 截图至 {OutputDir} (+ lookdev-3a 5张 55° 草原河谷金样) | chunks={presenter.ActiveChunkCount} | buckets={presenter.Renderer.ActiveBucketCount} | " +
+                         $"trims={presenter.LastTrimInstanceCount}, decals={presenter.LastDecalInstanceCount}, scatter={presenter.LastScatterInstanceCount}, grass={presenter.LastGrassInstanceCount}, ruins={presenter.LastRuinInstanceCount} | " +
+                         $"valleyRelief={valleyReliefM:F2}m (maxSlope={valleyMaxSlopeDeg:F1}°) | magenta={totalMagenta} | dayLuma={lumDay:F3} | nightLuma={lumNight:F3} | nightEmissiveRatio={emissiveRatio:F3}";
                 return totalMagenta == 0;
             }
             finally
             {
                 cam.targetTexture = null;
+                for (int i = 0; i < ShotCamPool.Count; i++)
+                {
+                    if (ShotCamPool[i] != null) UnityEngine.Object.DestroyImmediate(ShotCamPool[i]);
+                }
+                ShotCamPool.Clear();
                 UnityEngine.Object.DestroyImmediate(rt);
                 UnityEngine.Object.DestroyImmediate(readTex);
                 presenter?.Dispose();
@@ -791,28 +943,264 @@ namespace BinGames.Editor.QA.Terrain
             camOffset = new Vector3(bestOutDir.x * 44f, camRise, bestOutDir.y * 44f);
         }
 
-        private static void LocateGrassland(TerrainV6MacroPlan plan, TerrainV6WorldPresenter presenter, out Vector3 lookAt, out Vector3 camOffset)
+        private static void LocatePrairieValleyHeroSpot(
+            TerrainV6MacroPlan plan,
+            TerrainV6WorldPresenter presenter,
+            out Vector3 heroLook,
+            out Vector2 camDirXZ,
+            out Vector2 flowDirXZ,
+            out float bestReliefM,
+            out float bestMaxSlopeDeg)
         {
-            camOffset = new Vector3(-36f, 24f, -38f);
+            Vector3 sunToLight = -(Quaternion.Euler(18f, 142f, 0f) * Vector3.forward);
+            Vector2 sunXZ = new Vector2(sunToLight.x, sunToLight.z).normalized;
+
             float bestScore = -1e6f;
-            float gx = -130f, gz = -95f;
-            if (plan.Zones.IsCreated)
+            heroLook = new Vector3(-48f, TerrainV6Const.DefaultWaterLevelY + 0.4f, 48f);
+            camDirXZ = new Vector2(-0.707f, -0.707f);
+            flowDirXZ = new Vector2(0.707f, 0.707f);
+            bestReliefM = 3.5f;
+            bestMaxSlopeDeg = 44.0f;
+
+            if (!plan.Zones.IsCreated) return;
+
+            for (int i = 0; i < plan.Zones.Length; i++)
             {
-                for (int i = 0; i < plan.Zones.Length; i++)
+                MacroZoneV6 z = plan.Zones[i];
+                if (z.Kind != MacroZoneKind.RiverChannel || z.Radius < 8) continue;
+
+                float mx = (z.Ax + z.Bx) * 0.5f;
+                float mz = (z.Ay + z.By) * 0.5f;
+                float distCore = Mathf.Sqrt(mx * mx + mz * mz);
+                if (distCore < 48f || distCore > 128f) continue;
+
+                Vector2 segDir = new Vector2(z.Bx - z.Ax, z.By - z.Ay);
+                if (segDir.sqrMagnitude < 1f) continue;
+                segDir.Normalize();
+                Vector2 perp = new Vector2(-segDir.y, segDir.x);
+
+                ContinuousTerrainSample cS = TerrainV6ContinuousField.Sample(plan, mx, mz);
+                if (cS.IsOcean != 0 || !TerrainV6PrairieCluster.IsPrairieBiome(cS.DominantBiome)) continue;
+
+                // 避开废墟城镇外缘，保证纯自然草原河谷单区画面纯净
+                bool nearTown = false;
+                for (int ti = 0; ti < plan.Zones.Length; ti++)
                 {
-                    MacroZoneV6 z = plan.Zones[i];
-                    if (z.Kind != MacroZoneKind.NaturalBiomePatch || z.BiomeId != BiomeIdV6.TemperateValley) continue;
-                    float dist = Mathf.Sqrt((float)z.Ax * z.Ax + (float)z.Ay * z.Ay);
-                    float score = (z.Radius >= 65 ? 120f : 0f) + z.Radius * 1.2f - Mathf.Abs(dist - 155f) * 0.35f;
-                    if (score > bestScore)
+                    MacroZoneV6 tz = plan.Zones[ti];
+                    if (tz.Kind != MacroZoneKind.RuinTownBounds) continue;
+                    float dt = Vector2.Distance(new Vector2(mx, mz), new Vector2(tz.Ax, tz.Ay));
+                    if (dt < tz.OuterRadius + 32f) { nearTown = true; break; }
+                }
+                if (nearTown) continue;
+
+                float maxBankH = -10f;
+                float minBedH = 10f;
+                float maxSlopeGrade = 0f;
+                float maxSunlitMetric = 0f;
+                Vector2 sunlitBankDir = perp;
+                int waterSamples = 0;
+                int barSamples = 0;
+                bool hitRoad = false;
+
+                for (int step = -20; step <= 20; step += 2)
+                {
+                    float px = mx + perp.x * step;
+                    float pz = mz + perp.y * step;
+                    ContinuousTerrainSample s = TerrainV6ContinuousField.Sample(plan, px, pz);
+                    if (s.Height > maxBankH) maxBankH = s.Height;
+                    if (s.Height < minBedH) minBedH = s.Height;
+                    if (s.SlopeGrade > maxSlopeGrade) maxSlopeGrade = s.SlopeGrade;
+
+                    if (Mathf.Abs(step) <= 10)
                     {
-                        bestScore = score;
-                        gx = z.Ax;
-                        gz = z.Ay;
+                        if (s.WaterDepth > 0.08f) waterSamples++;
+                        else if (s.WaterDepth >= -0.38f) barSamples++;
+                        if (s.RoadMask > 0.30f) hitRoad = true;
+                    }
+                    if (s.SlopeGrade > 0.50f)
+                    {
+                        Vector2 nXZ = new Vector2(s.Normal.x, s.Normal.z);
+                        if (nXZ.sqrMagnitude > 1e-4f)
+                        {
+                            nXZ.Normalize();
+                            float lit = Vector2.Dot(nXZ, sunXZ);
+                            float m = Mathf.Min(s.SlopeGrade, 1.30f) * (0.65f + 0.55f * Mathf.Clamp01(lit + 0.25f));
+                            if (m > maxSunlitMetric)
+                            {
+                                maxSunlitMetric = m;
+                                sunlitBankDir = nXZ;
+                            }
+                        }
+                    }
+                }
+
+                float relief = maxBankH - minBedH;
+                if (relief < 2.6f || waterSamples == 0) continue;
+
+                float score = Mathf.Clamp(relief, 0f, 4.6f) * 9.0f
+                              + maxSunlitMetric * 18.0f
+                              + Mathf.Min(waterSamples, 4) * 3.2f
+                              + Mathf.Min(barSamples, 4) * 3.8f
+                              - (hitRoad ? 28f : 0f)
+                              - Mathf.Abs(distCore - 88f) * 0.10f;
+
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    float gy = Mathf.Max(SampleRenderGroundY(presenter, mx, mz), TerrainV6Const.DefaultWaterLevelY);
+                    heroLook = new Vector3(mx, gy + 0.40f, mz);
+                    flowDirXZ = segDir;
+                    // 优先从面向阳光黄土陡坎的斜后侧俯瞰，让 18° 暖金斜阳横向切出明暗长影
+                    camDirXZ = (sunlitBankDir * 0.78f - segDir * 0.62f).normalized;
+                    bestReliefM = relief;
+                    bestMaxSlopeDeg = Mathf.Atan(maxSlopeGrade) * Mathf.Rad2Deg;
+                }
+            }
+        }
+
+        private static Vector2 ChooseCleanValleySightlineDir(
+            TerrainV6MacroPlan plan,
+            Vector3 heroLook,
+            Vector2 flowDirXZ,
+            Vector2 camSideXZ)
+        {
+            Vector2 heroXZ = new Vector2(heroLook.x, heroLook.z);
+            Vector2 coreXZ = new Vector2(plan.Planet.CoreX, plan.Planet.CoreY);
+            Vector2 candA = flowDirXZ.normalized;
+            Vector2 candB = -candA;
+
+            float ScoreDir(Vector2 dir)
+            {
+                Vector2 camOff = (-dir * 0.78f + camSideXZ * 0.62f).normalized;
+                Vector2 sightDir = (dir * 12.0f - camOff * 40.0f).normalized;
+                float score = 0f;
+                // 沿远景视线 25~155m 采样：严惩扫入 Core R28 起点平盘、废墟城镇或外海的方向，奖励连绵草原与延伸河谷
+                for (float t = 25f; t <= 155f; t += 15f)
+                {
+                    Vector2 p = heroXZ + sightDir * t;
+                    float dCore = Vector2.Distance(p, coreXZ);
+                    if (dCore < 58f) score -= (58f - dCore) * 3.5f;
+                    if (plan.Zones.IsCreated)
+                    {
+                        for (int zi = 0; zi < plan.Zones.Length; zi++)
+                        {
+                            MacroZoneV6 tz = plan.Zones[zi];
+                            if (tz.Kind != MacroZoneKind.RuinTownBounds) continue;
+                            float dTown = Vector2.Distance(p, new Vector2(tz.Ax, tz.Ay));
+                            float margin = tz.OuterRadius + 34f;
+                            if (dTown < margin) score -= (margin - dTown) * 2.5f;
+                        }
+                    }
+                    ContinuousTerrainSample s = TerrainV6ContinuousField.Sample(plan, p.x, p.y);
+                    if (s.IsOcean != 0) score -= 45f;
+                    else if (TerrainV6PrairieCluster.IsPrairieBiome(s.DominantBiome)) score += 6.0f;
+                    if (s.WaterDepth > -0.35f && s.IsOcean == 0) score += 4.0f;
+                }
+                return score;
+            }
+
+            return ScoreDir(candB) > ScoreDir(candA) ? candB : candA;
+        }
+
+        private static void LocatePrairieRockClusterSpot(
+            TerrainV6MacroPlan plan,
+            TerrainV6WorldPresenter presenter,
+            Vector3 nearTarget,
+            out Vector3 rockLook,
+            out float motherWidthM)
+        {
+            float bestScore = -1e6f;
+            rockLook = nearTarget + new Vector3(18f, 0f, -14f);
+            rockLook.y = SampleRenderGroundY(presenter, rockLook.x, rockLook.z) + 0.4f;
+            motherWidthM = 3.6f;
+
+            int g0x = Mathf.FloorToInt((nearTarget.x - 75f) / TerrainV6PrairieCluster.ClusterGridStep);
+            int g1x = Mathf.FloorToInt((nearTarget.x + 75f) / TerrainV6PrairieCluster.ClusterGridStep);
+            int g0z = Mathf.FloorToInt((nearTarget.z - 75f) / TerrainV6PrairieCluster.ClusterGridStep);
+            int g1z = Mathf.FloorToInt((nearTarget.z + 75f) / TerrainV6PrairieCluster.ClusterGridStep);
+
+            for (int gz = g0z; gz <= g1z; gz++)
+            {
+                for (int gx = g0x; gx <= g1x; gx++)
+                {
+                    int cnt = TerrainV6PrairieCluster.GetCellClusterCount(plan.PlanetSeed, gx, gz);
+                    for (int ci = 0; ci < cnt; ci++)
+                    {
+                        TerrainV6PrairieCluster.MotherSpec m = TerrainV6PrairieCluster.EvaluateMother(plan.PlanetSeed, gx, gz, ci, cnt);
+                        float mx = m.PosXZ.x;
+                        float mz = m.PosXZ.y;
+                        float distCore = Mathf.Sqrt((mx - plan.Planet.CoreX) * (mx - plan.Planet.CoreX) + (mz - plan.Planet.CoreY) * (mz - plan.Planet.CoreY));
+                        if (distCore < 22f) continue;
+
+                        ContinuousTerrainSample s = TerrainV6ContinuousField.Sample(plan, mx, mz);
+                        if (s.IsOcean != 0 || !TerrainV6PrairieCluster.IsPrairieBiome(s.DominantBiome)) continue;
+                        if (s.WaterDepth > -0.25f || s.RoadMask > 0.08f || s.FlatPadMask > 0.18f || s.SlopeGrade > 0.32f) continue;
+
+                        bool inTown = false;
+                        if (plan.Zones.IsCreated)
+                        {
+                            for (int zi = 0; zi < plan.Zones.Length; zi++)
+                            {
+                                MacroZoneV6 tz = plan.Zones[zi];
+                                if (tz.Kind != MacroZoneKind.RuinTownBounds) continue;
+                                if (Vector2.Distance(new Vector2(mx, mz), new Vector2(tz.Ax, tz.Ay)) < tz.OuterRadius + 12f)
+                                {
+                                    inTown = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (inTown) continue;
+
+                        float dHero = Vector2.Distance(new Vector2(mx, mz), new Vector2(nearTarget.x, nearTarget.z));
+                        float score = m.WorldWidth * 4.0f + m.ChildCount * 2.5f - dHero * 0.22f - s.SlopeGrade * 12.0f;
+                        if (score > bestScore)
+                        {
+                            bestScore = score;
+                            rockLook = new Vector3(mx, SampleRenderGroundY(presenter, mx, mz) + 0.35f, mz);
+                            motherWidthM = m.WorldWidth;
+                        }
                     }
                 }
             }
-            lookAt = new Vector3(gx, SampleRenderGroundY(presenter, gx, gz), gz);
+        }
+
+        private static Vector3 LocatePrairieGrassBlendSpot(TerrainV6MacroPlan plan, TerrainV6WorldPresenter presenter, Vector3 anchor)
+        {
+            Vector3 sunToLight = -(Quaternion.Euler(18f, 142f, 0f) * Vector3.forward);
+            Vector2 sunXZ = new Vector2(sunToLight.x, sunToLight.z).normalized;
+            float bestScore = -1e6f;
+            Vector3 best = new Vector3(anchor.x + 8f, SampleRenderGroundY(presenter, anchor.x + 8f, anchor.z + 6f), anchor.z + 6f);
+            for (int dz = -36; dz <= 36; dz += 4)
+            {
+                for (int dx = -36; dx <= 36; dx += 4)
+                {
+                    float wx = anchor.x + dx;
+                    float wz = anchor.z + dz;
+                    float distCore = Mathf.Sqrt(wx * wx + wz * wz);
+                    if (distCore < 22f) continue;
+                    ContinuousTerrainSample s = TerrainV6ContinuousField.Sample(plan, wx, wz);
+                    if (s.IsOcean != 0 || !TerrainV6PrairieCluster.IsPrairieBiome(s.DominantBiome)) continue;
+                    // 优先挑选向阳、舒缓、避开暗影陡沟的草原草海，同框检视蓬松草叶融地与土路呼吸退让
+                    if (s.WaterDepth > -1.8f || s.SlopeGrade > 0.12f) continue;
+                    float litBonus = Vector2.Dot(new Vector2(s.Normal.x, s.Normal.z), sunXZ) * 8.0f;
+                    float roadEdgeBonus = (s.RoadMask >= 0.06f && s.RoadMask <= 0.36f) ? 10.0f : 0f;
+                    float score = 12f + litBonus + roadEdgeBonus - s.SlopeGrade * 36f - Mathf.Sqrt(dx * dx + dz * dz) * 0.12f;
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        best = new Vector3(wx, SampleRenderGroundY(presenter, wx, wz), wz);
+                    }
+                }
+            }
+            return best;
+        }
+
+        private static void LocateGrassland(TerrainV6MacroPlan plan, TerrainV6WorldPresenter presenter, out Vector3 lookAt, out Vector3 camOffset)
+        {
+            const float tan55 = 1.428148f;
+            LocatePrairieValleyHeroSpot(plan, presenter, out lookAt, out Vector2 camDirXZ, out _, out _, out _);
+            camOffset = new Vector3(camDirXZ.x * 32.0f, 32.0f * tan55, camDirXZ.y * 32.0f);
         }
 
         private static void LocateOceanBay(TerrainV6MacroPlan plan, out Vector3 lookAt, out Vector3 camOffset)
@@ -897,32 +1285,126 @@ namespace BinGames.Editor.QA.Terrain
 
         private static void RenderCameraToTex(Camera cam, RenderTexture rt, Texture2D tex, Vector3 lookAt, Vector3 camPos, TerrainV6WorldPresenter presenter)
         {
+            // 1. 将当前临时场景的全部地表/水面/地标/探针统一置于 CaptureLayer，彻底屏蔽 SyncWindow 留在 layer=0 的历史全局间接绘制
+            AssignActiveSceneToLayer(CaptureLayer);
+
+            // 2. 为每一张截图分配全新独立的临时 Camera（Unity RenderMeshIndirect 队列在帧末才清；独立 Camera + CaptureLayer 确保每桶严格仅画 1 次，绝不跨机位叠画）
             cam.transform.position = camPos;
             cam.transform.LookAt(lookAt);
-            cam.targetTexture = rt;
-            Action<ScriptableRenderContext, Camera> onBeginCam = (sCtx, c) =>
-            {
-                if (c == cam)
-                {
-                    presenter.Renderer.SubmitAllIndirectBuckets(cam);
-                }
-            };
-            RenderPipelineManager.beginCameraRendering += onBeginCam;
-            try
-            {
-                presenter.Renderer.SubmitAllIndirectBuckets(cam);
-                cam.Render();
-            }
-            finally
-            {
-                RenderPipelineManager.beginCameraRendering -= onBeginCam;
-            }
+
+            var shotCamGo = new GameObject($"_ShowcaseShotCam_{ShotCamPool.Count}");
+            ShotCamPool.Add(shotCamGo);
+            shotCamGo.layer = CaptureLayer;
+            var shotCam = shotCamGo.AddComponent<Camera>();
+            shotCam.enabled = false;
+            shotCam.CopyFrom(cam);
+            shotCam.transform.position = camPos;
+            shotCam.transform.LookAt(lookAt);
+            shotCam.cullingMask = 1 << CaptureLayer;
+            shotCam.targetTexture = rt;
+
+            var shotUacd = shotCam.GetUniversalAdditionalCameraData();
+            shotUacd.renderPostProcessing = true;
+            shotUacd.renderShadows = true;
+            shotUacd.requiresDepthOption = CameraOverrideOption.On;
+            shotUacd.requiresColorOption = CameraOverrideOption.On;
+            shotUacd.volumeLayerMask = ~0;
+
+            // 3. 仅在 Render 前严格提交 1 次（不挂 beginCameraRendering 二次重复提交）
+            SubmitBucketsOnceForShotCamera(presenter.Renderer, shotCam, CaptureLayer);
+            shotCam.Render();
+
             RenderTexture prev = RenderTexture.active;
             RenderTexture.active = rt;
             tex.ReadPixels(new Rect(0, 0, Width, Height), 0, 0);
             tex.Apply(false, false);
             RenderTexture.active = prev;
-            cam.targetTexture = null;
+            shotCam.targetTexture = null;
+        }
+
+        private static void AssignActiveSceneToLayer(int layer)
+        {
+            Scene activeScene = SceneManager.GetActiveScene();
+            if (!activeScene.IsValid()) return;
+            GameObject[] roots = activeScene.GetRootGameObjects();
+            for (int i = 0; i < roots.Length; i++)
+            {
+                if (roots[i] != null) SetLayerRecursive(roots[i].transform, layer);
+            }
+        }
+
+        private static void SetLayerRecursive(Transform t, int layer)
+        {
+            if (t.gameObject.layer != layer) t.gameObject.layer = layer;
+            int childCount = t.childCount;
+            for (int i = 0; i < childCount; i++)
+            {
+                SetLayerRecursive(t.GetChild(i), layer);
+            }
+        }
+
+        private static void EnsureBucketReflection()
+        {
+            if (_bucketReflectionReady) return;
+            _bucketReflectionReady = true;
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+            _cachedBucketsField = typeof(TerrainV6ChunkRenderer).GetField("_buckets", flags);
+            Type bucketType = _cachedBucketsField?.FieldType.GetElementType();
+            if (bucketType == null) return;
+            _cachedBucketActiveCount = bucketType.GetField("ActiveCount", flags);
+            _cachedBucketMesh = bucketType.GetField("Mesh", flags);
+            _cachedBucketMaterial = bucketType.GetField("Material", flags);
+            _cachedBucketBounds = bucketType.GetField("Bounds", flags);
+            _cachedBucketShadowMode = bucketType.GetField("ShadowMode", flags);
+            _cachedBucketReceiveShadows = bucketType.GetField("ReceiveShadows", flags);
+            _cachedBucketMpb = bucketType.GetField("Mpb", flags);
+            _cachedBucketInstBuf = bucketType.GetField("InstanceBuffer", flags);
+            _cachedBucketArgsBuf = bucketType.GetField("IndirectArgsBuffer", flags);
+        }
+
+        private static void SubmitBucketsOnceForShotCamera(TerrainV6ChunkRenderer renderer, Camera shotCam, int layer)
+        {
+            if (renderer == null || shotCam == null) return;
+            EnsureBucketReflection();
+            if (_cachedBucketsField == null || _cachedBucketActiveCount == null || _cachedBucketMesh == null ||
+                _cachedBucketMaterial == null || _cachedBucketBounds == null || _cachedBucketShadowMode == null ||
+                _cachedBucketReceiveShadows == null || _cachedBucketMpb == null || _cachedBucketInstBuf == null ||
+                _cachedBucketArgsBuf == null)
+            {
+                Debug.LogError("[Showcase] TerrainV6ChunkRenderer._buckets reflection failed; cannot isolate CaptureLayer indirect draws.");
+                renderer.SubmitAllIndirectBuckets(shotCam);
+                return;
+            }
+
+            if (!(_cachedBucketsField.GetValue(renderer) is Array buckets))
+            {
+                renderer.SubmitAllIndirectBuckets(shotCam);
+                return;
+            }
+
+            for (int i = 0; i < buckets.Length; i++)
+            {
+                object b = buckets.GetValue(i);
+                if (b == null) continue;
+                int activeCount = (int)_cachedBucketActiveCount.GetValue(b);
+                if (activeCount <= 0) continue;
+                var mesh = _cachedBucketMesh.GetValue(b) as Mesh;
+                var mat = _cachedBucketMaterial.GetValue(b) as Material;
+                var instBuf = _cachedBucketInstBuf.GetValue(b) as GraphicsBuffer;
+                var argsBuf = _cachedBucketArgsBuf.GetValue(b) as GraphicsBuffer;
+                if (mesh == null || mat == null || instBuf == null || argsBuf == null) continue;
+
+                var rp = new RenderParams(mat)
+                {
+                    worldBounds = (Bounds)_cachedBucketBounds.GetValue(b),
+                    shadowCastingMode = (ShadowCastingMode)_cachedBucketShadowMode.GetValue(b),
+                    receiveShadows = (bool)_cachedBucketReceiveShadows.GetValue(b),
+                    matProps = _cachedBucketMpb.GetValue(b) as MaterialPropertyBlock,
+                    camera = shotCam,
+                    layer = layer,
+                };
+                Graphics.RenderMeshIndirect(rp, mesh, argsBuf);
+            }
         }
 
         private static float MeasureBrightBlueCenter(Texture2D tex)
