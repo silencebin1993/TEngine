@@ -164,6 +164,15 @@ public class MainToolbarDropdownSceneSelector
         "Assets/Scenes/FirstPlayableDemo.unity",
     };
 
+    // 同模块场景二级菜单分组表（key 为场景路径，value 为菜单文件夹名）。
+    // 约定：main 保持顶层原样；单场景模块暂留顶层；一旦同一模块出现多个场景，统一加入此处收进模块子菜单。
+    private static readonly Dictionary<string, string> s_sceneMenuGroups = new Dictionary<string, string>(System.StringComparer.OrdinalIgnoreCase)
+    {
+        { "Assets/GameRes/Art/ThirdParty/DAVFX/Realistic 6D Lighting Explosions/URP/Demo Scene/Realistic 6D Explosions Demo Scene.unity", "特效" },
+        { "Assets/GameRes/Art/ThirdParty/Piloto Studio/Super Realistic FX Bundle 02/Realistic Gunslinger/Realistic Gunslinger Demo.unity", "特效" },
+        { "Assets/PresentationLab/Scenes/VfxBenchmarkShowcase.unity", "特效" },
+    };
+
     private static string initScenePath = "Assets/Scenes";
     // 内容仓迁移后场景目录为 GameRes/Raw/Scenes；旧的 AssetRaw 已删除（见 CLAUDE.md 路径约束）。
     private static string defaultScenePath = "Assets/GameRes/Raw/Scenes";
@@ -206,13 +215,22 @@ public class MainToolbarDropdownSceneSelector
             ? SceneManager.GetActiveScene().path
             : EditorSceneManager.GetActiveScene().path;
         bool hasAny = false;
-        hasAny = AddScenesToMenu(m_initScenes, menu, activeScenePath, hasAny);
-        hasAny = AddScenesToMenu(m_defaultScenes, menu, activeScenePath, hasAny);
-        AddScenesToMenu(m_otherScenes, menu, activeScenePath, hasAny);
+        hasAny = AddScenesToMenu(m_initScenes, menu, activeScenePath, hasAny, allowGrouping: false);
+        hasAny = AddScenesToMenu(m_defaultScenes, menu, activeScenePath, hasAny, allowGrouping: true);
+        AddScenesToMenu(m_otherScenes, menu, activeScenePath, hasAny, allowGrouping: true);
         return menu;
     }
 
-    private static bool AddScenesToMenu(List<(string sceneName, string scenePath)> scenes, GenericMenu menu, string activeScenePath, bool needSeparator)
+    private static string GetMenuLabel(string sceneName, string scenePath)
+    {
+        if (scenePath != null && s_sceneMenuGroups.TryGetValue(scenePath, out string groupName) && !string.IsNullOrEmpty(groupName))
+        {
+            return $"{groupName}/{sceneName}";
+        }
+        return sceneName;
+    }
+
+    private static bool AddScenesToMenu(List<(string sceneName, string scenePath)> scenes, GenericMenu menu, string activeScenePath, bool needSeparator, bool allowGrouping)
     {
         if (scenes == null || scenes.Count == 0)
         {
@@ -225,7 +243,8 @@ public class MainToolbarDropdownSceneSelector
         foreach (var scene in scenes)
         {
             bool isActive = string.Equals(scene.scenePath, activeScenePath, System.StringComparison.OrdinalIgnoreCase);
-            menu.AddItem(new GUIContent(scene.sceneName), isActive, () =>
+            string label = allowGrouping ? GetMenuLabel(scene.sceneName, scene.scenePath) : scene.sceneName;
+            menu.AddItem(new GUIContent(label), isActive, () =>
             {
                 SwitchScene(scene.scenePath);
             });

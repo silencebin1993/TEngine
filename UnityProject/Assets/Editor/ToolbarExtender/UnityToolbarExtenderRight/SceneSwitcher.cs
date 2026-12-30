@@ -57,15 +57,15 @@ namespace TEngine
             // 设置按钮宽度为文本的宽度，并限制最大值
             float buttonWidth = textSize.x;
             
-            // 创建弹出菜单（拍平为一级直达列表，组间用分隔线隔开）
+            // 创建弹出菜单：main 保持顶层原样，同模块多场景收进子菜单，组间用分隔线隔开
             var menu = new GenericMenu();
             string activeScenePath = Application.isPlaying
                 ? SceneManager.GetActiveScene().path
                 : EditorSceneManager.GetActiveScene().path;
             bool hasAny = false;
-            hasAny = AddScenesToMenu(m_InitScenes, menu, activeScenePath, hasAny);
-            hasAny = AddScenesToMenu(m_DefaultScenes, menu, activeScenePath, hasAny);
-            AddScenesToMenu(m_OtherScenes, menu, activeScenePath, hasAny);
+            hasAny = AddScenesToMenu(m_InitScenes, menu, activeScenePath, hasAny, allowGrouping: false);
+            hasAny = AddScenesToMenu(m_DefaultScenes, menu, activeScenePath, hasAny, allowGrouping: true);
+            AddScenesToMenu(m_OtherScenes, menu, activeScenePath, hasAny, allowGrouping: true);
 
             // 自定义GUIStyle
             GUIStyle buttonStyle = new GUIStyle(GUI.skin.button)
@@ -80,7 +80,7 @@ namespace TEngine
             }
         }
 
-        private static bool AddScenesToMenu(List<(string sceneName, string scenePath)> scenes, GenericMenu menu, string activeScenePath, bool needSeparator)
+        private static bool AddScenesToMenu(List<(string sceneName, string scenePath)> scenes, GenericMenu menu, string activeScenePath, bool needSeparator, bool allowGrouping)
         {
             if (scenes == null || scenes.Count == 0)
             {
@@ -93,7 +93,8 @@ namespace TEngine
             foreach (var scene in scenes)
             {
                 bool isActive = string.Equals(scene.scenePath, activeScenePath, System.StringComparison.OrdinalIgnoreCase);
-                menu.AddItem(new GUIContent(scene.sceneName), isActive, () => SwitchScene(scene.scenePath));
+                string label = allowGrouping ? SceneSwitcher.GetMenuLabel(scene.sceneName, scene.scenePath) : scene.sceneName;
+                menu.AddItem(new GUIContent(label), isActive, () => SwitchScene(scene.scenePath));
             }
             return true;
         }
@@ -117,6 +118,24 @@ namespace TEngine
             "Assets/PresentationLab/Scenes/PresentationLab.unity",
             "Assets/Scenes/FirstPlayableDemo.unity",
         };
+
+        // 同模块场景二级菜单分组表（key 为场景路径，value 为菜单文件夹名）。
+        // 约定：main 保持顶层原样；单场景模块暂留顶层；一旦同一模块出现多个场景，统一加入此处收进模块子菜单。
+        private static readonly Dictionary<string, string> s_sceneMenuGroups = new Dictionary<string, string>(System.StringComparer.OrdinalIgnoreCase)
+        {
+            { "Assets/GameRes/Art/ThirdParty/DAVFX/Realistic 6D Lighting Explosions/URP/Demo Scene/Realistic 6D Explosions Demo Scene.unity", "特效" },
+            { "Assets/GameRes/Art/ThirdParty/Piloto Studio/Super Realistic FX Bundle 02/Realistic Gunslinger/Realistic Gunslinger Demo.unity", "特效" },
+            { "Assets/PresentationLab/Scenes/VfxBenchmarkShowcase.unity", "特效" },
+        };
+
+        public static string GetMenuLabel(string sceneName, string scenePath)
+        {
+            if (scenePath != null && s_sceneMenuGroups.TryGetValue(scenePath, out string groupName) && !string.IsNullOrEmpty(groupName))
+            {
+                return $"{groupName}/{sceneName}";
+            }
+            return sceneName;
+        }
 
         public static bool PromptSaveCurrentScene()
         {
