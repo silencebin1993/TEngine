@@ -1123,7 +1123,9 @@ namespace BinGames.Sim.TerrainGenV6
             float buryFrac = math.lerp(0.36f, 0.44f, ((h2 >> 21) & 0x1Fu) * (1.0f / 31.0f));
             float pivotOffsetY = -(minY + buryFrac * nomH) * sy;
             float yawRad = ((h >> 22) & 0x3FFu) * (6.2831853f / 1024.0f);
-            int childCount = 3 + (int)((h2 >> 26) % 3u); // 3..5 块清晰分距的卫星小岩
+            // ECO-R17 岩石咬合群落：至少配备 RockClusterMinChildren(2..4) 块贴身子岩（杜绝孤立单石灰土豆）
+            int minChildren = math.clamp(TerrainEcologySharedParams.Get().RockClusterMinChildren, 2, 4);
+            int childCount = math.clamp(minChildren + (int)((h2 >> 26) % 3u), minChildren, 5); // [minChildren .. 5]
 
             return new MotherSpec
             {
@@ -1156,32 +1158,34 @@ namespace BinGames.Sim.TerrainGenV6
             switch (childIdx)
             {
                 case 0:
-                    baseAng = biasAng + uAng * 0.22f;
-                    dist = math.lerp(math.max(1.45f, motherHalfW + 0.65f), math.max(2.15f, motherHalfW + 1.25f), uDist);
+                    // ECO-R17 贴身咬合子岩 1（紧贴主岩基部形成稳重石堆）
+                    baseAng = biasAng + uAng * 0.24f;
+                    dist = math.lerp(math.max(0.85f, motherHalfW * 0.72f), math.max(1.35f, motherHalfW * 1.18f), uDist);
                     break;
                 case 1:
-                    baseAng = biasAng + 1.08f + uAng * 0.20f;
-                    dist = math.lerp(math.max(1.75f, motherHalfW + 0.90f), math.max(2.60f, motherHalfW + 1.75f), uDist);
+                    // ECO-R17 贴身咬合子岩 2
+                    baseAng = biasAng + 1.48f + uAng * 0.22f;
+                    dist = math.lerp(math.max(1.00f, motherHalfW * 0.85f), math.max(1.75f, motherHalfW * 1.42f), uDist);
                     break;
                 case 2:
-                    baseAng = biasAng - 1.04f + uAng * 0.20f;
-                    dist = math.lerp(math.max(2.25f, motherHalfW + 1.35f), math.max(3.35f, motherHalfW + 2.40f), uDist);
+                    baseAng = biasAng - 1.18f + uAng * 0.22f;
+                    dist = math.lerp(math.max(1.45f, motherHalfW * 1.05f), math.max(2.35f, motherHalfW * 1.65f), uDist);
                     break;
                 case 3:
                     baseAng = biasAng + 0.36f + uAng * 0.18f;
-                    dist = math.lerp(math.max(3.05f, motherHalfW + 2.15f), math.max(4.15f, motherHalfW + 3.20f), uDist);
+                    dist = math.lerp(math.max(2.05f, motherHalfW + 1.25f), math.max(3.15f, motherHalfW + 2.10f), uDist);
                     break;
                 default:
                     baseAng = biasAng + 2.68f + uAng * 0.22f;
-                    dist = math.lerp(math.max(2.35f, motherHalfW + 1.45f), math.max(3.65f, motherHalfW + 2.75f), uDist);
+                    dist = math.lerp(math.max(2.05f, motherHalfW + 1.15f), math.max(3.35f, motherHalfW + 2.25f), uDist);
                     break;
             }
 
             math.sincos(baseAng, out float sa, out float ca);
             float2 cPos = mother.PosXZ + new float2(ca * dist, sa * dist);
 
-            // 小碎石尺寸为母岩的 0.25~0.50 倍
-            float relFrac = math.lerp(0.26f, 0.49f, ((ch >> 12) & 0x3Fu) * (1.0f / 63.0f));
+            // ECO-R17 小碎石尺寸为母岩的 0.30~0.58 倍
+            float relFrac = math.lerp(0.30f, 0.58f, ((ch >> 12) & 0x3Fu) * (1.0f / 63.0f));
             float targetW = mother.WorldWidth * relFrac;
             float baseSc = math.clamp(targetW / RiverBoulderNominalWidth, 0.28f, 0.92f);
 
@@ -1234,7 +1238,7 @@ namespace BinGames.Sim.TerrainGenV6
 
             float dxC = pt.x - planet.CoreX;
             float dzC = pt.y - planet.CoreY;
-            if (dxC * dxC + dzC * dzC < 16.0f * 16.0f) return false;
+            if (dxC * dxC + dzC * dzC < 25.0f * 25.0f) return false;
 
             // 避开废墟城镇外缘与桥渡口道路中轴
             for (int zi = 0; zi < sortedLocalZones.Length; zi++)
@@ -1256,7 +1260,15 @@ namespace BinGames.Sim.TerrainGenV6
 
             float waterDepth = TerrainV6Const.DefaultWaterLevelY - hC;
             // 避开水深处、道路与建家核心/地基区（允许落在干爽鹅卵石滩缘与自然草坡上）
-            if (waterDepth > 0.04f || rMaskC > 0.10f || padC > 0.22f) return false;
+            if (waterDepth > 0.04f || rMaskC > 0.08f || padC > 0.22f) return false;
+
+            // ECO-R17 岩石距道路中心硬净距：dist >= roadHalfW + maxMotherRadius(2.4m) + RockRoadClearanceM
+            TerrainEcologyParamsBlittable ecoRock = TerrainEcologySharedParams.Get();
+            float extraClear = math.clamp(ecoRock.RockRoadClearanceM > 0.01f ? ecoRock.RockRoadClearanceM : 0.90f, 0.50f, 2.00f);
+            TerrainV6EcologySampler.EvaluateRoadRiverContext(
+                planetSeed, in zones, in sortedLocalZones, pt.x, pt.y, -waterDepth,
+                out float roadDist, out float roadHalfW, out _, out _, out _, out _, out _);
+            if (roadDist < roadHalfW + 2.40f + extraClear) return false;
 
             const float eps = 0.75f;
             float hR = TerrainV6ContinuousField.EvaluatePointCore(
@@ -1826,7 +1838,7 @@ namespace BinGames.Sim.TerrainGenV6
 
                                 float cdx = c.PosXZ.x - Planet.CoreX;
                                 float cdz = c.PosXZ.y - Planet.CoreY;
-                                if (cdx * cdx + cdz * cdz < 14.0f * 14.0f) continue;
+                                if (cdx * cdx + cdz * cdz < 25.0f * 25.0f) continue;
 
                                 float chC = TerrainV6ContinuousField.EvaluatePointCore(
                                     in Planet, PlanetSeed, HasOceanZone, in OceanZone, in Zones, in sortedArr, in RuntimeOverrides,
@@ -1834,7 +1846,15 @@ namespace BinGames.Sim.TerrainGenV6
                                     out _, out float cRoadM, out _, out float cPadM,
                                     out byte cBiomeId, out _, out byte cOcean, out _, out _, out _);
                                 float cWaterDepth = TerrainV6Const.DefaultWaterLevelY - chC;
-                                if (cOcean != 0 || cRoadM > 0.12f || cPadM > 0.22f || cWaterDepth > 0.08f) continue;
+                                if (cOcean != 0 || cRoadM > 0.08f || cPadM > 0.22f || cWaterDepth > 0.08f) continue;
+
+                                // ECO-R17 子岩同样严格执行道路硬净距（严禁子石卡进车辙或压路面）
+                                TerrainEcologyParamsBlittable ecoChild = TerrainEcologySharedParams.Get();
+                                float childClear = math.clamp(ecoChild.RockRoadClearanceM > 0.01f ? ecoChild.RockRoadClearanceM : 0.90f, 0.50f, 2.00f);
+                                TerrainV6EcologySampler.EvaluateRoadRiverContext(
+                                    PlanetSeed, in Zones, in sortedArr, c.PosXZ.x, c.PosXZ.y, -cWaterDepth,
+                                    out float cRoadDist, out float cRoadHW, out _, out _, out _, out _, out _);
+                                if (cRoadDist < cRoadHW + c.WorldWidth * 0.50f + childClear) continue;
 
                                 const float cEps = 0.6f;
                                 float chR = TerrainV6ContinuousField.EvaluatePointCore(
@@ -2012,12 +2032,12 @@ namespace BinGames.Sim.TerrainGenV6
 
                     if (waterDepth <= -0.08f && OutScatter.Length < cap)
                     {
-                        EmitCellScatter(hx, hy, Halo, code, biomeId, flags, Hazard32[idx32], cellX, y, cellZ, slopeGrade, roadMask, roadTan, waterDepth, isOcean, forestMask, distCoreSq, h, wear);
+                        EmitCellScatter(hx, hy, Halo, code, biomeId, flags, Hazard32[idx32], cellX, y, cellZ, wx, wz, rawH, normalWS.y, slopeGrade, roadMask, roadTan, waterDepth, isOcean, forestMask, distCoreSq, h, wear);
                     }
 
                     if (OutGrass.Length < grassCap)
                     {
-                        EmitCellGrass(code, biomeId, flags, cellX, y, cellZ, wx, wz, normalWS, slopeGrade, roadMask, waterDepth, isOcean, forestMask, distCoreSq, iSeed, h, wear, in prairieMotherCenters);
+                        EmitCellGrass(code, biomeId, flags, cellX, y, cellZ, wx, wz, rawH, normalWS, slopeGrade, roadMask, waterDepth, isOcean, forestMask, distCoreSq, iSeed, h, wear, in prairieMotherCenters);
                     }
 
                     if (OutLinear.Length < linearCap)
@@ -2174,6 +2194,10 @@ namespace BinGames.Sim.TerrainGenV6
             float x,
             float y,
             float z,
+            float wx,
+            float wz,
+            float rawH,
+            float normalY,
             float slopeGrade,
             float roadMask,
             float2 roadTan,
@@ -2191,7 +2215,13 @@ namespace BinGames.Sim.TerrainGenV6
 
             if ((flags & (TacticalFlagBits.NoPropScatter | TacticalFlagBits.MainCorridor | TacticalFlagBits.LandmarkFootprint | TacticalFlagBits.ArenaFloor)) != 0) return;
             if (roadMask > 0.14f || code == TerrainCodeV6.Road || code == TerrainCodeV6.Ramp || code == TerrainCodeV6.CoverWall) return;
-            if (distCoreSq < 14f * 14f) return;
+            if (distCoreSq < 25f * 25f) return;
+
+            // ECO-R16 高山雪线绝生区与陡岩禁生硬门禁（100% 禁生灌木、藤蔓、树木与杂物）
+            TerrainEcologyParamsBlittable ecoSc = TerrainEcologySharedParams.Get();
+            float scSlopeDeg = math.degrees(math.atan(slopeGrade));
+            float scSnow = TerrainEcologyField.EstimateSceneSnowWeight01(new float2(wx, wz), rawH, normalY, in ecoSc);
+            if (TerrainEcologyField.IsInSnowOrSteepNoFloraZone(rawH, scSlopeDeg, scSnow, in ecoSc)) return;
 
             // (a) 山脊/缓坡枯黄草簇（4）或丛林坡地灌木/藤蔓（5/6）；草原/归还谷地冲刷黄土陡坡彻底清空
             if (code == TerrainCodeV6.Cliff || code == TerrainCodeV6.LowCliff)
@@ -2323,6 +2353,7 @@ namespace BinGames.Sim.TerrainGenV6
             float z,
             float wx,
             float wz,
+            float rawH,
             float3 normalWS,
             float slopeGrade,
             float roadMask,
@@ -2338,6 +2369,12 @@ namespace BinGames.Sim.TerrainGenV6
             if (distCoreSq < 6.5f * 6.5f) return;
             if ((flags & (TacticalFlagBits.NoPropScatter | TacticalFlagBits.MainCorridor | TacticalFlagBits.LandmarkFootprint | TacticalFlagBits.ArenaFloor)) != 0) return;
             if (code == TerrainCodeV6.Road || code == TerrainCodeV6.Cliff || code == TerrainCodeV6.CoverWall || roadMask > 0.30f || slopeGrade > 0.38f) return;
+
+            // ECO-R16 高山雪线绝生区硬门禁
+            TerrainEcologyParamsBlittable ecoGr = TerrainEcologySharedParams.Get();
+            float grSlopeDeg = math.degrees(math.atan(slopeGrade));
+            float grSnow = TerrainEcologyField.EstimateSceneSnowWeight01(new float2(wx, wz), rawH, normalWS.y, in ecoGr);
+            if (TerrainEcologyField.IsInSnowOrSteepNoFloraZone(rawH, grSlopeDeg, grSnow, in ecoGr)) return;
 
             bool isTemp = biomeId == BiomeIdV6.TemperateValley;
             bool isJungle = biomeId == BiomeIdV6.OvergrownJungle;
@@ -2494,9 +2531,15 @@ namespace BinGames.Sim.TerrainGenV6
             uint h,
             byte wear)
         {
-            if (distCoreSq < 15f * 15f || isOcean != 0 || waterDepth > -0.25f) return;
+            if (distCoreSq < 25f * 25f || isOcean != 0 || waterDepth > -0.25f) return;
             if ((flags & (TacticalFlagBits.NoPropScatter | TacticalFlagBits.MainCorridor | TacticalFlagBits.LandmarkFootprint | TacticalFlagBits.ArenaFloor)) != 0) return;
             if (code == TerrainCodeV6.Road || code == TerrainCodeV6.Cliff || code == TerrainCodeV6.Ramp) return;
+
+            // ECO-R16 高山雪线绝生区硬门禁（禁止任何木栅栏/矮石墙/沙袋/残骸跑上雪山或极陡岩壁）
+            TerrainEcologyParamsBlittable ecoLin = TerrainEcologySharedParams.Get();
+            float linSlopeDeg = math.degrees(math.atan(slopeGrade));
+            float linSnow = TerrainEcologyField.EstimateSceneSnowWeight01(new float2(x - OriginOffset.x, z - OriginOffset.z), rawH, normalWS.y, in ecoLin);
+            if (TerrainEcologyField.IsInSnowOrSteepNoFloraZone(rawH, linSlopeDeg, linSnow, in ecoLin)) return;
 
             uint roll = (h >> 12) & 0xFFu;
             bool adjRuin =

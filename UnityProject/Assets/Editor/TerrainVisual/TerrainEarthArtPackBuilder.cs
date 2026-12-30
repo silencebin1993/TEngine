@@ -218,6 +218,68 @@ namespace BinGames.Editor.TerrainVisual
             return missing.Count == 0 && bound == 6;
         }
 
+        /// <summary>
+        /// 五期非草非水构图专项轻量同步：仅绑定 4 个既有故事点缀 FBX 与材质到 planet_earth_eco_pack.asset，
+        /// 并迁移校验 planet_earth_ecology_profile.asset 新增 18 项构图参数（绝不覆写草浪与水体已调参数）。
+        /// </summary>
+        public static string SyncCompositionStoryAssetsOnly()
+        {
+            SyncCompositionStoryAssetsOnly(out string summary);
+            Debug.Log(summary);
+            return summary;
+        }
+
+        public static bool SyncCompositionStoryAssetsOnly(out string summary)
+        {
+            var ecoPack = AssetDatabase.LoadAssetAtPath<PlanetEcoPackV6>(PlanetEcoPackV6.DefaultAssetPath);
+            if (ecoPack == null)
+            {
+                summary = $"[TerrainEarthArtPackBuilder.SyncCompositionStoryAssetsOnly] FAIL | 未找到 {PlanetEcoPackV6.DefaultAssetPath}";
+                return false;
+            }
+
+            var artPack = AssetDatabase.LoadAssetAtPath<PlanetArtPack>(ArtPackPath);
+            Material storyMat = artPack != null ? artPack.PropIndirectMaterial : ecoPack.SharedRockPropMaterial;
+            if (storyMat == null)
+            {
+                storyMat = AssetDatabase.LoadAssetAtPath<Material>(EarthRoot + "/ter_earth_prop_indirect_mat.mat");
+            }
+
+            ecoPack.SharedStoryPropMaterial = storyMat;
+            ecoPack.StoryWoodFenceMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_wood_frame.fbx" });
+            ecoPack.StoryStoneWallMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_stone_wall.fbx" });
+            ecoPack.StorySignpostMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_tilted_lamp.fbx" });
+            ecoPack.StoryBridgeBollardMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_road_barrier.fbx" });
+            EditorUtility.SetDirty(ecoPack);
+            AssetDatabase.SaveAssetIfDirty(ecoPack);
+
+            var ecoProfile = AssetDatabase.LoadAssetAtPath<TerrainEcologyProfile>(TerrainEcologyProfile.DefaultAssetPath);
+            bool profileUpdated = false;
+            if (ecoProfile != null)
+            {
+                bool needsInit = ecoProfile.SnowlineNoFloraY <= 0.001f && ecoProfile.OpenMeadowWhitespaceRatio <= 0.001f;
+                if (needsInit || string.IsNullOrWhiteSpace(ecoProfile.CompositionStyleLabel))
+                {
+                    ecoProfile.ApplyCompositionStyle(TerrainCompositionStyleVisualPreset.StylizedOrganizedSemiReal);
+                    profileUpdated = true;
+                }
+                ecoProfile.ClampAll();
+                if (profileUpdated)
+                {
+                    EditorUtility.SetDirty(ecoProfile);
+                    AssetDatabase.SaveAssetIfDirty(ecoProfile);
+                }
+            }
+
+            int bound = (ecoPack.StoryWoodFenceMesh != null ? 1 : 0)
+                        + (ecoPack.StoryStoneWallMesh != null ? 1 : 0)
+                        + (ecoPack.StorySignpostMesh != null ? 1 : 0)
+                        + (ecoPack.StoryBridgeBollardMesh != null ? 1 : 0);
+            summary = $"[TerrainEarthArtPackBuilder.SyncCompositionStoryAssetsOnly] {(bound == 4 && storyMat != null ? "PASS" : "WARN")} | " +
+                      $"storyBound={bound}/4 | storyMat={(storyMat != null ? storyMat.name : "NULL")} | profileUpdated={profileUpdated}";
+            return bound == 4 && storyMat != null;
+        }
+
         private static bool IsGrassFbxPath(string path)
         {
             if (string.IsNullOrEmpty(path)) return false;
@@ -844,6 +906,13 @@ namespace BinGames.Editor.TerrainVisual
             for (int i = 0; i < cliffMeshes.Length; i++) if (cliffMeshes[i] != null) motherList.Add(cliffMeshes[i]);
             if (heroMeshes.Length > 7 && heroMeshes[7] != null) motherList.Add(heroMeshes[7]);
             ecoPack.MotherBoulderMeshes = motherList.ToArray();
+
+            // ECO-R19 路弯/桥头/坡缘故事引导点缀（直接复用既有 Props/ FBX，0 新增资产）
+            ecoPack.SharedStoryPropMaterial = propMat;
+            ecoPack.StoryWoodFenceMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_wood_frame.fbx" });
+            ecoPack.StoryStoneWallMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_stone_wall.fbx" });
+            ecoPack.StorySignpostMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_tilted_lamp.fbx" });
+            ecoPack.StoryBridgeBollardMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_road_barrier.fbx" });
             EditorUtility.SetDirty(ecoPack);
 
             AssetDatabase.SaveAssets();

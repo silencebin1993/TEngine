@@ -405,17 +405,24 @@ namespace BinGames.Sim.TerrainGenV6
                         }
                     }
 
-                    // ── 层 3: 近岸与浅滩密集挺水植物（HAND -0.22..+0.95m；严守浅滩/岸缘/砾石洲缓边与古河槽，绝不刷进急流主航道中央！）──
+                    // ── 层 3: ECO-R18 河岸挺水植物成簇聚团与透气留白（仅 35%~45% 岸段聚团，留出 55%~65% 干净卵石/湿砂岸线，簇内边矮心高）──
                     bool inFastMainChannel = handM < -0.02f && flowSpeed01 > 0.52f;
                     bool tooDeepForFastFlow = handM < -0.10f && flowSpeed01 > 0.38f;
-                    if (!inFastMainChannel && !tooDeepForFastFlow && handM >= -0.22f && handM <= 0.95f && slopeDeg < 29.0f)
+                    if (!inFastMainChannel && !tooDeepForFastFlow && handM >= -0.22f && handM <= 0.95f && slopeDeg < 29.0f && hC < Eco.SnowlineNoFloraY)
                     {
-                        // 外弯冲刷崖脚刻意稀疏留白，内弯缓岸与古河槽 3~5 倍加密
-                        float cutbankSuppress = (gentleSide01 < 0.30f && slopeDeg > 16.0f && handM > -0.02f) ? 0.16f : 1.0f;
+                        if (!TerrainEcologyField.EvaluateRiparianClusterGate(
+                                iSeed, new float2(wx, wz), flowDir, paleo01, gentleSide01, stagnation01, in Eco, out float clumpCore01))
+                        {
+                            continue;
+                        }
+                        // 外弯冲刷崖脚刻意稀疏留白，内弯缓岸与古河槽自然成簇
+                        float cutbankSuppress = (gentleSide01 < 0.30f && slopeDeg > 16.0f && handM > -0.02f) ? 0.18f : 1.0f;
                         float slopeFade = 1.0f - FastNoiseLite.Smoothstep(20.0f, 29.0f, slopeDeg);
                         float edgeEnvelope = FastNoiseLite.Smoothstep(-0.23f, -0.06f, handM) * (1.0f - FastNoiseLite.Smoothstep(0.55f, 0.95f, handM));
-                        float clumpGate = FastNoiseLite.Smoothstep(0.20f, 0.62f, patchMask);
-                        float baseProb = math.max(edgeEnvelope * clumpGate, paleo01 * 0.72f) * slopeFade * cutbankSuppress * math.min(densityMult * 0.92f, 1.35f);
+                        float clumpGate = math.lerp(0.62f, 1.00f, clumpCore01);
+                        float baseProb = math.max(edgeEnvelope * clumpGate, paleo01 * 0.65f) * slopeFade * cutbankSuppress * math.min(densityMult * 0.92f, 1.35f);
+                        // 群内高度阶梯：边缘缩至 0.56~0.75x，中心保持 1.00~1.22x，绝不齐平一刀齐
+                        float tierHeightMult = math.lerp(0.58f, 1.18f, clumpCore01);
 
                         if (roll01 < baseProb)
                         {
@@ -430,19 +437,19 @@ namespace BinGames.Sim.TerrainGenV6
                                 {
                                     layer = TerrainV6AquaticConst.LayerTallReed;
                                     scXZ = math.lerp(0.82f, 1.32f, (colorSeed & 0x0Fu) / 15.0f);
-                                    scY = math.lerp(0.90f, 1.48f, ((colorSeed >> 4) & 0x0Fu) / 15.0f);
+                                    scY = math.lerp(0.88f, 1.38f, ((colorSeed >> 4) & 0x0Fu) / 15.0f) * tierHeightMult;
                                 }
                                 else if (spRoll < 0.80f && flowSpeed01 < 0.45f && cCattail < OutCattail.Length)
                                 {
                                     layer = TerrainV6AquaticConst.LayerCattail;
                                     scXZ = math.lerp(0.78f, 1.24f, (colorSeed & 0x0Fu) / 15.0f);
-                                    scY = math.lerp(0.88f, 1.38f, ((colorSeed >> 4) & 0x0Fu) / 15.0f);
+                                    scY = math.lerp(0.86f, 1.30f, ((colorSeed >> 4) & 0x0Fu) / 15.0f) * tierHeightMult;
                                 }
                                 else if (cSedge < OutSedge.Length)
                                 {
                                     layer = TerrainV6AquaticConst.LayerRiparianSedge;
                                     scXZ = math.lerp(0.88f, 1.36f, (colorSeed & 0x0Fu) / 15.0f);
-                                    scY = math.lerp(0.86f, 1.30f, ((colorSeed >> 4) & 0x0Fu) / 15.0f);
+                                    scY = math.lerp(0.84f, 1.24f, ((colorSeed >> 4) & 0x0Fu) / 15.0f) * tierHeightMult;
                                 }
                                 else continue;
                             }
@@ -452,19 +459,19 @@ namespace BinGames.Sim.TerrainGenV6
                                 {
                                     layer = TerrainV6AquaticConst.LayerTallReed;
                                     scXZ = math.lerp(0.78f, 1.22f, (colorSeed & 0x0Fu) / 15.0f);
-                                    scY = math.lerp(0.82f, 1.32f, ((colorSeed >> 4) & 0x0Fu) / 15.0f);
+                                    scY = math.lerp(0.80f, 1.26f, ((colorSeed >> 4) & 0x0Fu) / 15.0f) * tierHeightMult;
                                 }
                                 else if (spRoll < 0.36f && (paleo01 > 0.20f || handM < 0.32f) && cCattail < OutCattail.Length)
                                 {
                                     layer = TerrainV6AquaticConst.LayerCattail;
                                     scXZ = math.lerp(0.78f, 1.18f, (colorSeed & 0x0Fu) / 15.0f);
-                                    scY = math.lerp(0.82f, 1.26f, ((colorSeed >> 4) & 0x0Fu) / 15.0f);
+                                    scY = math.lerp(0.80f, 1.22f, ((colorSeed >> 4) & 0x0Fu) / 15.0f) * tierHeightMult;
                                 }
                                 else if (cSedge < OutSedge.Length)
                                 {
                                     layer = TerrainV6AquaticConst.LayerRiparianSedge;
                                     scXZ = math.lerp(0.85f, 1.38f, (colorSeed & 0x0Fu) / 15.0f);
-                                    scY = math.lerp(0.82f, 1.34f, ((colorSeed >> 4) & 0x0Fu) / 15.0f);
+                                    scY = math.lerp(0.80f, 1.28f, ((colorSeed >> 4) & 0x0Fu) / 15.0f) * tierHeightMult;
                                 }
                                 else continue;
                             }

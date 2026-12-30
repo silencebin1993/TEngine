@@ -837,7 +837,10 @@ namespace BinGames.Sim.TerrainGenV6
             if (isOcean) biome = planet.OceanBiomeId;
 
             // 扫描本地已排序 Zone：区分连续生态权重、领地柔化、城镇、地基、水域、弯曲道路
-            float patchStartEnv = TerrainV6FastNoise.QuinticSmoothstep(12.0f, 26.0f, distCore) * landMask;
+            // ECO-R17 消除开局 R12~R26 正圆发白大秃盘（纯视觉草甸权重 patchStartEnv 采用柔和域扭曲破正圆，绝不改动高度场 corePadMask / plainH / TerrainCodeV6）
+            float coreWarpN = TerrainV6FastNoise.OpenSimplex2S(seed ^ 0x434F5245, wx * 0.12f, wz * 0.12f) * 3.8f
+                            + TerrainV6FastNoise.OpenSimplex2S(seed ^ 0x434F5232, wx * 0.31f, wz * 0.31f) * 1.6f;
+            float patchStartEnv = TerrainV6FastNoise.QuinticSmoothstep(4.5f, 14.5f, distCore + coreWarpN) * landMask;
             float patchJungleW = 0f;
             float patchMeadowW = 0f;
             float patchDesertW = 0f;
@@ -1617,7 +1620,11 @@ namespace BinGames.Sim.TerrainGenV6
             if (planet.HasOcean != 0 && biome == BiomeIdV6.ReturnValley && visualMeadowW < 0.96f)
             {
                 float outerDesertFade = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(175.0f, 205.0f, distCore);
-                float returnValleyBase = (1.0f - suppressLush) * (1.0f - jungleW) * (1.0f - corePadMask * 0.92f) * landMask * outerDesertFade;
+                // ECO-R17 消除开局核心周围正圆草甸秃环：仅视觉 visualMeadowW 采用域扭曲柔和边界，不动高度场 corePadMask / plainH
+                float coreVisWarp = TerrainV6FastNoise.OpenSimplex2S(seed ^ 0x434F5245, wx * 0.14f, wz * 0.14f) * 4.5f
+                                  + TerrainV6FastNoise.OpenSimplex2S(seed ^ 0x43525032, wx * 0.31f + 9.3f, wz * 0.31f - 5.1f) * 2.2f;
+                float coreVisSuppress = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(6.0f, 16.5f, distCore + coreVisWarp);
+                float returnValleyBase = (1.0f - suppressLush) * (1.0f - jungleW) * (1.0f - coreVisSuppress * 0.85f) * landMask * outerDesertFade;
                 if (returnValleyBase > 0.005f)
                 {
                     float organicValleyNoise = TerrainV6FastNoise.OpenSimplex2S(seed ^ 0x56414C4C, wx * 0.032f, wz * 0.032f) * 0.5f + 0.5f;

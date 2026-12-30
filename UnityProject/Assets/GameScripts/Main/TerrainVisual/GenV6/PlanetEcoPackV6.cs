@@ -153,6 +153,13 @@ namespace BinGames.TerrainVisual.GenV6
         public Mesh CobbleClusterFineMesh;
         public Mesh[] MotherBoulderMeshes = Array.Empty<Mesh>();
 
+        [Header("路弯/桥头/坡缘故事引导点缀（ECO-R19，缺省安全降级）")]
+        public Material SharedStoryPropMaterial;
+        public Mesh StoryWoodFenceMesh;
+        public Mesh StoryStoneWallMesh;
+        public Mesh StorySignpostMesh;
+        public Mesh StoryBridgeBollardMesh;
+
         public TreeSpeciesVisualSlot GetTreeSlot(int speciesIndex)
         {
             switch (speciesIndex)

@@ -21,6 +21,19 @@ namespace BinGames.Sim.TerrainGenV6
         public byte WearSeed;
     }
 
+    /// <summary>
+    /// ECO-R19：路弯/岔口/桥头/废墟缘/坡顶视野口 5 类锚点故事引导摆件描述（0 挡路、低矮、断续、<3%）。
+    /// </summary>
+    public struct EcoStoryPropPlacement
+    {
+        public float3 PositionWS;
+        public float YawDeg;
+        public float ScaleXZ;
+        public float ScaleY;
+        public byte StoryKind; // 0=WoodFence, 1=StoneWall, 2=Signpost, 3=BridgeBollard
+        public byte WearSeed;
+    }
+
     public static class TerrainV6EcologySampler
     {
         private const float WaterY = TerrainV6Const.DefaultWaterLevelY;
@@ -244,11 +257,17 @@ namespace BinGames.Sim.TerrainGenV6
                         out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
                     float windExpC = TerrainEcologyField.EvaluateWindExposureFromSamples(hC, hUp25, hUp65);
 
-                    // 核化概率评分（ECO-R05）
+                    // 核化概率评分（ECO-R05 + ECO-R13 视觉留白与 5 类天然边缘聚拢锚点）
+                    float roadEdgeProxC = 1.0f - FastNoiseLite.Smoothstep(roadHalfWC + 2.8f, roadHalfWC + 14.0f, roadDistC);
+                    float edgeSignalC = math.saturate(math.max(
+                        math.max(riverProxC, paleoC),
+                        math.max(roadEdgeProxC * 0.85f, math.saturate((slopeDegC - 8.0f) / 14.0f) * 0.72f)));
+                    float whitespaceKeepC = TerrainEcologyField.EvaluateCompositionWhitespaceGate(seed, new float2(cx, cz), edgeSignalC, in eco);
                     float nucScore = FastNoiseLite.Smoothstep(0.22f, 0.52f, soilC)
                                      * FastNoiseLite.Smoothstep(27.5f, 11.0f, slopeDegC)
                                      * (0.58f + 0.42f * (1.0f - windExpC))
-                                     * (0.65f + 0.35f * math.saturate(-planCurvC + 0.4f));
+                                     * (0.65f + 0.35f * math.saturate(-planCurvC + 0.4f))
+                                     * math.lerp(0.42f, 1.24f, whitespaceKeepC);
                     if (riverProxC > 0.35f && handC < 2.2f) nucScore = math.max(nucScore, 0.78f * eco.RiparianWillowWeight);
                     if (nucScore * eco.CopseDensityScale < 0.24f) continue;
 
@@ -355,6 +374,9 @@ namespace BinGames.Sim.TerrainGenV6
 
                         TerrainEcologyField.ComputeSlopeAndAspect(nrmT, out float slopeDegT, out float slopeGradeT, out float aspectT);
                         if (slopeDegT > 29.0f) continue;
+                        // ECO-R16 高山雪线绝生区硬门禁（任何树木禁止越过雪线或立于极陡裸岩）
+                        float snowWT = TerrainEcologyField.EstimateSceneSnowWeight01(new float2(tx, tz), hT, nrmT.y, in eco);
+                        if (TerrainEcologyField.IsInSnowOrSteepNoFloraZone(hT, slopeDegT, snowWT, in eco)) continue;
 
                         float roadEdgeProx = 1.0f - FastNoiseLite.Smoothstep(roadHalfWT + 3.2f, roadHalfWT + 12.0f, roadDistT);
                         float twiT = TerrainEcologyField.EvaluateTwi01(handT, slopeGradeT, planCurvT, paleoT, macroMoistC);
@@ -387,26 +409,46 @@ namespace BinGames.Sim.TerrainGenV6
 
                         TerrainEcologyField.GetSpeciesBaseTraits(species, out float baseCanopyR, out float lightAtten);
 
-                        // 龄级缩放：核心橡树雄伟高大 (1.10..1.38x)，外圈幼树保修长树干 (scaleXZ>=0.62, scaleY>=0.74)，彻底根治“埋干绿西兰花球”
+                        // ECO-R14 树林 1:2:4 三级阶梯（主树 1.05~1.30x / 次树 0.68~0.92x / 外圈幼树 0.48~0.66x，修长树干）
+                        float tierSpread = math.clamp(eco.ForestTierHeightSpread > 0.01f ? eco.ForestTierHeightSpread : 0.24f, 0.10f, 0.40f);
                         float scaleXZ;
                         float scaleY;
                         if (cohort == 0)
                         {
-                            float oakBonus = species == EcoTreeSpecies.PrairieOak ? 1.12f : 1.00f;
-                            scaleXZ = math.lerp(1.00f, 1.26f, u2) * oakBonus;
-                            scaleY = scaleXZ * math.lerp(0.96f, 1.10f, u1);
+                            float oakBonus = species == EcoTreeSpecies.PrairieOak ? 1.08f : 1.00f;
+                            scaleXZ = math.lerp(1.02f, 1.24f, u2) * oakBonus;
+                            scaleY = math.clamp(scaleXZ * math.lerp(1.00f, 1.12f + tierSpread * 0.25f, u1), 1.05f, 1.38f);
                         }
                         else if (cohort == 1)
                         {
-                            scaleXZ = math.lerp(0.76f, 0.96f, u2);
-                            scaleY = scaleXZ * math.lerp(0.98f, 1.12f, u1);
+                            scaleXZ = math.lerp(0.68f, 0.90f, u2);
+                            scaleY = math.clamp(scaleXZ * math.lerp(0.96f, 1.08f, u1), 0.66f, 0.96f);
                         }
                         else
                         {
-                            float sMin = math.clamp(math.max(0.62f, eco.SaplingOuterScale * 1.18f), 0.60f, 0.78f);
-                            float sMax = math.clamp(sMin + 0.16f, sMin + 0.08f, 0.88f);
+                            float sMin = math.clamp(math.max(0.48f, eco.SaplingOuterScale * 1.06f), 0.46f, 0.60f);
+                            float sMax = math.clamp(sMin + 0.16f, sMin + 0.08f, 0.68f);
                             scaleXZ = math.lerp(sMin, sMax, u2);
-                            scaleY = math.max(0.74f, scaleXZ * 1.16f);
+                            scaleY = math.clamp(scaleXZ * 1.12f, 0.50f, 0.72f);
+                        }
+
+                        // ECO-R14 同级相邻树高度差硬保障（|h_i - h_j| / max >= 18%，彻底打破等高克隆树干墙）
+                        float minRelDiff = math.max(0.18f, tierSpread * 0.78f);
+                        for (int ai = 0; ai < cellAccepted.Length; ai++)
+                        {
+                            EcoTreeInstance other = cellAccepted[ai];
+                            if (other.DeadwoodKind != (byte)EcoDeadwoodKind.Alive || other.AgeCohort != cohort) continue;
+                            if (math.lengthsq(new float2(tx, tz) - other.PosXZ) > 14.0f * 14.0f) continue;
+                            float hi = math.max(scaleY, other.ScaleY);
+                            float relDiff = math.abs(scaleY - other.ScaleY) / math.max(hi, 1e-4f);
+                            if (relDiff < minRelDiff)
+                            {
+                                bool pushDown = ((ti + ai) & 1) == 0;
+                                float altY = pushDown
+                                    ? other.ScaleY * (1.0f - minRelDiff - 0.03f)
+                                    : other.ScaleY * (1.0f + minRelDiff + 0.03f);
+                                scaleY = math.clamp(altY, cohort == 0 ? 0.92f : (cohort == 1 ? 0.60f : 0.44f), cohort == 0 ? 1.42f : (cohort == 1 ? 1.02f : 0.76f));
+                            }
                         }
 
                         float effCanopyR = baseCanopyR * scaleXZ;
@@ -564,6 +606,9 @@ namespace BinGames.Sim.TerrainGenV6
                 (int)math.ceil(maxX + padM + 6f),
                 (int)math.ceil(maxZ + padM + 6f),
                 ref localZones);
+            NativeArray<int> sortedLocalArr = localZones.AsArray();
+            TerrainEcologyParamsBlittable eco = TerrainEcologySharedParams.Get();
+            float roadExtraClearM = math.clamp(eco.RockRoadClearanceM > 0.01f ? eco.RockRoadClearanceM : 0.90f, 0.50f, 2.00f);
 
             for (int gz = gz0; gz <= gz1; gz++)
             {
@@ -582,7 +627,7 @@ namespace BinGames.Sim.TerrainGenV6
                         if (planet.StartGuaranteeEnabled != 0 && (dxCore * dxCore + dzCore * dzCore) < 28.0f * 28.0f) continue;
 
                         float mH = TerrainV6ContinuousField.EvaluatePointCore(
-                            in planet, planetSeed, hasOceanZone, in oceanZone, in zones, localZones.AsArray(), in runtimeOverrides,
+                            in planet, planetSeed, hasOceanZone, in oceanZone, in zones, sortedLocalArr, in runtimeOverrides,
                             mx, mz,
                             out _, out float mRoad, out _, out float mPad, out byte mBiome, out _, out byte mOcean,
                             out _, out float mMeadow, out _);
@@ -592,8 +637,14 @@ namespace BinGames.Sim.TerrainGenV6
                         float mWaterDepth = WaterY - mH;
                         if (mWaterDepth > -0.10f) continue;
 
-                        float hR = TerrainV6ContinuousField.EvaluatePointCore(in planet, planetSeed, hasOceanZone, in oceanZone, in zones, localZones.AsArray(), in runtimeOverrides, mx + 1.0f, mz, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
-                        float hU = TerrainV6ContinuousField.EvaluatePointCore(in planet, planetSeed, hasOceanZone, in oceanZone, in zones, localZones.AsArray(), in runtimeOverrides, mx, mz + 1.0f, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
+                        // ECO-R17 道路硬净距：母岩距道路中心 >= roadHalfW + rockRadius + RockRoadClearanceM
+                        float mRadius = m.WorldWidth * 0.50f;
+                        EvaluateRoadRiverContext(planetSeed, in zones, in sortedLocalArr, mx, mz, mH - WaterY,
+                            out float mRoadDist, out float mRoadHalfW, out _, out _, out _, out _, out _);
+                        if (mRoadDist < mRoadHalfW + mRadius + roadExtraClearM) continue;
+
+                        float hR = TerrainV6ContinuousField.EvaluatePointCore(in planet, planetSeed, hasOceanZone, in oceanZone, in zones, sortedLocalArr, in runtimeOverrides, mx + 1.0f, mz, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
+                        float hU = TerrainV6ContinuousField.EvaluatePointCore(in planet, planetSeed, hasOceanZone, in oceanZone, in zones, sortedLocalArr, in runtimeOverrides, mx, mz + 1.0f, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
                         float2 grad = new float2(hR - mH, hU - mH);
                         float slopeG = math.length(grad);
                         if (slopeG > 0.62f) continue;
@@ -602,7 +653,7 @@ namespace BinGames.Sim.TerrainGenV6
                         {
                             PosXZ = m.PosXZ,
                             GroundY = mH,
-                            RadiusM = m.WorldWidth * 0.50f,
+                            RadiusM = mRadius,
                             DownslopeDir = math.normalizesafe(-grad, new float2(1f, 0f)),
                             WearSeed = (byte)((m.Hash >> 16) & 0xFFu),
                         });
@@ -943,6 +994,220 @@ namespace BinGames.Sim.TerrainGenV6
             runScaleY.Dispose();
             runCurv.Dispose();
             runShoulderH.Dispose();
+            localZones.Dispose();
+        }
+
+        /// <summary>
+        /// ECO-R19：严格限定于 5 类天然/人文锚点（大路弯外侧、岔路口外缘、跨河渡口/桥头、废墟镇边缘路侧、坡顶视野口），
+        /// 断续摆放残破木栅栏、低矮石墙、风化路标与桥头矮墩（退让路缘 0.6~1.8m、单段 <=6m、全图 <3%、严禁入雪线或挡路）。
+        /// </summary>
+        public static void CollectDeterministicRoadsideStoryPropsForRegion(
+            in PlanetGenConfigBlittable planet,
+            uint planetSeed,
+            int hasOceanZone,
+            in MacroZoneV6 oceanZone,
+            in NativeArray<MacroZoneV6> zones,
+            in NativeHashMap<long, int2> bucketRanges,
+            in NativeArray<int> bucketZoneIndices,
+            in NativeArray<BiomeOverrideZone> runtimeOverrides,
+            in TerrainEcologyParamsBlittable eco,
+            float minX,
+            float minZ,
+            float maxX,
+            float maxZ,
+            ref NativeList<EcoStoryPropPlacement> outProps)
+        {
+            outProps.Clear();
+            float density = math.clamp(eco.RoadsideStoryDensity, 0.0f, 1.50f);
+            if (density <= 0.01f) return;
+
+            var localZones = new NativeList<int>(40, Allocator.Temp);
+            TerrainV6ContinuousField.CollectRegionZonesSorted(
+                in zones, in bucketRanges, in bucketZoneIndices,
+                (int)math.floor(minX - 24f),
+                (int)math.floor(minZ - 24f),
+                (int)math.ceil(maxX + 24f),
+                (int)math.ceil(maxZ + 24f),
+                ref localZones);
+            NativeArray<int> sortedArr = localZones.AsArray();
+
+            int roadCount = 0;
+            for (int zi = 0; zi < sortedArr.Length; zi++)
+            {
+                if (zones[sortedArr[zi]].Kind == MacroZoneKind.RoadCorridor) roadCount++;
+            }
+            if (roadCount == 0)
+            {
+                localZones.Dispose();
+                return;
+            }
+
+            float triggerProbScale = math.clamp(0.55f * density, 0.0f, 0.85f);
+            const int maxPerRegion = 16;
+
+            for (int zi = 0; zi < sortedArr.Length && outProps.Length < maxPerRegion; zi++)
+            {
+                MacroZoneV6 z = zones[sortedArr[zi]];
+                if (z.Kind != MacroZoneKind.RoadCorridor) continue;
+
+                float2 a = new float2(z.Ax, z.Ay);
+                float2 b = new float2(z.Bx, z.By);
+                float segLen = math.length(b - a);
+                if (segLen < 3.5f) continue;
+
+                float2 segDir = (b - a) / segLen;
+                float2 leftPerp = new float2(-segDir.y, segDir.x);
+                float2 mid = (a + b) * 0.5f;
+                if (mid.x < minX - 6f || mid.x > maxX + 6f || mid.y < minZ - 6f || mid.y > maxZ + 6f) continue;
+
+                bool isRural = z.Radius <= 2;
+                float roadHalfW = isRural ? math.max(1.85f, z.Radius - 0.15f) : math.max(2.5f, (float)z.Radius);
+
+                // 判断是否命中 5 类锚点之一
+                bool isCurve = false;
+                float curveOutSide = 1.0f;
+                bool isJunction = false;
+                int adjCount = 0;
+                bool isNearTown = false;
+                for (int zj = 0; zj < sortedArr.Length; zj++)
+                {
+                    if (zj == zi) continue;
+                    MacroZoneV6 nz = zones[sortedArr[zj]];
+                    if (nz.Kind == MacroZoneKind.RoadCorridor)
+                    {
+                        float2 na = new float2(nz.Ax, nz.Ay);
+                        float2 nb = new float2(nz.Bx, nz.By);
+                        float nLen = math.length(nb - na);
+                        if (nLen < 1.0f) continue;
+                        bool connectsEnd = math.distancesq(b, na) < 9.0f || math.distancesq(a, nb) < 9.0f ||
+                                           math.distancesq(b, nb) < 9.0f || math.distancesq(a, na) < 9.0f;
+                        if (!connectsEnd) continue;
+                        adjCount++;
+                        float2 nDir = (nb - na) / nLen;
+                        if (math.dot(nDir, segDir) < 0f) nDir = -nDir;
+                        float dotAng = math.clamp(math.dot(segDir, nDir), -1.0f, 1.0f);
+                        if (dotAng < 0.978f) // 折角 > ~12° 判定为大路弯
+                        {
+                            isCurve = true;
+                            float crossZ = segDir.x * nDir.y - segDir.y * nDir.x;
+                            curveOutSide = crossZ >= 0f ? -1.0f : 1.0f;
+                        }
+                    }
+                    else if (nz.Kind == MacroZoneKind.RuinTownBounds)
+                    {
+                        float dt = math.length(mid - new float2(nz.Ax, nz.Ay));
+                        if (dt >= nz.OuterRadius - 4.0f && dt <= nz.OuterRadius + 18.0f) isNearTown = true;
+                    }
+                }
+                if (adjCount >= 3) isJunction = true;
+
+                float midH = TerrainV6ContinuousField.EvaluatePointCore(
+                    in planet, planetSeed, hasOceanZone, in oceanZone, in zones, in sortedArr, in runtimeOverrides,
+                    mid.x, mid.y, out _, out _, out _, out _, out _, out _, out byte midOc, out _, out _, out _);
+                if (midOc != 0) continue;
+
+                EvaluateRoadRiverContext(planetSeed, in zones, in sortedArr, mid.x, mid.y, midH - WaterY,
+                    out _, out _, out _, out _, out float riverProx, out _, out _);
+                bool isBridgeHead = riverProx > 0.32f && midH > WaterY + 0.12f;
+
+                // 坡顶视野口判定
+                float hAhead = TerrainV6ContinuousField.EvaluatePointCore(
+                    in planet, planetSeed, hasOceanZone, in oceanZone, in zones, in sortedArr, in runtimeOverrides,
+                    mid.x + segDir.x * 6.0f, mid.y + segDir.y * 6.0f, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
+                float hBack = TerrainV6ContinuousField.EvaluatePointCore(
+                    in planet, planetSeed, hasOceanZone, in oceanZone, in zones, in sortedArr, in runtimeOverrides,
+                    mid.x - segDir.x * 6.0f, mid.y - segDir.y * 6.0f, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
+                bool isCrestVista = (midH - hAhead > 0.45f) && (midH - hBack > 0.25f);
+
+                if (!isCurve && !isJunction && !isBridgeHead && !isNearTown && !isCrestVista) continue;
+
+                // 严禁使用局部 sortedArr 索引 zi 参与哈希（否则大区域查询与 32m 单瓦片渲染结果不一致！）
+                uint h = FastNoiseLite.HashUint(
+                    unchecked((uint)z.Ax * 73856093u ^ (uint)z.Bx * 19349663u),
+                    unchecked((uint)z.Ay * 83492791u ^ (uint)z.By * 2654435761u),
+                    0x53544F52u,
+                    planetSeed);
+                float roll = (h & 0xFFu) * (1.0f / 255.0f);
+                float anchorMult = isBridgeHead ? 1.35f : (isJunction ? 1.25f : (isCurve ? 1.05f : 0.85f));
+                if (roll > math.min(0.92f, triggerProbScale * anchorMult)) continue;
+
+                // 选择外侧并严格退让 roadHalfW + [0.75..1.65m]，绝不侵入车辙与路面
+                float sideSign = isCurve ? curveOutSide : (((h >> 8) & 1u) == 0u ? 1.0f : -1.0f);
+                float setback = roadHalfW + math.lerp(0.75f, 1.65f, ((h >> 9) & 0x1Fu) * (1.0f / 31.0f));
+                float2 basePt = mid + leftPerp * (sideSign * setback);
+                if (basePt.x < minX || basePt.x >= maxX || basePt.y < minZ || basePt.y >= maxZ) continue;
+
+                // 开局 R25m 核心绝不清障干扰
+                float dxC = basePt.x - planet.CoreX;
+                float dzC = basePt.y - planet.CoreY;
+                if (planet.StartGuaranteeEnabled != 0 && (dxC * dxC + dzC * dzC) < 25.0f * 25.0f) continue;
+
+                // 精确校验最终点位距离任何路段均 >= roadHalfW + 0.65m（防弯道内插撞另一条路）
+                float pH = EvaluateWithNormalAndCurv(
+                    in planet, planetSeed, hasOceanZone, in oceanZone, in zones, in sortedArr, in runtimeOverrides,
+                    basePt.x, basePt.y, 0.8f, out float3 pNrm, out _, out _, out float pRoadMask, out float pPad,
+                    out _, out byte pOc, out _, out _);
+                if (pOc != 0 || pRoadMask > 0.14f || pPad > 0.25f || pH < WaterY + 0.18f) continue;
+
+                EvaluateRoadRiverContext(planetSeed, in zones, in sortedArr, basePt.x, basePt.y, pH - WaterY,
+                    out float finalRoadDist, out float finalRoadHW, out _, out _, out _, out _, out _);
+                if (finalRoadDist < finalRoadHW + 0.62f) continue;
+
+                // ECO-R16 雪线绝生硬门禁（禁止任何栅栏/路标/矮墙跑上雪山或极陡岩壁）
+                TerrainEcologyField.ComputeSlopeAndAspect(pNrm, out float pSlopeDeg, out _, out _);
+                float pSnow = TerrainEcologyField.EstimateSceneSnowWeight01(basePt, pH, pNrm.y, in eco);
+                if (TerrainEcologyField.IsInSnowOrSteepNoFloraZone(pH, pSlopeDeg, pSnow, in eco)) continue;
+
+                byte kind;
+                if (isBridgeHead) kind = (((h >> 14) & 1u) == 0u) ? (byte)3 : (byte)1; // 桥头矮墩 / 低石墙
+                else if (isJunction) kind = (byte)2; // 岔路口风化路标
+                else if (isNearTown) kind = (((h >> 15) & 1u) == 0u) ? (byte)1 : (byte)0; // 矮石墙 / 残木栅栏
+                else kind = (((h >> 16) & 3u) == 0u) ? (byte)2 : (byte)0; // 路弯/坡缘断续木栅栏或孤立路标
+
+                float roadYawDeg = math.degrees(math.atan2(segDir.x, segDir.y)) + ((((h >> 18) & 0x0Fu) * (1.0f / 15.0f)) - 0.5f) * 14.0f;
+                float sc = math.lerp(0.76f, 0.96f, ((h >> 22) & 0x0Fu) * (1.0f / 15.0f));
+                float scY = kind == 2 ? math.lerp(0.72f, 0.92f, ((h >> 26) & 0x0Fu) * (1.0f / 15.0f)) : math.lerp(0.65f, 0.88f, ((h >> 26) & 0x0Fu) * (1.0f / 15.0f));
+
+                outProps.Add(new EcoStoryPropPlacement
+                {
+                    PositionWS = new float3(basePt.x, pH - 0.08f, basePt.y),
+                    YawDeg = roadYawDeg,
+                    ScaleXZ = sc,
+                    ScaleY = scY,
+                    StoryKind = kind,
+                    WearSeed = (byte)((h >> 20) & 0xFFu),
+                });
+
+                // 单处连续长度 <= 6m：仅栅栏/矮石墙偶发第 2 节且留 ~3.4m 断续缺口
+                if ((kind == 0 || kind == 1) && isCurve && ((h >> 24) & 3u) == 1u && outProps.Length < maxPerRegion)
+                {
+                    float2 seg2 = basePt + segDir * 3.4f;
+                    if (seg2.x >= minX && seg2.x < maxX && seg2.y >= minZ && seg2.y < maxZ)
+                    {
+                        float h2 = EvaluateWithNormalAndCurv(
+                            in planet, planetSeed, hasOceanZone, in oceanZone, in zones, in sortedArr, in runtimeOverrides,
+                            seg2.x, seg2.y, 0.8f, out float3 n2, out _, out _, out float r2, out _, out _, out byte oc2, out _, out _);
+                        EvaluateRoadRiverContext(planetSeed, in zones, in sortedArr, seg2.x, seg2.y, h2 - WaterY,
+                            out float rd2, out float rhw2, out _, out _, out _, out _, out _);
+                        TerrainEcologyField.ComputeSlopeAndAspect(n2, out float sl2, out _, out _);
+                        float sn2 = TerrainEcologyField.EstimateSceneSnowWeight01(seg2, h2, n2.y, in eco);
+                        if (oc2 == 0 && r2 <= 0.14f && rd2 >= rhw2 + 0.62f && h2 >= WaterY + 0.18f &&
+                            !TerrainEcologyField.IsInSnowOrSteepNoFloraZone(h2, sl2, sn2, in eco))
+                        {
+                            outProps.Add(new EcoStoryPropPlacement
+                            {
+                                PositionWS = new float3(seg2.x, h2 - 0.10f, seg2.y),
+                                YawDeg = roadYawDeg + 8.0f,
+                                ScaleXZ = sc * 0.90f,
+                                ScaleY = scY * 0.85f,
+                                StoryKind = kind,
+                                WearSeed = (byte)(h & 0xFFu),
+                            });
+                        }
+                    }
+                }
+            }
+
             localZones.Dispose();
         }
 

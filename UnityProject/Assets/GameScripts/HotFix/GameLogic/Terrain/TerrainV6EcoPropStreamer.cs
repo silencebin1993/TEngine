@@ -169,6 +169,10 @@ namespace GameLogic.Terrain
                 Slots[22] = new TerrainPropInstance[TerrainV6EcoPropConst.CapCragPerTile];
                 Slots[23] = new TerrainPropInstance[TerrainV6EcoPropConst.CapCragPerTile];
                 Slots[24] = new TerrainPropInstance[TerrainV6EcoPropConst.CapCragPerTile];
+                Slots[25] = new TerrainPropInstance[TerrainV6EcoPropConst.CapStoryPropPerTile];
+                Slots[26] = new TerrainPropInstance[TerrainV6EcoPropConst.CapStoryPropPerTile];
+                Slots[27] = new TerrainPropInstance[TerrainV6EcoPropConst.CapStoryPropPerTile];
+                Slots[28] = new TerrainPropInstance[TerrainV6EcoPropConst.CapStoryPropPerTile];
             }
 
             public TerrainPropInstance[] GetSlotArray(int slotIdx) => Slots[slotIdx];
@@ -195,6 +199,8 @@ namespace GameLogic.Terrain
         private readonly IndirectBucket[] _rockClusterBuckets = new IndirectBucket[4];
         // 3 高面数硬朗棱角岩雪山峰桶 (CragPeakA, CragPeakB, CragRidgeSpur)
         private readonly IndirectBucket[] _cragBuckets = new IndirectBucket[3];
+        // 4 路弯/桥头/坡缘故事引导点缀桶 (ECO-R19: WoodFence, StoneWall, Signpost, BridgeBollard)
+        private readonly IndirectBucket[] _storyBuckets = new IndirectBucket[4];
 
         private readonly Dictionary<long, CachedEcoTile> _cache = new Dictionary<long, CachedEcoTile>(MaxCachedTiles);
         private readonly Stack<CachedEcoTile> _tilePool = new Stack<CachedEcoTile>(MaxCachedTiles);
@@ -220,6 +226,7 @@ namespace GameLogic.Terrain
         public int LastScreeCount { get; private set; }
         public int LastCobbleCount { get; private set; }
         public int LastCragCount { get; private set; }
+        public int LastStoryPropCount { get; private set; }
 
         public TerrainV6EcoPropStreamer(
             PlanetRuntimeContext context,
@@ -245,6 +252,7 @@ namespace GameLogic.Terrain
             for (int i = 0; i < 4; i++) _cutbankBuckets[i] = new IndirectBucket();
             for (int i = 0; i < 4; i++) _rockClusterBuckets[i] = new IndirectBucket();
             for (int i = 0; i < 3; i++) _cragBuckets[i] = new IndirectBucket();
+            for (int i = 0; i < 4; i++) _storyBuckets[i] = new IndirectBucket();
         }
 
         public void InvalidateAllTiles()
@@ -343,6 +351,7 @@ namespace GameLogic.Terrain
             for (int i = 0; i < 4; i++) _cutbankBuckets[i].Submit(targetCamera, layer);
             for (int i = 0; i < 4; i++) _rockClusterBuckets[i].Submit(targetCamera, layer);
             for (int i = 0; i < 3; i++) _cragBuckets[i].Submit(targetCamera, layer);
+            for (int i = 0; i < 4; i++) _storyBuckets[i].Submit(targetCamera, layer);
         }
 
         private void BuildTileBurst(
@@ -559,6 +568,17 @@ namespace GameLogic.Terrain
             cragTotal += UploadSimpleBucket(_cragBuckets[1], _ecoPack?.CragPeakB, rockMat, drawBounds, ShadowCastingMode.On, true, 23, 128);
             cragTotal += UploadSimpleBucket(_cragBuckets[2], _ecoPack?.CragRidgeSpur, rockMat, drawBounds, ShadowCastingMode.On, true, 24, 128);
             LastCragCount = cragTotal;
+
+            // 6. ECO-R19 路弯/桥头/坡缘故事引导点缀（槽位 25..28）
+            Material storyMat = (_ecoPack != null && _ecoPack.SharedStoryPropMaterial != null)
+                ? _ecoPack.SharedStoryPropMaterial
+                : (_artPack != null ? _artPack.PropIndirectMaterial : rockMat);
+            int storyTotal = 0;
+            storyTotal += UploadSimpleBucket(_storyBuckets[0], _ecoPack?.StoryWoodFenceMesh, storyMat, drawBounds, ShadowCastingMode.On, true, 25, 256);
+            storyTotal += UploadSimpleBucket(_storyBuckets[1], _ecoPack?.StoryStoneWallMesh, storyMat, drawBounds, ShadowCastingMode.On, true, 26, 256);
+            storyTotal += UploadSimpleBucket(_storyBuckets[2], _ecoPack?.StorySignpostMesh, storyMat, drawBounds, ShadowCastingMode.On, true, 27, 256);
+            storyTotal += UploadSimpleBucket(_storyBuckets[3], _ecoPack?.StoryBridgeBollardMesh, storyMat, drawBounds, ShadowCastingMode.On, true, 28, 256);
+            LastStoryPropCount = storyTotal;
         }
 
         private int UploadSimpleBucket(
@@ -666,6 +686,7 @@ namespace GameLogic.Terrain
             for (int i = 0; i < 4; i++) _cutbankBuckets[i]?.Dispose();
             for (int i = 0; i < 4; i++) _rockClusterBuckets[i]?.Dispose();
             for (int i = 0; i < 3; i++) _cragBuckets[i]?.Dispose();
+            for (int i = 0; i < 4; i++) _storyBuckets[i]?.Dispose();
         }
     }
 }

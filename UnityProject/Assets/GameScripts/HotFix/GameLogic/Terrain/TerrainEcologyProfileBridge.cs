@@ -97,6 +97,24 @@ namespace GameLogic.Terrain
                 GrassTurbulenceScaleM = profile.GrassTurbulenceScaleM,
                 GrassSilkSpecStrength = profile.GrassSilkSpecStrength,
                 GrassSkySheenStrength = profile.GrassSkySheenStrength,
+                OpenMeadowWhitespaceRatio = profile.OpenMeadowWhitespaceRatio,
+                EdgeAnchorClustering = profile.EdgeAnchorClustering,
+                ForestTierHeightSpread = profile.ForestTierHeightSpread,
+                ForestEdgeShrubSkirtRatio = profile.ForestEdgeShrubSkirtRatio,
+                CutbankTopHideRatio = profile.CutbankTopHideRatio,
+                CutbankBaseRubbleDensity = profile.CutbankBaseRubbleDensity,
+                CutbankSaturationScale = profile.CutbankSaturationScale,
+                CutbankMinAmbientFloor = profile.CutbankMinAmbientFloor,
+                RockClusterMinChildren = profile.RockClusterMinChildren,
+                RockRoadClearanceM = profile.RockRoadClearanceM,
+                SnowlineNoFloraY = profile.SnowlineNoFloraY,
+                SteepRockNoFloraSlopeDeg = profile.SteepRockNoFloraSlopeDeg,
+                CragArmorClusterDensity = profile.CragArmorClusterDensity,
+                BankFloraClusterCoverage = profile.BankFloraClusterCoverage,
+                ReedPlumeMaxSat = profile.ReedPlumeMaxSat,
+                RoadsideStoryDensity = profile.RoadsideStoryDensity,
+                BarePatchBreakupStrength = profile.BarePatchBreakupStrength,
+                StylizedSilhouetteSimplify = profile.StylizedSilhouetteSimplify,
             };
             return p.Sanitized();
         }
@@ -118,7 +136,9 @@ namespace GameLogic.Terrain
                 p.AlpineSnowLineY, p.AlpineSnowSlopeMax, p.AlpineSnowStrength, p.AlpineRockFacetStrength,
                 p.HeightFogFalloff, p.HeightFogMaxOpacity,
                 p.GrassFlowStrength, p.GrassFlowScaleM, p.GrassRidgeContrast, p.GrassTurbulenceScaleM,
-                p.GrassSilkSpecStrength, p.GrassSkySheenStrength);
+                p.GrassSilkSpecStrength, p.GrassSkySheenStrength,
+                p.CutbankSaturationScale, p.CutbankMinAmbientFloor, p.ReedPlumeMaxSat,
+                p.BarePatchBreakupStrength, p.StylizedSilhouetteSimplify);
         }
 
         public static TerrainEcologyParamsBlittable SyncToRuntime(TerrainEcologyProfile profile)
