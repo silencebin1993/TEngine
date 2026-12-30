@@ -56,6 +56,7 @@ namespace BinGames.TerrainVisual.GenV6
         private static readonly Vector4[] PendingVelStr = new Vector4[MaxImpulsesPerFrame];
         private static int _pendingCount;
 
+        public static bool GlobalEnabled = true;
         public static float WaterLevelY { get; set; } = -0.45f;
 
         public float AreaSize { get; set; } = DefaultAreaSize;
@@ -275,6 +276,12 @@ namespace BinGames.TerrainVisual.GenV6
         {
             if (!Application.isPlaying)
                 return;
+
+            if (!GlobalEnabled)
+            {
+                SetInactiveState();
+                return;
+            }
 
             _hardwareSupported = SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBHalf);
             if (!_hardwareSupported)

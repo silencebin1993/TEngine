@@ -29,6 +29,7 @@ namespace BinGames.Editor.QA.Terrain
         public const string InteractSimShaderName = "Hidden/BinGames/Terrain/PlanetWaterInteractSim";
         public const string CreekMatPath = "Assets/GameRes/Raw/Terrain/Planets/earth/ter_earth_water_mat.mat";
         public const string CrystalMatPath = "Assets/GameRes/Raw/Terrain/Planets/earth/ter_earth_water_crystal_preset_mat.mat";
+        public const string WaterProfilePath = "Assets/GameRes/Raw/Terrain/Planets/earth/planet_earth_water_profile.asset";
         public const string EvidenceDir = "F:/Project/BinGames/production/qa/evidence/water-upgrade";
 
         private const int ShotWidth = 1600;
@@ -113,6 +114,9 @@ namespace BinGames.Editor.QA.Terrain
             float diffMeanAbs = 0f;
             float diffMaxAbs = 0f;
             float diffChangedRatio = 0f;
+            float tuneDiffMeanAbs = 0f;
+            float tuneDiffMaxAbs = 0f;
+            float tuneDiffChangedRatio = 0f;
             float seamSkyBleedRatio = 0f;
 
             // ── 0. 图形设备与管线前置校验 ──
@@ -191,14 +195,16 @@ namespace BinGames.Editor.QA.Terrain
                 }
             }
 
-            // ── 2. 两套材质与 3 张贴图资产校验 ──
+            // ── 2. 两套材质、3 张贴图与水体参数档案资产校验 ──
             Material creekMatAsset = AssetDatabase.LoadAssetAtPath<Material>(CreekMatPath);
             Material crystalMatAsset = AssetDatabase.LoadAssetAtPath<Material>(CrystalMatPath);
+            TerrainWaterProfile profileAsset = AssetDatabase.LoadAssetAtPath<TerrainWaterProfile>(WaterProfilePath);
 
-            ValidateMaterialAsset("CreekDefault", creekMatAsset, waterShader, isCrystal: false, failures, notes);
+            ValidateMaterialAsset("LegacyRiverEnhancedDefault", creekMatAsset, waterShader, isCrystal: false, failures, notes);
             ValidateMaterialAsset("CrystalPreset", crystalMatAsset, waterShader, isCrystal: true, failures, notes);
+            ValidateWaterProfileAsset(profileAsset, failures, notes);
 
-            // ── 3. 内存独立验证场景实拍 + 动态水体交互定量实测 ──
+            // ── 3. 内存独立验证场景实拍 + 实时覆写验证 + 动态水体交互定量实测 ──
             if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null &&
                 waterShader != null && creekMatAsset != null && crystalMatAsset != null)
             {
@@ -215,6 +221,9 @@ namespace BinGames.Editor.QA.Terrain
                     out diffMeanAbs,
                     out diffMaxAbs,
                     out diffChangedRatio,
+                    out tuneDiffMeanAbs,
+                    out tuneDiffMaxAbs,
+                    out tuneDiffChangedRatio,
                     out seamSkyBleedRatio);
             }
 
@@ -231,6 +240,9 @@ namespace BinGames.Editor.QA.Terrain
                 diffMeanAbs,
                 diffMaxAbs,
                 diffChangedRatio,
+                tuneDiffMeanAbs,
+                tuneDiffMaxAbs,
+                tuneDiffChangedRatio,
                 seamSkyBleedRatio,
                 shots,
                 compilerMessages,
@@ -239,12 +251,13 @@ namespace BinGames.Editor.QA.Terrain
 
             var sb = new StringBuilder();
             sb.AppendLine(passed
-                ? "[FgWaterShaderSelfCheck] PASS — 全部静态断言、五机位 1600x900 实拍与动态水体交互差分验证通过"
+                ? "[FgWaterShaderSelfCheck] PASS — 全部静态断言、五机位 1600x900 实拍、实时调参覆写与动态水体交互差分验证通过"
                 : $"[FgWaterShaderSelfCheck] FAIL — {failures.Count} 项失败");
             sb.AppendLine($"  Device: {SystemInfo.graphicsDeviceType} ({SystemInfo.graphicsDeviceName})");
             sb.AppendLine($"  PlanetWaterV6: subshaders={waterSubshaderCount}, errors={waterErrorCount}, warnings={waterWarningCount}; InteractSim errors={interactErrorCount}, warnings={interactWarningCount}");
             sb.AppendLine($"  InteractRT: maxAbsH={rtMaxAbsH:F4}, maxAbsGrad={rtMaxAbsGrad:F4}, maxFoam={rtMaxFoam:F4}, activeTexels={rtActiveTexels}");
             sb.AppendLine($"  InteractDiff (still vs 25f ripples): meanAbs={diffMeanAbs:F4}, maxAbs={diffMaxAbs:F4}, changedRatio={diffChangedRatio * 100f:F2}%");
+            sb.AppendLine($"  LiveTuneOverrideDiff (default mat vs live Crystal override): meanAbs={tuneDiffMeanAbs:F4}, maxAbs={tuneDiffMaxAbs:F4}, changedRatio={tuneDiffChangedRatio * 100f:F2}%");
             sb.AppendLine($"  ChunkSeam skyBleedRatio={seamSkyBleedRatio * 100f:F3}%");
             for (int i = 0; i < shots.Count; i++)
             {
@@ -318,13 +331,48 @@ namespace BinGames.Editor.QA.Terrain
             }
             else
             {
-                if (mat.HasProperty("_TurbidityStrength") && mat.GetFloat("_TurbidityStrength") > 0.25f)
-                    failures.Add($"{label}: _TurbidityStrength={mat.GetFloat("_TurbidityStrength"):F3} > 0.25");
-                if (mat.HasProperty("_AlgaeStrength") && mat.GetFloat("_AlgaeStrength") > 0.20f)
-                    failures.Add($"{label}: _AlgaeStrength={mat.GetFloat("_AlgaeStrength"):F3} > 0.20");
-                if (mat.HasProperty("_CausticsIntensity") && mat.GetFloat("_CausticsIntensity") < 0.50f)
-                    failures.Add($"{label}: _CausticsIntensity={mat.GetFloat("_CausticsIntensity"):F3} < 0.50");
+                // 默认材质已切换为「老版自然河谷加强版（默认）」：强水波/强水流/强岸沫 + 自然河谷浑浊与浮藻层次
+                if (mat.HasProperty("_TurbidityStrength") && mat.GetFloat("_TurbidityStrength") < 0.65f)
+                    failures.Add($"{label}: _TurbidityStrength={mat.GetFloat("_TurbidityStrength"):F3} < 0.65");
+                if (mat.HasProperty("_AlgaeStrength") && mat.GetFloat("_AlgaeStrength") < 0.45f)
+                    failures.Add($"{label}: _AlgaeStrength={mat.GetFloat("_AlgaeStrength"):F3} < 0.45");
+                if (mat.HasProperty("_AbsorptionCoeff") && mat.GetFloat("_AbsorptionCoeff") < 0.70f)
+                    failures.Add($"{label}: _AbsorptionCoeff={mat.GetFloat("_AbsorptionCoeff"):F3} < 0.70");
+                if (mat.HasProperty("_GerstnerAmplitude") && mat.GetFloat("_GerstnerAmplitude") < 0.08f)
+                    failures.Add($"{label}: _GerstnerAmplitude={mat.GetFloat("_GerstnerAmplitude"):F3} < 0.08");
+                if (mat.HasProperty("_WaveNormalStrengthA") && mat.GetFloat("_WaveNormalStrengthA") < 0.90f)
+                    failures.Add($"{label}: _WaveNormalStrengthA={mat.GetFloat("_WaveNormalStrengthA"):F3} < 0.90");
+                if (mat.HasProperty("_FlowStreakStrength") && mat.GetFloat("_FlowStreakStrength") < 0.80f)
+                    failures.Add($"{label}: _FlowStreakStrength={mat.GetFloat("_FlowStreakStrength"):F3} < 0.80");
+                if (mat.HasProperty("_ShoreFoamWidth") && mat.GetFloat("_ShoreFoamWidth") < 0.35f)
+                    failures.Add($"{label}: _ShoreFoamWidth={mat.GetFloat("_ShoreFoamWidth"):F3} < 0.35");
+                if (mat.HasProperty("_ShoreFoamStrength") && mat.GetFloat("_ShoreFoamStrength") < 0.80f)
+                    failures.Add($"{label}: _ShoreFoamStrength={mat.GetFloat("_ShoreFoamStrength"):F3} < 0.80");
+                if (mat.HasProperty("_SwashFoamIntensity") && mat.GetFloat("_SwashFoamIntensity") < 0.75f)
+                    failures.Add($"{label}: _SwashFoamIntensity={mat.GetFloat("_SwashFoamIntensity"):F3} < 0.75");
+                if (mat.HasProperty("_ObstacleWakeStrength") && mat.GetFloat("_ObstacleWakeStrength") < 0.95f)
+                    failures.Add($"{label}: _ObstacleWakeStrength={mat.GetFloat("_ObstacleWakeStrength"):F3} < 0.95");
             }
+        }
+
+        private static void ValidateWaterProfileAsset(
+            TerrainWaterProfile profile,
+            List<string> failures,
+            List<string> notes)
+        {
+            if (profile == null)
+            {
+                failures.Add($"TerrainWaterProfile asset missing: {WaterProfilePath}");
+                return;
+            }
+            if (profile.StyleMode != WaterStyleMode.LegacyRiverEnhanced)
+                failures.Add($"WaterProfile default StyleMode={profile.StyleMode} != LegacyRiverEnhanced");
+            if (profile.EnableLiveOverride)
+                failures.Add("WaterProfile default EnableLiveOverride should be false");
+            if (!profile.EnableGerstnerAndTess || !profile.EnableWaveNormalMap || !profile.EnableRefractionDepthGuard || !profile.EnableDynamicInteract)
+                failures.Add("WaterProfile default feature toggles should all be enabled");
+
+            notes.Add($"WaterProfile -> {WaterProfilePath} (StyleMode={profile.StyleMode}, Turbidity={profile.TurbidityStrength:F2}, FlowStreak={profile.FlowStreakStrength:F2}, ShoreFoam={profile.ShoreFoamStrength:F2})");
         }
 
         private static void ValidateTextureBinding(
@@ -383,6 +431,9 @@ namespace BinGames.Editor.QA.Terrain
             out float diffMeanAbs,
             out float diffMaxAbs,
             out float diffChangedRatio,
+            out float tuneDiffMeanAbs,
+            out float tuneDiffMaxAbs,
+            out float tuneDiffChangedRatio,
             out float seamSkyBleedRatio)
         {
             rtMaxAbsH = 0f;
@@ -392,7 +443,13 @@ namespace BinGames.Editor.QA.Terrain
             diffMeanAbs = 0f;
             diffMaxAbs = 0f;
             diffChangedRatio = 0f;
+            tuneDiffMeanAbs = 0f;
+            tuneDiffMaxAbs = 0f;
+            tuneDiffChangedRatio = 0f;
             seamSkyBleedRatio = 0f;
+
+            TerrainWaterProfile savedActiveProfile = TerrainWaterProfile.ActiveProfile;
+            bool savedInteractGlobalEnabled = TerrainWaterInteractSystem.GlobalEnabled;
 
             // 保存 RenderSettings 与交互式编辑器中现有光照/Volume 状态，确保 0 污染
             Light savedSun = RenderSettings.sun;
@@ -630,6 +687,7 @@ namespace BinGames.Editor.QA.Terrain
                 uacd.volumeLayerMask = ~0;
 
                 // ── Warmup: 预热 1 帧避免 URP 批处理首帧材质/SRP Batcher 缓冲未就绪导致首图色偏 ──
+                TerrainWaterProfile.ClearLiveOverride();
                 AssignWaterMaterial(waterRenderers, creekMat);
                 DisableInteractGlobals();
                 Vector3 heroCamPos = new Vector3(24.0f, WaterY + 4.4f, 4.2f);
@@ -637,11 +695,50 @@ namespace BinGames.Editor.QA.Terrain
                 cam.fieldOfView = 42f;
                 RenderToTex2D(cam, hdrRt, readTex, heroCamPos, heroLookAt);
 
-                // ── Shot 1: 低角度迎光远眺 — 清澈写实山溪默认版 ──
+                // ── Shot 1: 低角度迎光远眺 — 老版自然河谷加强版（默认） ──
                 ShotMetric shot1 = RenderAndSaveShot(cam, hdrRt, readTex, heroCamPos, heroLookAt, "01_hero_low_angle_creek.png", failures);
                 shots.Add(shot1);
+                Color32[] shot1Pixels = readTex.GetPixels32();
 
-                // ── Shot 2: 同机位 — 视频同款清透青绿玻璃水预设 ──
+                // ── 实时覆写契约定量核验：同一张默认材质不换球，通过 TerrainWaterProfile 推 _WaterTune* 实时切清澈玻璃水 + 开关新版特性 + GlobalEnabled 同步 ──
+                TerrainWaterProfile tempProfile = ScriptableObject.CreateInstance<TerrainWaterProfile>();
+                tempProfile.hideFlags = HideFlags.HideAndDontSave;
+                ownedObjects.Add(tempProfile);
+                tempProfile.ApplyPreset(WaterStyleMode.CrystalClearNew);
+                tempProfile.EnableLiveOverride = true;
+                tempProfile.EnableDynamicInteract = false;
+                tempProfile.ApplyLiveShaderGlobals();
+                if (TerrainWaterInteractSystem.GlobalEnabled)
+                    failures.Add("TerrainWaterProfile.ApplyLiveShaderGlobals failed to sync TerrainWaterInteractSystem.GlobalEnabled = false");
+
+                RenderToTex2D(cam, hdrRt, readTex, heroCamPos, heroLookAt);
+                Color32[] liveOverridePixels = readTex.GetPixels32();
+                ComputePixelDiff(shot1Pixels, liveOverridePixels, out tuneDiffMeanAbs, out tuneDiffMaxAbs, out tuneDiffChangedRatio);
+                if (tuneDiffMaxAbs < 0.08f || tuneDiffChangedRatio < 0.05f)
+                {
+                    failures.Add($"Live _WaterTune* override visual diff too weak: meanAbs={tuneDiffMeanAbs:F4}, maxAbs={tuneDiffMaxAbs:F4}, changedRatio={tuneDiffChangedRatio * 100f:F2}%");
+                }
+
+                // 验证关闭立体波浪/曲面细分与法线贴图（退回老版程序波）0 粉红不报错
+                tempProfile.ApplyPreset(WaterStyleMode.LegacyRiverOriginal);
+                tempProfile.EnableLiveOverride = true;
+                tempProfile.EnableDynamicInteract = true;
+                tempProfile.ApplyLiveShaderGlobals();
+                if (!TerrainWaterInteractSystem.GlobalEnabled)
+                    failures.Add("TerrainWaterProfile.ApplyLiveShaderGlobals failed to restore TerrainWaterInteractSystem.GlobalEnabled = true");
+                RenderToTex2D(cam, hdrRt, readTex, heroCamPos, heroLookAt);
+                Color32[] origFallbackPx = readTex.GetPixels32();
+                int origMagenta = 0;
+                for (int i = 0; i < origFallbackPx.Length; i++)
+                {
+                    if (origFallbackPx[i].r > 220 && origFallbackPx[i].b > 220 && origFallbackPx[i].g < 35) origMagenta++;
+                }
+                if (origMagenta > 0)
+                    failures.Add($"LegacyRiverOriginal live override produced {origMagenta} magenta pixels");
+
+                TerrainWaterProfile.ClearLiveOverride();
+
+                // ── Shot 2: 同机位 — 新版清澈玻璃水预设（视频同款） ──
                 AssignWaterMaterial(waterRenderers, crystalMat);
                 DisableInteractGlobals();
                 ShotMetric shot2 = RenderAndSaveShot(cam, hdrRt, readTex, heroCamPos, heroLookAt, "02_hero_low_angle_crystal.png", failures);
@@ -742,6 +839,9 @@ namespace BinGames.Editor.QA.Terrain
             }
             finally
             {
+                TerrainWaterProfile.ClearLiveOverride();
+                TerrainWaterProfile.ActiveProfile = savedActiveProfile;
+                TerrainWaterInteractSystem.GlobalEnabled = savedInteractGlobalEnabled;
                 DisableInteractGlobals();
                 TerrainWaterInteractSystem.ResetSimulation();
                 TerrainWaterInteractSystem.WaterLevelY = savedWaterLevelY;
@@ -1091,8 +1191,10 @@ namespace BinGames.Editor.QA.Terrain
                     // color.g = 烘焙参考水深权重 (bakedDepth = g * 2.4)
                     float depthW = Mathf.Clamp01(depthM / 2.4f);
 
-                    float flowSpeed = Mathf.Lerp(0.28f, 0.72f, Mathf.Clamp01(depthM / 1.2f));
-                    float stagnation = 0.06f;
+                    // 模拟真实河谷流速与滞水因果分布：主槽急流清澈带强劲流丝，左侧浅湾缓流显现自然浑浊与微藻生态层次
+                    float mainChannel = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((wx - 16f) / 18f));
+                    float flowSpeed = Mathf.Lerp(0.18f, 0.84f, Mathf.Clamp01(depthM / 1.1f) * Mathf.Lerp(0.32f, 1.0f, mainChannel));
+                    float stagnation = Mathf.Clamp01((1f - mainChannel) * 0.72f + (1f - Mathf.Clamp01(depthM / 1.2f)) * 0.18f);
 
                     verts[idx] = new Vector3(lx * (32f * invDim), WaterY, lz * (32f * invDim));
                     normals[idx] = Vector3.up;
@@ -1418,6 +1520,9 @@ namespace BinGames.Editor.QA.Terrain
             float diffMeanAbs,
             float diffMaxAbs,
             float diffChangedRatio,
+            float tuneDiffMeanAbs,
+            float tuneDiffMaxAbs,
+            float tuneDiffChangedRatio,
             float seamSkyBleedRatio,
             List<ShotMetric> shots,
             List<string> compilerMessages,
@@ -1444,6 +1549,11 @@ namespace BinGames.Editor.QA.Terrain
             sb.AppendLine($"    \"meanAbsDiff\": {diffMeanAbs.ToString("F5", inv)},");
             sb.AppendLine($"    \"maxAbsDiff\": {diffMaxAbs.ToString("F5", inv)},");
             sb.AppendLine($"    \"changedPixelRatio\": {diffChangedRatio.ToString("F5", inv)}");
+            sb.AppendLine("  },");
+            sb.AppendLine("  \"liveTuneOverrideDiff\": {");
+            sb.AppendLine($"    \"meanAbsDiff\": {tuneDiffMeanAbs.ToString("F5", inv)},");
+            sb.AppendLine($"    \"maxAbsDiff\": {tuneDiffMaxAbs.ToString("F5", inv)},");
+            sb.AppendLine($"    \"changedPixelRatio\": {tuneDiffChangedRatio.ToString("F5", inv)}");
             sb.AppendLine("  },");
             sb.AppendLine($"  \"seamAnomalyRatio\": {seamSkyBleedRatio.ToString("F6", inv)},");
 
