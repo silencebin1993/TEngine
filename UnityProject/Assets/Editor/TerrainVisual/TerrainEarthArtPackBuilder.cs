@@ -355,9 +355,9 @@ namespace BinGames.Editor.TerrainVisual
                 if (propNrm != null) mat.SetTexture("_BumpMap", propNrm);
                 if (propMs != null) mat.SetTexture("_MetallicGlossMap", propMs);
                 mat.SetFloat("_UseMetallicGlossMap", propMs != null ? 1.0f : 0.0f);
-                mat.SetFloat("_Smoothness", 0.22f);
+                mat.SetFloat("_Smoothness", 0.24f);
                 mat.SetFloat("_Metallic", 0.0f);
-                mat.SetFloat("_BumpScale", 0.85f);
+                mat.SetFloat("_BumpScale", 1.05f);
                 mat.SetFloat("_AlphaClip", 0.0f);
                 mat.SetVector("_WindDirection", new Vector4(0.82f, 0.57f, 0.14f, 0.0f));
                 mat.SetFloat("_WindSpeed", 1.45f);
@@ -365,14 +365,14 @@ namespace BinGames.Editor.TerrainVisual
                 mat.SetFloat("_FlutterSpeed", 4.2f);
                 mat.SetFloat("_FlutterStrength", 0.028f);
                 mat.SetFloat("_WindAnchorHeight", 0.12f);
-                mat.SetFloat("_GhibliWrap", 0.56f);
-                mat.SetColor("_GhibliShadowTint", new Color(0.28f, 0.46f, 0.66f, 1.0f));
-                mat.SetColor("_TranslucencyColor", new Color(0.84f, 0.88f, 0.52f, 1.0f));
-                mat.SetFloat("_TranslucencyStrength", 0.40f);
-                mat.SetFloat("_TranslucencyPower", 2.8f);
-                mat.SetFloat("_CanopyNormalSmooth", 0.72f);
-                mat.SetColor("_CanopyTipTint", new Color(1.05f, 1.06f, 0.96f, 1.0f));
-                mat.SetFloat("_CanopyBaseShade", 0.74f);
+                mat.SetFloat("_GhibliWrap", 0.34f);
+                mat.SetColor("_GhibliShadowTint", new Color(0.34f, 0.44f, 0.56f, 1.0f));
+                mat.SetColor("_TranslucencyColor", new Color(0.76f, 0.80f, 0.42f, 1.0f));
+                mat.SetFloat("_TranslucencyStrength", 0.36f);
+                mat.SetFloat("_TranslucencyPower", 2.6f);
+                mat.SetFloat("_CanopyNormalSmooth", 0.18f);
+                mat.SetColor("_CanopyTipTint", new Color(1.05f, 1.05f, 0.96f, 1.0f));
+                mat.SetFloat("_CanopyBaseShade", 0.78f);
                 mat.SetFloat("_VariationStrength", 0.16f);
                 mat.SetFloat("_GroundBlendHeight", 0.28f);
                 mat.SetFloat("_GroundBlendStrength", 0.34f);
@@ -380,7 +380,7 @@ namespace BinGames.Editor.TerrainVisual
                 mat.EnableKeyword("_TERRAIN_INDIRECT_BUFFER");
             });
 
-            // 突袭4 + 吉卜力：加载 2K 紧致植物图集 & 2K 线性战地套件图集，创建多树种共享材质
+            // Phase 3 3A 写实多树种与灌木图集：支持 env_earth_foliage_atlas_*，若存在独立 2K env_earth_trees_atlas_* 则自动创建专用树冠材质
             Texture2D folAlb = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Props/env_earth_foliage_atlas_albedo.png");
             Texture2D folNrm = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Props/env_earth_foliage_atlas_nrm.png");
             Texture2D folMs = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Props/env_earth_foliage_atlas_ms_ao.png");
@@ -390,13 +390,13 @@ namespace BinGames.Editor.TerrainVisual
                 foliageAlphaMat = CreateOrUpdateMat(EarthRoot + "/ter_earth_foliage_alpha_mat.mat", FoliageShader, mat =>
                 {
                     mat.SetTexture("_BaseMap", folAlb);
-                    mat.SetColor("_BaseColor", new Color(1.0f, 1.0f, 0.97f, 1.0f));
+                    mat.SetColor("_BaseColor", new Color(1.0f, 1.0f, 0.98f, 1.0f));
                     if (folNrm != null) mat.SetTexture("_BumpMap", folNrm);
                     if (folMs != null) mat.SetTexture("_MetallicGlossMap", folMs);
                     mat.SetFloat("_UseMetallicGlossMap", folMs != null ? 1.0f : 0.0f);
-                    mat.SetFloat("_Smoothness", 0.20f);
+                    mat.SetFloat("_Smoothness", 0.24f);
                     mat.SetFloat("_Metallic", 0.0f);
-                    mat.SetFloat("_BumpScale", 0.75f);
+                    mat.SetFloat("_BumpScale", 1.05f);
                     mat.SetFloat("_AlphaClip", 1.0f);
                     mat.SetFloat("_AlphaCutoff", 0.38f);
                     mat.SetFloat("_Cull", 0.0f);
@@ -407,14 +407,14 @@ namespace BinGames.Editor.TerrainVisual
                     mat.SetFloat("_FlutterSpeed", 4.2f);
                     mat.SetFloat("_FlutterStrength", 0.032f);
                     mat.SetFloat("_WindAnchorHeight", 0.20f);
-                    mat.SetFloat("_GhibliWrap", 0.56f);
-                    mat.SetColor("_GhibliShadowTint", new Color(0.28f, 0.46f, 0.66f, 1.0f));
-                    mat.SetColor("_TranslucencyColor", new Color(0.84f, 0.88f, 0.52f, 1.0f));
-                    mat.SetFloat("_TranslucencyStrength", 0.40f);
-                    mat.SetFloat("_TranslucencyPower", 2.8f);
-                    mat.SetFloat("_CanopyNormalSmooth", 0.72f);
-                    mat.SetColor("_CanopyTipTint", new Color(1.05f, 1.06f, 0.96f, 1.0f));
-                    mat.SetFloat("_CanopyBaseShade", 0.74f);
+                    mat.SetFloat("_GhibliWrap", 0.34f);
+                    mat.SetColor("_GhibliShadowTint", new Color(0.34f, 0.44f, 0.56f, 1.0f));
+                    mat.SetColor("_TranslucencyColor", new Color(0.76f, 0.80f, 0.42f, 1.0f));
+                    mat.SetFloat("_TranslucencyStrength", 0.36f);
+                    mat.SetFloat("_TranslucencyPower", 2.6f);
+                    mat.SetFloat("_CanopyNormalSmooth", 0.18f);
+                    mat.SetColor("_CanopyTipTint", new Color(1.05f, 1.05f, 0.96f, 1.0f));
+                    mat.SetFloat("_CanopyBaseShade", 0.78f);
                     mat.SetFloat("_VariationStrength", 0.16f);
                     mat.SetFloat("_GroundBlendHeight", 0.26f);
                     mat.SetFloat("_GroundBlendStrength", 0.30f);
@@ -427,7 +427,49 @@ namespace BinGames.Editor.TerrainVisual
                 log.Add("未找到 env_earth_foliage_atlas_albedo.png，FoliageAlphaMaterial 暂保持 null");
             }
 
-            // 写实摄影 × 吉卜力清透细野草专属材质（PlanetGrassV6：4 态不合群草单材质分化 + 0.55 Root AO + 35~65m 风吹麦浪 SSS + 0 ShadowCaster）
+            Texture2D treesAlb = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Props/env_earth_trees_atlas_albedo.png");
+            Texture2D treesNrm = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Props/env_earth_trees_atlas_nrm.png");
+            Texture2D treesMs = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Props/env_earth_trees_atlas_ms_ao.png");
+            Material treesAlphaMat = null;
+            if (treesAlb != null)
+            {
+                treesAlphaMat = CreateOrUpdateMat(EarthRoot + "/ter_earth_trees_alpha_mat.mat", FoliageShader, mat =>
+                {
+                    mat.SetTexture("_BaseMap", treesAlb);
+                    mat.SetColor("_BaseColor", new Color(1.0f, 1.0f, 0.98f, 1.0f));
+                    if (treesNrm != null) mat.SetTexture("_BumpMap", treesNrm);
+                    if (treesMs != null) mat.SetTexture("_MetallicGlossMap", treesMs);
+                    mat.SetFloat("_UseMetallicGlossMap", treesMs != null ? 1.0f : 0.0f);
+                    mat.SetFloat("_Smoothness", 0.24f);
+                    mat.SetFloat("_Metallic", 0.0f);
+                    mat.SetFloat("_BumpScale", 1.05f);
+                    mat.SetFloat("_AlphaClip", 1.0f);
+                    mat.SetFloat("_AlphaCutoff", 0.38f);
+                    mat.SetFloat("_Cull", 0.0f);
+                    mat.SetFloat("_GrassDistanceFade", 0.0f);
+                    mat.SetVector("_WindDirection", new Vector4(0.82f, 0.57f, 0.14f, 0.0f));
+                    mat.SetFloat("_WindSpeed", 1.40f);
+                    mat.SetFloat("_WindStrength", 0.15f);
+                    mat.SetFloat("_FlutterSpeed", 4.2f);
+                    mat.SetFloat("_FlutterStrength", 0.032f);
+                    mat.SetFloat("_WindAnchorHeight", 0.20f);
+                    mat.SetFloat("_GhibliWrap", 0.34f);
+                    mat.SetColor("_GhibliShadowTint", new Color(0.34f, 0.44f, 0.56f, 1.0f));
+                    mat.SetColor("_TranslucencyColor", new Color(0.76f, 0.80f, 0.42f, 1.0f));
+                    mat.SetFloat("_TranslucencyStrength", 0.36f);
+                    mat.SetFloat("_TranslucencyPower", 2.6f);
+                    mat.SetFloat("_CanopyNormalSmooth", 0.18f);
+                    mat.SetColor("_CanopyTipTint", new Color(1.05f, 1.05f, 0.96f, 1.0f));
+                    mat.SetFloat("_CanopyBaseShade", 0.78f);
+                    mat.SetFloat("_VariationStrength", 0.16f);
+                    mat.SetFloat("_GroundBlendHeight", 0.26f);
+                    mat.SetFloat("_GroundBlendStrength", 0.30f);
+                    mat.SetFloat("_WaterLevelY", -0.45f);
+                    mat.EnableKeyword("_TERRAIN_INDIRECT_BUFFER");
+                });
+            }
+
+            // Phase 3 3A 写实自然草海材质（PlanetGrassV6：4 色自然高草 + 克制细碎野花 + 0.55 Root AO + 0 ShadowCaster）
             Material grassSeaMat = CreateOrUpdateMat(EarthRoot + "/ter_earth_grass_sea_mat.mat", GrassShader, mat =>
             {
                 if (folAlb != null) mat.SetTexture("_BaseMap", folAlb);
@@ -441,13 +483,13 @@ namespace BinGames.Editor.TerrainVisual
                 mat.SetFloat("_GrassFadeFar", 125.0f);
                 mat.SetFloat("_OrthoFadeNear", 28.0f);
                 mat.SetFloat("_OrthoFadeFar", 52.0f);
-                mat.SetColor("_TempRootColor", new Color(0.36f, 0.48f, 0.26f, 1.0f));
-                mat.SetColor("_TempMidColor", new Color(0.42f, 0.56f, 0.28f, 1.0f));
-                mat.SetColor("_TempTipColor", new Color(0.68f, 0.72f, 0.36f, 1.0f));
-                mat.SetColor("_JungleRootColor", new Color(0.24f, 0.38f, 0.20f, 1.0f));
-                mat.SetColor("_JungleTipColor", new Color(0.42f, 0.56f, 0.26f, 1.0f));
-                mat.SetColor("_AridRootColor", new Color(0.50f, 0.48f, 0.28f, 1.0f));
-                mat.SetColor("_AridTipColor", new Color(0.72f, 0.66f, 0.38f, 1.0f));
+                mat.SetColor("_TempRootColor", new Color(0.28f, 0.34f, 0.17f, 1.0f));
+                mat.SetColor("_TempMidColor", new Color(0.37f, 0.46f, 0.21f, 1.0f));
+                mat.SetColor("_TempTipColor", new Color(0.56f, 0.59f, 0.28f, 1.0f));
+                mat.SetColor("_JungleRootColor", new Color(0.21f, 0.31f, 0.15f, 1.0f));
+                mat.SetColor("_JungleTipColor", new Color(0.37f, 0.47f, 0.22f, 1.0f));
+                mat.SetColor("_AridRootColor", new Color(0.46f, 0.43f, 0.26f, 1.0f));
+                mat.SetColor("_AridTipColor", new Color(0.65f, 0.58f, 0.35f, 1.0f));
                 mat.SetFloat("_RootGroundBlend", 0.88f);
                 mat.SetFloat("_TextureTintWeight", 0.48f);
                 mat.SetVector("_WindDirection", new Vector4(0.82f, 0.57f, 0.115f, 0.068f));
@@ -455,12 +497,12 @@ namespace BinGames.Editor.TerrainVisual
                 mat.SetFloat("_WindStrength", 0.17f);
                 mat.SetFloat("_FlutterSpeed", 3.6f);
                 mat.SetFloat("_FlutterStrength", 0.024f);
-                mat.SetColor("_WindWaveCrestTint", new Color(1.08f, 1.07f, 0.92f, 1.0f));
-                mat.SetFloat("_GhibliWrap", 0.62f);
-                mat.SetColor("_ShadowTintColor", new Color(0.28f, 0.46f, 0.66f, 1.0f));
-                mat.SetColor("_TranslucencyColor", new Color(0.94f, 0.88f, 0.48f, 1.0f));
-                mat.SetFloat("_TranslucencyStrength", 0.44f);
-                mat.SetFloat("_Smoothness", 0.08f);
+                mat.SetColor("_WindWaveCrestTint", new Color(1.06f, 1.05f, 0.92f, 1.0f));
+                mat.SetFloat("_GhibliWrap", 0.32f);
+                mat.SetColor("_ShadowTintColor", new Color(0.34f, 0.44f, 0.56f, 1.0f));
+                mat.SetColor("_TranslucencyColor", new Color(0.76f, 0.78f, 0.38f, 1.0f));
+                mat.SetFloat("_TranslucencyStrength", 0.34f);
+                mat.SetFloat("_Smoothness", 0.20f);
                 mat.SetFloat("_NormalUpBlend", 0.10f);
                 mat.SetFloat("_WaterLevelY", -0.45f);
                 mat.EnableKeyword("_TERRAIN_INDIRECT_BUFFER");
@@ -567,7 +609,7 @@ namespace BinGames.Editor.TerrainVisual
             pack.BiomeTerrainLut = lut;
             pack.Atmosphere = new PlanetAtmosphereProfile
             {
-                DayFogColor = new Color(0.66f, 0.78f, 0.90f, 1f),
+                DayFogColor = new Color(0.68f, 0.76f, 0.84f, 1f),
                 NightFogColor = new Color(0.08f, 0.11f, 0.16f, 1f),
                 SunriseAngleDeg = 17.2f,
                 NoonAngleDeg = 19.0f,
@@ -576,18 +618,18 @@ namespace BinGames.Editor.TerrainVisual
             };
             pack.Lighting = new PlanetLightingPreset
             {
-                SunDayColor = new Color(1.0f, 0.945f, 0.82f, 1.0f),
+                SunDayColor = new Color(1.0f, 0.96f, 0.89f, 1.0f),
                 SunDuskColor = new Color(1.0f, 0.86f, 0.68f, 1.0f),
                 SunNightColor = new Color(0.50f, 0.66f, 0.92f, 1.0f),
-                SunDayIntensity = 2.55f,
+                SunDayIntensity = 3.05f,
                 SunNightIntensity = 0.36f,
                 SunAzimuthStartDeg = 128f,
                 SunAzimuthEndDeg = 148f,
-                AmbientSkyColor = new Color(0.44f, 0.66f, 0.90f, 1.0f),
-                AmbientEquatorColor = new Color(0.50f, 0.62f, 0.74f, 1.0f),
-                AmbientGroundColor = new Color(0.24f, 0.28f, 0.34f, 1.0f),
-                FogLinearStart = 145f,
-                FogLinearEnd = 480f,
+                AmbientSkyColor = new Color(0.46f, 0.60f, 0.80f, 1.0f),
+                AmbientEquatorColor = new Color(0.54f, 0.58f, 0.60f, 1.0f),
+                AmbientGroundColor = new Color(0.30f, 0.29f, 0.25f, 1.0f),
+                FogLinearStart = 165f,
+                FogLinearEnd = 520f,
                 AmbientDustAlpha = 0.08f,
             };
             pack.CliffTrimMaterial = cliffMat;
@@ -615,11 +657,16 @@ namespace BinGames.Editor.TerrainVisual
             pack.Landmarks = lmCatalog;
             EditorUtility.SetDirty(pack);
 
-            // 9. 自动装配二期独立生态配置资产（TerrainEcologyProfile）与独立生态 3D 资产包（PlanetEcoPackV6）
+            // 9. 自动装配独立生态配置资产（TerrainEcologyProfile）与独立生态 3D 资产包（PlanetEcoPackV6）
             bool ecoProfileCreated = AssetDatabase.LoadAssetAtPath<TerrainEcologyProfile>(TerrainEcologyProfile.DefaultAssetPath) == null;
             var ecoProfile = LoadOrCreate<TerrainEcologyProfile>(TerrainEcologyProfile.DefaultAssetPath);
-            if (ecoProfileCreated || string.IsNullOrWhiteSpace(ecoProfile.PresetLabel) ||
-                (ecoProfile.SunIntensity > 2.95f && ecoProfile.PostSaturation > 4.0f))
+            bool isLegacyPhase1Or2Default =
+                (ecoProfile.SunIntensity > 2.95f && ecoProfile.PostSaturation > 4.0f) ||
+                string.Equals(ecoProfile.PresetLabel, "吉卜力默认草原河谷", StringComparison.Ordinal) ||
+                (ecoProfile.CanopyNormalSmooth > 0.50f && ecoProfile.CanopyGrassSuppressMax > 0.80f && ecoProfile.PostSaturation > 0.5f) ||
+                (string.Equals(ecoProfile.PresetLabel, "3A写实默认草原河谷", StringComparison.Ordinal) &&
+                 ecoProfile.SunIntensity < 2.85f && ecoProfile.PostContrast > 11.5f);
+            if (ecoProfileCreated || string.IsNullOrWhiteSpace(ecoProfile.PresetLabel) || isLegacyPhase1Or2Default)
             {
                 ecoProfile.ResetToDefault();
             }
@@ -629,13 +676,13 @@ namespace BinGames.Editor.TerrainVisual
             ecoPack.PlanetId = "earth";
             ecoPack.SchemaVersion = 1;
             ecoPack.DefaultProfile = ecoProfile;
-            ecoPack.SharedTreeMaterial = foliageAlphaMat != null ? foliageAlphaMat : foliageMat;
+            ecoPack.SharedTreeMaterial = treesAlphaMat != null ? treesAlphaMat : (foliageAlphaMat != null ? foliageAlphaMat : foliageMat);
             ecoPack.PrairieOak = BuildTreeSlot("prairie_oak", 4.2f, 0.96f, ecoPack.SharedTreeMaterial, log);
             ecoPack.SilverBirch = BuildTreeSlot("silver_birch", 2.6f, 0.80f, ecoPack.SharedTreeMaterial, log);
             ecoPack.RiparianWillow = BuildTreeSlot("riparian_willow", 3.6f, 0.94f, ecoPack.SharedTreeMaterial, log);
             ecoPack.UplandPine = BuildTreeSlot("upland_pine", 3.1f, 0.95f, ecoPack.SharedTreeMaterial, log);
 
-            // 倒木/枯立木/残桩复用 env_earth_foliage_atlas Q2 树皮 UV + PlanetFoliageV6 variant==4 刚体青苔分支（+0 MB VRAM）
+            // 倒木/枯立木/残桩随树图集自动对齐（独立 env_earth_trees_atlas 或回退 env_earth_foliage_atlas Q2 树皮 UV + PlanetFoliageV6 variant==4 刚体青苔）
             ecoPack.DeadwoodMaterial = ecoPack.SharedTreeMaterial;
             ecoPack.DeadSnagMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_dead_snag.fbx", EarthRoot + "/Props/env_earth_tree_snag.fbx" });
             ecoPack.FallenNurseLogMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_nurse_log.fbx", EarthRoot + "/Props/env_earth_tree_nurse_log.fbx" });
@@ -696,9 +743,12 @@ namespace BinGames.Editor.TerrainVisual
                                         path.EndsWith("_nrm_sm_ao.png", StringComparison.OrdinalIgnoreCase) ||
                                         path.EndsWith("_macro_geo.png", StringComparison.OrdinalIgnoreCase);
                     bool isDecalAlb = path.EndsWith("dcl_earth_atlas_albedo.png", StringComparison.OrdinalIgnoreCase);
-                    bool isFoliageAlb = path.EndsWith("env_earth_foliage_atlas_albedo.png", StringComparison.OrdinalIgnoreCase);
+                    bool isFoliageAlb = path.EndsWith("env_earth_foliage_atlas_albedo.png", StringComparison.OrdinalIgnoreCase) ||
+                                        path.EndsWith("env_earth_trees_atlas_albedo.png", StringComparison.OrdinalIgnoreCase);
                     bool isFoliageData = path.EndsWith("env_earth_foliage_atlas_nrm.png", StringComparison.OrdinalIgnoreCase) ||
-                                         path.EndsWith("env_earth_foliage_atlas_ms_ao.png", StringComparison.OrdinalIgnoreCase);
+                                         path.EndsWith("env_earth_foliage_atlas_ms_ao.png", StringComparison.OrdinalIgnoreCase) ||
+                                         path.EndsWith("env_earth_trees_atlas_nrm.png", StringComparison.OrdinalIgnoreCase) ||
+                                         path.EndsWith("env_earth_trees_atlas_ms_ao.png", StringComparison.OrdinalIgnoreCase);
                     bool isLinearDataMap = path.EndsWith("env_earth_linear_atlas_nrm.png", StringComparison.OrdinalIgnoreCase) ||
                                            path.EndsWith("env_earth_linear_atlas_ms_ao.png", StringComparison.OrdinalIgnoreCase);
                     bool isCutbankTrim = path.IndexOf("ter_earth_cutbank_trim_", StringComparison.OrdinalIgnoreCase) >= 0;

@@ -60,11 +60,11 @@ namespace BinGames.Sim.TerrainEcologyKit
         public float UplandPineWeight;       // #26 default 1.00  [0.00, 2.00]
 
         // ── 组 4：树冠抑草、林下腐殖与倒木微生境（7 项 · ECO-R07 / R08） ──
-        public float CanopyGrassSuppressMax; // #27 default 0.90  [0.40, 0.98]
-        public float CanopyDriplineExpand;   // #28 default 1.15  [0.85, 1.45]
-        public float UnderstoryLitterGain;   // #29 default 1.00  [0.20, 1.80]
+        public float CanopyGrassSuppressMax; // #27 default 0.62  [0.25, 0.95]
+        public float CanopyDriplineExpand;   // #28 default 1.08  [0.85, 1.45]
+        public float UnderstoryLitterGain;   // #29 default 0.68  [0.20, 1.80]
         public float UnderstoryMossBoost;    // #30 default 0.45  [0.00, 1.00]
-        public float UnderstoryAO;           // #31 default 0.82  [0.62, 0.96]
+        public float UnderstoryAO;           // #31 default 0.88  [0.62, 0.96]
         public float DeadwoodRatio;          // #32 default 0.075 [0.00, 0.18]
         public float NurseLogMossWeight;     // #33 default 0.75  [0.00, 1.00]
 
@@ -72,9 +72,9 @@ namespace BinGames.Sim.TerrainEcologyKit
         public float GrassRing0DensityMult;  // #34 default 3.60  [1.00, 5.00]
         public float GrassRing0RadiusM;      // #35 default 42.0  [24.0, 60.0]
         public float GrassRing1RadiusM;      // #36 default 74.0  [55.0, 100.0]
-        public float WildWheatRatio;         // #37 default 0.11  [0.00, 0.28]
+        public float WildWheatRatio;         // #37 default 0.15  [0.00, 0.28]
         public float RiparianSedgeDensity;   // #38 default 1.00  [0.00, 2.20]
-        public float WildflowerDriftDensity; // #39 default 0.03  [0.00, 0.12]
+        public float WildflowerDriftDensity; // #39 default 0.016 [0.00, 0.12]
         public float EcotoneForbBoost;       // #40 default 1.35  [0.80, 2.20]
         public float NurseRockHeightBoost;   // #41 default 1.55  [1.00, 2.10]
 
@@ -87,14 +87,14 @@ namespace BinGames.Sim.TerrainEcologyKit
         public float WorldAbandonYears;      // #47 default 65.0  [15.0, 150.0]
         public float RuinMossStrength;       // #48 default 0.70  [0.00, 1.00]
 
-        // ── 组 7：吉卜力清透光影、色调与树冠着色（7 项 · ECO-R05 / R10） ──
-        public float PostSaturation;         // #49 default +4.5  [-6.0, +12.0]
-        public float PostContrast;           // #50 default 11.5  [4.0, 18.0]
-        public float SunIntensity;           // #51 default 3.05  [2.00, 4.00]
-        public float ShadowBlueShift;        // #52 default 0.72  [0.00, 1.20]
-        public float DayFogStartM;           // #53 default 145.0 [60.0, 260.0]
-        public float CanopyNormalSmooth;     // #54 default 0.72  [0.25, 0.95]
-        public float CanopySSSStrength;      // #55 default 0.48  [0.00, 1.00]
+        // ── 组 7：3A 写实日照光影、色调与树冠着色（7 项 · ECO-R05 / R10） ──
+        public float PostSaturation;         // #49 default +0.5  [-6.0, +12.0]
+        public float PostContrast;           // #50 default 9.5   [4.0, 18.0]
+        public float SunIntensity;           // #51 default 3.05  [1.80, 4.00]
+        public float ShadowBlueShift;        // #52 default 0.32  [0.00, 1.20]
+        public float DayFogStartM;           // #53 default 165.0 [60.0, 260.0]
+        public float CanopyNormalSmooth;     // #54 default 0.18  [0.00, 0.95]
+        public float CanopySSSStrength;      // #55 default 0.36  [0.00, 1.00]
 
         // ── 组 8：动态自然氛围与盛行风微气候（5 项 · ECO-R04 / R09 / R10） ──
         public float PrevailingWindYawDeg;   // #56 default 35.0  [0.0, 360.0]
@@ -150,11 +150,11 @@ namespace BinGames.Sim.TerrainEcologyKit
                 UplandPineWeight = 1.00f,
 
                 // 组 4
-                CanopyGrassSuppressMax = 0.90f,
-                CanopyDriplineExpand = 1.15f,
-                UnderstoryLitterGain = 1.00f,
+                CanopyGrassSuppressMax = 0.62f,
+                CanopyDriplineExpand = 1.08f,
+                UnderstoryLitterGain = 0.68f,
                 UnderstoryMossBoost = 0.45f,
-                UnderstoryAO = 0.82f,
+                UnderstoryAO = 0.88f,
                 DeadwoodRatio = 0.075f,
                 NurseLogMossWeight = 0.75f,
 
@@ -162,9 +162,9 @@ namespace BinGames.Sim.TerrainEcologyKit
                 GrassRing0DensityMult = 3.60f,
                 GrassRing0RadiusM = 42.0f,
                 GrassRing1RadiusM = 74.0f,
-                WildWheatRatio = 0.11f,
+                WildWheatRatio = 0.15f,
                 RiparianSedgeDensity = 1.00f,
-                WildflowerDriftDensity = 0.03f,
+                WildflowerDriftDensity = 0.016f,
                 EcotoneForbBoost = 1.35f,
                 NurseRockHeightBoost = 1.55f,
 
@@ -177,14 +177,14 @@ namespace BinGames.Sim.TerrainEcologyKit
                 WorldAbandonYears = 65.0f,
                 RuinMossStrength = 0.70f,
 
-                // 组 7
-                PostSaturation = 1.8f,
-                PostContrast = 11.5f,
-                SunIntensity = 2.55f,
-                ShadowBlueShift = 0.72f,
-                DayFogStartM = 145.0f,
-                CanopyNormalSmooth = 0.72f,
-                CanopySSSStrength = 0.48f,
+                // 组 7（3A 写实日照自然主义）
+                PostSaturation = 0.5f,
+                PostContrast = 9.5f,
+                SunIntensity = 3.05f,
+                ShadowBlueShift = 0.32f,
+                DayFogStartM = 165.0f,
+                CanopyNormalSmooth = 0.18f,
+                CanopySSSStrength = 0.36f,
 
                 // 组 8
                 PrevailingWindYawDeg = 35.0f,
@@ -210,24 +210,24 @@ namespace BinGames.Sim.TerrainEcologyKit
             p.RiparianWillowWeight = 1.40f;
             p.BirchPioneerWeight = 1.10f;
             p.UplandPineWeight = 0.80f;
-            p.CanopyGrassSuppressMax = 0.95f;
-            p.UnderstoryLitterGain = 1.45f;
-            p.UnderstoryMossBoost = 0.78f;
+            p.CanopyGrassSuppressMax = 0.74f;
+            p.UnderstoryLitterGain = 0.95f;
+            p.UnderstoryMossBoost = 0.68f;
             p.DeadwoodRatio = 0.11f;
             p.GrassRing0DensityMult = 3.10f;
-            p.WildWheatRatio = 0.08f;
+            p.WildWheatRatio = 0.10f;
             p.RiparianSedgeDensity = 1.45f;
-            p.WildflowerDriftDensity = 0.04f;
+            p.WildflowerDriftDensity = 0.022f;
             p.NurseRockHeightBoost = 1.60f;
             p.RoadBasePersist = 0.40f;
             p.RoadGrassEncroachM = 0.13f;
             p.WorldAbandonYears = 110.0f;
-            p.PostSaturation = 1.6f;
-            p.PostContrast = 12.2f;
-            p.SunIntensity = 2.45f;
-            p.ShadowBlueShift = 0.85f;
+            p.PostSaturation = 0.5f;
+            p.PostContrast = 10.0f;
+            p.SunIntensity = 2.95f;
+            p.ShadowBlueShift = 0.38f;
             p.CloudShadowStrength = 0.32f;
-            p.GrassWaveSSS = 0.30f;
+            p.GrassWaveSSS = 0.24f;
             p.WaterCausticsIntensity = 0.35f;
             return p;
         }
@@ -247,24 +247,24 @@ namespace BinGames.Sim.TerrainEcologyKit
             p.RiparianWillowWeight = 0.70f;
             p.BirchPioneerWeight = 0.60f;
             p.UplandPineWeight = 1.75f;
-            p.CanopyGrassSuppressMax = 0.85f;
-            p.UnderstoryLitterGain = 0.80f;
+            p.CanopyGrassSuppressMax = 0.58f;
+            p.UnderstoryLitterGain = 0.58f;
             p.UnderstoryMossBoost = 0.25f;
             p.DeadwoodRatio = 0.05f;
             p.GrassRing0DensityMult = 2.60f;
-            p.WildWheatRatio = 0.14f;
+            p.WildWheatRatio = 0.16f;
             p.RiparianSedgeDensity = 0.75f;
-            p.WildflowerDriftDensity = 0.015f;
+            p.WildflowerDriftDensity = 0.010f;
             p.NurseRockHeightBoost = 1.45f;
             p.RoadBasePersist = 0.78f;
             p.RoadGrassEncroachM = 0.07f;
             p.WorldAbandonYears = 45.0f;
-            p.PostSaturation = 1.2f;
-            p.PostContrast = 12.8f;
-            p.SunIntensity = 2.50f;
-            p.ShadowBlueShift = 0.62f;
+            p.PostSaturation = 0.0f;
+            p.PostContrast = 10.2f;
+            p.SunIntensity = 3.00f;
+            p.ShadowBlueShift = 0.26f;
             p.CloudShadowStrength = 0.44f;
-            p.GrassWaveSSS = 0.26f;
+            p.GrassWaveSSS = 0.22f;
             p.WaterCausticsIntensity = 0.62f;
             return p;
         }
@@ -284,24 +284,24 @@ namespace BinGames.Sim.TerrainEcologyKit
             p.RiparianWillowWeight = 1.30f;
             p.BirchPioneerWeight = 1.55f;
             p.UplandPineWeight = 0.75f;
-            p.CanopyGrassSuppressMax = 0.88f;
-            p.UnderstoryLitterGain = 1.15f;
-            p.UnderstoryMossBoost = 0.62f;
+            p.CanopyGrassSuppressMax = 0.56f;
+            p.UnderstoryLitterGain = 0.78f;
+            p.UnderstoryMossBoost = 0.55f;
             p.DeadwoodRatio = 0.12f;
             p.GrassRing0DensityMult = 4.20f;
             p.WildWheatRatio = 0.22f;
             p.RiparianSedgeDensity = 1.65f;
-            p.WildflowerDriftDensity = 0.075f;
+            p.WildflowerDriftDensity = 0.036f;
             p.NurseRockHeightBoost = 1.80f;
             p.RoadBasePersist = 0.28f;
             p.RoadGrassEncroachM = 0.17f;
             p.WorldAbandonYears = 95.0f;
-            p.PostSaturation = 2.8f;
-            p.PostContrast = 11.2f;
-            p.SunIntensity = 2.60f;
-            p.ShadowBlueShift = 0.75f;
+            p.PostSaturation = 1.0f;
+            p.PostContrast = 9.2f;
+            p.SunIntensity = 3.10f;
+            p.ShadowBlueShift = 0.34f;
             p.CloudShadowStrength = 0.40f;
-            p.GrassWaveSSS = 0.55f;
+            p.GrassWaveSSS = 0.36f;
             p.WaterCausticsIntensity = 0.40f;
             return p;
         }
@@ -351,7 +351,7 @@ namespace BinGames.Sim.TerrainEcologyKit
             p.BirchPioneerWeight = math.clamp(p.BirchPioneerWeight, 0.00f, 2.00f);
             p.UplandPineWeight = math.clamp(p.UplandPineWeight, 0.00f, 2.00f);
 
-            p.CanopyGrassSuppressMax = math.clamp(p.CanopyGrassSuppressMax, 0.40f, 0.98f);
+            p.CanopyGrassSuppressMax = math.clamp(p.CanopyGrassSuppressMax, 0.25f, 0.95f);
             p.CanopyDriplineExpand = math.clamp(p.CanopyDriplineExpand, 0.85f, 1.45f);
             p.UnderstoryLitterGain = math.clamp(p.UnderstoryLitterGain, 0.20f, 1.80f);
             p.UnderstoryMossBoost = math.clamp(p.UnderstoryMossBoost, 0.00f, 1.00f);
@@ -381,7 +381,7 @@ namespace BinGames.Sim.TerrainEcologyKit
             p.SunIntensity = math.clamp(p.SunIntensity, 1.80f, 4.00f);
             p.ShadowBlueShift = math.clamp(p.ShadowBlueShift, 0.00f, 1.20f);
             p.DayFogStartM = math.clamp(p.DayFogStartM, 60.0f, 260.0f);
-            p.CanopyNormalSmooth = math.clamp(p.CanopyNormalSmooth, 0.25f, 0.95f);
+            p.CanopyNormalSmooth = math.clamp(p.CanopyNormalSmooth, 0.00f, 0.95f);
             p.CanopySSSStrength = math.clamp(p.CanopySSSStrength, 0.00f, 1.00f);
 
             p.PrevailingWindYawDeg = ((p.PrevailingWindYawDeg % 360.0f) + 360.0f) % 360.0f;

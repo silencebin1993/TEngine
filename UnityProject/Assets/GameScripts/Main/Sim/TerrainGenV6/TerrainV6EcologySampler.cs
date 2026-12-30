@@ -314,15 +314,18 @@ namespace BinGames.Sim.TerrainGenV6
                         }
                         if (tDistCoreSq > 28.0f * 28.0f)
                         {
-                            // 与 TerrainV6ChunkJob 100% 同源的矿脉/油田核心避让（含 ~2.5m 晕环安全余量，根治林下矿斑切绿洞）
+                            // 与 TerrainV6ChunkJob 同源的矿脉/油田外扩避让（约 ~4m 余量，确保树冠外缘不骑在 1m 矿脉格点上）
                             float2 wRes = TerrainV6FastNoise.DomainWarp2D(seedMetal, tx, tz, 1.0f / 29.0f, 5.4f, 1);
                             float vM = TerrainV6FastNoise.OpenSimplex2S(seedMetal + 17, wRes.x * (1.0f / 18.5f), wRes.y * (1.0f / 18.5f));
-                            if (vM > 0.56f) continue;
+                            if (vM > 0.48f) continue;
                             float vR = TerrainV6FastNoise.OpenSimplex2S(seedRare + 31, (wRes.x + 137.3f) * (1.0f / 20.0f), (wRes.y - 89.7f) * (1.0f / 20.0f));
-                            if (vR > 0.60f) continue;
+                            if (vR > 0.52f) continue;
                             float vO = TerrainV6FastNoise.OpenSimplex2S(seedOil + 53, (wRes.x - 211.9f) * (1.0f / 19.5f), (wRes.y + 173.1f) * (1.0f / 19.5f));
-                            if (vO > 0.61f) continue;
+                            if (vO > 0.54f) continue;
                         }
+
+                        // 零分配 25×25m 母岩避让（复用 TerrainV6PrairieCluster 确定性哈希，严禁树干直插巨岩！）
+                        if (HitsAnyPrairieMotherRock(in planet, planetSeed, tx, tz, 1.50f)) continue;
 
                         // 先单点校验候选树微生境，淘汰后免除 4 次邻点差分求值（100% 逐比特等价！）
                         float hT = TerrainV6ContinuousField.EvaluatePointCore(
@@ -477,6 +480,52 @@ namespace BinGames.Sim.TerrainGenV6
 
             cellAccepted.Dispose();
             cellZones.Dispose();
+        }
+
+        /// <summary>
+        /// 零 GC / 零地形重采样快速检测候选树是否侵入任一 25×25m 草原母岩安全圈（RadiusM + marginM），
+        /// 与 TerrainV6MeshJobs / CollectDeterministicMotherRocksForRegion 100% 确定性同源且不拖累 Chunk 耗时。
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool HitsAnyPrairieMotherRock(
+            in PlanetGenConfigBlittable planet,
+            uint planetSeed,
+            float tx,
+            float tz,
+            float marginM)
+        {
+            const float cellSize = 25.0f;
+            const float invCell = 1.0f / cellSize;
+            float maxCheckR = 2.60f + marginM; // 最大母岩半径 ~2.4m + 安全余量
+            int rx0 = FastNoiseLite.FastFloor((tx - maxCheckR) * invCell);
+            int rx1 = FastNoiseLite.FastFloor((tx + maxCheckR) * invCell);
+            int rz0 = FastNoiseLite.FastFloor((tz - maxCheckR) * invCell);
+            int rz1 = FastNoiseLite.FastFloor((tz + maxCheckR) * invCell);
+            float2 pt = new float2(tx, tz);
+
+            for (int rz = rz0; rz <= rz1; rz++)
+            {
+                for (int rx = rx0; rx <= rx1; rx++)
+                {
+                    int clusterCount = TerrainV6PrairieCluster.GetCellClusterCount(planetSeed, rx, rz);
+                    for (int ci = 0; ci < clusterCount; ci++)
+                    {
+                        TerrainV6PrairieCluster.MotherSpec m = TerrainV6PrairieCluster.EvaluateMother(planetSeed, rx, rz, ci, clusterCount);
+                        if (planet.StartGuaranteeEnabled != 0)
+                        {
+                            float mdx = m.PosXZ.x - planet.CoreX;
+                            float mdz = m.PosXZ.y - planet.CoreY;
+                            if (mdx * mdx + mdz * mdz < 28.0f * 28.0f) continue;
+                        }
+                        float clearR = m.WorldWidth * 0.50f + marginM;
+                        if (math.lengthsq(pt - m.PosXZ) < clearR * clearR)
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
         }
 
         /// <summary>

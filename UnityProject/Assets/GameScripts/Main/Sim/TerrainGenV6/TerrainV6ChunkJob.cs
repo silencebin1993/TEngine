@@ -657,11 +657,11 @@ namespace BinGames.Sim.TerrainGenV6
             // ── Pass U2.5: 对纯视觉 featureSofts 做 1 遍对称 3x3 高斯平滑 + 0 显存林下枯叶腐殖通道 (OutBlendPixels34.a) ──
             const int Ctrl = TerrainV6Const.ControlSize; // 34
             var chunkTrees = new NativeList<EcoTreeInstance>(32, Allocator.Temp);
-            float driplineExpand = math.clamp(math.max(1.24f, eco.CanopyDriplineExpand), 0.90f, 1.50f);
+            float driplineExpand = math.clamp(eco.CanopyDriplineExpand, 0.85f, 1.45f);
             if (anyTreeEligibleBiome && eco.CopseDensityScale > 0.001f)
             {
-                // 精确最大冠幅外径（最大老橡 4.65*1.41*driplineExpand），零视觉变化缩小搜寻外框
-                float treeSearchPad = math.clamp(6.6f * driplineExpand, 8.2f, 10.0f);
+                // 精确覆盖非圆多瓣冠幅外径（最大老橡 4.65*1.41*driplineExpand*1.32），零截断且稳控 avgChunkMs
+                float treeSearchPad = math.clamp(6.6f * driplineExpand * 1.32f, 8.8f, 11.5f);
                 TerrainV6EcologySampler.CollectDeterministicTreesForRegion(
                     in Planet,
                     PlanetSeed,
@@ -690,7 +690,7 @@ namespace BinGames.Sim.TerrainGenV6
                 for (int ti = 0; ti < chunkTreeArr.Length; ti++)
                 {
                     EcoTreeInstance tr = chunkTreeArr[ti];
-                    float reach = math.max(2.0f, tr.CanopyRadiusM * driplineExpand + 0.1f);
+                    float reach = math.max(2.0f, tr.CanopyRadiusM * driplineExpand * 1.38f + 0.1f);
                     treeMinX = math.min(treeMinX, tr.PosXZ.x - reach);
                     treeMaxX = math.max(treeMaxX, tr.PosXZ.x + reach);
                     treeMinZ = math.min(treeMinZ, tr.PosXZ.y - reach);
@@ -764,14 +764,14 @@ namespace BinGames.Sim.TerrainGenV6
                         byte smoothByte = (byte)math.clamp((int)math.round(smoothFeat[wIdx] * 255.0f), 0, 255);
                         bool nearSoftFeat = smoothByte > 0 && HasSoftFeatureIn3x3(code, wx, wy, W);
                         byte alphaByte = nearSoftFeat ? smoothByte : (byte)0;
-                        if (treeZHit && wxF >= treeMinX && wxF <= treeMaxX &&
+                        // 严禁在近矿脉/废墟格（nearSoftFeat）混入树冠腐殖值，彻底断绝树冠与 1m 矿脉撞车产生的方形暗斑！
+                        if (!nearSoftFeat && treeZHit && wxF >= treeMinX && wxF <= treeMaxX &&
                             !IsSoftFeatureCode(c) && c != TerrainCodeV6.Water && c != TerrainCodeV6.DeepWater)
                         {
                             TerrainEcologyField.EvaluateCrownCoverAndUnderstory(
                                 new float2(wxF, wzF), in chunkTreeArr, in eco,
                                 out float crownCover01, out _, out _, out _, out _);
-                            byte crownByte = (byte)math.clamp((int)math.round(crownCover01 * 255.0f), 0, 255);
-                            alphaByte = nearSoftFeat ? (byte)math.max((int)alphaByte, (int)crownByte) : crownByte;
+                            alphaByte = (byte)math.clamp((int)math.round(crownCover01 * 255.0f), 0, 255);
                         }
 
                         float rawRoadM = roadMasks[wIdx];

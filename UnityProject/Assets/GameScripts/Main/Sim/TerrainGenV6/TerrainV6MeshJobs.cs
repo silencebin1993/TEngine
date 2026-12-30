@@ -1633,8 +1633,8 @@ namespace BinGames.Sim.TerrainGenV6
                                 if (mCode != TerrainCodeV6.Road && mCode != TerrainCodeV6.DeepWater &&
                                     (mFlags & (TacticalFlagBits.NoPropScatter | TacticalFlagBits.MainCorridor | TacticalFlagBits.LandmarkFootprint | TacticalFlagBits.ArenaFloor)) == 0)
                                 {
-                                    float decalMult = math.lerp(1.25f, 1.40f, ((m.Hash >> 12) & 0x1Fu) * (1.0f / 31.0f));
-                                    float decalSize = math.clamp(m.WorldWidth * decalMult, 3.0f, 5.4f);
+                                    // Phase 3 收紧巨岩接地贴花尺寸（与软羽化贴花协同，杜绝大块暗灰方形外溢草地）
+                                    float decalSize = math.clamp(m.WorldWidth * 1.12f, 2.0f, 3.6f);
                                     byte mWear = (byte)(128u + ((m.Hash >> 16) & 0x5Fu));
                                     AddInstanceAligned(
                                         ref OutDecals,

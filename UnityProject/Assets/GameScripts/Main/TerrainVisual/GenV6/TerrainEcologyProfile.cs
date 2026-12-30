@@ -70,7 +70,7 @@ namespace BinGames.TerrainVisual.GenV6
         public static event Action<TerrainEcologyProfile> OnRegenerateTerrainRequested;
         public static event Action<TerrainEcologyProfile> OnCaptureCompareRequested;
 
-        public string PresetLabel = "吉卜力默认草原河谷";
+        public string PresetLabel = "3A写实默认草原河谷";
 
         [Header("1. 地质产土、裸斑与重力碎石 (ECO-R01 / R02)")]
         [Tooltip("谷底最大稳态土层深度(m) [RegenTerrain]")]
@@ -131,16 +131,16 @@ namespace BinGames.TerrainVisual.GenV6
         [Range(0.00f, 2.00f)] public float UplandPineWeight = 1.00f;
 
         [Header("4. 树冠抑草、林下腐殖与倒木微生境 (ECO-R07 / R08)")]
-        [Tooltip("密林树冠下主草最大压制比例（0.90=压掉90%草）[LiveTile]")]
-        [Range(0.40f, 0.98f)] public float CanopyGrassSuppressMax = 0.90f;
+        [Tooltip("树冠下主草自然稀疏抑草比例（默认 0.62 保留约 28%–42% 稀疏矮草）[LiveTile]")]
+        [Range(0.25f, 0.95f)] public float CanopyGrassSuppressMax = 0.62f;
         [Tooltip("树下抑草与落叶腐殖带外扩冠径倍数 [RegenTerrain]")]
-        [Range(0.85f, 1.45f)] public float CanopyDriplineExpand = 1.15f;
+        [Range(0.85f, 1.45f)] public float CanopyDriplineExpand = 1.08f;
         [Tooltip("林下枯叶腐殖暗土混入强度 [LiveShader]")]
-        [Range(0.20f, 1.80f)] public float UnderstoryLitterGain = 1.00f;
+        [Range(0.20f, 1.80f)] public float UnderstoryLitterGain = 0.68f;
         [Tooltip("林下北坡/湿润侧青苔混合浓度 [LiveShader]")]
         [Range(0.00f, 1.00f)] public float UnderstoryMossBoost = 0.45f;
         [Tooltip("树冠阴影区地表微暗柔光系数 [LiveShader]")]
-        [Range(0.62f, 0.96f)] public float UnderstoryAO = 0.82f;
+        [Range(0.62f, 0.96f)] public float UnderstoryAO = 0.88f;
         [Tooltip("老龄林倒木与枯立木占总树点数比例 [RegenTerrain]")]
         [Range(0.00f, 0.18f)] public float DeadwoodRatio = 0.075f;
         [Tooltip("倒木顶面湿润青苔披覆强度 [LiveShader]")]
@@ -153,12 +153,12 @@ namespace BinGames.TerrainVisual.GenV6
         [Range(24.0f, 60.0f)] public float GrassRing0RadiusM = 42.0f;
         [Tooltip("中景过渡草环地距半径(m) [LiveTile + LiveShader]")]
         [Range(55.0f, 100.0f)] public float GrassRing1RadiusM = 74.0f;
-        [Tooltip("异质草① 高挑金黄野麦穗/拂子茅占比 [LiveTile]")]
-        [Range(0.00f, 0.28f)] public float WildWheatRatio = 0.11f;
+        [Tooltip("异质草① 4 色自然高草与野麦穗占比 [LiveTile]")]
+        [Range(0.00f, 0.28f)] public float WildWheatRatio = 0.15f;
         [Tooltip("异质草② 水岸与古河槽深绿高莎草密度倍率 [LiveTile]")]
         [Range(0.00f, 2.20f)] public float RiparianSedgeDensity = 1.00f;
-        [Tooltip("异质草③ 草原零星野花宽叶杂草占比 [LiveTile]")]
-        [Range(0.00f, 0.12f)] public float WildflowerDriftDensity = 0.03f;
+        [Tooltip("异质草③ 草原零星克制细碎野花占比 [LiveTile]")]
+        [Range(0.00f, 0.12f)] public float WildflowerDriftDensity = 0.016f;
         [Tooltip("林缘过渡带高杂草与野花跃迁倍率 [LiveTile]")]
         [Range(0.80f, 2.20f)] public float EcotoneForbBoost = 1.35f;
         [Tooltip("巨岩背阴脚护卫草增高倍率（绝不剃秃环）[LiveTile]")]
@@ -180,21 +180,21 @@ namespace BinGames.TerrainVisual.GenV6
         [Tooltip("残桥/废墟青苔与缝隙老化覆盖度 [LiveShader]")]
         [Range(0.00f, 1.00f)] public float RuinMossStrength = 0.70f;
 
-        [Header("7. 吉卜力清透光影、色调与树冠着色 (ECO-R05 / R10)")]
-        [Tooltip("全局 ACES 后处理画面鲜艳度（去灰提鲜，稳控全屏 V_mean <= 0.48）[LiveShader]")]
-        [Range(-6.0f, 12.0f)] public float PostSaturation = 1.8f;
-        [Tooltip("全局 ACES 后处理明暗对比度 [LiveShader]")]
-        [Range(4.0f, 18.0f)] public float PostContrast = 11.5f;
-        [Tooltip("暖阳主方向光强度（兼顾 55° 瓷白机甲可读性）[LiveShader]")]
-        [Range(1.80f, 4.00f)] public float SunIntensity = 2.55f;
-        [Tooltip("阴影冷青蓝天光偏色强度（治灰绿脏暗部）[LiveShader]")]
-        [Range(0.00f, 1.20f)] public float ShadowBlueShift = 0.72f;
-        [Tooltip("吉卜力天蓝空气透视远雾起雾距离(m) [LiveShader]")]
-        [Range(60.0f, 260.0f)] public float DayFogStartM = 145.0f;
-        [Tooltip("树冠吉卜力球面柔光平滑度 [LiveShader]")]
-        [Range(0.25f, 0.95f)] public float CanopyNormalSmooth = 0.72f;
-        [Tooltip("树冠受光边缘暖柠金透光 SSS 强度 [LiveShader]")]
-        [Range(0.00f, 1.00f)] public float CanopySSSStrength = 0.48f;
+        [Header("7. 3A 写实日照光影、色调与树冠着色 (ECO-R05 / R10)")]
+        [Tooltip("全局 ACES 后处理画面饱和度（默认 +0.5 明朗写实自然色）[LiveShader]")]
+        [Range(-6.0f, 12.0f)] public float PostSaturation = 0.5f;
+        [Tooltip("全局 ACES 后处理明暗对比度（默认 9.5 通透不过压暗部）[LiveShader]")]
+        [Range(4.0f, 18.0f)] public float PostContrast = 9.5f;
+        [Tooltip("晴朗 3A 写实暖阳主方向光强度（默认 3.05，兼顾 55° 瓷白机甲可读性）[LiveShader]")]
+        [Range(1.80f, 4.00f)] public float SunIntensity = 3.05f;
+        [Tooltip("阴影冷青天光偏色强度（克制写实，防阴影洗白）[LiveShader]")]
+        [Range(0.00f, 1.20f)] public float ShadowBlueShift = 0.32f;
+        [Tooltip("远景自然空气透视起雾距离(m) [LiveShader]")]
+        [Range(60.0f, 260.0f)] public float DayFogStartM = 165.0f;
+        [Tooltip("树冠轻度法线柔化度（低值 0.18 保真实枝叶立体明暗，拒绝球面气球）[LiveShader]")]
+        [Range(0.00f, 0.95f)] public float CanopyNormalSmooth = 0.18f;
+        [Tooltip("树冠受光边缘自然透光 SSS 强度 [LiveShader]")]
+        [Range(0.00f, 1.00f)] public float CanopySSSStrength = 0.36f;
 
         [Header("8. 动态自然氛围与盛行风微气候 (ECO-R04 / R09 / R10)")]
         [Tooltip("区域盛行风向角(度，统一联动草浪/云影/旗形树/风倒木) [LiveShader + RegenTerrain]")]
@@ -210,7 +210,7 @@ namespace BinGames.TerrainVisual.GenV6
 
         public void ResetToDefault()
         {
-            PresetLabel = "吉卜力默认草原河谷";
+            PresetLabel = "3A写实默认草原河谷";
             SoilMaxDepthM = 1.60f;
             SoilBareCutoffM = 0.12f;
             SoilTreeMinDepthM = 0.45f;
@@ -237,19 +237,19 @@ namespace BinGames.TerrainVisual.GenV6
             RiparianWillowWeight = 1.00f;
             BirchPioneerWeight = 1.00f;
             UplandPineWeight = 1.00f;
-            CanopyGrassSuppressMax = 0.90f;
-            CanopyDriplineExpand = 1.15f;
-            UnderstoryLitterGain = 1.00f;
+            CanopyGrassSuppressMax = 0.62f;
+            CanopyDriplineExpand = 1.08f;
+            UnderstoryLitterGain = 0.68f;
             UnderstoryMossBoost = 0.45f;
-            UnderstoryAO = 0.82f;
+            UnderstoryAO = 0.88f;
             DeadwoodRatio = 0.075f;
             NurseLogMossWeight = 0.75f;
             GrassRing0DensityMult = 3.60f;
             GrassRing0RadiusM = 42.0f;
             GrassRing1RadiusM = 74.0f;
-            WildWheatRatio = 0.11f;
+            WildWheatRatio = 0.15f;
             RiparianSedgeDensity = 1.00f;
-            WildflowerDriftDensity = 0.03f;
+            WildflowerDriftDensity = 0.016f;
             EcotoneForbBoost = 1.35f;
             NurseRockHeightBoost = 1.55f;
             RoadHalfGaugeM = 0.75f;
@@ -259,13 +259,13 @@ namespace BinGames.TerrainVisual.GenV6
             RoadRutGrassSuppress = 0.82f;
             WorldAbandonYears = 65.0f;
             RuinMossStrength = 0.70f;
-            PostSaturation = 1.8f;
-            PostContrast = 11.5f;
-            SunIntensity = 2.55f;
-            ShadowBlueShift = 0.72f;
-            DayFogStartM = 145.0f;
-            CanopyNormalSmooth = 0.72f;
-            CanopySSSStrength = 0.48f;
+            PostSaturation = 0.5f;
+            PostContrast = 9.5f;
+            SunIntensity = 3.05f;
+            ShadowBlueShift = 0.32f;
+            DayFogStartM = 165.0f;
+            CanopyNormalSmooth = 0.18f;
+            CanopySSSStrength = 0.36f;
             PrevailingWindYawDeg = 35.0f;
             CloudShadowStrength = 0.38f;
             CloudScaleM = 260.0f;
@@ -292,24 +292,24 @@ namespace BinGames.TerrainVisual.GenV6
                     RiparianWillowWeight = 1.40f;
                     BirchPioneerWeight = 1.10f;
                     UplandPineWeight = 0.80f;
-                    CanopyGrassSuppressMax = 0.95f;
-                    UnderstoryLitterGain = 1.45f;
-                    UnderstoryMossBoost = 0.78f;
+                    CanopyGrassSuppressMax = 0.74f;
+                    UnderstoryLitterGain = 0.95f;
+                    UnderstoryMossBoost = 0.68f;
                     DeadwoodRatio = 0.11f;
                     GrassRing0DensityMult = 3.10f;
-                    WildWheatRatio = 0.08f;
+                    WildWheatRatio = 0.10f;
                     RiparianSedgeDensity = 1.45f;
-                    WildflowerDriftDensity = 0.04f;
+                    WildflowerDriftDensity = 0.022f;
                     NurseRockHeightBoost = 1.60f;
                     RoadBasePersist = 0.40f;
                     RoadGrassEncroachM = 0.13f;
                     WorldAbandonYears = 110.0f;
-                    PostSaturation = 1.6f;
-                    PostContrast = 12.2f;
-                    SunIntensity = 2.45f;
-                    ShadowBlueShift = 0.85f;
+                    PostSaturation = 0.5f;
+                    PostContrast = 10.0f;
+                    SunIntensity = 2.95f;
+                    ShadowBlueShift = 0.38f;
                     CloudShadowStrength = 0.32f;
-                    GrassWaveSSS = 0.30f;
+                    GrassWaveSSS = 0.24f;
                     WaterCausticsIntensity = 0.35f;
                     break;
                 case TerrainEcologyVisualPreset.RockyBraidedShoal:
@@ -325,24 +325,24 @@ namespace BinGames.TerrainVisual.GenV6
                     RiparianWillowWeight = 0.70f;
                     BirchPioneerWeight = 0.60f;
                     UplandPineWeight = 1.75f;
-                    CanopyGrassSuppressMax = 0.85f;
-                    UnderstoryLitterGain = 0.80f;
+                    CanopyGrassSuppressMax = 0.58f;
+                    UnderstoryLitterGain = 0.58f;
                     UnderstoryMossBoost = 0.25f;
                     DeadwoodRatio = 0.05f;
                     GrassRing0DensityMult = 2.60f;
-                    WildWheatRatio = 0.14f;
+                    WildWheatRatio = 0.16f;
                     RiparianSedgeDensity = 0.75f;
-                    WildflowerDriftDensity = 0.015f;
+                    WildflowerDriftDensity = 0.010f;
                     NurseRockHeightBoost = 1.45f;
                     RoadBasePersist = 0.78f;
                     RoadGrassEncroachM = 0.07f;
                     WorldAbandonYears = 45.0f;
-                    PostSaturation = 1.2f;
-                    PostContrast = 12.8f;
-                    SunIntensity = 2.50f;
-                    ShadowBlueShift = 0.62f;
+                    PostSaturation = 0.0f;
+                    PostContrast = 10.2f;
+                    SunIntensity = 3.00f;
+                    ShadowBlueShift = 0.26f;
                     CloudShadowStrength = 0.44f;
-                    GrassWaveSSS = 0.26f;
+                    GrassWaveSSS = 0.22f;
                     WaterCausticsIntensity = 0.62f;
                     break;
                 case TerrainEcologyVisualPreset.WildOvergrownMeadow:
@@ -358,24 +358,24 @@ namespace BinGames.TerrainVisual.GenV6
                     RiparianWillowWeight = 1.30f;
                     BirchPioneerWeight = 1.55f;
                     UplandPineWeight = 0.75f;
-                    CanopyGrassSuppressMax = 0.88f;
-                    UnderstoryLitterGain = 1.15f;
-                    UnderstoryMossBoost = 0.62f;
+                    CanopyGrassSuppressMax = 0.56f;
+                    UnderstoryLitterGain = 0.78f;
+                    UnderstoryMossBoost = 0.55f;
                     DeadwoodRatio = 0.12f;
                     GrassRing0DensityMult = 4.20f;
                     WildWheatRatio = 0.22f;
                     RiparianSedgeDensity = 1.65f;
-                    WildflowerDriftDensity = 0.075f;
+                    WildflowerDriftDensity = 0.036f;
                     NurseRockHeightBoost = 1.80f;
                     RoadBasePersist = 0.28f;
                     RoadGrassEncroachM = 0.17f;
                     WorldAbandonYears = 95.0f;
-                    PostSaturation = 2.8f;
-                    PostContrast = 11.2f;
-                    SunIntensity = 2.60f;
-                    ShadowBlueShift = 0.75f;
+                    PostSaturation = 1.0f;
+                    PostContrast = 9.2f;
+                    SunIntensity = 3.10f;
+                    ShadowBlueShift = 0.34f;
                     CloudShadowStrength = 0.40f;
-                    GrassWaveSSS = 0.55f;
+                    GrassWaveSSS = 0.36f;
                     WaterCausticsIntensity = 0.40f;
                     break;
             }
@@ -388,7 +388,7 @@ namespace BinGames.TerrainVisual.GenV6
                 case TerrainEcologyVisualPreset.DenseForestValley: return "茂密森林河谷";
                 case TerrainEcologyVisualPreset.RockyBraidedShoal: return "粗犷多岩辫状浅滩";
                 case TerrainEcologyVisualPreset.WildOvergrownMeadow: return "荒野高草深返野";
-                default: return "吉卜力默认草原河谷";
+                default: return "3A写实默认草原河谷";
             }
         }
 
@@ -420,7 +420,7 @@ namespace BinGames.TerrainVisual.GenV6
             RiparianWillowWeight = Mathf.Clamp(RiparianWillowWeight, 0.00f, 2.00f);
             BirchPioneerWeight = Mathf.Clamp(BirchPioneerWeight, 0.00f, 2.00f);
             UplandPineWeight = Mathf.Clamp(UplandPineWeight, 0.00f, 2.00f);
-            CanopyGrassSuppressMax = Mathf.Clamp(CanopyGrassSuppressMax, 0.40f, 0.98f);
+            CanopyGrassSuppressMax = Mathf.Clamp(CanopyGrassSuppressMax, 0.25f, 0.95f);
             CanopyDriplineExpand = Mathf.Clamp(CanopyDriplineExpand, 0.85f, 1.45f);
             UnderstoryLitterGain = Mathf.Clamp(UnderstoryLitterGain, 0.20f, 1.80f);
             UnderstoryMossBoost = Mathf.Clamp(UnderstoryMossBoost, 0.00f, 1.00f);
@@ -447,7 +447,7 @@ namespace BinGames.TerrainVisual.GenV6
             SunIntensity = Mathf.Clamp(SunIntensity, 1.80f, 4.00f);
             ShadowBlueShift = Mathf.Clamp(ShadowBlueShift, 0.00f, 1.20f);
             DayFogStartM = Mathf.Clamp(DayFogStartM, 60.0f, 260.0f);
-            CanopyNormalSmooth = Mathf.Clamp(CanopyNormalSmooth, 0.25f, 0.95f);
+            CanopyNormalSmooth = Mathf.Clamp(CanopyNormalSmooth, 0.00f, 0.95f);
             CanopySSSStrength = Mathf.Clamp(CanopySSSStrength, 0.00f, 1.00f);
             PrevailingWindYawDeg = ((PrevailingWindYawDeg % 360.0f) + 360.0f) % 360.0f;
             CloudShadowStrength = Mathf.Clamp(CloudShadowStrength, 0.00f, 0.65f);

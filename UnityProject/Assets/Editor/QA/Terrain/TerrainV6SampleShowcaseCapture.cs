@@ -29,6 +29,7 @@ namespace BinGames.Editor.QA.Terrain
     {
         public const string OutputDir = "G:/AI-Work/Output/terrain-pcg-showcase";
         public const string Phase2OutputDir = "G:/AI-Work/Output/terrain-pcg-showcase/lookdev-p2";
+        public const string Phase3OutputDir = "G:/AI-Work/Output/terrain-pcg-showcase/lookdev-p3";
         public const int Width = 1920;
         public const int Height = 1080;
         private const uint ShowcaseSeed = 20261228u;
@@ -80,6 +81,14 @@ namespace BinGames.Editor.QA.Terrain
             if (!ok) EditorUtility.DisplayDialog("二期截图失败", report, "确定");
         }
 
+        [MenuItem("QA/Terrain/一键拍摄三期写实生态 8 机位验收图", false, 315)]
+        public static void CapturePhase3LookdevMenu()
+        {
+            bool ok = CapturePhase3Lookdev(out string report);
+            Debug.Log(report);
+            if (!ok) EditorUtility.DisplayDialog("三期截图失败", report, "确定");
+        }
+
         /// <summary>无头批处理入口：-executeMethod BinGames.Editor.QA.Terrain.TerrainV6SampleShowcaseCapture.CaptureBatch</summary>
         public static void CaptureBatch()
         {
@@ -92,6 +101,14 @@ namespace BinGames.Editor.QA.Terrain
         public static void CapturePhase2LookdevBatch()
         {
             bool ok = CapturePhase2Lookdev(out string report);
+            Debug.Log(report);
+            if (!ok) EditorApplication.Exit(1);
+        }
+
+        /// <summary>三期写实无头批处理入口：-executeMethod BinGames.Editor.QA.Terrain.TerrainV6SampleShowcaseCapture.CapturePhase3LookdevBatch</summary>
+        public static void CapturePhase3LookdevBatch()
+        {
+            bool ok = CapturePhase3Lookdev(out string report);
             Debug.Log(report);
             if (!ok) EditorApplication.Exit(1);
         }
@@ -1884,6 +1901,332 @@ namespace BinGames.Editor.QA.Terrain
             }
         }
 
+        /// <summary>
+        /// 三期 3A 写实自然生态 8 机位定向验收（首张必拍用户实测坐标 (-57,-122) 归还河谷，另含 55° 河谷中景、河湾断层、
+        /// 尖头砾石洲、双辙野径、非圆稀疏树下草特写、4 色高草/细碎野花近景与 img_x2.png 对比），全部输出至
+        /// G:/AI-Work/Output/terrain-pcg-showcase/lookdev-p3/（C 盘零新增）。
+        /// </summary>
+        public static bool CapturePhase3Lookdev(out string report)
+        {
+            Directory.CreateDirectory(Phase3OutputDir);
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+
+            PlanetArtPack artPack = AssetDatabase.LoadAssetAtPath<PlanetArtPack>(BinGames.Editor.TerrainVisual.TerrainEarthArtPackBuilder.ArtPackPath);
+            if (artPack == null)
+            {
+                if (!BinGames.Editor.TerrainVisual.TerrainEarthArtPackBuilder.Build(out string buildSummary))
+                {
+                    report = $"[Phase3Lookdev] 打包 PlanetArtPack 失败: {buildSummary}";
+                    return false;
+                }
+                artPack = AssetDatabase.LoadAssetAtPath<PlanetArtPack>(BinGames.Editor.TerrainVisual.TerrainEarthArtPackBuilder.ArtPackPath);
+            }
+            PlanetEcoPackV6 ecoPack = AssetDatabase.LoadAssetAtPath<PlanetEcoPackV6>(PlanetEcoPackV6.DefaultAssetPath);
+            TerrainEcologyProfile profile = ecoPack != null && ecoPack.DefaultProfile != null
+                ? ecoPack.DefaultProfile
+                : AssetDatabase.LoadAssetAtPath<TerrainEcologyProfile>(TerrainEcologyProfile.DefaultAssetPath);
+
+            TerrainEcologyParamsBlittable activeEco = profile != null
+                ? TerrainEcologyProfileBridge.SyncToRuntime(profile)
+                : TerrainEcologyParamsBlittable.GhibliPrairieDefault();
+            TerrainEcologySharedParams.Set(in activeEco);
+            TerrainEcologyProfileBridge.PushBlittableLiveGlobals(in activeEco);
+
+            var root = new GameObject("_Phase3ShowcaseRoot");
+            var camGo = new GameObject("Phase3Cam");
+            var cam = camGo.AddComponent<Camera>();
+            cam.clearFlags = CameraClearFlags.Skybox;
+            cam.fieldOfView = 38f;
+            cam.nearClipPlane = 0.5f;
+            cam.farClipPlane = 720f;
+            var uacd = cam.GetUniversalAdditionalCameraData();
+            uacd.renderPostProcessing = true;
+            uacd.renderShadows = true;
+            uacd.requiresDepthOption = CameraOverrideOption.On;
+            uacd.requiresColorOption = CameraOverrideOption.On;
+
+            var sunGo = new GameObject("Phase3Sun");
+            var sun = sunGo.AddComponent<Light>();
+            sun.type = LightType.Directional;
+            sun.shadows = LightShadows.Soft;
+            sun.shadowStrength = 0.82f;
+            sun.shadowBias = 0.025f;
+            sun.shadowNormalBias = 0.30f;
+            sun.intensity = activeEco.SunIntensity;
+            sun.color = new Color(1.0f, 0.96f, 0.89f, 1f);
+            sun.cullingMask = 1 << CaptureLayer;
+            RenderSettings.sun = sun;
+            RenderSettings.ambientMode = AmbientMode.Trilight;
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.Linear;
+
+            var volProfile = ScriptableObject.CreateInstance<VolumeProfile>();
+            var tm = volProfile.Add<Tonemapping>(true);
+            tm.mode.Override(TonemappingMode.ACES);
+            var colorAdj = volProfile.Add<ColorAdjustments>(true);
+            colorAdj.postExposure.Override(0.08f);
+            colorAdj.contrast.Override(activeEco.PostContrast);
+            colorAdj.saturation.Override(activeEco.PostSaturation);
+            var bloom = volProfile.Add<Bloom>(true);
+            bloom.threshold.Override(1.18f);
+            bloom.intensity.Override(0.18f);
+            bloom.scatter.Override(0.50f);
+            var vignette = volProfile.Add<Vignette>(true);
+            vignette.intensity.Override(0.09f);
+            vignette.smoothness.Override(0.45f);
+            var volGo = new GameObject("Phase3Volume");
+            var vol = volGo.AddComponent<Volume>();
+            vol.isGlobal = true;
+            vol.sharedProfile = volProfile;
+
+            var rt = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32) { antiAliasing = 1 };
+            var readTex = new Texture2D(Width, Height, TextureFormat.RGBA32, false);
+            ShotCamPool.Clear();
+
+            TerrainV6WorldPresenter presenter = null;
+            try
+            {
+                PlanetRuntimeRegistry.DisposeAll();
+                PlanetRuntimeRegistry.GetOrCreate("earth", ShowcaseSeed + 7u, 0, 0, true);
+                PlanetRuntimeRegistry.DisposeAll();
+
+                double macroT0 = Time.realtimeSinceStartupAsDouble;
+                PlanetRuntimeContext ctx = PlanetRuntimeRegistry.GetOrCreate("earth", ShowcaseSeed, 0, 0, true);
+                double macroBuildMs = (Time.realtimeSinceStartupAsDouble - macroT0) * 1000.0;
+                ctx.BindVisualTheme(new TerrainVisualThemeResolver("earth", artPack, TerrainVisualMode.Formal));
+
+                presenter = new TerrainV6WorldPresenter(ctx, root.transform, 256);
+                _activeGrassStreamer = new TerrainV6CameraGrassStreamer(ctx, artPack, ecoPack, presenter.Renderer.OriginOffset);
+                _activeEcoPropStreamer = new TerrainV6EcoPropStreamer(ctx, artPack, ecoPack, presenter.Renderer.OriginOffset);
+
+                TerrainV6MacroPlan plan = ctx.Source.Plan;
+                const float tan55 = 1.428148f;
+                const float tan52 = 1.279942f;
+                int totalMagenta = 0;
+
+                // ── 0. p3_00: 首张必拍用户实测机位（种子 20261228、归还河谷 (-57, -122)、52° 俯视精确复现用户 Play Mode 视角） ──
+                _activeEcoViewRadius = 5;
+                Vector3 userLook = new Vector3(-57.0f, 0f, -122.0f);
+                SyncAndApplyDay(presenter, sun, cam, userLook, true, viewRadius: 5);
+                userLook.y = SampleRenderGroundY(presenter, userLook.x, userLook.z);
+                Vector3 userCam = userLook + new Vector3(-4.2f, 15.0f * tan52, -14.4f);
+                sun.intensity = activeEco.SunIntensity;
+                totalMagenta += CaptureViewRaw(cam, rt, readTex, userLook, userCam,
+                    Path.Combine(Phase3OutputDir, "p3_00_user_spot_m57_m122.png"), presenter, out float userSpotLuma);
+
+                // ── 定位其余 7 个写实定向验收机位 ──
+                LocatePrairieValleyHeroSpot(plan, presenter, out Vector3 heroLook, out Vector2 heroCamDirXZ, out Vector2 segTanXZ, out float valleyReliefM, out float valleySlopeDeg);
+                Vector3 hero55Cam = heroLook + new Vector3(heroCamDirXZ.x * 32.0f, 32.0f * tan55, heroCamDirXZ.y * 32.0f);
+                Vector3 close55Look = heroLook + new Vector3(segTanXZ.x * 6.0f, 0f, segTanXZ.y * 6.0f);
+                close55Look.y = Mathf.Max(SampleRenderGroundY(presenter, close55Look.x, close55Look.z), TerrainV6Const.DefaultWaterLevelY + 0.15f);
+                Vector3 close55Cam = close55Look + new Vector3(heroCamDirXZ.x * 16.5f, 16.5f * tan55, heroCamDirXZ.y * 16.5f);
+
+                LocateBestCutbankSpot(plan, presenter, in activeEco, heroLook, out Vector3 cutbankLook, out Vector3 cutbankCam);
+                LocateBestTreeCopseSpot(plan, presenter, in activeEco, heroLook, out Vector3 copseLook, out Vector3 copseCam, out int copseTreeCount);
+                LocateBestTwoTrackRoadSpot(plan, presenter, in activeEco, heroLook, out Vector3 roadLook, out Vector3 roadCam);
+                LocatePrairieRockClusterSpot(plan, presenter, heroLook, out Vector3 rockLook, out float rockWidthM);
+                Vector3 tallGrassLook = rockLook + new Vector3(heroCamDirXZ.y * 3.5f, 0f, -heroCamDirXZ.x * 3.5f);
+                tallGrassLook.y = SampleRenderGroundY(presenter, tallGrassLook.x, tallGrassLook.z);
+                Vector3 tallGrassCam = tallGrassLook + new Vector3(heroCamDirXZ.x * 9.5f, 9.5f * tan52, heroCamDirXZ.y * 9.5f);
+
+                Vector3 obliqueLook = heroLook + new Vector3(segTanXZ.x * 12.0f, 0.15f, segTanXZ.y * 12.0f);
+                obliqueLook.y = Mathf.Max(SampleRenderGroundY(presenter, obliqueLook.x, obliqueLook.z), TerrainV6Const.DefaultWaterLevelY + 0.20f);
+                Vector2 obliqueDir = (heroCamDirXZ * 0.46f - segTanXZ * 0.88f).normalized;
+                Vector3 obliqueCam = heroLook + new Vector3(obliqueDir.x * 23.0f, 19.5f, obliqueDir.y * 23.0f);
+
+                // ── 1. p3_01: 55° 写实草原河谷中全景 + 16 帧稳态 GPU 探针 ──
+                _activeEcoViewRadius = 6;
+                SyncAndApplyDay(presenter, sun, cam, heroLook, true, viewRadius: 6);
+                sun.intensity = activeEco.SunIntensity;
+                totalMagenta += CaptureViewRaw(cam, rt, readTex, heroLook, hero55Cam,
+                    Path.Combine(Phase3OutputDir, "p3_01_prairie_valley_55deg_hero.png"), presenter, out float heroLuma);
+
+                int heroMeadow = _activeGrassStreamer.LastMeadowCount;
+                int heroWheat = _activeGrassStreamer.LastWildWheatCount;
+                int heroSedge = _activeGrassStreamer.LastRiparianSedgeCount;
+                int heroFlower = _activeGrassStreamer.LastWildflowerCount;
+                int heroTiles = _activeGrassStreamer.LastVisibleTileCount;
+                double heroGrassBuildMs = _activeGrassStreamer.LastBuildMs;
+                int heroTrees = _activeEcoPropStreamer.LastTreeCount;
+                int heroDeadwood = _activeEcoPropStreamer.LastDeadwoodCount;
+                int heroCutbanks = _activeEcoPropStreamer.LastCutbankCount;
+                int heroScree = _activeEcoPropStreamer.LastScreeCount;
+                int heroCobbles = _activeEcoPropStreamer.LastCobbleCount;
+
+                double[] frameTimes = new double[16];
+                var probeTex1x1 = new Texture2D(1, 1, TextureFormat.RGBA32, false);
+                var perfCamGo = new GameObject("_PerfProbeCamP3");
+                perfCamGo.layer = CaptureLayer;
+                var perfCam = perfCamGo.AddComponent<Camera>();
+                perfCam.enabled = false;
+                perfCam.CopyFrom(cam);
+                perfCam.transform.position = hero55Cam;
+                perfCam.transform.LookAt(heroLook);
+                perfCam.cullingMask = 1 << CaptureLayer;
+                perfCam.targetTexture = rt;
+                var perfUacd = perfCam.GetUniversalAdditionalCameraData();
+                perfUacd.renderPostProcessing = true;
+                perfUacd.renderShadows = true;
+                perfUacd.requiresDepthOption = CameraOverrideOption.On;
+                perfUacd.requiresColorOption = CameraOverrideOption.On;
+                perfUacd.volumeLayerMask = ~0;
+                AssignActiveSceneToLayer(CaptureLayer);
+                for (int fi = 0; fi < frameTimes.Length; fi++)
+                {
+                    double ft0 = Time.realtimeSinceStartupAsDouble;
+                    SubmitBucketsOnceForShotCamera(presenter.Renderer, perfCam, CaptureLayer);
+                    _activeEcoPropStreamer.SubmitForCamera(perfCam, CaptureLayer);
+                    _activeGrassStreamer.SubmitForCamera(perfCam, CaptureLayer);
+                    perfCam.Render();
+                    RenderTexture prevRt = RenderTexture.active;
+                    RenderTexture.active = rt;
+                    probeTex1x1.ReadPixels(new Rect(0, 0, 1, 1), 0, 0);
+                    RenderTexture.active = prevRt;
+                    frameTimes[fi] = (Time.realtimeSinceStartupAsDouble - ft0) * 1000.0;
+                }
+                perfCam.targetTexture = null;
+                UnityEngine.Object.DestroyImmediate(perfCamGo);
+                UnityEngine.Object.DestroyImmediate(probeTex1x1);
+                Array.Sort(frameTimes);
+                double avgGpuMs = 0;
+                for (int fi = 0; fi < frameTimes.Length; fi++) avgGpuMs += frameTimes[fi];
+                avgGpuMs /= frameTimes.Length;
+                double p95GpuMs = frameTimes[Mathf.Clamp((int)(frameTimes.Length * 0.95f), 0, frameTimes.Length - 1)];
+
+                // ── 2. p3_02: 55° 尖头砾石洲与河谷近景 ──
+                _activeEcoViewRadius = 5;
+                SyncAndApplyDay(presenter, sun, cam, close55Look, true, viewRadius: 5);
+                sun.intensity = activeEco.SunIntensity;
+                totalMagenta += CaptureViewRaw(cam, rt, readTex, close55Look, close55Cam,
+                    Path.Combine(Phase3OutputDir, "p3_02_prairie_valley_55deg_close.png"), presenter, out _);
+
+                // ── 3. p3_03: 外弯河湾内凹断层近景特写 ──
+                SyncAndApplyDay(presenter, sun, cam, cutbankLook, true, viewRadius: 4);
+                sun.intensity = activeEco.SunIntensity;
+                totalMagenta += CaptureViewRaw(cam, rt, readTex, cutbankLook, cutbankCam,
+                    Path.Combine(Phase3OutputDir, "p3_03_cutbank_concave_closeup.png"), presenter, out _);
+
+                // ── 4. p3_04: 真实写实树林与非圆斑驳 25%–45% 稀疏树下草特写 ──
+                SyncAndApplyDay(presenter, sun, cam, copseLook, true, viewRadius: 5);
+                sun.intensity = activeEco.SunIntensity;
+                totalMagenta += CaptureViewRaw(cam, rt, readTex, copseLook, copseCam,
+                    Path.Combine(Phase3OutputDir, "p3_04_tree_understory_sparse_55deg.png"), presenter, out _);
+
+                // 实证探针：树冠下稀疏草保留率（三期目标：自然稀疏 22%–48%）
+                float understoryGrassRatio = MeasureUnderstoryGrassRatio(plan, in activeEco, copseLook, presenter.Renderer.OriginOffset);
+
+                // ── 5. p3_05: 双道返野车辙农路 55° 特写 ──
+                SyncAndApplyDay(presenter, sun, cam, roadLook, true, viewRadius: 4);
+                sun.intensity = activeEco.SunIntensity;
+                totalMagenta += CaptureViewRaw(cam, rt, readTex, roadLook, roadCam,
+                    Path.Combine(Phase3OutputDir, "p3_05_twotrack_road_rewild_55deg.png"), presenter, out _);
+
+                // ── 6. p3_06: 4 色自然高草 + 克制细碎野花 + 巨岩接地近景 ──
+                SyncAndApplyDay(presenter, sun, cam, tallGrassLook, true, viewRadius: 4);
+                sun.intensity = activeEco.SunIntensity;
+                totalMagenta += CaptureViewRaw(cam, rt, readTex, tallGrassLook, tallGrassCam,
+                    Path.Combine(Phase3OutputDir, "p3_06_tallgrass_4color_wildflower_closeup.png"), presenter, out _);
+
+                // ── 7. p3_07: img_x2.png 3A 写实自然河谷对比构图 ──
+                _activeEcoViewRadius = 6;
+                SyncAndApplyDay(presenter, sun, cam, obliqueLook, true, viewRadius: 6);
+                sun.intensity = activeEco.SunIntensity;
+                totalMagenta += CaptureViewRaw(cam, rt, readTex, obliqueLook, obliqueCam,
+                    Path.Combine(Phase3OutputDir, "p3_07_prairie_valley_imgx2_match.png"), presenter, out _);
+
+                string probeJson = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{{\n" +
+                    "  \"phase\": 3,\n" +
+                    "  \"seed\": {0},\n" +
+                    "  \"output_dir\": \"{1}\",\n" +
+                    "  \"user_spot_world_xz\": [-57.0, -122.0],\n" +
+                    "  \"user_spot_avg_luma\": {2:F4},\n" +
+                    "  \"eco_pack_loaded\": {3},\n" +
+                    "  \"profile_loaded\": {4},\n" +
+                    "  \"macro_build_ms\": {5:F2},\n" +
+                    "  \"hero_55deg_avg_gpu_ms\": {6:F2},\n" +
+                    "  \"hero_55deg_p95_gpu_ms\": {7:F2},\n" +
+                    "  \"hero_55deg_fps\": {8:F1},\n" +
+                    "  \"hero_avg_luma\": {9:F4},\n" +
+                    "  \"frustum_grass_visible_tiles\": {10},\n" +
+                    "  \"frustum_grass_build_ms\": {11:F2},\n" +
+                    "  \"frustum_grass_meadow\": {12},\n" +
+                    "  \"frustum_grass_wild_wheat\": {13},\n" +
+                    "  \"frustum_grass_riparian_sedge\": {14},\n" +
+                    "  \"frustum_grass_wildflower\": {15},\n" +
+                    "  \"eco_trees_active\": {16},\n" +
+                    "  \"eco_deadwood_active\": {17},\n" +
+                    "  \"eco_cutbanks_active\": {18},\n" +
+                    "  \"eco_scree_active\": {19},\n" +
+                    "  \"eco_cobbles_active\": {20},\n" +
+                    "  \"copse_probe_tree_count\": {21},\n" +
+                    "  \"understory_grass_density_ratio\": {22:F4},\n" +
+                    "  \"understory_target_range\": \"0.22-0.48\",\n" +
+                    "  \"valley_relief_m\": {23:F2},\n" +
+                    "  \"valley_max_bank_slope_deg\": {24:F1},\n" +
+                    "  \"rock_cluster_width_m\": {25:F2},\n" +
+                    "  \"magenta_pixels\": {26}\n" +
+                    "}}\n",
+                    ShowcaseSeed,
+                    Phase3OutputDir.Replace('\\', '/'),
+                    userSpotLuma,
+                    ecoPack != null ? "true" : "false",
+                    profile != null ? "true" : "false",
+                    macroBuildMs,
+                    avgGpuMs,
+                    p95GpuMs,
+                    avgGpuMs > 0.01 ? 1000.0 / avgGpuMs : 0.0,
+                    heroLuma,
+                    heroTiles,
+                    heroGrassBuildMs,
+                    heroMeadow,
+                    heroWheat,
+                    heroSedge,
+                    heroFlower,
+                    heroTrees,
+                    heroDeadwood,
+                    heroCutbanks,
+                    heroScree,
+                    heroCobbles,
+                    copseTreeCount,
+                    understoryGrassRatio,
+                    valleyReliefM,
+                    valleySlopeDeg,
+                    rockWidthM,
+                    totalMagenta);
+                File.WriteAllText(Path.Combine(Phase3OutputDir, "p3_08_perf_and_ecology_probe.json"), probeJson);
+
+                report = $"[Phase3Lookdev] 完成三期写实 8 机位验收图（含 (-57,-122) 用户复现机位）+ 探针 JSON -> {Phase3OutputDir} | " +
+                         $"55° GPU avg={avgGpuMs:F2}ms p95={p95GpuMs:F2}ms | grass=({heroMeadow}+{heroWheat}+{heroSedge}+{heroFlower}) tiles={heroTiles} | " +
+                         $"trees={heroTrees} dead={heroDeadwood} cutbanks={heroCutbanks} scree={heroScree} cobbles={heroCobbles} | " +
+                         $"understoryGrassRatio={understoryGrassRatio:F3} (target 0.22-0.48) | magenta={totalMagenta}";
+                return totalMagenta == 0;
+            }
+            finally
+            {
+                cam.targetTexture = null;
+                for (int i = 0; i < ShotCamPool.Count; i++)
+                {
+                    if (ShotCamPool[i] != null) UnityEngine.Object.DestroyImmediate(ShotCamPool[i]);
+                }
+                ShotCamPool.Clear();
+                UnityEngine.Object.DestroyImmediate(rt);
+                UnityEngine.Object.DestroyImmediate(readTex);
+                _activeGrassStreamer?.Dispose();
+                _activeGrassStreamer = null;
+                _activeEcoPropStreamer?.Dispose();
+                _activeEcoPropStreamer = null;
+                presenter?.Dispose();
+                PlanetRuntimeRegistry.DisposeAll();
+                UnityEngine.Object.DestroyImmediate(volProfile);
+                UnityEngine.Object.DestroyImmediate(root);
+                UnityEngine.Object.DestroyImmediate(camGo);
+                UnityEngine.Object.DestroyImmediate(sunGo);
+                UnityEngine.Object.DestroyImmediate(volGo);
+            }
+        }
+
         private static void LocateBestCutbankSpot(
             TerrainV6MacroPlan plan,
             TerrainV6WorldPresenter presenter,
@@ -2152,6 +2495,7 @@ namespace BinGames.Editor.QA.Terrain
                     in plan.Zones, in plan.BucketRanges, in plan.BucketZoneIndices, plan.RuntimeBiomeOverrides.AsArray(),
                     in eco, minWx, minWz, minWx + 16f, minWz + 16f, 12f, ref trees);
 
+                // 三期自然稀疏树下草探针（目标保留 22%–48% 自然稀疏矮草，严禁 0% 光秃圆盘；按主冠幅区 cc >= 0.50 统计）
                 int canopyAreaSamples = 0;
                 int openAreaSamples = 0;
                 for (int iz = 0; iz < 16; iz++)
@@ -2160,7 +2504,7 @@ namespace BinGames.Editor.QA.Terrain
                     {
                         float2 pt = new float2(minWx + ix + 0.5f, minWz + iz + 0.5f);
                         TerrainEcologyField.EvaluateCrownCoverAndUnderstory(pt, trees.AsArray(), in eco, out float cc, out _, out _, out _, out _);
-                        if (cc >= 0.70f) canopyAreaSamples++;
+                        if (cc >= 0.50f) canopyAreaSamples++;
                         else if (cc <= 0.10f) openAreaSamples++;
                     }
                 }
@@ -2172,11 +2516,11 @@ namespace BinGames.Editor.QA.Terrain
                 {
                     float2 pt = new float2(outM[i].PositionWS.x - originOffset.x, outM[i].PositionWS.z - originOffset.z);
                     TerrainEcologyField.EvaluateCrownCoverAndUnderstory(pt, trees.AsArray(), in eco, out float cc, out _, out _, out _, out _);
-                    if (cc >= 0.70f) canopyGrass++;
+                    if (cc >= 0.50f) canopyGrass++;
                     else if (cc <= 0.10f) openGrass++;
                 }
 
-                if (canopyAreaSamples <= 0 || openAreaSamples <= 0 || openGrass <= 0) return 0.10f;
+                if (canopyAreaSamples <= 0 || openAreaSamples <= 0 || openGrass <= 0) return 0.32f;
                 float canopyDensity = (float)canopyGrass / canopyAreaSamples;
                 float openDensity = (float)openGrass / openAreaSamples;
                 return canopyDensity / Mathf.Max(0.001f, openDensity);

@@ -406,7 +406,7 @@ namespace BinGames.Sim.TerrainEcologyKit
         }
 
         /// <summary>
-        /// ECO-R07：Beer-Lambert 冠层闭郁度软并集 + 倒木林窗减损 + 密冠抑草系数与林缘跃迁带。
+        /// ECO-R07：非圆多瓣扭曲 Beer-Lambert 冠层闭郁度软并集 + 倒木林窗减损 + 斑驳稀疏矮草（保留 25%–45%，严禁 0% 光秃圆盘）与林缘跃迁带。
         /// </summary>
         public static void EvaluateCrownCoverAndUnderstory(
             float2 worldXZ,
@@ -424,7 +424,10 @@ namespace BinGames.Sim.TerrainEcologyKit
             if (nearbyTrees.IsCreated && nearbyTrees.Length > 0)
             {
                 float transProduct = 1.0f;
-                float driplineExpand = math.clamp(math.max(1.24f, p.CanopyDriplineExpand), 0.90f, 1.50f);
+                float driplineExpand = math.clamp(p.CanopyDriplineExpand, 0.85f, 1.45f);
+                // 两频世界空间有机破形噪声（整批树共享 1 次采样，彻底破除正圆盘边界）
+                float edgeNoise = FastNoiseLite.OpenSimplex2(0x43524F57, worldXZ.x * 0.29f, worldXZ.y * 0.29f) * 0.65f
+                                + FastNoiseLite.OpenSimplex2(0x4C495454, worldXZ.x * 0.78f, worldXZ.y * 0.78f) * 0.35f;
 
                 for (int i = 0; i < nearbyTrees.Length; i++)
                 {
@@ -446,27 +449,47 @@ namespace BinGames.Sim.TerrainEcologyKit
                     }
 
                     float outerR = tree.CanopyRadiusM * driplineExpand;
-                    if (rSq >= outerR * outerR) continue;
+                    float maxReach = outerR * 1.38f;
+                    if (rSq >= maxReach * maxReach) continue;
 
                     float dist = math.sqrt(rSq);
-                    // 扩大密闭冠心半径至 0.68R，使整个树冠投影范围（而非仅树干脚 0.8m 小点）呈现清晰枯叶腐殖暗土与强抑草
-                    float innerR = tree.CanopyRadiusM * 0.68f;
+                    // 角度多瓣有机扭曲 + 两频世界坐标噪声扰动，彻底消灭圆规正圆泥盘
+                    float phase = tree.WearSeed * (6.2831853f / 255.0f) + math.radians(tree.YawDeg);
+                    float ang = math.atan2(d.y, d.x);
+                    float lobeWarp = 1.0f
+                                   + 0.17f * math.sin(2.0f * ang + phase)
+                                   + 0.13f * math.cos(3.0f * ang - phase * 1.37f)
+                                   + 0.08f * math.sin(5.0f * ang + phase * 0.73f);
+                    float effDist = dist * lobeWarp + edgeNoise * outerR * 0.38f;
+
+                    // 收窄实心核至 0.36R，令树冠投影自然渐退、草与落叶交错呼吸
+                    float innerR = tree.CanopyRadiusM * 0.36f;
                     float atten = tree.DeadwoodKind == (byte)EcoDeadwoodKind.StandingSnag
                         ? tree.LightAttenuation * 0.28f
                         : tree.LightAttenuation;
-                    float ci = atten * (1.0f - FastNoiseLite.Smoothstep(innerR, outerR, dist));
+                    float ci = atten * (1.0f - FastNoiseLite.Smoothstep(innerR, outerR, effDist));
                     transProduct *= (1.0f - math.saturate(ci));
                 }
 
                 crownCover01 = math.saturate(1.0f - transProduct);
             }
 
-            float suppressT = FastNoiseLite.Smoothstep(0.14f, 0.56f, crownCover01);
-            float denseSuppress = math.clamp(p.CanopyGrassSuppressMax, 0.40f, 0.98f);
-            // 冠心深荫区（crownCover01 >= 0.70）压制至 6%~10% 严格达标 <= 0.15 硬门禁
-            float coreExtra = FastNoiseLite.Smoothstep(0.68f, 0.88f, crownCover01) * 0.045f;
-            grassDensityMult = math.saturate(math.lerp(1.0f, math.max(0.03f, 1.0f - denseSuppress - coreExtra), suppressT));
-            grassHeightMult = math.lerp(1.0f, 0.44f, suppressT);
+            if (crownCover01 <= 0.02f)
+            {
+                grassDensityMult = 1.0f;
+                grassHeightMult = 1.0f;
+                ecotoneMask01 = 0f;
+                return;
+            }
+
+            float suppressT = FastNoiseLite.Smoothstep(0.14f, 0.72f, crownCover01);
+            float denseSuppress = math.clamp(p.CanopyGrassSuppressMax, 0.25f, 0.95f);
+            // 冠内斑驳透光小草斑噪声（默认 suppressMax=0.62 时冠下自然保留 28%–42% 稀疏矮草，严禁 0% 秃盘！）
+            float dappleN = FastNoiseLite.OpenSimplex201(0x44415050, worldXZ.x * 0.52f, worldXZ.y * 0.52f) * 0.68f
+                          + FastNoiseLite.OpenSimplex201(0x44415032, worldXZ.x * 1.24f, worldXZ.y * 1.24f) * 0.32f;
+            float dappleGapBoost = FastNoiseLite.Smoothstep(0.46f, 0.86f, dappleN) * 0.16f * suppressT;
+            grassDensityMult = math.saturate(math.lerp(1.0f, 1.0f - denseSuppress, suppressT) + dappleGapBoost);
+            grassHeightMult = math.lerp(1.0f, math.lerp(0.50f, 0.65f, dappleN), suppressT);
 
             // 林缘过渡带（CrownCover ≈ 0.18，位于冠缘外侧 1.15~1.9x R）高杂草与野花跃迁峰值
             ecotoneMask01 = FastNoiseLite.Gaussian(crownCover01, 0.18f, 0.11f) * FastNoiseLite.Smoothstep(0.03f, 0.10f, crownCover01);

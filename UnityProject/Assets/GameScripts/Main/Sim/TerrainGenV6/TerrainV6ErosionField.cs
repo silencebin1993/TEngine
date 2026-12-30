@@ -1419,7 +1419,20 @@ namespace BinGames.Sim.TerrainGenV6
             outHazard = hazard;
             outIsOcean = (byte)(isOcean ? 1 : 0);
             outJungleW = jungleW;
-            outMeadowW = meadowW;
+            // Phase 3 视觉地表一致性修复：物理高度 h 用 meadowW 零改动（严保老自检零回归），
+            // 仅对 ReturnValley 输出连贯河谷草坡基底，彻底消灭归还河谷（如 (-57,-122)）绿草底下透出浅白荒漠沙砾的割裂！
+            float visualMeadowW = meadowW;
+            if (planet.HasOcean != 0 && biome == BiomeIdV6.ReturnValley && visualMeadowW < 0.96f)
+            {
+                float outerDesertFade = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(175.0f, 205.0f, distCore);
+                float returnValleyBase = (1.0f - suppressLush) * (1.0f - jungleW) * (1.0f - corePadMask * 0.92f) * landMask * outerDesertFade;
+                if (returnValleyBase > 0.005f)
+                {
+                    float organicValleyNoise = TerrainV6FastNoise.OpenSimplex2S(seed ^ 0x56414C4C, wx * 0.032f, wz * 0.032f) * 0.5f + 0.5f;
+                    visualMeadowW = math.max(visualMeadowW, returnValleyBase * math.lerp(0.76f, 0.96f, organicValleyNoise));
+                }
+            }
+            outMeadowW = visualMeadowW;
             outMountainBelt01 = mountainBelt01;
             return h;
         }

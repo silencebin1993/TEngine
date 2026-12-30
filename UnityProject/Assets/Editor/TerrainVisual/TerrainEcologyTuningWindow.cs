@@ -27,7 +27,7 @@ namespace BinGames.TerrainVisual.Editor
             "4. 树冠抑草、林下腐殖与倒木微生境 (7 项 · ECO-R07/R08)",
             "5. 镜头加密草、3 类“不合群草”与护石微生境 (8 项 · ECO-R02/R09)",
             "6. 荒废双道车辙与百年遗迹返野 (7 项 · ECO-R11/R12)",
-            "7. 吉卜力清透光影、色调与树冠着色 (7 项 · ECO-R05/R10)",
+            "7. 3A 写实日照光影、色调与树冠着色 (7 项 · ECO-R05/R10)",
             "8. 动态自然氛围与盛行风微气候 (5 项 · ECO-R04/R09/R10)",
         };
 
@@ -152,7 +152,7 @@ namespace BinGames.TerrainVisual.Editor
             // ── 组 4：树冠抑草、林下腐殖与倒木微生境（7 项） ──
             if (BeginGroup(3))
             {
-                SliderFloat("密林树下主草最大抑草率", "0.90 = 橡/松密林树冠下压掉 90% 的草", ref _profile.CanopyGrassSuppressMax, 0.40f, 0.98f, "瓦片 <2ms", ref anyTileChanged);
+                SliderFloat("树下主草自然稀疏抑草率", "默认 0.62 保留约 28%–42% 斑驳稀疏矮草（严禁 0% 秃盘）", ref _profile.CanopyGrassSuppressMax, 0.25f, 0.95f, "瓦片 <2ms", ref anyTileChanged);
                 SliderFloat("抑草与落叶带外扩冠径倍数", "决定树下暗土落叶圈相对树冠半径大小", ref _profile.CanopyDriplineExpand, 0.85f, 1.45f, "需点重建", ref anyRegenChanged);
                 SliderFloat("树下枯叶腐殖土混入强度", "调节树冠下方枯叶暗土层（Slice 16）浓淡", ref _profile.UnderstoryLitterGain, 0.20f, 1.80f, "即时 0ms", ref anyLiveChanged);
                 SliderFloat("树下北侧/湿区青苔浓度", "树下背阴北坡与高湿侧青苔覆层浓度", ref _profile.UnderstoryMossBoost, 0.00f, 1.00f, "即时 0ms", ref anyLiveChanged);
@@ -168,9 +168,9 @@ namespace BinGames.TerrainVisual.Editor
                 SliderFloat("镜头近景密草加密倍率", "控制 0~42m 前景视锥草海蓬松加密程度", ref _profile.GrassRing0DensityMult, 1.00f, 5.00f, "瓦片 <2ms", ref anyTileChanged);
                 SliderFloatBoth("近景高密草环半径(m)", "Ring 0 最高密草海距离相机焦点半径", ref _profile.GrassRing0RadiusM, 24.0f, 60.0f, "即时+瓦片", ref anyLiveChanged, ref anyTileChanged);
                 SliderFloatBoth("中景过渡草环半径(m)", "Ring 1 中景草海过渡半径（自动 >= Ring0+12）", ref _profile.GrassRing1RadiusM, 55.0f, 100.0f, "即时+瓦片", ref anyLiveChanged, ref anyTileChanged);
-                SliderFloat("异质草① 高挑野麦穗占比", "随风大幅摇曳的金黄野麦穗/拂子茅占比", ref _profile.WildWheatRatio, 0.00f, 0.28f, "瓦片 <2ms", ref anyTileChanged);
+                SliderFloat("异质草① 4 色高草与野麦穗占比", "深绿/橄榄/自然麦金/古铜褐 4 色高草混合占比", ref _profile.WildWheatRatio, 0.00f, 0.28f, "瓦片 <2ms", ref anyTileChanged);
                 SliderFloat("异质草② 水岸/古河槽莎草密度", "河缘与废弃古河槽深绿高莎草密度倍率", ref _profile.RiparianSedgeDensity, 0.00f, 2.20f, "瓦片 <2ms", ref anyTileChanged);
-                SliderFloat("异质草③ 野花宽叶杂草占比", "林缘与护石周围清雅野花小漂带占比", ref _profile.WildflowerDriftDensity, 0.00f, 0.12f, "瓦片 <2ms", ref anyTileChanged, 0.00f, 0.08f, "高于 8% 容易像花哨彩色糖豆");
+                SliderFloat("异质草③ 克制细碎野花占比", "林缘与护石周围克制写实小花漂带占比（默认 0.016）", ref _profile.WildflowerDriftDensity, 0.00f, 0.12f, "瓦片 <2ms", ref anyTileChanged, 0.00f, 0.05f, "高于 5% 容易显得繁杂花哨");
                 SliderFloat("林缘过渡带高草与野花倍率", "树冠外缘 1.3~2.0 倍冠径处的生态跃迁增幅", ref _profile.EcotoneForbBoost, 0.80f, 2.20f, "瓦片 <2ms", ref anyTileChanged);
                 SliderFloat("巨岩背阴脚护卫草增高倍率", "紧贴巨岩背阴侧 0.3~1.2m 的护卫草高度倍率", ref _profile.NurseRockHeightBoost, 1.00f, 2.10f, "瓦片 <2ms", ref anyTileChanged);
                 EndGroup();
@@ -189,16 +189,16 @@ namespace BinGames.TerrainVisual.Editor
                 EndGroup();
             }
 
-            // ── 组 7：吉卜力清透光影、色调与树冠着色（7 项） ──
+            // ── 组 7：3A 写实日照光影、色调与树冠着色（7 项） ──
             if (BeginGroup(6))
             {
-                SliderFloat("全局画面鲜艳度（去灰）", "ACES 后处理饱和度（默认 +4.5 去灰提鲜）", ref _profile.PostSaturation, -6.0f, 12.0f, "即时 0ms", ref anyLiveChanged, -2.0f, 8.5f, "高于 +8.5 容易触发荧光脏绿");
+                SliderFloat("全局画面饱和度（写实基准）", "ACES 后处理饱和度（默认 0.0 保持 3A 写实自然色）", ref _profile.PostSaturation, -6.0f, 12.0f, "即时 0ms", ref anyLiveChanged, -3.0f, 4.0f, "过高容易偏离 3A 写实变成卡通艳绿");
                 SliderFloat("全局画面明暗对比度", "ACES 后处理对比度（拉实树影与草坡层次）", ref _profile.PostContrast, 4.0f, 18.0f, "即时 0ms", ref anyLiveChanged);
-                SliderFloat("暖阳主光强度", "斜阳主方向光强度（兼顾 55° 瓷白机甲可读性）", ref _profile.SunIntensity, 1.80f, 4.00f, "即时 0ms", ref anyLiveChanged, 2.20f, 3.20f, "过高会让草地明度超 0.48 淹没白机甲");
-                SliderFloat("阴影冷青蓝天光偏色强度", "给阴影注入清透天青蓝，根治灰绿脏暗部", ref _profile.ShadowBlueShift, 0.00f, 1.20f, "即时 0ms", ref anyLiveChanged);
-                SliderFloat("吉卜力天蓝远雾起雾距(m)", "远景空气透视薄霭起始距离（防近景灰膜）", ref _profile.DayFogStartM, 60.0f, 260.0f, "即时 0ms", ref anyLiveChanged);
-                SliderFloat("树冠吉卜力球面柔光平滑度", "越高树冠受光越蓬松圆润、无黑十字硬面", ref _profile.CanopyNormalSmooth, 0.25f, 0.95f, "即时 0ms", ref anyLiveChanged);
-                SliderFloat("树冠受光边缘暖柠金透光 SSS", "斜阳穿透树冠边缘的暖金光透感强度", ref _profile.CanopySSSStrength, 0.00f, 1.00f, "即时 0ms", ref anyLiveChanged);
+                SliderFloat("晴朗暖阳主光强度", "3A 写实日光主方向光强度（默认 2.65）", ref _profile.SunIntensity, 1.80f, 4.00f, "即时 0ms", ref anyLiveChanged, 2.20f, 3.20f, "过高会让草地过曝淹没白机甲");
+                SliderFloat("阴影冷青天光偏色强度", "克制天光冷色补光（默认 0.32 防阴影洗白）", ref _profile.ShadowBlueShift, 0.00f, 1.20f, "即时 0ms", ref anyLiveChanged);
+                SliderFloat("自然远雾起雾距(m)", "远景空气透视薄霭起始距离（默认 165m）", ref _profile.DayFogStartM, 60.0f, 260.0f, "即时 0ms", ref anyLiveChanged);
+                SliderFloat("树冠法线柔化度（低值写实）", "默认 0.18 保真实枝叶立体明暗，拒绝球面气球", ref _profile.CanopyNormalSmooth, 0.00f, 0.95f, "即时 0ms", ref anyLiveChanged);
+                SliderFloat("树冠受光边缘自然透光 SSS", "斜阳穿透枝叶边缘的自然暖光透感强度", ref _profile.CanopySSSStrength, 0.00f, 1.00f, "即时 0ms", ref anyLiveChanged);
                 EndGroup();
             }
 

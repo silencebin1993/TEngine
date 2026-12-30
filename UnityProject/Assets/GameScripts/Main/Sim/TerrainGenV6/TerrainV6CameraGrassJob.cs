@@ -338,7 +338,8 @@ namespace BinGames.Sim.TerrainGenV6
                         out float planCurv, out float profCurv, out float erosion01,
                         out float roadMask, out float padMask, out byte biomeId, out byte isOc, out float meadowW);
 
-                    if (isOc != 0 || padMask > 0.22f) continue;
+                    // 强同步 meadowW 门控：杜绝在无草坡荒漠浅白沙砾上强行长出 100% 绿草！
+                    if (isOc != 0 || padMask > 0.22f || meadowW < 0.16f) continue;
                     bool isPrairie = biomeId == BiomeIdV6.TemperateValley || biomeId == BiomeIdV6.ReturnValley || meadowW > 0.22f;
                     if (!isPrairie) continue;
 
@@ -424,8 +425,9 @@ namespace BinGames.Sim.TerrainGenV6
                     float mesoPatch = FastNoiseLite.OpenSimplex201(iSeed ^ 0x47524D32, wx * 0.092f, wz * 0.092f);
                     float organicWave = 0.54f + 0.30f * macroWave + 0.16f * mesoPatch;
 
-                    float totalSurvive = organicWave * coreFade * slopeFade * bareSurvive * barSurvive * roadGrassMult;
-                    // 树冠下硬抑草后置乘算（杜绝 organicWave/护石反向抬高冠心草密度，确保 CrownCover>=0.70 实测抑草比 <= 0.12！）
+                    float meadowGate = FastNoiseLite.Smoothstep(0.16f, 0.56f, meadowW);
+                    float totalSurvive = organicWave * coreFade * slopeFade * bareSurvive * barSurvive * roadGrassMult * meadowGate;
+                    // 树冠下自然稀疏抑草后置乘算（默认保留约 28%–42% 斑驳稀疏矮草，严禁 0% 光秃圆盘）
                     totalSurvive *= canopyGrassMult;
                     if (crownCover01 < 0.35f)
                     {
@@ -479,14 +481,20 @@ namespace BinGames.Sim.TerrainGenV6
                         float rY = ((sh >> 24) & 0x0Fu) * (1.0f / 15.0f);
                         byte wear = (byte)((sh >> 8) & 0xFFu);
 
+                        float wear01 = wear * (1.0f / 255.0f);
                         float scXZ;
                         float scY;
                         switch (species)
                         {
                             case EcoGrassSpecies.WildWheatTall:
-                                scXZ = math.lerp(0.86f, 1.24f, rXZ) * ringScaleXZ;
-                                scY = math.lerp(0.95f, 1.38f, rY) * ringScaleY * nurseHMult * canopyHeightMult;
+                            {
+                                // 对齐 PlanetGrassV6 4 色自然高草（深绿较宽润、橄榄自然、暖麦穗与古铜赤褐较纤长挺拔）
+                                float morphXZ = wear01 < 0.42f ? 1.07f : (wear01 < 0.68f ? 1.02f : (wear01 < 0.88f ? 0.94f : 0.90f));
+                                float morphY = wear01 < 0.42f ? 0.90f : (wear01 < 0.68f ? 0.98f : (wear01 < 0.88f ? 1.08f : 1.12f));
+                                scXZ = math.lerp(0.84f, 1.20f, rXZ) * morphXZ * ringScaleXZ;
+                                scY = math.lerp(0.92f, 1.34f, rY) * morphY * ringScaleY * nurseHMult * canopyHeightMult;
                                 break;
+                            }
                             case EcoGrassSpecies.RiparianSedge:
                                 scXZ = math.lerp(0.84f, 1.28f, rXZ) * ringScaleXZ;
                                 scY = math.lerp(0.90f, 1.35f, rY) * ringScaleY * canopyHeightMult;
