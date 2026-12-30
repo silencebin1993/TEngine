@@ -274,6 +274,14 @@ namespace BinGames.Sim.TerrainGenV6
                 minWx, minWz, maxWx, maxWz, 5.0f, ref tileRocks);
             NativeArray<EcoAnchorRock> rockArr = tileRocks.AsArray();
 
+            var tileStories = new NativeList<EcoStoryPropPlacement>(8, Allocator.Temp);
+            if (Eco.RoadsideStoryDensity > 0.01f)
+            {
+                TerrainV6EcologySampler.CollectDeterministicRoadsideStoryPropsForRegion(
+                    in Planet, PlanetSeed, HasOceanZone, in OceanZone, in Zones, in BucketRanges, in BucketZoneIndices, in RuntimeOverrides, in Eco,
+                    minWx - 2.0f, minWz - 2.0f, maxWx + 2.0f, maxWz + 2.0f, ref tileStories);
+            }
+
             // 4. 3 环网格步距与密度参数（严格绑定世界坐标格点，镜头移动 0 闪烁/游泳）
             float densityScale = math.clamp(Eco.GrassRing0DensityMult / 3.60f, 0.28f, 1.45f);
             float baseStep;
@@ -370,6 +378,24 @@ namespace BinGames.Sim.TerrainGenV6
                     // 护石微生境检查（ECO-R02：仅石体内部 r < R_rock 清草防穿模，岩脚背阴 0.3~1.2m 增肥长高草，绝不剃秃环）
                     TerrainEcologyField.EvaluateNurseRockField(new float2(wx, wz), in rockArr, windDir, out bool insideRock, out float nurseRockBoost);
                     if (insideRock) continue;
+
+                    // ECO-R19 路缘故事摆件底座清草与周边压矮过渡，确保木栅栏/矮石墙/路标/桥墩清晰可见不穿模
+                    float storyGrassHeightMult = 1.0f;
+                    bool insideStory = false;
+                    for (int sti = 0; sti < tileStories.Length; sti++)
+                    {
+                        float2 spXZ = tileStories[sti].PositionWS.xz;
+                        float sdx = wx - spXZ.x;
+                        float sdz = wz - spXZ.y;
+                        float sdSq = sdx * sdx + sdz * sdz;
+                        if (sdSq < 0.60f * 0.60f) { insideStory = true; break; }
+                        if (sdSq < 1.85f * 1.85f)
+                        {
+                            float sd = math.sqrt(sdSq);
+                            storyGrassHeightMult = math.min(storyGrassHeightMult, math.lerp(0.28f, 0.85f, (sd - 0.60f) / 1.25f));
+                        }
+                    }
+                    if (insideStory) continue;
 
                     // 道路精确双车辙 + 河流沙洲上下文
                     TerrainV6EcologySampler.EvaluateRoadRiverContext(
@@ -525,6 +551,18 @@ namespace BinGames.Sim.TerrainGenV6
                         uint sh = si == 0 ? h : FastNoiseLite.HashUint(h, (uint)(si + 1), 0x53554247u, PlanetSeed);
                         float ox = si == 0 ? 0f : ((((sh & 0x3Fu) / 63f) - 0.5f) * 0.62f);
                         float oz = si == 0 ? 0f : (((((sh >> 6) & 0x3Fu) / 63f) - 0.5f) * 0.62f);
+                        if (si > 0 && tileStories.Length > 0)
+                        {
+                            bool subInStory = false;
+                            for (int sti = 0; sti < tileStories.Length; sti++)
+                            {
+                                float2 spXZ = tileStories[sti].PositionWS.xz;
+                                float sdx2 = (wx + ox) - spXZ.x;
+                                float sdz2 = (wz + oz) - spXZ.y;
+                                if (sdx2 * sdx2 + sdz2 * sdz2 < 0.60f * 0.60f) { subInStory = true; break; }
+                            }
+                            if (subInStory) continue;
+                        }
                         float subY = hC - (normalWS.x * ox + normalWS.z * oz) * invNy;
 
                         float yawDeg = ((sh >> 12) & 0xFFu) * (360.0f / 256.0f);
@@ -560,6 +598,7 @@ namespace BinGames.Sim.TerrainGenV6
                                 scY = math.lerp(0.85f, 1.26f, rY) * math.lerp(0.86f, 1.14f, totalSurvive) * ringScaleY * nurseHMult * canopyHeightMult;
                                 break;
                         }
+                        scY *= storyGrassHeightMult;
 
                         var inst = new TerrainPropInstance
                         {
@@ -594,6 +633,7 @@ namespace BinGames.Sim.TerrainGenV6
             OutCounts[2] = cSedge;
             OutCounts[3] = cFlower;
 
+            tileStories.Dispose();
             tileRocks.Dispose();
             tileTrees.Dispose();
             gridH.Dispose();

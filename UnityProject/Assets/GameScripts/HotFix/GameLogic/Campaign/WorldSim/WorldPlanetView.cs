@@ -99,8 +99,14 @@ namespace GameLogic.Campaign.WorldSim
         private static GameLogic.Terrain.TerrainV6CameraGrassStreamer _genV6GrassStreamer;
         private static GameLogic.Terrain.TerrainV6EcoPropStreamer _genV6EcoPropStreamer;
         private static BinGames.TerrainVisual.GenV6.PlanetEcoPackV6 _earthEcoPack;
+        private static BinGames.TerrainVisual.GenV6.TerrainEcologyProfile _earthEcologyProfile;
+        private static BinGames.TerrainVisual.GenV6.TerrainWaterProfile _earthWaterProfile;
+        private static bool _earthEcoPackOwnedByYoo;
+        private static bool _ecologyExtensionsConfigured;
         private static BinGames.TerrainVisual.GenV6.TerrainV6AmbientDust _ambientDust;
         private static BinGames.TerrainVisual.GenV6.PlanetArtPack _earthArtPack;
+        private static readonly BinGames.Sim.Combat.TerrainInteractUnitSample[] InteractUnitsScratch = new BinGames.Sim.Combat.TerrainInteractUnitSample[32];
+        private static readonly int PropGrassInteractWS = Shader.PropertyToID("_TerrainGrassInteractWS");
         private static int _genV6Seed;
         private static int _genV6CoreX;
         private static int _genV6CoreY;
@@ -1066,6 +1072,7 @@ namespace GameLogic.Campaign.WorldSim
                 int epoch = ++_pcgLoadEpoch;
                 LoadPcgProfileAsync(epoch).Forget();
                 LoadPlanetArtPackAsync(epoch, "earth", "planet_earth_artpack").Forget();
+                LoadPlanetEcoAssetsAsync(epoch).Forget();
             }
             Shader shader = BinGames.Presentation.PresentationMaterials.FindShader(BinGames.Presentation.PresentationMaterialUse.Lit); // PL-RP-02：随管线
             _raidMaterial = new Material(shader) { color = new Color(0.85f, 0.18f, 0.12f) };
@@ -1409,6 +1416,90 @@ namespace GameLogic.Campaign.WorldSim
             }
         }
 
+        private static async UniTask LoadPlanetEcoAssetsAsync(int epoch)
+        {
+            // 1. 生态 3D 套件包（树种、灌木、藤蔓、岩峰、故事摆件、水生植物）
+            BinGames.TerrainVisual.GenV6.PlanetEcoPackV6 ecoPack = null;
+            try
+            {
+                ecoPack = await GameModule.Resource.LoadAssetAsync<BinGames.TerrainVisual.GenV6.PlanetEcoPackV6>("planet_earth_eco_pack");
+                if (epoch != _pcgLoadEpoch || _genV6Root == null) return;
+                if (ecoPack != null)
+                {
+                    if (_earthEcoPack != null && _earthEcoPackOwnedByYoo)
+                    {
+                        GameModule.Resource.UnloadAsset(_earthEcoPack);
+                    }
+                    _earthEcoPack = ecoPack;
+                    _earthEcoPackOwnedByYoo = true;
+                    ecoPack = null;
+                    _genV6GrassStreamer?.Dispose();
+                    _genV6GrassStreamer = null;
+                    _genV6EcoPropStreamer?.Dispose();
+                    _genV6EcoPropStreamer = null;
+                    _ecologyExtensionsConfigured = false;
+                    TEngine.Log.Info("[GenV6Terrain] 已异步绑定地球生态资产包: planet_earth_eco_pack");
+                }
+            }
+            catch (Exception e)
+            {
+                if (epoch == _pcgLoadEpoch) TEngine.Log.Info($"[GenV6Terrain] 生态资产包跳过（降级模式）: {e.Message}");
+            }
+            finally
+            {
+                if (ecoPack != null) GameModule.Resource.UnloadAsset(ecoPack);
+            }
+
+            // 2. 自然生态与构图规则配置（ECO-R01~R19 + 双风格预设）
+            BinGames.TerrainVisual.GenV6.TerrainEcologyProfile ecoProfile = null;
+            try
+            {
+                ecoProfile = await GameModule.Resource.LoadAssetAsync<BinGames.TerrainVisual.GenV6.TerrainEcologyProfile>("planet_earth_ecology_profile");
+                if (epoch != _pcgLoadEpoch || _genV6Root == null) return;
+                if (ecoProfile != null)
+                {
+                    _earthEcologyProfile = ecoProfile;
+                    ecoProfile.ClampAll();
+                    var b = GameLogic.Terrain.TerrainEcologyProfileBridge.ToBlittable(ecoProfile);
+                    BinGames.Sim.TerrainEcologyKit.TerrainEcologySharedParams.Set(in b);
+                    GameLogic.Terrain.TerrainEcologyProfileBridge.PushBlittableLiveGlobals(in b);
+                    ecoProfile = null;
+                    TEngine.Log.Info("[GenV6Terrain] 已异步应用生态与构图配置: planet_earth_ecology_profile");
+                }
+            }
+            catch (Exception e)
+            {
+                if (epoch == _pcgLoadEpoch) TEngine.Log.Info($"[GenV6Terrain] 生态配置跳过（使用默认参数）: {e.Message}");
+            }
+            finally
+            {
+                if (ecoProfile != null) GameModule.Resource.UnloadAsset(ecoProfile);
+            }
+
+            // 3. 水体视觉与动态交互配置
+            BinGames.TerrainVisual.GenV6.TerrainWaterProfile waterProfile = null;
+            try
+            {
+                waterProfile = await GameModule.Resource.LoadAssetAsync<BinGames.TerrainVisual.GenV6.TerrainWaterProfile>("planet_earth_water_profile");
+                if (epoch != _pcgLoadEpoch || _genV6Root == null) return;
+                if (waterProfile != null)
+                {
+                    _earthWaterProfile = waterProfile;
+                    waterProfile.ApplyLiveShaderGlobals();
+                    waterProfile = null;
+                    TEngine.Log.Info("[GenV6Terrain] 已异步应用水体配置与交互开关: planet_earth_water_profile");
+                }
+            }
+            catch (Exception e)
+            {
+                if (epoch == _pcgLoadEpoch) TEngine.Log.Info($"[GenV6Terrain] 水体配置跳过（使用默认参数）: {e.Message}");
+            }
+            finally
+            {
+                if (waterProfile != null) GameModule.Resource.UnloadAsset(waterProfile);
+            }
+        }
+
         private static void AttachPcgProfileToGenV6(TerrainProfile profile)
         {
             if (profile == null || _genV6Presenter == null) return;
@@ -1435,7 +1526,26 @@ namespace GameLogic.Campaign.WorldSim
             _genV6GrassStreamer = null;
             _genV6EcoPropStreamer?.Dispose();
             _genV6EcoPropStreamer = null;
+            _ecologyExtensionsConfigured = false;
+            if (_earthEcoPack != null && _earthEcoPackOwnedByYoo)
+            {
+                GameModule.Resource.UnloadAsset(_earthEcoPack);
+            }
             _earthEcoPack = null;
+            _earthEcoPackOwnedByYoo = false;
+            if (_earthEcologyProfile != null)
+            {
+                GameModule.Resource.UnloadAsset(_earthEcologyProfile);
+                _earthEcologyProfile = null;
+            }
+            if (_earthWaterProfile != null)
+            {
+                GameModule.Resource.UnloadAsset(_earthWaterProfile);
+                _earthWaterProfile = null;
+            }
+            Shader.SetGlobalVector(PropGrassInteractWS, Vector4.zero);
+            BinGames.TerrainVisual.GenV6.TerrainGrassTrampleSystem.ResetSimulation();
+            BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.ResetSimulation();
             _genV6Presenter?.Dispose();
             _genV6Presenter = null;
             _genV6Root = null;
@@ -1566,6 +1676,7 @@ namespace GameLogic.Campaign.WorldSim
                 _genV6GrassStreamer = null;
                 _genV6EcoPropStreamer?.Dispose();
                 _genV6EcoPropStreamer = null;
+                _ecologyExtensionsConfigured = false;
                 _genV6Presenter?.Dispose();
                 var ctx = GameLogic.Terrain.TerrainV6CampaignBridge.GetOrCreateCampaignContext(state);
                 _genV6Presenter = new GameLogic.Terrain.TerrainV6WorldPresenter(ctx, _genV6Root.transform);
@@ -1617,15 +1728,35 @@ namespace GameLogic.Campaign.WorldSim
                     {
                         _earthEcoPack = UnityEditor.AssetDatabase.LoadAssetAtPath<BinGames.TerrainVisual.GenV6.PlanetEcoPackV6>(
                             BinGames.TerrainVisual.GenV6.PlanetEcoPackV6.DefaultAssetPath);
+                        _earthEcoPackOwnedByYoo = false;
                     }
 #endif
+                    if (_earthEcoPack != null && _earthEcologyProfile == null && _earthEcoPack.DefaultProfile != null)
+                    {
+                        _earthEcoPack.DefaultProfile.ClampAll();
+                        var bDef = GameLogic.Terrain.TerrainEcologyProfileBridge.ToBlittable(_earthEcoPack.DefaultProfile);
+                        BinGames.Sim.TerrainEcologyKit.TerrainEcologySharedParams.Set(in bDef);
+                        GameLogic.Terrain.TerrainEcologyProfileBridge.PushBlittableLiveGlobals(in bDef);
+                    }
                     _genV6GrassStreamer = new GameLogic.Terrain.TerrainV6CameraGrassStreamer(_genV6Presenter.Context, _earthArtPack, _earthEcoPack, _genV6Presenter.Renderer.OriginOffset);
                     _genV6EcoPropStreamer = new GameLogic.Terrain.TerrainV6EcoPropStreamer(_genV6Presenter.Context, _earthArtPack, _earthEcoPack, _genV6Presenter.Renderer.OriginOffset);
+                }
+                if (!_ecologyExtensionsConfigured)
+                {
+                    _genV6Presenter.ConfigureEcologyExtensions(_earthArtPack, _earthEcoPack, activeCam.transform);
+                    _ecologyExtensionsConfigured = true;
                 }
                 Vector3 focusWorld = new Vector3(focus.X, 0f, focus.Y);
                 Vector3 viewOrigin = _root != null ? _root.transform.position : Vector3.zero;
                 _genV6EcoPropStreamer?.UpdateWindow(activeCam, focusWorld, radius, viewOrigin, buildAllImmediate: !Application.isPlaying, submitImmediate: true);
                 _genV6GrassStreamer?.UpdateForCamera(activeCam, focusWorld, viewOrigin, buildAllImmediate: !Application.isPlaying, submitImmediate: true);
+                _genV6Presenter.UpdateAquaticForCamera(activeCam, focusWorld, buildAllImmediate: !Application.isPlaying, submitImmediate: true);
+
+                // 零 GC 机甲压草倒伏与涉水尾迹同步（仅 Play 模式驱动 GPU 模拟）
+                if (Application.isPlaying)
+                {
+                    SyncUnitTerrainInteractions(focusWorld);
+                }
             }
 
             // 仅在正式 GenV6 地形源战役中同步废墟整块印章与独立巨岩碰撞圆，严禁向传统 v1~v5（worldgen）战役注入未入存档的表现层碰撞圆；
@@ -1679,6 +1810,55 @@ namespace GameLogic.Campaign.WorldSim
                 _genV6Logged = true;
                 TEngine.Log.Info($"[GenV6Terrain] Active: seed={seed}, source={sourceId}, groundShader={_genV6Presenter.Renderer.GroundShaderNameLoaded}, waterShader={_genV6Presenter.Renderer.WaterShaderNameLoaded}, activeChunks={_genV6Presenter.ActiveChunkCount}");
             }
+        }
+
+        private static void SyncUnitTerrainInteractions(Vector3 focusWorld)
+        {
+            if (_genV6Presenter == null) return;
+            var trampleSys = BinGames.TerrainVisual.GenV6.TerrainGrassTrampleSystem.EnsureInstance();
+            trampleSys?.SetFocusWorldPos(new Vector2(focusWorld.x, focusWorld.z));
+
+            int count = 0;
+            var focusXZ = new Unity.Mathematics.double2(focusWorld.x, focusWorld.z);
+            foreach (var site in Combat.CombatSites.All)
+            {
+                if (site == null || site.IsDisposed || site.Kernel == null) continue;
+                int added = site.Kernel.CollectNearbyUnitsForTerrainInteract(
+                    focusXZ, 56f, 20f, InteractUnitsScratch, count, InteractUnitsScratch.Length - count);
+                count += added;
+                if (count >= InteractUnitsScratch.Length) break;
+            }
+
+            Vector4 primaryPlayer = Vector4.zero;
+            Vector3 originOff = _genV6Presenter.Renderer != null ? _genV6Presenter.Renderer.OriginOffset : Vector3.zero;
+            float waterY = BinGames.Sim.TerrainGenV6.TerrainV6Const.DefaultWaterLevelY;
+
+            for (int i = 0; i < count; i++)
+            {
+                var u = InteractUnitsScratch[i];
+                float groundY = _genV6Presenter.SampleContinuousHeight(u.PosXZ.x, u.PosXZ.y);
+                Vector3 wPos = new Vector3(u.PosXZ.x, groundY, u.PosXZ.y) + originOff;
+                Vector3 vel3 = new Vector3(u.VelXZ.x, 0f, u.VelXZ.y);
+                float r = Mathf.Clamp(u.RadiusM * 1.35f, 0.85f, 3.2f);
+                float speed = Mathf.Sqrt(u.VelXZ.x * u.VelXZ.x + u.VelXZ.y * u.VelXZ.y);
+
+                if (groundY <= waterY + 0.40f && speed > 0.15f)
+                {
+                    BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.PushImpulse(
+                        wPos, r * 1.1f, Mathf.Clamp(speed * 0.25f, 0.35f, 1.35f), 0.75f, vel3);
+                }
+                if (groundY > waterY + 0.10f)
+                {
+                    BinGames.TerrainVisual.GenV6.TerrainGrassTrampleSystem.PushTrample(
+                        wPos, r, vel3, strength: 1.0f, flattenMult: 0.88f);
+                }
+                if (u.IsPlayer != 0 && primaryPlayer.w <= 0f)
+                {
+                    primaryPlayer = new Vector4(wPos.x, wPos.y, wPos.z, r * 1.15f);
+                }
+            }
+
+            Shader.SetGlobalVector(PropGrassInteractWS, primaryPlayer);
         }
     }
 }

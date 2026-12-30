@@ -4008,6 +4008,70 @@ namespace BinGames.Sim.Combat
             return m;
         }
 
+        /// <summary>
+        /// 仅读零 GC 采集近镜头活跃地面单位（供 GPU 持久压草倒伏与涉水尾迹同步使用；严格不改写任何内核状态）。
+        /// 优先写入玩家单位，剩余名额填充近距离其他地面单位；自动跳过死亡与飞行单位。
+        /// </summary>
+        public int CollectNearbyUnitsForTerrainInteract(
+            double2 focusXZ,
+            float maxDistM,
+            float invStepDt,
+            TerrainInteractUnitSample[] dst,
+            int dstOffset,
+            int maxWrite)
+        {
+            if (dst == null || maxWrite <= 0 || dstOffset < 0 || dstOffset >= dst.Length || !_d.Id.IsCreated)
+            {
+                return 0;
+            }
+            int limit = math.min(maxWrite, dst.Length - dstOffset);
+            float maxDistSq = maxDistM * maxDistM;
+            float safeInvDt = invStepDt > 0.01f ? invStepDt : 20f;
+            int n = _d.Count;
+            int written = 0;
+
+            // 先写玩家地面单位，确保关键操作单位永远抢到压草/涉水名额
+            for (int pass = 0; pass < 2 && written < limit; pass++)
+            {
+                bool wantPlayer = pass == 0;
+                for (int i = 0; i < n && written < limit; i++)
+                {
+                    if (_d.Id[i] <= 0 || !_d.IsAlive(i) || CombatLogic.IsAir(ref _d, i))
+                    {
+                        continue;
+                    }
+                    bool isPlayer = _d.Faction[i] == (byte)CombatFaction.Player;
+                    if (isPlayer != wantPlayer)
+                    {
+                        continue;
+                    }
+                    double2 pos = _d.Pos[i];
+                    double dx = pos.x - focusXZ.x;
+                    double dz = pos.y - focusXZ.y;
+                    if (dx * dx + dz * dz > maxDistSq)
+                    {
+                        continue;
+                    }
+                    double2 prev = _d.Prev[i];
+                    float2 vel = new float2((float)((pos.x - prev.x) * safeInvDt), (float)((pos.y - prev.y) * safeInvDt));
+                    float spdSq = math.lengthsq(vel);
+                    if (spdSq > 25f * 25f)
+                    {
+                        vel *= 25f / math.sqrt(spdSq);
+                    }
+                    dst[dstOffset + written] = new TerrainInteractUnitSample
+                    {
+                        PosXZ = new float2((float)pos.x, (float)pos.y),
+                        VelXZ = vel,
+                        RadiusM = math.max(0.45f, _d.Radius[i]),
+                        IsPlayer = (byte)(isPlayer ? 1 : 0),
+                    };
+                    written++;
+                }
+            }
+            return written;
+        }
+
         private static bool IsFinite(double2 v) => !(double.IsNaN(v.x) || double.IsNaN(v.y) || double.IsInfinity(v.x) || double.IsInfinity(v.y));
 
         private static uint Fnv32(byte[] data, int length)
@@ -5428,6 +5492,15 @@ namespace BinGames.Sim.Combat
                 }
             }
         }
+    }
+
+    /// <summary>供表现层 GPU 压草倒伏与涉水尾迹使用的只读单位采样（0 GC）。</summary>
+    public struct TerrainInteractUnitSample
+    {
+        public float2 PosXZ;
+        public float2 VelXZ;
+        public float RadiusM;
+        public byte IsPlayer;
     }
 
     /// <summary>FG0-ARCH-06：地形变化后检查全部路线（Burst，Run）。</summary>

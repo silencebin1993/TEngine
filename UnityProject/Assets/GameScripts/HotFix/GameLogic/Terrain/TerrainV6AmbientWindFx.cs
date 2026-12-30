@@ -252,7 +252,7 @@ namespace GameLogic.Terrain
                 SeedAllAround(focusWorldPos);
                 _seeded = true;
             }
-            else if (EnableTumbleweeds && TumbleweedCount > 0 && _tumbleweeds[0].Active &&
+            else if (EnableTumbleweeds && TumbleweedCount > 0 && _tumbleweeds != null && _tumbleweeds.Length > 0 && _tumbleweeds[0].Active &&
                      (_tumbleweeds[0].Pos - focusWorldPos).sqrMagnitude > 140f * 140f)
             {
                 jumpFar = true;
@@ -686,13 +686,13 @@ namespace GameLogic.Terrain
 
         private float SampleGroundY(float wx, float wz)
         {
-            if (_source?.Plan == null) return _lastFocusPos.y;
+            if (_source == null || _source.Plan == null || !_source.Plan.IsCreated) return _lastFocusPos.y;
             return TerrainV6ContinuousField.SampleHeight(_source.Plan, wx, wz);
         }
 
         private void SampleGroundFull(float wx, float wz, out float y, out float waterDepth, out float slopeGrade)
         {
-            if (_source?.Plan == null)
+            if (_source == null || _source.Plan == null || !_source.Plan.IsCreated)
             {
                 y = _lastFocusPos.y;
                 waterDepth = -1f;

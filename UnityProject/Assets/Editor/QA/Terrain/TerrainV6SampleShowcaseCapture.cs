@@ -32,6 +32,7 @@ namespace BinGames.Editor.QA.Terrain
         public const string Phase3OutputDir = "G:/AI-Work/Output/terrain-pcg-showcase/lookdev-p3";
         public const string Phase4OutputDir = "G:/AI-Work/Output/terrain-pcg-showcase/lookdev-p4";
         public const string Phase5OutputDir = "G:/AI-Work/Output/terrain-pcg-showcase/lookdev-p5";
+        public const string Phase6OutputDir = "G:/AI-Work/Output/terrain-pcg-showcase/lookdev-p6";
         public const int Width = 1920;
         public const int Height = 1080;
         private const uint ShowcaseSeed = 20261228u;
@@ -106,6 +107,14 @@ namespace BinGames.Editor.QA.Terrain
             bool ok = CapturePhase5CompositionCompare(out string report);
             Debug.Log(report);
             if (!ok) EditorUtility.DisplayDialog("五期截图失败", report, "确定");
+        }
+
+        [MenuItem("QA/Terrain/拍摄六期动态压草涉水与故事清晰度对比 (4张)", false, 320)]
+        public static void CapturePhase6InteractMenu()
+        {
+            bool ok = CapturePhase6InteractCompare(out string report);
+            Debug.Log(report);
+            if (!ok) EditorUtility.DisplayDialog("六期截图失败", report, "确定");
         }
 
         /// <summary>无头批处理入口：-executeMethod BinGames.Editor.QA.Terrain.TerrainV6SampleShowcaseCapture.CaptureBatch</summary>
@@ -3064,6 +3073,265 @@ namespace BinGames.Editor.QA.Terrain
             }
             finally
             {
+                TerrainEcologySharedParams.Set(in prevParams);
+                TerrainEcologyProfileBridge.PushBlittableLiveGlobals(in prevParams);
+                cam.targetTexture = null;
+                for (int i = 0; i < ShotCamPool.Count; i++)
+                {
+                    if (ShotCamPool[i] != null) UnityEngine.Object.DestroyImmediate(ShotCamPool[i]);
+                }
+                ShotCamPool.Clear();
+                UnityEngine.Object.DestroyImmediate(rt);
+                UnityEngine.Object.DestroyImmediate(readTex);
+                _activeGrassStreamer?.Dispose();
+                _activeGrassStreamer = null;
+                _activeEcoPropStreamer?.Dispose();
+                _activeEcoPropStreamer = null;
+                _activeAquaticStreamer?.Dispose();
+                _activeAquaticStreamer = null;
+                presenter?.Dispose();
+                PlanetRuntimeRegistry.DisposeAll();
+                UnityEngine.Object.DestroyImmediate(volProfile);
+                UnityEngine.Object.DestroyImmediate(root);
+                UnityEngine.Object.DestroyImmediate(camGo);
+                UnityEngine.Object.DestroyImmediate(sunGo);
+                UnityEngine.Object.DestroyImmediate(volGo);
+            }
+        }
+
+        /// <summary>
+        /// 六期动态交互实拍（4 张 1080p HDR）：
+        /// p6_01 纯净草海基准 / p6_02 双机甲斜穿压草车辙 / p6_03 涉水 V 形推波与白沫尾迹 / p6_04 路缘故事摆件脚下压矮草清晰露出。
+        /// </summary>
+        public static bool CapturePhase6InteractCompare(out string report)
+        {
+            Directory.CreateDirectory(Phase6OutputDir);
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+
+            PlanetArtPack artPack = AssetDatabase.LoadAssetAtPath<PlanetArtPack>(BinGames.Editor.TerrainVisual.TerrainEarthArtPackBuilder.ArtPackPath);
+            PlanetEcoPackV6 ecoPack = AssetDatabase.LoadAssetAtPath<PlanetEcoPackV6>(PlanetEcoPackV6.DefaultAssetPath);
+            TerrainEcologyProfile profile = ecoPack != null && ecoPack.DefaultProfile != null
+                ? ecoPack.DefaultProfile
+                : AssetDatabase.LoadAssetAtPath<TerrainEcologyProfile>(TerrainEcologyProfile.DefaultAssetPath);
+            TerrainWaterProfile waterProfile = AssetDatabase.LoadAssetAtPath<TerrainWaterProfile>("Assets/GameRes/Raw/Terrain/Planets/earth/planet_earth_water_profile.asset");
+
+            TerrainEcologyParamsBlittable prevParams = TerrainEcologySharedParams.Get();
+            TerrainEcologyParamsBlittable presetA = profile != null
+                ? TerrainEcologyProfileBridge.ToBlittable(profile)
+                : TerrainEcologyParamsBlittable.GhibliPrairieDefault();
+            presetA.ApplyCompositionStyle(TerrainCompositionStylePreset.StylizedOrganizedSemiReal);
+            TerrainEcologySharedParams.Set(in presetA);
+            TerrainEcologyProfileBridge.PushBlittableLiveGlobals(in presetA);
+            if (waterProfile != null) waterProfile.ApplyLiveShaderGlobals();
+
+            var root = new GameObject("_Phase6ShowcaseRoot");
+            var camGo = new GameObject("Phase6Cam");
+            var cam = camGo.AddComponent<Camera>();
+            cam.clearFlags = CameraClearFlags.Skybox;
+            cam.allowHDR = true;
+            cam.fieldOfView = 38f;
+            cam.nearClipPlane = 0.5f;
+            cam.farClipPlane = 1250f;
+            var uacd = cam.GetUniversalAdditionalCameraData();
+            uacd.renderPostProcessing = true;
+            uacd.renderShadows = true;
+            uacd.requiresDepthOption = CameraOverrideOption.On;
+            uacd.requiresColorOption = CameraOverrideOption.On;
+            uacd.antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
+            uacd.antialiasingQuality = AntialiasingQuality.Medium;
+
+            var sunGo = new GameObject("Phase6Sun");
+            var sun = sunGo.AddComponent<Light>();
+            sun.type = LightType.Directional;
+            sun.shadows = LightShadows.Soft;
+            sun.shadowStrength = 0.82f;
+            sun.shadowBias = 0.025f;
+            sun.shadowNormalBias = 0.30f;
+            sun.intensity = presetA.SunIntensity;
+            sun.color = new Color(1.0f, 0.96f, 0.89f, 1f);
+            sun.cullingMask = 1 << CaptureLayer;
+            RenderSettings.sun = sun;
+            RenderSettings.ambientMode = AmbientMode.Trilight;
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.Linear;
+
+            var loadedRealVol = AssetDatabase.LoadAssetAtPath<VolumeProfile>(TerrainV6LabSceneBuilder.RealisticVolumePath);
+            var volProfile = loadedRealVol != null
+                ? UnityEngine.Object.Instantiate(loadedRealVol)
+                : ScriptableObject.CreateInstance<VolumeProfile>();
+            var volGo = new GameObject("Phase6Volume");
+            var vol = volGo.AddComponent<Volume>();
+            vol.isGlobal = true;
+            vol.priority = 10f;
+            vol.sharedProfile = volProfile;
+
+            var rt = new RenderTexture(Width, Height, 24, RenderTextureFormat.DefaultHDR, RenderTextureReadWrite.Linear) { antiAliasing = 1 };
+            var readTex = new Texture2D(Width, Height, TextureFormat.RGBA32, false);
+            ShotCamPool.Clear();
+
+            TerrainV6WorldPresenter presenter = null;
+            int totalMagenta = 0;
+            try
+            {
+                PlanetRuntimeRegistry.DisposeAll();
+                PlanetRuntimeContext ctx = PlanetRuntimeRegistry.GetOrCreate("earth", ShowcaseSeed, 0, 0, true);
+                ctx.BindVisualTheme(new TerrainVisualThemeResolver("earth", artPack, TerrainVisualMode.Formal));
+
+                presenter = new TerrainV6WorldPresenter(ctx, root.transform, 256);
+                _activeGrassStreamer = new TerrainV6CameraGrassStreamer(ctx, artPack, ecoPack, presenter.Renderer.OriginOffset);
+                _activeEcoPropStreamer = new TerrainV6EcoPropStreamer(ctx, artPack, ecoPack, presenter.Renderer.OriginOffset);
+                _activeAquaticStreamer = new TerrainV6AquaticStreamer(ctx, artPack, ecoPack, presenter.Renderer.OriginOffset);
+
+                TerrainV6MacroPlan plan = ctx.Source.Plan;
+                LocatePrairieValleyHeroSpot(plan, presenter, out Vector3 heroLook, out Vector2 heroCamDirXZ, out Vector2 segTanXZ, out _, out _);
+
+                // 挑选开阔草海点位（避免树木/水体）供压草前后严格同机位对比
+                Vector3 meadowLook = new Vector3(plan.Planet.CoreX + 34f, 0f, plan.Planet.CoreY + 26f);
+                float bestMeadowScore = -1e6f;
+                for (int gz = -96; gz <= 96; gz += 6)
+                {
+                    for (int gx = -96; gx <= 96; gx += 6)
+                    {
+                        float d = Mathf.Sqrt((gx - plan.Planet.CoreX) * (gx - plan.Planet.CoreX) + (gz - plan.Planet.CoreY) * (gz - plan.Planet.CoreY));
+                        if (d < 30f || d > 88f) continue;
+                        ContinuousTerrainSample s = TerrainV6ContinuousField.Sample(plan, gx, gz);
+                        if (s.IsOcean != 0 || s.Height < 1.2f || s.Height > 6.0f || s.SlopeGrade > 0.14f || s.RoadMask > 0.08f || s.FlatPadMask > 0.12f) continue;
+                        float sc = (s.DominantBiome == BiomeIdV6.TemperateValley || s.DominantBiome == BiomeIdV6.ReturnValley ? 40f : 0f) - s.SlopeGrade * 30f - Mathf.Abs(d - 48f) * 0.25f;
+                        if (sc > bestMeadowScore)
+                        {
+                            bestMeadowScore = sc;
+                            meadowLook = new Vector3(gx, SampleRenderGroundY(presenter, gx, gz), gz);
+                        }
+                    }
+                }
+                Vector3 meadowCam = meadowLook + new Vector3(-11.5f, 10.5f, -12.0f);
+                meadowCam.y = Mathf.Max(meadowCam.y, SampleRenderGroundY(presenter, meadowCam.x, meadowCam.z) + 4.5f);
+
+                // 1. p6_01_grass_trample_before.png（纯净基准，压草系统归零）
+                TerrainGrassTrampleSystem.ResetSimulation();
+                TerrainWaterInteractSystem.ResetSimulation();
+                _activeEcoViewRadius = 4;
+                SyncAndApplyDay(presenter, sun, cam, meadowLook, true, viewRadius: 4);
+                sun.intensity = presetA.SunIntensity;
+                totalMagenta += CaptureViewRaw(cam, rt, readTex, meadowLook, meadowCam,
+                    Path.Combine(Phase6OutputDir, "p6_01_grass_trample_before.png"), presenter, out float lumaBefore, renderPostProcessing: true);
+
+                // 2. p6_02_grass_trample_tracks.png（同机位：两台机甲并行斜穿 24m 留下双道车辙倒伏草痕）
+                var trampleSys = TerrainGrassTrampleSystem.EnsureInstance();
+                trampleSys.AreaSize = 96f;
+                trampleSys.RecoverySeconds = 8.0f;
+                trampleSys.BendStrength = 1.15f;
+                trampleSys.FlattenStrength = 0.85f;
+                Vector2 center2 = new Vector2(meadowLook.x, meadowLook.z);
+                for (int step = 0; step < 36; step++)
+                {
+                    float u = -12f + step * (24f / 35f);
+                    Vector3 p1 = new Vector3(meadowLook.x + u * 0.86f - 2.3f, meadowLook.y, meadowLook.z + u * 0.50f + 1.8f);
+                    Vector3 p2 = new Vector3(meadowLook.x + u * 0.86f + 2.5f, meadowLook.y, meadowLook.z + u * 0.50f - 2.1f);
+                    TerrainGrassTrampleSystem.PushTrample(p1, 1.55f, new Vector3(4.3f, 0f, 2.5f), 1.0f, 0.95f);
+                    TerrainGrassTrampleSystem.PushTrample(p2, 1.35f, new Vector3(4.3f, 0f, 2.5f), 1.0f, 0.95f);
+                    trampleSys.StepSimulationForTest(0.05f, center2);
+                }
+                totalMagenta += CaptureViewRaw(cam, rt, readTex, meadowLook, meadowCam,
+                    Path.Combine(Phase6OutputDir, "p6_02_grass_trample_tracks.png"), presenter, out float lumaAfter, renderPostProcessing: true);
+                TerrainGrassTrampleSystem.ResetSimulation();
+
+                // 3. p6_03_water_wading_wake.png（机甲涉水斜穿河道激起的 V 形推波与白沫尾迹）
+                Vector3 riverLook = new Vector3(heroLook.x + segTanXZ.x * 2f, TerrainV6Const.DefaultWaterLevelY + 0.1f, heroLook.z + segTanXZ.y * 2f);
+                Vector3 riverCam = riverLook + new Vector3(heroCamDirXZ.x * 13.5f - segTanXZ.x * 4.0f, 8.0f, heroCamDirXZ.y * 13.5f - segTanXZ.y * 4.0f);
+                var waterSys = TerrainWaterInteractSystem.EnsureInstance();
+                TerrainWaterInteractSystem.GlobalEnabled = true;
+                TerrainWaterInteractSystem.ResetSimulation();
+                waterSys.AreaSize = 96f;
+                waterSys.DispHeightM = 0.24f;
+                waterSys.NormalStrength = 1.45f;
+                waterSys.FoamStrength = 0.90f;
+                Vector2 rCenter2 = new Vector2(riverLook.x, riverLook.z);
+                for (int step = 0; step < 32; step++)
+                {
+                    float u = -9f + step * (18f / 31f);
+                    Vector3 wp = new Vector3(riverLook.x + segTanXZ.x * u, TerrainV6Const.DefaultWaterLevelY, riverLook.z + segTanXZ.y * u);
+                    Vector3 wv = new Vector3(segTanXZ.x * 5.2f, 0f, segTanXZ.y * 5.2f);
+                    TerrainWaterInteractSystem.PushImpulse(wp, 1.55f, 1.25f, 0.92f, wv);
+                    waterSys.StepSimulationForTest(0.03f, rCenter2);
+                }
+                _activeEcoViewRadius = 4;
+                SyncAndApplyDay(presenter, sun, cam, riverLook, true, viewRadius: 4);
+                sun.intensity = presetA.SunIntensity;
+                totalMagenta += CaptureViewRaw(cam, rt, readTex, riverLook, riverCam,
+                    Path.Combine(Phase6OutputDir, "p6_03_water_wading_wake.png"), presenter, out _, renderPostProcessing: true);
+                TerrainWaterInteractSystem.ResetSimulation();
+
+                // 4. p6_04_story_prop_clear_grass.png（故事摆件脚下压矮草清晰露出，避开树冠）
+                TerrainV6ContinuousField.GetOceanZone(plan, out int sHasOc, out MacroZoneV6 sOcZ);
+                var stories = new NativeList<EcoStoryPropPlacement>(32, Allocator.Temp);
+                TerrainV6EcologySampler.CollectDeterministicRoadsideStoryPropsForRegion(
+                    in plan.Planet, plan.PlanetSeed, sHasOc, in sOcZ,
+                    in plan.Zones, in plan.BucketRanges, in plan.BucketZoneIndices, plan.RuntimeBiomeOverrides.AsArray(),
+                    in presetA, -160f, -160f, 160f, 160f, ref stories);
+                var nearbyTrees = new NativeList<EcoTreeInstance>(128, Allocator.Temp);
+                TerrainV6EcologySampler.CollectDeterministicTreesForRegion(
+                    in plan.Planet, plan.PlanetSeed, sHasOc, in sOcZ,
+                    in plan.Zones, in plan.BucketRanges, in plan.BucketZoneIndices, plan.RuntimeBiomeOverrides.AsArray(),
+                    in presetA, -175f, -175f, 175f, 175f, 0f, ref nearbyTrees);
+
+                Vector3 storyLook = heroLook;
+                Vector3 storyCam = heroLook + new Vector3(-9f, 5f, -9f);
+                byte pickedKind = 255;
+                if (stories.Length > 0)
+                {
+                    float bestScore = -1e6f;
+                    for (int si = 0; si < stories.Length; si++)
+                    {
+                        EcoStoryPropPlacement sp = stories[si];
+                        // 优先石墙/路标/较高地势木栅栏
+                        float bonus = (sp.PositionWS.y >= 1.5f ? 10f : -12f) + (sp.StoryKind == 1 ? 4f : (sp.StoryKind == 2 ? 6f : 2f));
+                        Vector3 tgt = new Vector3(sp.PositionWS.x, sp.PositionWS.y + 0.55f, sp.PositionWS.z);
+                        for (int ai = 0; ai < 8; ai++)
+                        {
+                            float ang = ai * (Mathf.PI * 0.25f) + 0.30f;
+                            Vector3 cand = tgt + new Vector3(Mathf.Cos(ang) * 7.2f, 3.8f, Mathf.Sin(ang) * 7.2f);
+                            float minTreeDist = 99f;
+                            for (int ti = 0; ti < nearbyTrees.Length; ti++)
+                            {
+                                Vector2 tp = new Vector2(nearbyTrees[ti].PosXZ.x, nearbyTrees[ti].PosXZ.y);
+                                Vector2 pA = new Vector2(tgt.x, tgt.z);
+                                Vector2 pB = new Vector2(cand.x, cand.z);
+                                Vector2 ab = pB - pA;
+                                float tProj = Mathf.Clamp01(Vector2.Dot(tp - pA, ab) / Mathf.Max(ab.sqrMagnitude, 1e-4f));
+                                float dLine = Vector2.Distance(tp, pA + ab * tProj);
+                                if (dLine < minTreeDist) minTreeDist = dLine;
+                            }
+                            float score = minTreeDist + bonus;
+                            if (score > bestScore)
+                            {
+                                bestScore = score;
+                                pickedKind = sp.StoryKind;
+                                storyLook = tgt;
+                                storyCam = cand;
+                                storyCam.y = Mathf.Max(storyCam.y, SampleRenderGroundY(presenter, storyCam.x, storyCam.z) + 2.6f);
+                            }
+                        }
+                    }
+                }
+                int storiesCount = stories.Length;
+                nearbyTrees.Dispose();
+                stories.Dispose();
+
+                _activeEcoViewRadius = 4;
+                SyncAndApplyDay(presenter, sun, cam, storyLook, true, viewRadius: 4);
+                sun.intensity = presetA.SunIntensity;
+                totalMagenta += CaptureViewRaw(cam, rt, readTex, storyLook, storyCam,
+                    Path.Combine(Phase6OutputDir, "p6_04_story_prop_clear_grass.png"), presenter, out _, renderPostProcessing: true);
+
+                report = $"[Phase6Interact] 完成 4 张 1080p HDR 交互实拍 -> {Phase6OutputDir} | " +
+                         $"trampleLuma={lumaBefore:F4}->{lumaAfter:F4} | stories={storiesCount} pickedKind={pickedKind} | magenta={totalMagenta}";
+                return totalMagenta == 0;
+            }
+            finally
+            {
+                TerrainGrassTrampleSystem.ResetSimulation();
+                TerrainWaterInteractSystem.ResetSimulation();
                 TerrainEcologySharedParams.Set(in prevParams);
                 TerrainEcologyProfileBridge.PushBlittableLiveGlobals(in prevParams);
                 cam.targetTexture = null;
