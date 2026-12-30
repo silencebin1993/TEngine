@@ -103,6 +103,24 @@ namespace BinGames.Sim.TerrainEcologyKit
         public float GrassWaveSSS;           // #59 default 0.38  [0.00, 0.80]
         public float WaterCausticsIntensity; // #60 default 0.42  [0.00, 0.90]
 
+        // ── 扩展 16 项：无 180° 反向阵风、阿尔卑斯雪峰高度雾与写实后期动态生态（末尾追加保顺序） ──
+        public float WindBaseLean;             // #61 default 0.22  [0.00, 0.65]
+        public float WindGustStrength;         // #62 default 0.78  [0.00, 1.50]
+        public float WindGustSpeed;            // #63 default 3.80  [0.50, 10.00]
+        public float WindMaxDeflectDeg;        // #64 default 62.0  [15.0, 70.0]
+        public float WindDriftSpeed;           // #65 default 0.055 [0.005, 0.25]
+        public float AlpineSnowLineY;          // #66 default 38.0  [10.0, 75.0]
+        public float AlpineSnowSlopeMax;       // #67 default 0.30  [0.15, 0.95]
+        public float AlpineSnowStrength;       // #68 default 0.92  [0.00, 1.00]
+        public float AlpineRockFacetStrength;  // #69 default 0.72  [0.00, 1.00]
+        public float HeightFogFalloff;         // #70 default 0.018 [0.002, 0.080]
+        public float HeightFogMaxOpacity;      // #71 default 0.55  [0.00, 0.90]
+        public float PostExposure;             // #72 default 0.08  [-1.00, 1.00]
+        public float PostBloomIntensity;       // #73 default 0.28  [0.00, 0.80]
+        public float PostVignetteIntensity;    // #74 default 0.15  [0.00, 0.45]
+        public float AmbientLeavesDensity;     // #75 default 1.00  [0.00, 2.00]
+        public float AmbientTumbleweedDensity; // #76 default 1.00  [0.00, 2.00]
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public float2 GetPrevailingWindDir()
         {
@@ -192,6 +210,24 @@ namespace BinGames.Sim.TerrainEcologyKit
                 CloudScaleM = 260.0f,
                 GrassWaveSSS = 0.38f,
                 WaterCausticsIntensity = 0.42f,
+
+                // 扩展：动态阵风 / 阿尔卑斯雪峰高度雾 / 写实后期与活体风效
+                WindBaseLean = 0.22f,
+                WindGustStrength = 0.78f,
+                WindGustSpeed = 3.80f,
+                WindMaxDeflectDeg = 62.0f,
+                WindDriftSpeed = 0.055f,
+                AlpineSnowLineY = 38.0f,
+                AlpineSnowSlopeMax = 0.30f,
+                AlpineSnowStrength = 0.92f,
+                AlpineRockFacetStrength = 0.72f,
+                HeightFogFalloff = 0.018f,
+                HeightFogMaxOpacity = 0.55f,
+                PostExposure = 0.08f,
+                PostBloomIntensity = 0.28f,
+                PostVignetteIntensity = 0.15f,
+                AmbientLeavesDensity = 1.00f,
+                AmbientTumbleweedDensity = 1.00f,
             };
         }
 
@@ -229,6 +265,10 @@ namespace BinGames.Sim.TerrainEcologyKit
             p.CloudShadowStrength = 0.32f;
             p.GrassWaveSSS = 0.24f;
             p.WaterCausticsIntensity = 0.35f;
+            p.WindGustStrength = 0.58f;
+            p.AmbientLeavesDensity = 1.45f;
+            p.AmbientTumbleweedDensity = 0.35f;
+            p.HeightFogMaxOpacity = 0.62f;
             return p;
         }
 
@@ -266,6 +306,11 @@ namespace BinGames.Sim.TerrainEcologyKit
             p.CloudShadowStrength = 0.44f;
             p.GrassWaveSSS = 0.22f;
             p.WaterCausticsIntensity = 0.62f;
+            p.WindGustStrength = 0.95f;
+            p.AlpineSnowLineY = 34.0f;
+            p.AlpineRockFacetStrength = 0.85f;
+            p.AmbientLeavesDensity = 0.55f;
+            p.AmbientTumbleweedDensity = 1.55f;
             return p;
         }
 
@@ -303,6 +348,10 @@ namespace BinGames.Sim.TerrainEcologyKit
             p.CloudShadowStrength = 0.40f;
             p.GrassWaveSSS = 0.36f;
             p.WaterCausticsIntensity = 0.40f;
+            p.WindGustStrength = 0.92f;
+            p.WindGustSpeed = 4.30f;
+            p.AmbientLeavesDensity = 1.25f;
+            p.AmbientTumbleweedDensity = 1.20f;
             return p;
         }
 
@@ -389,6 +438,31 @@ namespace BinGames.Sim.TerrainEcologyKit
             p.CloudScaleM = math.clamp(p.CloudScaleM, 120.0f, 450.0f);
             p.GrassWaveSSS = math.clamp(p.GrassWaveSSS, 0.00f, 0.80f);
             p.WaterCausticsIntensity = math.clamp(p.WaterCausticsIntensity, 0.00f, 0.90f);
+
+            // 兼容旧零值结构体回退至安全默认后再钳位
+            if (p.WindGustSpeed <= 0.001f) p.WindGustSpeed = 3.80f;
+            if (p.WindMaxDeflectDeg <= 0.001f) p.WindMaxDeflectDeg = 62.0f;
+            if (p.WindDriftSpeed <= 0.0001f) p.WindDriftSpeed = 0.055f;
+            if (p.AlpineSnowLineY <= 0.001f) p.AlpineSnowLineY = 38.0f;
+            if (p.AlpineSnowSlopeMax <= 0.001f) p.AlpineSnowSlopeMax = 0.30f;
+            if (p.HeightFogFalloff <= 0.0001f) p.HeightFogFalloff = 0.018f;
+
+            p.WindBaseLean = math.clamp(p.WindBaseLean, 0.00f, 0.65f);
+            p.WindGustStrength = math.clamp(p.WindGustStrength, 0.00f, 1.50f);
+            p.WindGustSpeed = math.clamp(p.WindGustSpeed, 0.50f, 10.00f);
+            p.WindMaxDeflectDeg = math.clamp(p.WindMaxDeflectDeg, 15.0f, 70.0f);
+            p.WindDriftSpeed = math.clamp(p.WindDriftSpeed, 0.005f, 0.25f);
+            p.AlpineSnowLineY = math.clamp(p.AlpineSnowLineY, 10.0f, 75.0f);
+            p.AlpineSnowSlopeMax = math.clamp(p.AlpineSnowSlopeMax, 0.15f, 0.95f);
+            p.AlpineSnowStrength = math.clamp(p.AlpineSnowStrength, 0.00f, 1.00f);
+            p.AlpineRockFacetStrength = math.clamp(p.AlpineRockFacetStrength, 0.00f, 1.00f);
+            p.HeightFogFalloff = math.clamp(p.HeightFogFalloff, 0.002f, 0.080f);
+            p.HeightFogMaxOpacity = math.clamp(p.HeightFogMaxOpacity, 0.00f, 0.90f);
+            p.PostExposure = math.clamp(p.PostExposure, -1.00f, 1.00f);
+            p.PostBloomIntensity = math.clamp(p.PostBloomIntensity, 0.00f, 0.80f);
+            p.PostVignetteIntensity = math.clamp(p.PostVignetteIntensity, 0.00f, 0.45f);
+            p.AmbientLeavesDensity = math.clamp(p.AmbientLeavesDensity, 0.00f, 2.00f);
+            p.AmbientTumbleweedDensity = math.clamp(p.AmbientTumbleweedDensity, 0.00f, 2.00f);
             return p;
         }
     }
@@ -399,11 +473,12 @@ namespace BinGames.Sim.TerrainEcologyKit
     /// </summary>
     public static class TerrainEcologySharedParams
     {
-        private sealed class ParamsKey { }
+        // 结构体从 61 字段扩充至 77 字段（末尾追加 16 项），升级 Key 类型避免热重载时撞上旧尺寸 SharedStatic 槽位。
+        private sealed class ParamsKeyV2_76 { }
         private sealed class VersionKey { }
 
         private static readonly SharedStatic<TerrainEcologyParamsBlittable> CurrentStorage =
-            SharedStatic<TerrainEcologyParamsBlittable>.GetOrCreate<ParamsKey>();
+            SharedStatic<TerrainEcologyParamsBlittable>.GetOrCreate<ParamsKeyV2_76>();
 
         private static readonly SharedStatic<int> VersionStorage =
             SharedStatic<int>.GetOrCreate<VersionKey>();

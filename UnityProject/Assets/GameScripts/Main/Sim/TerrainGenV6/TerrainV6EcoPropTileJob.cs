@@ -18,10 +18,13 @@ namespace BinGames.Sim.TerrainGenV6
     {
         public const float TileSizeM = 32.0f;
         public const int CapTreeSpeciesPerTile = 48;
+        public const int CapDiverseTreePerTile = 32;
         public const int CapDeadwoodPerTile = 16;
         public const int CapCutbankPerTile = 32;
         public const int CapRockClusterPerTile = 96;
-        public const int CountSlots = 15;
+        public const int CapShrubPerTile = 48;
+        public const int CapVinePerTile = 48;
+        public const int CountSlots = 22;
     }
 
     /// <summary>
@@ -44,6 +47,13 @@ namespace BinGames.Sim.TerrainGenV6
         internal NativeArray<TerrainPropInstance> ScreeB;
         internal NativeArray<TerrainPropInstance> CobbleCoarse;
         internal NativeArray<TerrainPropInstance> CobbleFine;
+        internal NativeArray<TerrainPropInstance> TreeUmbrella;
+        internal NativeArray<TerrainPropInstance> TreeSlenderTall;
+        internal NativeArray<TerrainPropInstance> TreeBlossom;
+        internal NativeArray<TerrainPropInstance> TreeHalfDead;
+        internal NativeArray<TerrainPropInstance> ShrubLush;
+        internal NativeArray<TerrainPropInstance> ShrubDry;
+        internal NativeArray<TerrainPropInstance> VineHanging;
         internal NativeArray<int> Counts;
 
         public TerrainV6EcoPropScratch()
@@ -63,6 +73,13 @@ namespace BinGames.Sim.TerrainGenV6
             ScreeB = new NativeArray<TerrainPropInstance>(TerrainV6EcoPropConst.CapRockClusterPerTile, Allocator.Persistent);
             CobbleCoarse = new NativeArray<TerrainPropInstance>(TerrainV6EcoPropConst.CapRockClusterPerTile, Allocator.Persistent);
             CobbleFine = new NativeArray<TerrainPropInstance>(TerrainV6EcoPropConst.CapRockClusterPerTile, Allocator.Persistent);
+            TreeUmbrella = new NativeArray<TerrainPropInstance>(TerrainV6EcoPropConst.CapDiverseTreePerTile, Allocator.Persistent);
+            TreeSlenderTall = new NativeArray<TerrainPropInstance>(TerrainV6EcoPropConst.CapDiverseTreePerTile, Allocator.Persistent);
+            TreeBlossom = new NativeArray<TerrainPropInstance>(TerrainV6EcoPropConst.CapDiverseTreePerTile, Allocator.Persistent);
+            TreeHalfDead = new NativeArray<TerrainPropInstance>(TerrainV6EcoPropConst.CapDiverseTreePerTile, Allocator.Persistent);
+            ShrubLush = new NativeArray<TerrainPropInstance>(TerrainV6EcoPropConst.CapShrubPerTile, Allocator.Persistent);
+            ShrubDry = new NativeArray<TerrainPropInstance>(TerrainV6EcoPropConst.CapShrubPerTile, Allocator.Persistent);
+            VineHanging = new NativeArray<TerrainPropInstance>(TerrainV6EcoPropConst.CapVinePerTile, Allocator.Persistent);
             Counts = new NativeArray<int>(TerrainV6EcoPropConst.CountSlots, Allocator.Persistent);
         }
 
@@ -84,7 +101,14 @@ namespace BinGames.Sim.TerrainGenV6
                 case 11: return ScreeA;
                 case 12: return ScreeB;
                 case 13: return CobbleCoarse;
-                default: return CobbleFine;
+                case 14: return CobbleFine;
+                case 15: return TreeUmbrella;
+                case 16: return TreeSlenderTall;
+                case 17: return TreeBlossom;
+                case 18: return TreeHalfDead;
+                case 19: return ShrubLush;
+                case 20: return ShrubDry;
+                default: return VineHanging;
             }
         }
 
@@ -105,6 +129,13 @@ namespace BinGames.Sim.TerrainGenV6
             if (ScreeB.IsCreated) ScreeB.Dispose();
             if (CobbleCoarse.IsCreated) CobbleCoarse.Dispose();
             if (CobbleFine.IsCreated) CobbleFine.Dispose();
+            if (TreeUmbrella.IsCreated) TreeUmbrella.Dispose();
+            if (TreeSlenderTall.IsCreated) TreeSlenderTall.Dispose();
+            if (TreeBlossom.IsCreated) TreeBlossom.Dispose();
+            if (TreeHalfDead.IsCreated) TreeHalfDead.Dispose();
+            if (ShrubLush.IsCreated) ShrubLush.Dispose();
+            if (ShrubDry.IsCreated) ShrubDry.Dispose();
+            if (VineHanging.IsCreated) VineHanging.Dispose();
             if (Counts.IsCreated) Counts.Dispose();
         }
     }
@@ -154,6 +185,13 @@ namespace BinGames.Sim.TerrainGenV6
                 scratch.ScreeB,
                 scratch.CobbleCoarse,
                 scratch.CobbleFine,
+                scratch.TreeUmbrella,
+                scratch.TreeSlenderTall,
+                scratch.TreeBlossom,
+                scratch.TreeHalfDead,
+                scratch.ShrubLush,
+                scratch.ShrubDry,
+                scratch.VineHanging,
                 scratch.Counts);
 
             int slotCount = math.min(TerrainV6EcoPropConst.CountSlots, math.min(outSlots.Length, outCounts.Length));
@@ -190,6 +228,13 @@ namespace BinGames.Sim.TerrainGenV6
             NativeArray<TerrainPropInstance> outScreeB,
             NativeArray<TerrainPropInstance> outCobbleCoarse,
             NativeArray<TerrainPropInstance> outCobbleFine,
+            NativeArray<TerrainPropInstance> outTreeUmbrella,
+            NativeArray<TerrainPropInstance> outTreeSlenderTall,
+            NativeArray<TerrainPropInstance> outTreeBlossom,
+            NativeArray<TerrainPropInstance> outTreeHalfDead,
+            NativeArray<TerrainPropInstance> outShrubLush,
+            NativeArray<TerrainPropInstance> outShrubDry,
+            NativeArray<TerrainPropInstance> outVineHanging,
             NativeArray<int> outCounts)
         {
             if (plan == null || !plan.IsCreated)
@@ -227,6 +272,13 @@ namespace BinGames.Sim.TerrainGenV6
                 OutScreeB = outScreeB,
                 OutCobbleCoarse = outCobbleCoarse,
                 OutCobbleFine = outCobbleFine,
+                OutTreeUmbrella = outTreeUmbrella,
+                OutTreeSlenderTall = outTreeSlenderTall,
+                OutTreeBlossom = outTreeBlossom,
+                OutTreeHalfDead = outTreeHalfDead,
+                OutShrubLush = outShrubLush,
+                OutShrubDry = outShrubDry,
+                OutVineHanging = outVineHanging,
                 OutCounts = outCounts,
             };
             job.Run();
@@ -271,7 +323,16 @@ namespace BinGames.Sim.TerrainGenV6
         public NativeArray<TerrainPropInstance> OutScreeB;
         public NativeArray<TerrainPropInstance> OutCobbleCoarse;
         public NativeArray<TerrainPropInstance> OutCobbleFine;
-        public NativeArray<int> OutCounts; // 0..3 Trees, 4..6 Deadwood, 7..10 Cutbank, 11..14 Scree/Cobble
+
+        // 4 种多样树形（宽冠伞树 / 高挑细干疏枝 / 花树 / 半枯枝老树）+ 2 态灌木 + 悬垂藤蔓
+        public NativeArray<TerrainPropInstance> OutTreeUmbrella;
+        public NativeArray<TerrainPropInstance> OutTreeSlenderTall;
+        public NativeArray<TerrainPropInstance> OutTreeBlossom;
+        public NativeArray<TerrainPropInstance> OutTreeHalfDead;
+        public NativeArray<TerrainPropInstance> OutShrubLush;
+        public NativeArray<TerrainPropInstance> OutShrubDry;
+        public NativeArray<TerrainPropInstance> OutVineHanging;
+        public NativeArray<int> OutCounts; // 0..3 Trees, 4..6 Deadwood, 7..10 Cutbank, 11..14 Scree/Cobble, 15..18 DiverseTrees, 19..21 Shrubs/Vines
 
         public void Execute()
         {
@@ -280,6 +341,8 @@ namespace BinGames.Sim.TerrainGenV6
             int cSnag = 0, cLog = 0, cStump = 0;
             int cCbStraight = 0, cCbCurve = 0, cCbEnd = 0, cCbFan = 0;
             int cScreeA = 0, cScreeB = 0, cCobCoarse = 0, cCobFine = 0;
+            int cUmbrella = 0, cSlender = 0, cBlossom = 0, cHalfDead = 0;
+            int cShrubLush = 0, cShrubDry = 0, cVine = 0;
 
             const float TileSize = TerrainV6EcoPropConst.TileSizeM;
             float minWx = TileX * TileSize;
@@ -295,6 +358,14 @@ namespace BinGames.Sim.TerrainGenV6
                 in Planet, PlanetSeed, HasOceanZone, in OceanZone, in Zones, in BucketRanges, in BucketZoneIndices, in RuntimeOverrides, in Eco,
                 minWx, minWz, maxWx, maxWz, 0.0f, ref trees);
 
+            var localZones = new NativeList<int>(24, Allocator.Temp);
+            TerrainV6ContinuousField.CollectRegionZonesSorted(
+                in Zones, in BucketRanges, in BucketZoneIndices,
+                (int)math.floor(minWx - 6f), (int)math.floor(minWz - 6f),
+                (int)math.ceil(maxWx + 6f), (int)math.ceil(maxWz + 6f),
+                ref localZones);
+            NativeArray<int> sortedArr = localZones.AsArray();
+
             for (int i = 0; i < trees.Length; i++)
             {
                 EcoTreeInstance t = trees[i];
@@ -309,16 +380,50 @@ namespace BinGames.Sim.TerrainGenV6
                     qRot = math.mul(quaternion.AxisAngle(tiltAxis, math.radians(t.FlagTiltDeg)), qYaw);
                 }
 
+                // 多样树形分流（严格沿用 #18/#24 变体契约：0=Oak/伞树, 1=Birch/高挑细干, 2=Willow, 3=Pine, 4=Deadwood, 5=Blossom, 9=HalfDead）
+                uint divHash = FastNoiseLite.HashUint(unchecked((uint)t.WearSeed), (uint)(i * 31 + TileX * 13), (uint)(TileZ * 17 + 7), PlanetSeed ^ 0x44495654u);
+                float divRoll = (divHash & 0x3FFu) * (1.0f / 1023.0f);
+                byte wearDiverse = (byte)((divHash >> 10) & 0xFFu); // 均匀 [0..255] 驱动 Shader 换色翻倍
+                int treeRoute = 0; // 0=Oak,1=Birch,2=Willow,3=Pine,4=Umbrella,5=SlenderTall,6=Blossom,7=HalfDead
+                byte variant;
+                if (t.DeadwoodKind != (byte)EcoDeadwoodKind.Alive)
+                {
+                    variant = 4;
+                }
+                else
+                {
+                    switch ((EcoTreeSpecies)t.SpeciesId)
+                    {
+                        case EcoTreeSpecies.SilverBirch:
+                            if (divRoll < 0.38f) { treeRoute = 5; variant = 1; }
+                            else if (divRoll < 0.50f) { treeRoute = 6; variant = 5; }
+                            else { treeRoute = 1; variant = 1; }
+                            break;
+                        case EcoTreeSpecies.RiparianWillow:
+                            treeRoute = 2; variant = 2;
+                            break;
+                        case EcoTreeSpecies.UplandPine:
+                            if (divRoll < 0.11f && t.AgeCohort >= 1) { treeRoute = 7; variant = 9; }
+                            else { treeRoute = 3; variant = 3; }
+                            break;
+                        default:
+                            if (divRoll < (t.AgeCohort == 0 ? 0.38f : 0.22f)) { treeRoute = 4; variant = 0; }
+                            else if (divRoll < (t.AgeCohort == 0 ? 0.50f : 0.35f) && t.GroundY > TerrainV6Const.DefaultWaterLevelY + 1.85f) { treeRoute = 6; variant = 5; }
+                            else if (divRoll < (t.AgeCohort == 0 ? 0.59f : 0.44f)) { treeRoute = 7; variant = 9; }
+                            else { treeRoute = 0; variant = 0; }
+                            break;
+                    }
+                }
+
                 // 根颈下埋 0.14m 防斜坡露根
                 float buryY = t.DeadwoodKind == (byte)EcoDeadwoodKind.FallenNurseLog ? -0.06f : -0.14f;
-                byte variant = t.DeadwoodKind == (byte)EcoDeadwoodKind.Alive ? t.SpeciesId : (byte)4;
                 var inst = new TerrainPropInstance
                 {
                     PositionWS = new float3(OriginOffset.x + t.PosXZ.x, OriginOffset.y + t.GroundY + buryY, OriginOffset.z + t.PosXZ.y),
                     RotQuatPacked = TerrainPropPackV6.PackSmallest3(qRot),
                     ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(t.ScaleXZ, t.ScaleY),
                     ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(t.ScaleXZ, 0, TerrainPropPackV6.KindFlagScatter),
-                    VisualPack = TerrainPropPackV6.PackVisual(BiomeIdV6.TemperateValley, variant, t.WearSeed, 255),
+                    VisualPack = TerrainPropPackV6.PackVisual(BiomeIdV6.TemperateValley, variant, wearDiverse, 255),
                     AuxMeta = TerrainPropPackV6.PackAux(t.SpeciesId, t.AgeCohort, TerrainPropPackV6.KindFlagScatter),
                 };
 
@@ -327,18 +432,71 @@ namespace BinGames.Sim.TerrainGenV6
                 else if (t.DeadwoodKind == (byte)EcoDeadwoodKind.WeatheredStump) { if (cStump < OutStump.Length) OutStump[cStump++] = inst; }
                 else
                 {
-                    switch ((EcoTreeSpecies)t.SpeciesId)
+                    switch (treeRoute)
                     {
-                        case EcoTreeSpecies.SilverBirch: if (cBirch < OutBirch.Length) OutBirch[cBirch++] = inst; break;
-                        case EcoTreeSpecies.RiparianWillow: if (cWillow < OutWillow.Length) OutWillow[cWillow++] = inst; break;
-                        case EcoTreeSpecies.UplandPine: if (cPine < OutPine.Length) OutPine[cPine++] = inst; break;
+                        case 1: if (cBirch < OutBirch.Length) OutBirch[cBirch++] = inst; break;
+                        case 2: if (cWillow < OutWillow.Length) OutWillow[cWillow++] = inst; break;
+                        case 3: if (cPine < OutPine.Length) OutPine[cPine++] = inst; break;
+                        case 4: if (cUmbrella < OutTreeUmbrella.Length) OutTreeUmbrella[cUmbrella++] = inst; break;
+                        case 5: if (cSlender < OutTreeSlenderTall.Length) OutTreeSlenderTall[cSlender++] = inst; break;
+                        case 6: if (cBlossom < OutTreeBlossom.Length) OutTreeBlossom[cBlossom++] = inst; break;
+                        case 7: if (cHalfDead < OutTreeHalfDead.Length) OutTreeHalfDead[cHalfDead++] = inst; break;
                         default: if (cOak < OutOak.Length) OutOak[cOak++] = inst; break;
+                    }
+
+                    // 伴生多态茂密灌木（沿树团外缘散落 1~2 丛 ShrubLush，variant=6）
+                    int shrubTries = (t.AgeCohort == 0) ? 2 : 1;
+                    for (int si = 0; si < shrubTries && cShrubLush < OutShrubLush.Length; si++)
+                    {
+                        uint sh = FastNoiseLite.HashUint(divHash, (uint)(si * 23 + 3), 0x53485242u, PlanetSeed);
+                        if (((sh & 0xFFu) * (1.0f / 255.0f)) > 0.62f) continue;
+                        float ang = ((sh >> 8) & 0xFFu) * (6.2831853f / 256.0f);
+                        float dist = math.lerp(2.4f, 5.8f, ((sh >> 16) & 0xFFu) * (1.0f / 255.0f));
+                        math.sincos(ang, out float sa, out float ca);
+                        float sx = t.PosXZ.x + ca * dist;
+                        float sz = t.PosXZ.y + sa * dist;
+                        if (sx < minWx || sx >= maxWx || sz < minWz || sz >= maxWz) continue;
+                        float sH = TerrainV6ContinuousField.EvaluatePointCore(
+                            in Planet, PlanetSeed, HasOceanZone, in OceanZone, in Zones, in sortedArr, in RuntimeOverrides,
+                            sx, sz, out _, out float sRoad, out _, out float sPad, out byte sBiome, out _, out byte sOc, out _, out _, out _);
+                        if (sOc != 0 || sRoad > 0.08f || sPad > 0.12f || sH < TerrainV6Const.DefaultWaterLevelY + 0.40f) continue;
+                        float sc = math.lerp(0.68f, 1.24f, ((sh >> 20) & 0x0Fu) * (1.0f / 15.0f));
+                        OutShrubLush[cShrubLush++] = new TerrainPropInstance
+                        {
+                            PositionWS = new float3(OriginOffset.x + sx, OriginOffset.y + sH - 0.06f, OriginOffset.z + sz),
+                            RotQuatPacked = TerrainPropPackV6.PackSmallest3(quaternion.RotateY(ang)),
+                            ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(sc, sc * math.lerp(0.85f, 1.15f, ((sh >> 24) & 0x0Fu) * (1.0f / 15.0f))),
+                            ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(sc, 0, TerrainPropPackV6.KindFlagScatter),
+                            VisualPack = TerrainPropPackV6.PackVisual(sBiome, 6, (byte)((sh >> 24) & 0xFFu), 255),
+                            AuxMeta = TerrainPropPackV6.PackAux(6, 0, TerrainPropPackV6.KindFlagScatter),
+                        };
+                    }
+
+                    // 攀爬/悬垂藤蔓（挂老橡/伞树/垂柳树干侧，variant=8）
+                    bool vineHost = (treeRoute == 0 || treeRoute == 2 || treeRoute == 4 || treeRoute == 7);
+                    float vineProb = (treeRoute == 2) ? 0.45f : ((treeRoute == 4 || treeRoute == 7) ? 0.34f : 0.22f);
+                    if (vineHost && cVine < OutVineHanging.Length && (((divHash >> 20) & 0xFFu) * (1.0f / 255.0f)) < vineProb)
+                    {
+                        float vAng = ((divHash >> 12) & 0xFFu) * (6.2831853f / 256.0f);
+                        math.sincos(vAng, out float vsa, out float vca);
+                        float trunkOff = 0.34f * t.ScaleXZ;
+                        float vSc = math.lerp(0.75f, 1.25f, ((divHash >> 24) & 0xFFu) * (1.0f / 255.0f));
+                        float vY = t.GroundY + math.lerp(0.15f, 0.95f, ((divHash >> 16) & 0x0Fu) * (1.0f / 15.0f));
+                        OutVineHanging[cVine++] = new TerrainPropInstance
+                        {
+                            PositionWS = new float3(OriginOffset.x + t.PosXZ.x + vca * trunkOff, OriginOffset.y + vY, OriginOffset.z + t.PosXZ.y + vsa * trunkOff),
+                            RotQuatPacked = TerrainPropPackV6.PackSmallest3(quaternion.RotateY(vAng + math.PI * 0.5f)),
+                            ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(vSc * 0.72f, vSc),
+                            ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(vSc * 0.72f, 0, TerrainPropPackV6.KindFlagScatter),
+                            VisualPack = TerrainPropPackV6.PackVisual(BiomeIdV6.TemperateValley, 8, (byte)((divHash >> 18) & 0xFFu), 255),
+                            AuxMeta = TerrainPropPackV6.PackAux(8, 0, TerrainPropPackV6.KindFlagScatter),
+                        };
                     }
                 }
             }
             trees.Dispose();
 
-            // ── 2. 外弯凹岸 4 件内凹悬挑裸根断层 3D 模块（彻底取代旧绿海绵） ──
+            // ── 2. 外弯凹岸 4 件内凹悬挑裸根断层 3D 模块（彻底取代旧绿海绵）+ 悬垂藤蔓挂崖唇 ──
             var cutbanks = new NativeList<EcoCutbankPlacement>(24, Allocator.Temp);
             TerrainV6EcologySampler.CollectDeterministicCutbanksForRegion(
                 in Planet, PlanetSeed, HasOceanZone, in OceanZone, in Zones, in BucketRanges, in BucketZoneIndices, in RuntimeOverrides, in Eco,
@@ -370,17 +528,29 @@ namespace BinGames.Sim.TerrainGenV6
                     case EcoCutbankModuleKind.SlumpFan: if (cCbFan < OutCutbankSlumpFan.Length) OutCutbankSlumpFan[cCbFan++] = inst; break;
                     default: if (cCbStraight < OutCutbankStraight.Length) OutCutbankStraight[cCbStraight++] = inst; break;
                 }
+
+                // 在部分悬挑断层唇缘挂下悬垂藤蔓帘（variant=8，贴近崖壁朝河面自然垂落）
+                if (cb.ModuleKind != (byte)EcoCutbankModuleKind.SlumpFan && cVine < OutVineHanging.Length && (cb.WearSeed & 3) == 1)
+                {
+                    float vSc = math.lerp(0.60f, 0.88f, (cb.WearSeed * (1.0f / 255.0f)));
+                    float dropH = math.clamp(cb.ScaleY * 1.45f, 1.4f, 2.5f);
+                    OutVineHanging[cVine++] = new TerrainPropInstance
+                    {
+                        PositionWS = new float3(
+                            OriginOffset.x + cb.PositionWS.x + cb.OutwardToRiverXZ.x * 0.25f,
+                            OriginOffset.y + cb.PositionWS.y - dropH,
+                            OriginOffset.z + cb.PositionWS.z + cb.OutwardToRiverXZ.y * 0.25f),
+                        RotQuatPacked = TerrainPropPackV6.PackSmallest3(q),
+                        ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(vSc, vSc * 0.85f),
+                        ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(vSc, 0, TerrainPropPackV6.KindFlagScatter),
+                        VisualPack = TerrainPropPackV6.PackVisual(BiomeIdV6.TemperateValley, 8, cb.WearSeed, 255),
+                        AuxMeta = TerrainPropPackV6.PackAux(8, 0, TerrainPropPackV6.KindFlagScatter),
+                    };
+                }
             }
             cutbanks.Dispose();
 
             // ── 3. 草原无草裸斑重力碎石簇 + 裸露河床水力分级立体鹅卵石簇（4m 确定性格网，无阴影零重负） ──
-            var localZones = new NativeList<int>(24, Allocator.Temp);
-            TerrainV6ContinuousField.CollectRegionZonesSorted(
-                in Zones, in BucketRanges, in BucketZoneIndices,
-                (int)math.floor(minWx - 6f), (int)math.floor(minWz - 6f),
-                (int)math.ceil(maxWx + 6f), (int)math.ceil(maxWz + 6f),
-                ref localZones);
-            NativeArray<int> sortedArr = localZones.AsArray();
 
             // 3a. 25m 母岩下坡扇尾重力碎石（反粒序：距母岩越远坡脚碎石越大）
             if (Eco.ScreeClusterDensity > 0.01f)
@@ -531,6 +701,37 @@ namespace BinGames.Sim.TerrainGenV6
                             if ((h & 1u) == 0u) { if (cScreeA < OutScreeA.Length) OutScreeA[cScreeA++] = inst; }
                             else { if (cScreeB < OutScreeB.Length) OutScreeB[cScreeB++] = inst; }
                         }
+
+                        // 旱地/坡肩稀疏枯枝灌木 ShrubDry（variant=7）
+                        if (cShrubDry < OutShrubDry.Length && bareMask > 0.28f && (((h >> 22) & 0xFFu) * (1.0f / 255.0f)) < 0.24f)
+                        {
+                            float dSc = math.lerp(0.68f, 1.18f, ((h >> 12) & 0x0Fu) * (1.0f / 15.0f));
+                            float dYaw = ((h >> 16) & 0xFFu) * (6.2831853f / 256.0f);
+                            OutShrubDry[cShrubDry++] = new TerrainPropInstance
+                            {
+                                PositionWS = new float3(OriginOffset.x + wx + 0.65f, OriginOffset.y + hC - 0.05f, OriginOffset.z + wz - 0.45f),
+                                RotQuatPacked = TerrainPropPackV6.PackSmallest3(quaternion.RotateY(dYaw)),
+                                ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(dSc, dSc),
+                                ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(dSc, 0, TerrainPropPackV6.KindFlagScatter),
+                                VisualPack = TerrainPropPackV6.PackVisual(biome, 7, (byte)((h >> 24) & 0xFFu), 255),
+                                AuxMeta = TerrainPropPackV6.PackAux(7, 0, TerrainPropPackV6.KindFlagScatter),
+                            };
+                        }
+                    }
+                    else if (cShrubLush < OutShrubLush.Length && handM >= 0.42f && handM <= 2.40f && slopeDeg < 22.0f && (((h >> 18) & 0xFFu) * (1.0f / 255.0f)) < 0.14f)
+                    {
+                        // 河谷低湿地与温和坡脚点缀野生茂密灌木 ShrubLush（variant=6）
+                        float lSc = math.lerp(0.64f, 1.12f, ((h >> 10) & 0x0Fu) * (1.0f / 15.0f));
+                        float lYaw = ((h >> 14) & 0xFFu) * (6.2831853f / 256.0f);
+                        OutShrubLush[cShrubLush++] = new TerrainPropInstance
+                        {
+                            PositionWS = new float3(OriginOffset.x + wx, OriginOffset.y + hC - 0.05f, OriginOffset.z + wz),
+                            RotQuatPacked = TerrainPropPackV6.PackSmallest3(quaternion.RotateY(lYaw)),
+                            ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(lSc, lSc * 0.94f),
+                            ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(lSc, 0, TerrainPropPackV6.KindFlagScatter),
+                            VisualPack = TerrainPropPackV6.PackVisual(biome, 6, (byte)((h >> 24) & 0xFFu), 255),
+                            AuxMeta = TerrainPropPackV6.PackAux(6, 0, TerrainPropPackV6.KindFlagScatter),
+                        };
                     }
                 }
             }
@@ -550,6 +751,13 @@ namespace BinGames.Sim.TerrainGenV6
             OutCounts[12] = cScreeB;
             OutCounts[13] = cCobCoarse;
             OutCounts[14] = cCobFine;
+            OutCounts[15] = cUmbrella;
+            OutCounts[16] = cSlender;
+            OutCounts[17] = cBlossom;
+            OutCounts[18] = cHalfDead;
+            OutCounts[19] = cShrubLush;
+            OutCounts[20] = cShrubDry;
+            OutCounts[21] = cVine;
 
             localZones.Dispose();
         }

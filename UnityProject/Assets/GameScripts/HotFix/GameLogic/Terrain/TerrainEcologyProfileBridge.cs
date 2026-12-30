@@ -75,6 +75,22 @@ namespace GameLogic.Terrain
                 CloudScaleM = profile.CloudScaleM,
                 GrassWaveSSS = profile.GrassWaveSSS,
                 WaterCausticsIntensity = profile.WaterCausticsIntensity,
+                WindBaseLean = profile.WindBaseLean,
+                WindGustStrength = profile.WindGustStrength,
+                WindGustSpeed = profile.WindGustSpeed,
+                WindMaxDeflectDeg = profile.WindMaxDeflectDeg,
+                WindDriftSpeed = profile.WindDriftSpeed,
+                AlpineSnowLineY = profile.AlpineSnowLineY,
+                AlpineSnowSlopeMax = profile.AlpineSnowSlopeMax,
+                AlpineSnowStrength = profile.AlpineSnowStrength,
+                AlpineRockFacetStrength = profile.AlpineRockFacetStrength,
+                HeightFogFalloff = profile.HeightFogFalloff,
+                HeightFogMaxOpacity = profile.HeightFogMaxOpacity,
+                PostExposure = profile.PostExposure,
+                PostBloomIntensity = profile.PostBloomIntensity,
+                PostVignetteIntensity = profile.PostVignetteIntensity,
+                AmbientLeavesDensity = profile.AmbientLeavesDensity,
+                AmbientTumbleweedDensity = profile.AmbientTumbleweedDensity,
             };
             return p.Sanitized();
         }
@@ -91,7 +107,10 @@ namespace GameLogic.Terrain
                 p.RoadHalfGaugeM, p.RoadRutHalfWidthM, p.RoadBasePersist, p.RoadGrassEncroachM, p.RuinMossStrength,
                 p.PostSaturation, p.PostContrast, p.SunIntensity, p.ShadowBlueShift, p.DayFogStartM,
                 p.CanopyNormalSmooth, p.CanopySSSStrength,
-                p.PrevailingWindYawDeg, p.CloudShadowStrength, p.CloudScaleM, p.GrassWaveSSS, p.WaterCausticsIntensity);
+                p.PrevailingWindYawDeg, p.CloudShadowStrength, p.CloudScaleM, p.GrassWaveSSS, p.WaterCausticsIntensity,
+                p.WindBaseLean, p.WindGustStrength, p.WindGustSpeed, p.WindMaxDeflectDeg, p.WindDriftSpeed,
+                p.AlpineSnowLineY, p.AlpineSnowSlopeMax, p.AlpineSnowStrength, p.AlpineRockFacetStrength,
+                p.HeightFogFalloff, p.HeightFogMaxOpacity);
         }
 
         public static TerrainEcologyParamsBlittable SyncToRuntime(TerrainEcologyProfile profile)

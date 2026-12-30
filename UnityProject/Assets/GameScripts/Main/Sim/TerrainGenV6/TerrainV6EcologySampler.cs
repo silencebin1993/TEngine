@@ -691,9 +691,10 @@ namespace BinGames.Sim.TerrainGenV6
                         float asymBias = math.clamp(TerrainV6FastNoise.OpenSimplex2S(seed + 419, lagPt.x * 0.020f, lagPt.y * 0.020f) * 1.45f, -1.0f, 1.0f);
                         float gentleSide01 = math.saturate(0.5f + 0.5f * sideSign * asymBias);
 
-                        // 仅真正外弯陡岸（gentleSide01 <= 0.34 且有效负曲率超过 CutbankMinBendCurv 阈值，绝不在平缓左岸刷断层！）
+                        // 放宽外弯冲刷断层触发（gentleSide01 <= 0.42 且弯曲度门槛放宽至 -0.14），覆盖更多可见外弯陡岸
                         float effBendCurv = -(1.0f - gentleSide01 * 2.0f) * 0.55f;
-                        if (gentleSide01 > 0.34f || effBendCurv > eco.CutbankMinBendCurv)
+                        float minBendThresh = math.max(eco.CutbankMinBendCurv, -0.14f);
+                        if (gentleSide01 > 0.42f || effBendCurv > minBendThresh)
                         {
                             runValid.Add(0);
                             runPos.Add(float3.zero);
@@ -708,7 +709,7 @@ namespace BinGames.Sim.TerrainGenV6
                         float meander = TerrainV6FastNoise.OpenSimplex2S(seed + 401, center.x * 0.036f, center.y * 0.036f) * 2.6f;
                         float bankScallop = TerrainV6FastNoise.OpenSimplex2S(seed + 433, center.x * 0.095f, center.y * 0.095f) * 1.60f;
                         float effHalfW = math.max(2.4f, baseHalfW + meander * 0.45f + bankScallop * 0.48f);
-                        float bankW = math.lerp(6.2f, 13.2f, gentleSide01);
+                        float bankW = math.lerp(4.4f, 12.8f, gentleSide01);
 
                         float2 outFromCenter = leftPerp * sideSign;
                         float2 toePt = center + outFromCenter * (effHalfW + bankW * 0.14f);
@@ -737,8 +738,8 @@ namespace BinGames.Sim.TerrainGenV6
                         float horizSpan = math.max(2.0f, math.length(topPt - toePt));
                         float drop = hTop - hToe;
                         float slopeDeg = math.degrees(math.atan(math.max(0f, drop) / horizSpan));
-                        // 仅在真正高陡冲刷外弯投放（drop >= 1.90m, slopeDeg >= 26°, hTop >= WaterY + 1.65m）
-                        if (isOcTop != 0 || rTop > 0.05f || rToe > 0.08f || pTop > 0.10f || drop < 1.90f || slopeDeg < 26.0f || hTop < WaterY + 1.65f)
+                        // 放宽外弯陡坎触发门槛（drop >= 1.40m, slopeDeg >= 19°, hTop >= WaterY + 1.25m）
+                        if (isOcTop != 0 || rTop > 0.05f || rToe > 0.08f || pTop > 0.10f || drop < 1.40f || slopeDeg < 19.0f || hTop < WaterY + 1.25f)
                         {
                             runValid.Add(0);
                             runPos.Add(float3.zero);
@@ -798,8 +799,8 @@ namespace BinGames.Sim.TerrainGenV6
                         float2 downGrad = new float2(-(hPx - hSm), -(hPz - hSm));
                         float2 faceToRiver = math.normalizesafe(math.lerp(-outFromCenter, math.normalizesafe(downGrad, -outFromCenter), 0.65f), -outFromCenter);
 
-                        // 微内嵌 0.10m 锚定崖唇并按真实高度精确对齐顶草唇（网格顶面本地 y=+0.21..+0.24m -> seatY = hShoulder - 0.24f * scY 保证 0cm 齐平零顶出！）
-                        float2 embeddedPt = shoulderPt - faceToRiver * 0.10f;
+                        // 略增向岸内缩 0.28m 锚定崖唇，避免孤立绿楔片凸出暗褐岸面
+                        float2 embeddedPt = shoulderPt - faceToRiver * 0.28f;
                         float hShoulder = TerrainV6ContinuousField.EvaluatePointCore(
                             in planet, planetSeed, hasOceanZone, in oceanZone, in zones, localZones.AsArray(), in runtimeOverrides,
                             embeddedPt.x, embeddedPt.y, out _, out float rMid, out _, out float padM, out _, out _, out byte isOc, out _, out _, out _);
@@ -815,9 +816,9 @@ namespace BinGames.Sim.TerrainGenV6
                             continue;
                         }
 
-                        // ScaleY 严格限幅 [0.80, 1.35]（杜绝 2.25 倍过度拉高把顶草唇顶出草坡！），顶唇轻压 0.32*scY 使背缘完全平顺隐入草坡
-                        float scY = math.clamp(drop / 1.95f, 0.80f, 1.35f);
-                        float seatY = hShoulder - 0.32f * scY;
+                        // ScaleY 严格限幅 [0.80, 1.38]；顶唇回沉至 -0.24*scY 与草坡自然咬合（避免突出亮绿纸带穿帮）
+                        float scY = math.clamp(drop / 1.95f, 0.80f, 1.38f);
+                        float seatY = hShoulder - 0.24f * scY;
 
                         runValid.Add(1);
                         runPos.Add(new float3(embeddedPt.x, seatY, embeddedPt.y));
@@ -842,7 +843,7 @@ namespace BinGames.Sim.TerrainGenV6
                         int runLen = runEnd - runStart + 1;
                         runCursor++;
 
-                        if (runLen < 2) continue;
+                        if (runLen < 1) continue;
 
                         for (int ri = runStart; ri <= runEnd; ri++)
                         {
@@ -853,7 +854,14 @@ namespace BinGames.Sim.TerrainGenV6
                             byte kind;
                             bool shifted = false;
 
-                            if (runLen == 2)
+                            if (runLen == 1)
+                            {
+                                // 单段外弯也投放轻度内嵌的收口断层，避免可见红框河岸整段留光
+                                emitXZ -= faceDir * 0.22f;
+                                kind = (byte)EcoCutbankModuleKind.CurveOut6m;
+                                shifted = true;
+                            }
+                            else if (runLen == 2)
                             {
                                 // 2 段连续外弯：两块 CurveOut6m 各向中点靠拢 0.35m 形成 ~2m 稳定中心轻叠，两端弧弯自然埋进土坡
                                 int otherIdx = (ri == runStart) ? runEnd : runStart;
@@ -898,7 +906,7 @@ namespace BinGames.Sim.TerrainGenV6
                                     in planet, planetSeed, hasOceanZone, in oceanZone, in zones, localZones.AsArray(), in runtimeOverrides,
                                     emitXZ.x, emitXZ.y, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
                             }
-                            float emitY = hAnchor - 0.32f * scY;
+                            float emitY = hAnchor - 0.24f * scY;
 
                             uint h = FastNoiseLite.HashUint(unchecked((uint)z.SubSeed), (uint)(ri * 2 + sideIdx), 0x43555442u, planetSeed);
                             outCutbanks.Add(new EcoCutbankPlacement

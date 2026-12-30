@@ -79,6 +79,42 @@ namespace BinGames.TerrainVisual.GenV6
             LightAttenuation = 0.92f,
         };
 
+        [Header("多样树形与形态扩展（可选，对标图5；缺省安全降级）")]
+        public TreeSpeciesVisualSlot TreeCanopyUmbrella = new TreeSpeciesVisualSlot
+        {
+            SpeciesId = "canopy_umbrella",
+            BaseCanopyRadiusM = 5.2f,
+            LightAttenuation = 0.90f,
+        };
+        public TreeSpeciesVisualSlot TreeSlenderTall = new TreeSpeciesVisualSlot
+        {
+            SpeciesId = "slender_tall",
+            BaseCanopyRadiusM = 2.4f,
+            LightAttenuation = 0.56f,
+        };
+        public TreeSpeciesVisualSlot TreeBlossom = new TreeSpeciesVisualSlot
+        {
+            SpeciesId = "blossom",
+            BaseCanopyRadiusM = 3.8f,
+            LightAttenuation = 0.72f,
+        };
+        public TreeSpeciesVisualSlot TreeHalfDead = new TreeSpeciesVisualSlot
+        {
+            SpeciesId = "half_dead",
+            BaseCanopyRadiusM = 3.0f,
+            LightAttenuation = 0.45f,
+        };
+
+        [Header("多态灌木、悬垂藤蔓、水生植物与风滚草（可选，缺省安全降级）")]
+        public Mesh ShrubLush;
+        public Mesh ShrubDry;
+        public Mesh VineHanging;
+        public Mesh WaterLilyPad;
+        public Mesh AquaticSubmergedWeed;
+        public Mesh AquaticTallReed;
+        public Mesh AquaticCattail;
+        public Mesh AmbientTumbleweed;
+
         [Header("老林 5%~10% 倒木 / 枯立木 / 残桩（可选，缺失安全跳过）")]
         public Material DeadwoodMaterial;
         public Mesh DeadSnagMesh;
@@ -116,6 +152,10 @@ namespace BinGames.TerrainVisual.GenV6
                 case 1: return SilverBirch;
                 case 2: return RiparianWillow;
                 case 3: return UplandPine;
+                case 4: return TreeCanopyUmbrella;
+                case 5: return TreeSlenderTall;
+                case 6: return TreeBlossom;
+                case 7: return TreeHalfDead;
                 default: return PrairieOak;
             }
         }

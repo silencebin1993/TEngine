@@ -27,8 +27,8 @@ namespace BinGames.TerrainVisual.Editor
             "4. 树冠抑草、林下腐殖与倒木微生境 (7 项 · ECO-R07/R08)",
             "5. 镜头加密草、3 类“不合群草”与护石微生境 (8 项 · ECO-R02/R09)",
             "6. 荒废双道车辙与百年遗迹返野 (7 项 · ECO-R11/R12)",
-            "7. 3A 写实日照光影、色调与树冠着色 (7 项 · ECO-R05/R10)",
-            "8. 动态自然氛围与盛行风微气候 (5 项 · ECO-R04/R09/R10)",
+            "7. 写实日照光影、雪峰高度雾与画面后期 (16 项)",
+            "8. 动态阵风倒伏、飘叶风滚草与水波氛围 (12 项)",
         };
 
         private string _searchFilter = "";
@@ -199,13 +199,29 @@ namespace BinGames.TerrainVisual.Editor
                 SliderFloat("自然远雾起雾距(m)", "远景空气透视薄霭起始距离（默认 165m）", ref _profile.DayFogStartM, 60.0f, 260.0f, "即时 0ms", ref anyLiveChanged);
                 SliderFloat("树冠法线柔化度（低值写实）", "默认 0.18 保真实枝叶立体明暗，拒绝球面气球", ref _profile.CanopyNormalSmooth, 0.00f, 0.95f, "即时 0ms", ref anyLiveChanged);
                 SliderFloat("树冠受光边缘自然透光 SSS", "斜阳穿透枝叶边缘的自然暖光透感强度", ref _profile.CanopySSSStrength, 0.00f, 1.00f, "即时 0ms", ref anyLiveChanged);
+                SliderFloat("画面整体曝光微调", "控制整张画面的明暗基准（默认 0.08 明朗通透）", ref _profile.PostExposure, -1.00f, 1.00f, "即时 0ms", ref anyLiveChanged);
+                SliderFloat("水面与反光柔和光晕", "高阈值轻度光晕，只提亮水面波光和发光单位", ref _profile.PostBloomIntensity, 0.00f, 0.80f, "即时 0ms", ref anyLiveChanged);
+                SliderFloat("画面四角柔和暗角", "轻微收暗四角让视线自然聚焦中央", ref _profile.PostVignetteIntensity, 0.00f, 0.45f, "即时 0ms", ref anyLiveChanged);
+                SliderFloat("高山积雪起始高度(m)", "高于此海拔的山坡与峰脊开始自然积雪", ref _profile.AlpineSnowLineY, 10.0f, 75.0f, "即时 0ms", ref anyLiveChanged);
+                SliderFloat("陡壁露岩坡度门槛", "比此坡度更陡的绝壁留出冷灰岩石，不积厚雪（0.30 约 45° 以上必露岩）", ref _profile.AlpineSnowSlopeMax, 0.15f, 0.95f, "即时 0ms", ref anyLiveChanged);
+                SliderFloat("高山积雪浓厚程度", "调节山顶积雪覆盖的明亮干净程度", ref _profile.AlpineSnowStrength, 0.00f, 1.00f, "即时 0ms", ref anyLiveChanged);
+                SliderFloat("岩壁棱角切面立体感", "加强高山岩石的锐利折面和明暗交界", ref _profile.AlpineRockFacetStrength, 0.00f, 1.00f, "即时 0ms", ref anyLiveChanged);
+                SliderFloat("山谷低雾消散快慢", "越大低谷空气薄雾消散越快，远峰越清晰", ref _profile.HeightFogFalloff, 0.002f, 0.080f, "即时 0ms", ref anyLiveChanged);
+                SliderFloat("山谷低雾最浓比例", "控制远处河谷底部轻雾的遮挡程度", ref _profile.HeightFogMaxOpacity, 0.00f, 0.90f, "即时 0ms", ref anyLiveChanged);
                 EndGroup();
             }
 
-            // ── 组 8：动态自然氛围与盛行风微气候（5 项） ──
+            // ── 组 8：动态自然氛围与盛行风微气候（12 项） ──
             if (BeginGroup(7))
             {
-                SliderFloatBoth("盛行风向角(度)", "统一驱动草海麦浪、流动云影、光尘与旗形树倾角", ref _profile.PrevailingWindYawDeg, 0.0f, 360.0f, "即时+重建", ref anyLiveChanged, ref anyRegenChanged);
+                SliderFloatBoth("盛行风向角(度)", "统一驱动草海麦浪、流动云影、飘叶与旗形树倾角", ref _profile.PrevailingWindYawDeg, 0.0f, 360.0f, "即时+重建", ref anyLiveChanged, ref anyRegenChanged);
+                SliderFloat("平时微风草叶倾角", "没有强阵风时草地保持的轻微顺风斜度", ref _profile.WindBaseLean, 0.00f, 0.65f, "即时 0ms", ref anyLiveChanged);
+                SliderFloat("阵风吹倒强度", "一阵风扫过时草浪和树梢俯伏的幅度", ref _profile.WindGustStrength, 0.00f, 1.50f, "即时 0ms", ref anyLiveChanged);
+                SliderFloat("阵风推进速度(m/s)", "草浪一阵阵向前滚过去的速度", ref _profile.WindGustSpeed, 0.50f, 10.00f, "即时 0ms", ref anyLiveChanged);
+                SliderFloat("不同草片风向偏转角(度)", "控制一大片和另一大片草倒向不同角度，最大限制 70° 确保相邻草不会顶牛", ref _profile.WindMaxDeflectDeg, 15.0f, 70.0f, "即时 0ms", ref anyLiveChanged);
+                SliderFloat("主风向缓慢变化速度", "控制整体风向随时间来回摆动的快慢", ref _profile.WindDriftSpeed, 0.005f, 0.25f, "即时 0ms", ref anyLiveChanged);
+                SliderFloat("飘落树叶与花瓣数量", "调节镜头周围随风飞舞的落叶和花瓣多少", ref _profile.AmbientLeavesDensity, 0.00f, 2.00f, "即时 0ms", ref anyLiveChanged);
+                SliderFloat("滚动风滚草数量", "调节开阔草原上顺风弹跳滚动的干草球多少", ref _profile.AmbientTumbleweedDensity, 0.00f, 2.00f, "即时 0ms", ref anyLiveChanged);
                 SliderFloat("流动云影压暗强度", "白天大尺度飘过草原的天蓝流动云影对比度", ref _profile.CloudShadowStrength, 0.00f, 0.65f, "即时 0ms", ref anyLiveChanged);
                 SliderFloat("流动云影单云团直径(m)", "每朵云影在大地上投射的物理跨度", ref _profile.CloudScaleM, 120.0f, 450.0f, "即时 0ms", ref anyLiveChanged);
                 SliderFloat("35~65m 风吹麦浪波峰透光", "草海迎风波峰暖金次表面散射提亮强度", ref _profile.GrassWaveSSS, 0.00f, 0.80f, "即时 0ms", ref anyLiveChanged);

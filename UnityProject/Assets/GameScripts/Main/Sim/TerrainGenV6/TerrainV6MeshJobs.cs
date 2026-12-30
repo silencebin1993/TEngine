@@ -627,15 +627,23 @@ namespace BinGames.Sim.TerrainGenV6
     /// <summary>
     /// Burst 连续埋入式水体网格构建：
     /// - 以 34×34 Halo 扩展覆盖水域及其 1 圈邻接岸坡，生成共享顶点连续水网；
-    /// - 水面位于 WaterLevelY (-0.45f)，边缘埋入 3~8m 缓岸坡下，自然交切有机弯曲湖岸/河岸。
+    /// - 水面位于 WaterLevelY (-0.45f)，边缘埋入 3~8m 缓岸坡下，自然交切有机弯曲湖岸/河岸；
+    /// - 零额外显存复用 Tangent 字段：xy = 归一化下游流向 flowDir.xz（静水 0），z = flowSpeed01 ∈ [0,1]，w = stagnation01 ∈ [0,1]。
     /// </summary>
     [BurstCompile(CompileSynchronously = true)]
     public struct JobBuildWaterMeshV6Submerged : IJob
     {
         public int GridDim; // 32 / 16 / 8
         public float WaterLevelY;
+        public byte UseFlowField;
+        public int ChunkX;
+        public int ChunkY;
+        public uint PlanetSeed;
 
         [ReadOnly] public NativeArray<byte> TerrainCode34;
+        [ReadOnly] public NativeArray<MacroZoneV6> Zones;
+        [ReadOnly] public NativeHashMap<long, int2> BucketRanges;
+        [ReadOnly] public NativeArray<int> BucketZoneIndices;
         public NativeList<TerrainV6WaterVertex> OutVerts;
         public NativeList<uint> OutIndices;
         public NativeArray<int> OutQuadCount; // length = 1
@@ -689,6 +697,19 @@ namespace BinGames.Sim.TerrainGenV6
                 return;
             }
 
+            var localZones = new NativeList<int>(24, Allocator.Temp);
+            if (UseFlowField != 0 && Zones.IsCreated && Zones.Length > 0 && BucketRanges.IsCreated)
+            {
+                int minWx = ChunkX * CS - 24;
+                int minWz = ChunkY * CS - 24;
+                int maxWx = ChunkX * CS + CS + 24;
+                int maxWz = ChunkY * CS + CS + 24;
+                TerrainV6ContinuousField.CollectRegionZonesSorted(
+                    in Zones, in BucketRanges, in BucketZoneIndices,
+                    minWx, minWz, maxWx, maxWz, ref localZones);
+            }
+            NativeArray<int> sortedZones = localZones.AsArray();
+
             var vertIndexMap = new NativeArray<int>(vDim * vDim, Allocator.Temp);
             for (int i = 0; i < vertIndexMap.Length; i++) vertIndexMap[i] = -1;
 
@@ -698,10 +719,10 @@ namespace BinGames.Sim.TerrainGenV6
             for (int q = 0; q < quadCount; q++)
             {
                 int2 g = activeQuads[q];
-                uint v00 = GetOrEmitVertex(g.x, g.y, step, span, invCs, vDim, ref vertIndexMap);
-                uint v10 = GetOrEmitVertex(g.x + 1, g.y, step, span, invCs, vDim, ref vertIndexMap);
-                uint v01 = GetOrEmitVertex(g.x, g.y + 1, step, span, invCs, vDim, ref vertIndexMap);
-                uint v11 = GetOrEmitVertex(g.x + 1, g.y + 1, step, span, invCs, vDim, ref vertIndexMap);
+                uint v00 = GetOrEmitVertex(g.x, g.y, step, span, invCs, vDim, in sortedZones, ref vertIndexMap);
+                uint v10 = GetOrEmitVertex(g.x + 1, g.y, step, span, invCs, vDim, in sortedZones, ref vertIndexMap);
+                uint v01 = GetOrEmitVertex(g.x, g.y + 1, step, span, invCs, vDim, in sortedZones, ref vertIndexMap);
+                uint v11 = GetOrEmitVertex(g.x + 1, g.y + 1, step, span, invCs, vDim, in sortedZones, ref vertIndexMap);
 
                 OutIndices.Add(v00);
                 OutIndices.Add(v01);
@@ -712,10 +733,116 @@ namespace BinGames.Sim.TerrainGenV6
             }
 
             vertIndexMap.Dispose();
+            localZones.Dispose();
             activeQuads.Dispose();
         }
 
-        private uint GetOrEmitVertex(int vx, int vy, int step, float span, float invCs, int vDim, ref NativeArray<int> vertIndexMap)
+        private float4 EvaluateWaterFlow(float wx, float wz, byte codeDeepRatio, in NativeArray<int> sortedZones)
+        {
+            if (UseFlowField == 0 || sortedZones.Length == 0)
+            {
+                // 兼容回退：静水无方向（0,0,0,0.4）
+                return new float4(0f, 0f, 0f, 0.40f);
+            }
+
+            int iSeed = unchecked((int)PlanetSeed);
+            float2 tanAccum = float2.zero;
+            float tanWeight = 0f;
+            float signedAccum = 0f;
+            float halfWAccum = 0f;
+            float nearestRiverDist = 1e6f;
+            float lakeProx = 0f;
+
+            for (int k = 0; k < sortedZones.Length; k++)
+            {
+                MacroZoneV6 z = Zones[sortedZones[k]];
+                if (z.Kind == MacroZoneKind.RiverChannel)
+                {
+                    float2 a = new float2(z.Ax, z.Ay);
+                    float2 b = new float2(z.Bx, z.By);
+                    float2 ab = b - a;
+                    float lenSq = math.lengthsq(ab);
+                    float2 segTan;
+                    float2 closest;
+                    if (lenSq > 1e-5f)
+                    {
+                        float t = math.saturate(math.dot(new float2(wx, wz) - a, ab) / lenSq);
+                        closest = a + ab * t;
+                        segTan = ab * math.rsqrt(lenSq);
+                    }
+                    else
+                    {
+                        closest = a;
+                        segTan = new float2(1f, 0f);
+                    }
+
+                    float d = math.length(new float2(wx, wz) - closest);
+                    float baseHalfW = math.max(2.6f, z.Radius);
+                    if (d < nearestRiverDist) nearestRiverDist = d;
+                    if (d < baseHalfW + 22.0f)
+                    {
+                        float w = 1.0f / (d * d + 4.0f);
+                        float sideSign = (wx - closest.x) * (-segTan.y) + (wz - closest.y) * segTan.x;
+                        if (tanWeight > 0f && math.dot(tanAccum, segTan) < 0f)
+                        {
+                            segTan = -segTan;
+                            sideSign = -sideSign;
+                        }
+                        tanAccum += segTan * w;
+                        signedAccum += sideSign * w;
+                        halfWAccum += baseHalfW * w;
+                        tanWeight += w;
+                    }
+                }
+                else if (z.Kind == MacroZoneKind.LakeBasin)
+                {
+                    float d = math.length(new float2(wx - z.Ax, wz - z.Ay));
+                    float effR = math.max(12.0f, z.OuterRadius);
+                    if (d < effR + 20.0f)
+                    {
+                        float lw = 1.0f - TerrainV6FastNoise.Smoothstep(effR * 0.4f, effR + 18.0f, d);
+                        if (lw > lakeProx) lakeProx = lw;
+                    }
+                }
+            }
+
+            // 无邻近河道（外海/孤立池塘/湖盆）-> 静水缓漂
+            if (tanWeight <= 1e-5f)
+            {
+                float stagnBase = math.max(0.55f, lakeProx * 0.90f);
+                return new float4(0f, 0f, 0.04f, math.saturate(stagnBase));
+            }
+
+            float2 flowDir = math.normalizesafe(tanAccum, new float2(1f, 0f));
+            float localHalfW = halfWAccum / tanWeight;
+            float signedAcross = signedAccum / tanWeight;
+            float acrossNorm = math.abs(signedAcross) / math.max(2.2f, localHalfW);
+            float smoothSide = signedAcross * math.rsqrt(signedAcross * signedAcross + 6.25f);
+
+            // 对齐 TerrainV6ErosionField.cs Howard-Knutson 曲率滞后：外弯急流（gentleSide01 小），内弯滞水缓流（gentleSide01 大）
+            float asymBias = math.clamp(TerrainV6FastNoise.OpenSimplex2S(iSeed + 419, wx * 0.020f, wz * 0.020f) * 1.45f, -1.0f, 1.0f);
+            float gentleSide01 = math.saturate(0.5f + 0.5f * smoothSide * asymBias);
+
+            float riverProx = 1.0f - TerrainV6FastNoise.Smoothstep(localHalfW * 0.72f, localHalfW + 14.0f, nearestRiverDist);
+            float centerBoost = 1.0f - TerrainV6FastNoise.Smoothstep(0.18f, 1.08f, acrossNorm);
+            float outerBendBoost = math.lerp(1.22f, 0.52f, gentleSide01);
+            float depthBoost = math.lerp(0.62f, 1.15f, codeDeepRatio * (1.0f / 255.0f));
+            float pocketNoise = TerrainV6FastNoise.OpenSimplex2S(iSeed + 613, wx * 0.032f, wz * 0.032f) * 0.5f + 0.5f;
+
+            // 主航道急流 0.72~1.00，浅滩分叉 0.35~0.65，内弯滞水/湖口 0.05~0.24
+            float rawSpeed = riverProx * (0.26f + 0.64f * centerBoost) * outerBendBoost * depthBoost * math.lerp(0.84f, 1.16f, pocketNoise);
+            rawSpeed *= (1.0f - lakeProx * 0.78f);
+            float flowSpeed = math.clamp(rawSpeed, 0.03f, 1.0f);
+
+            // 滞水权重：高流速主槽强制清澈(0~0.14)，内弯缓流/边缘浅湾/湖口富集浑浊与浮藻(0.55~0.95)
+            float slowFactor = 1.0f - TerrainV6FastNoise.Smoothstep(0.18f, 0.66f, flowSpeed);
+            float edgePool = TerrainV6FastNoise.Smoothstep(0.52f, 1.02f, acrossNorm) * gentleSide01;
+            float stagnant = math.saturate(math.max(slowFactor * 0.92f, math.max(edgePool * 0.88f, lakeProx * 0.82f)) * math.lerp(0.55f, 1.18f, 1.0f - pocketNoise));
+
+            return new float4(flowDir.x, flowDir.y, flowSpeed, stagnant);
+        }
+
+        private uint GetOrEmitVertex(int vx, int vy, int step, float span, float invCs, int vDim, in NativeArray<int> sortedZones, ref NativeArray<int> vertIndexMap)
         {
             const int Halo = TerrainV6Const.ControlSize;
             int mapIdx = vy * vDim + vx;
@@ -756,12 +883,16 @@ namespace BinGames.Sim.TerrainGenV6
 
             float px = vx * span;
             float pz = vy * span;
+            float wx = ChunkX * (float)TerrainV6Const.ChunkSize + px;
+            float wz = ChunkY * (float)TerrainV6Const.ChunkSize + pz;
+            float4 flowPack = EvaluateWaterFlow(wx, wz, depthB, in sortedZones);
+
             int outIdx = OutVerts.Length;
             OutVerts.Add(new TerrainV6WaterVertex
             {
                 Position = new float3(px, WaterLevelY, pz),
                 Normal = new float3(0f, 1f, 0f),
-                Tangent = new float4(1f, 0f, 0f, 1f),
+                Tangent = flowPack,
                 Color = vCol,
                 Uv = new float2(px * invCs, pz * invCs),
             });
@@ -1960,20 +2091,49 @@ namespace BinGames.Sim.TerrainGenV6
                 return;
             }
 
-            // (e) 山脚滑坡/冲沟积沙裙（3），仅荒漠陡坡/冲沟布置，避开草原深色圆斑
-            if (!isJungleOrTemp && ((flags & TacticalFlagBits.CoverEdge) != 0 || slopeGrade >= 0.20f || erosion > 0.28f) && roll <= 110u)
+            // (e) 山脚滑坡/冲沟积沙裙（3）或温带草原/丛林自然湿泥青苔腐殖(6)与风化碎砾(7)
+            if (((flags & TacticalFlagBits.CoverEdge) != 0 || slopeGrade >= 0.16f || erosion > 0.24f))
             {
-                float contourYaw = math.atan2(normalWS.x, normalWS.z);
-                AddInstanceAligned(ref OutDecals, new float3(x, y, z), contourYaw, normalWS, 3.4f, 1f, 2.6f, TerrainDecalArchetypeV6.CliffSandDrift, biomeId, 0, wear, decalFlag);
-                return;
+                if (!isJungleOrTemp && roll <= 110u)
+                {
+                    float contourYaw = math.atan2(normalWS.x, normalWS.z);
+                    AddInstanceAligned(ref OutDecals, new float3(x, y, z), contourYaw, normalWS, 3.4f, 1f, 2.6f, TerrainDecalArchetypeV6.CliffSandDrift, biomeId, 0, wear, decalFlag);
+                    return;
+                }
+                if (isJungleOrTemp && roll <= (code == TerrainCodeV6.Coast ? 96u : 42u))
+                {
+                    float yaw = ((h >> 8) & 0xFFu) * (6.2831853f / 256.0f);
+                    float sz = 2.4f + ((h >> 20) & 0x0Fu) * 0.11f;
+                    ushort natArch = (code == TerrainCodeV6.Coast || erosion > 0.30f || (roll & 1u) == 0u)
+                        ? TerrainDecalArchetypeV6.JungleMudMoss
+                        : TerrainDecalArchetypeV6.RuinBrickEdge;
+                    AddInstanceAligned(ref OutDecals, new float3(x, y, z), yaw, normalWS, sz, 1f, sz, natArch, biomeId, 0, wear, decalFlag);
+                    return;
+                }
             }
 
-            // (f) 仅在崖脚/坡脚/路肩边缘点缀暖砂碎石(4)，平地沙面不再铺孤立黑点圆饼
-            if (!isJungleOrTemp && (flags & TacticalFlagBits.LandmarkFootprint) == 0 && (slopeGrade >= 0.12f || roadMask >= 0.10f) && roll <= 16u)
+            // (f) 崖脚/坡脚/路肩边缘及草原自然湿洼岸边点缀碎石卵石(4)与零星青苔腐殖斑(6)，丰富地表细节层次
+            if ((flags & TacticalFlagBits.LandmarkFootprint) == 0)
             {
-                float yaw = ((h >> 8) & 0xFFu) * (6.2831853f / 256.0f);
-                float sz = 1.9f + ((h >> 20) & 0x0Fu) * 0.08f;
-                AddInstanceAligned(ref OutDecals, new float3(x, y, z), yaw, normalWS, sz, 1f, sz, TerrainDecalArchetypeV6.FlatPebbles, biomeId, 0, wear, decalFlag);
+                if (!isJungleOrTemp && (slopeGrade >= 0.12f || roadMask >= 0.10f) && roll <= 16u)
+                {
+                    float yaw = ((h >> 8) & 0xFFu) * (6.2831853f / 256.0f);
+                    float sz = 1.9f + ((h >> 20) & 0x0Fu) * 0.08f;
+                    AddInstanceAligned(ref OutDecals, new float3(x, y, z), yaw, normalWS, sz, 1f, sz, TerrainDecalArchetypeV6.FlatPebbles, biomeId, 0, wear, decalFlag);
+                }
+                else if (isJungleOrTemp && (code == TerrainCodeV6.Coast || slopeGrade >= 0.08f || roadMask >= 0.08f || roll <= 14u))
+                {
+                    uint prairieDecalChance = code == TerrainCodeV6.Coast ? 72u : (roadMask >= 0.08f ? 44u : 28u);
+                    if (roll <= prairieDecalChance)
+                    {
+                        float yaw = ((h >> 8) & 0xFFu) * (6.2831853f / 256.0f);
+                        float sz = 2.0f + ((h >> 20) & 0x0Fu) * 0.10f;
+                        ushort natArch = (code == TerrainCodeV6.Coast || ((h >> 16) & 3u) == 0u)
+                            ? TerrainDecalArchetypeV6.FlatPebbles
+                            : TerrainDecalArchetypeV6.JungleMudMoss;
+                        AddInstanceAligned(ref OutDecals, new float3(x, y, z), yaw, normalWS, sz, 1f, sz, natArch, biomeId, 0, wear, decalFlag);
+                    }
+                }
             }
         }
 
@@ -2728,17 +2888,30 @@ namespace BinGames.Sim.TerrainGenV6
             var outVerts = new NativeList<TerrainV6WaterVertex>((dim + 1) * (dim + 1), Allocator.TempJob);
             var outIndices = new NativeList<uint>(dim * dim * 6, Allocator.TempJob);
             var outQuad = new NativeArray<int>(1, Allocator.TempJob);
+            var emptyZones = new NativeArray<MacroZoneV6>(0, Allocator.TempJob);
+            var emptyBuckets = new NativeHashMap<long, int2>(1, Allocator.TempJob);
+            var emptyBucketIdx = new NativeArray<int>(0, Allocator.TempJob);
 
             var job = new JobBuildWaterMeshV6Submerged
             {
                 GridDim = dim,
                 WaterLevelY = waterLevelY,
+                UseFlowField = 0,
+                ChunkX = 0,
+                ChunkY = 0,
+                PlanetSeed = 0u,
                 TerrainCode34 = naCode34,
+                Zones = emptyZones,
+                BucketRanges = emptyBuckets,
+                BucketZoneIndices = emptyBucketIdx,
                 OutVerts = outVerts,
                 OutIndices = outIndices,
                 OutQuadCount = outQuad,
             };
             job.Run();
+            emptyZones.Dispose();
+            emptyBuckets.Dispose();
+            emptyBucketIdx.Dispose();
 
             int quads = outQuad[0];
             Mesh.MeshDataArray mda = Mesh.AllocateWritableMeshData(1);
@@ -3450,7 +3623,14 @@ namespace BinGames.Sim.TerrainGenV6
             {
                 GridDim = dim,
                 WaterLevelY = waterLevelY,
+                UseFlowField = (byte)(useCont ? 1 : 0),
+                ChunkX = chunkX,
+                ChunkY = chunkY,
+                PlanetSeed = pSeed,
                 TerrainCode34 = s.Code34,
+                Zones = zones,
+                BucketRanges = bRanges,
+                BucketZoneIndices = bIdx,
                 OutVerts = s.OutWaterVerts,
                 OutIndices = s.OutWaterIndices,
                 OutQuadCount = s.OutWaterQuad,

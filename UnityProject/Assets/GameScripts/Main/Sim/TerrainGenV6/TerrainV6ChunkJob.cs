@@ -241,16 +241,16 @@ namespace BinGames.Sim.TerrainGenV6
                         cCode = TerrainCodeV6.Coast;
                         cTier = TerrainV6Height.TierBase0;
                     }
-                    // 3. 自然侵蚀中丘陵与 16~26m 雄伟高山悬崖
+                    // 3. 自然小山包与高海拔缓坡保持可通行 Buildable；仅真实陡坡才判定为 LowCliff/Cliff（避免封死 mem_letters 等遗迹通路）
                     else if (padMask < 0.35f)
                     {
-                        if (slopeGrade >= 0.66f || (h >= 5.6f && slopeGrade >= 0.32f) || h >= 7.0f)
+                        if (slopeGrade >= 0.68f || (h >= 12.0f && slopeGrade >= 0.48f))
                         {
                             cCode = TerrainCodeV6.Cliff;
                             cTier = (byte)(h >= 5.0f ? TerrainV6Height.TierHighCliff : TerrainV6Height.TierPlateau1);
                             cFlags |= TacticalFlagBits.HighGround;
                         }
-                        else if (slopeGrade >= 0.44f || h >= 4.4f)
+                        else if (slopeGrade >= 0.48f)
                         {
                             cCode = TerrainCodeV6.LowCliff;
                             cTier = TerrainV6Height.TierPlateau1;

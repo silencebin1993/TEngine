@@ -496,7 +496,7 @@ namespace BinGames.Sim.TerrainEcologyKit
         }
 
         /// <summary>
-        /// ECO-R09：3 类“不合群草”确定性微生境权重（高挑金黄野麦、水岸/古河槽高莎草、野花宽叶杂草）。
+        /// ECO-R09：3 类“不合群草”确定性微生境权重（旧签名兼容转发至带营养肥力与高草核化簇的新实现）。
         /// </summary>
         public static void EvaluateOutlierGrassWeights(
             int seed,
@@ -512,36 +512,208 @@ namespace BinGames.Sim.TerrainEcologyKit
             out float riparianSedgeW,
             out float wildflowerW)
         {
+            float fallbackFertility = math.saturate(0.35f + twi01 * 0.40f + ecotoneMask01 * 0.25f + nurseRockBoost01 * 0.25f);
+            float fallbackCluster = EvaluateTallGrassCluster(seed, worldXZ, p.GetPrevailingWindDir(), fallbackFertility);
+            EvaluateOutlierGrassWeights(
+                seed, worldXZ, handM, twi01, paleoChannel01, ecotoneMask01, nurseRockBoost01, crownCover01,
+                fallbackFertility, fallbackCluster, 0f, in p,
+                out wildWheatW, out riparianSedgeW, out wildflowerW);
+        }
+
+        /// <summary>
+        /// 与 PlanetGroundV6.shader 逐比特同源的确定性整数网格哈希（保证晴天微积水洼地与草海清草/莎草环 100% 吻合）。
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float DeterministicCellHash(int ix, int iy, int seed)
+        {
+            unchecked
+            {
+                uint h = (uint)(ix * 374761393 + iy * 668265263 + seed * 1442695041);
+                h = (h ^ (h >> 13)) * 1274126177u;
+                h = h ^ (h >> 16);
+                return (h & 0x00FFFFFFu) / 16777215.0f;
+            }
+        }
+
+        /// <summary>与 PlanetGroundV6.shader 逐比特同源的平滑值噪声。</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float DeterministicValueNoise(float x, float y, int seed)
+        {
+            int ix = FastNoiseLite.FastFloor(x);
+            int iy = FastNoiseLite.FastFloor(y);
+            float fx = x - ix;
+            float fy = y - iy;
+            float ux = fx * fx * (3.0f - 2.0f * fx);
+            float uy = fy * fy * (3.0f - 2.0f * fy);
+            float a = DeterministicCellHash(ix, iy, seed);
+            float b = DeterministicCellHash(ix + 1, iy, seed);
+            float c = DeterministicCellHash(ix, iy + 1, seed);
+            float d = DeterministicCellHash(ix + 1, iy + 1, seed);
+            return math.lerp(math.lerp(a, b, ux), math.lerp(c, d, ux), uy);
+        }
+
+        /// <summary>
+        /// 晴天荒野微凹浅积水洼地掩码（与 PlanetGroundV6.shader 同源公式，0 额外贴图/内存）。
+        /// 返回 puddleCore01（水镜面核心，用于草海清草）与 puddleRim01（湿泥洼缘，用于点缀莎草）。
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void EvaluateMeadowPuddleMask01(
+            float2 worldXZ,
+            float normalY,
+            float handM,
+            float planCurv,
+            out float puddleCore01,
+            out float puddleRim01)
+        {
+            // 仅允许极平坦草地形成稀少 1.5~3.5m 小型湿泥微洼（面积 <3%，绝不泛滥成蓝镜湖！）
+            float flatGate = FastNoiseLite.Smoothstep(0.972f, 0.992f, normalY)
+                           * FastNoiseLite.Smoothstep(0.45f, 0.90f, handM);
+            if (flatGate <= 0.01f)
+            {
+                puddleCore01 = 0f;
+                puddleRim01 = 0f;
+                return;
+            }
+
+            float nMacro = DeterministicValueNoise(worldXZ.x * 0.18f + 13.7f, worldXZ.y * 0.18f - 9.4f, 613);
+            float nMeso = DeterministicValueNoise(worldXZ.x * 0.42f - 7.1f, worldXZ.y * 0.42f + 19.3f, 617);
+            float nEdge = DeterministicValueNoise(worldXZ.x * 0.95f + 3.2f, worldXZ.y * 0.95f - 5.8f, 619);
+            float approxCurv = (DeterministicValueNoise(worldXZ.x * 0.14f + 3.4f, worldXZ.y * 0.14f - 7.2f, 623) - 0.5f) * 0.45f;
+            float hollowBias = FastNoiseLite.Smoothstep(0.06f, -0.22f, approxCurv) * 0.12f;
+            float basin = nMacro * 0.54f + nMeso * 0.30f + nEdge * 0.16f + hollowBias;
+
+            puddleCore01 = FastNoiseLite.Smoothstep(0.83f, 0.92f, basin) * flatGate;
+            float wetZone = FastNoiseLite.Smoothstep(0.75f, 0.85f, basin) * flatGate;
+            puddleRim01 = math.saturate(wetZone * (1.0f - puddleCore01 * 0.85f));
+        }
+
+        /// <summary>
+        /// 世界空间连续营养肥力场 Fertility ∈ [0, 1]（土壤深度 × 适度 TWI × 凹洼汇水 × 缓坡 + 林缘/护石加成）。
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float EvaluateSoilFertility01(
+            float soilDepthM,
+            float twi01,
+            float planCurv,
+            float slopeDeg,
+            float ecotoneMask01,
+            float nurseRockBoost01)
+        {
+            float depthScore = FastNoiseLite.Smoothstep(0.20f, 1.15f, soilDepthM);
+            float moistScore = FastNoiseLite.Smoothstep(0.28f, 0.72f, twi01)
+                             * (1.0f - 0.55f * FastNoiseLite.Smoothstep(0.86f, 0.98f, twi01));
+            float hollowScore = FastNoiseLite.Smoothstep(-0.08f, -0.45f, planCurv);
+            float slopeScore = 1.0f - FastNoiseLite.Smoothstep(6.0f, 26.0f, slopeDeg);
+            float baseF = depthScore * (0.45f + 0.35f * moistScore + 0.20f * hollowScore) * slopeScore;
+            return math.saturate(baseF + ecotoneMask01 * 0.28f + nurseRockBoost01 * 0.32f);
+        }
+
+        /// <summary>
+        /// 类似树木 Copse 核化聚生的高草母簇场 ∈ [0, 1]（18m 世界对齐网格，顺盛行风轻度椭球拉长，跨瓦片 100% 一致）。
+        /// </summary>
+        public static float EvaluateTallGrassCluster(
+            int seed,
+            float2 worldXZ,
+            float2 prevailingWindDir,
+            float fertility01)
+        {
+            const float cellSize = 18.0f;
+            const float invCell = 1.0f / cellSize;
+            int gxC = FastNoiseLite.FastFloor(worldXZ.x * invCell);
+            int gzC = FastNoiseLite.FastFloor(worldXZ.y * invCell);
+
+            float lenSq = math.lengthsq(prevailingWindDir);
+            float2 wDir = lenSq > 1e-6f ? prevailingWindDir * math.rsqrt(lenSq) : new float2(0.82f, 0.57f);
+            float2 wPerp = new float2(-wDir.y, wDir.x);
+
+            // 细碎破边扰动，消除机械椭圆轮廓
+            float edgeWarp = (DeterministicValueNoise(worldXZ.x * 0.23f + 4.1f, worldXZ.y * 0.23f - 8.7f, 709) - 0.5f) * 0.26f;
+            float best = 0f;
+            uint uSeed = unchecked((uint)seed);
+
+            for (int dz = -1; dz <= 1; dz++)
+            {
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    int gx = gxC + dx;
+                    int gz = gzC + dz;
+                    uint h = FastNoiseLite.HashUint(unchecked((uint)gx), unchecked((uint)gz), 0x54475253u, uSeed);
+                    float spawnRoll = (h & 0xFFu) * (1.0f / 255.0f);
+                    // 约 42% 网格存在高草核（配合肥沃度筛选，确保大片空旷与浓密簇生形成强对比）
+                    if (spawnRoll > 0.44f) continue;
+
+                    float cx = (gx + 0.18f + (((h >> 8) & 0xFFu) * (0.64f / 255.0f))) * cellSize;
+                    float cz = (gz + 0.18f + (((h >> 16) & 0xFFu) * (0.64f / 255.0f))) * cellSize;
+                    float radius = math.lerp(4.0f, 8.8f, ((h >> 24) & 0xFFu) * (1.0f / 255.0f));
+
+                    float2 d = worldXZ - new float2(cx, cz);
+                    float along = math.dot(d, wDir) * (1.0f / 1.28f);
+                    float across = math.dot(d, wPerp) * (1.0f / 0.86f);
+                    float rNorm = math.sqrt(along * along + across * across) / radius + edgeWarp;
+                    if (rNorm >= 1.0f) continue;
+
+                    float coreFade = 1.0f - FastNoiseLite.Smoothstep(0.32f, 1.0f, rNorm);
+                    float shaped = math.pow(math.saturate(coreFade), 1.65f);
+                    if (shaped > best) best = shaped;
+                }
+            }
+
+            float fertGate = FastNoiseLite.Smoothstep(0.26f, 0.62f, fertility01);
+            return math.saturate(best * fertGate);
+        }
+
+        /// <summary>
+        /// ECO-R09（增强版）：高草核化聚类 + 营养肥力驱动 + 积水洼缘莎草联动。
+        /// </summary>
+        public static void EvaluateOutlierGrassWeights(
+            int seed,
+            float2 worldXZ,
+            float handM,
+            float twi01,
+            float paleoChannel01,
+            float ecotoneMask01,
+            float nurseRockBoost01,
+            float crownCover01,
+            float fertility01,
+            float tallCluster01,
+            float puddleRim01,
+            in TerrainEcologyParamsBlittable p,
+            out float wildWheatW,
+            out float riparianSedgeW,
+            out float wildflowerW)
+        {
             float abandonNorm = math.saturate((p.WorldAbandonYears - 15.0f) / 135.0f);
 
-            // ① 高挑金黄野麦穗/拂子茅：低频大漂带，在阳坡、林缘与弃耕返野中后期成片扬起
-            float wheatDrift = FastNoiseLite.Fbm01(seed ^ 0x57484541, worldXZ.x, worldXZ.y, 0.042f, 2);
-            float wheatBand = FastNoiseLite.Smoothstep(0.36f, 0.66f, wheatDrift);
-            float wheatMoist = FastNoiseLite.Triangular(twi01, 0.20f, 0.50f, 0.80f);
+            // ① 高挑野麦/高草：严格受核化母簇 tallCluster01 主导，核外快速归零杜绝满屏均摊！
             float openCanopy = 1.0f - FastNoiseLite.Smoothstep(0.22f, 0.56f, crownCover01);
+            float nicheBoost = math.saturate(tallCluster01 + ecotoneMask01 * 0.42f * p.EcotoneForbBoost + nurseRockBoost01 * 0.58f);
+            float ratioScale = math.clamp(p.WildWheatRatio / 0.15f, 0.0f, 1.85f);
             wildWheatW = math.saturate(
-                wheatBand * (0.55f + 0.45f * wheatMoist)
-                * (1.0f + 0.45f * ecotoneMask01 * p.EcotoneForbBoost + 0.35f * nurseRockBoost01)
+                math.pow(nicheBoost, 1.15f)
+                * (0.45f + 0.55f * fertility01)
                 * openCanopy
-                * (0.85f + 0.40f * abandonNorm)
-                * (p.WildWheatRatio / 0.11f));
+                * (0.85f + 0.35f * abandonNorm)
+                * ratioScale);
 
-            // ② 水岸与古河槽深绿高莎草：低 HAND (0.06..1.15m) 高湿岸带 + 废弃古河槽低洼
+            // ② 水岸、古河槽与晴天积水洼缘深绿高莎草
             float shoreZone = (1.0f - FastNoiseLite.Smoothstep(0.22f, 1.25f, handM))
                               * FastNoiseLite.Smoothstep(p.ActiveBedNoGrassHandM * 0.55f, p.ActiveBedNoGrassHandM + 0.06f, handM);
             float sedgeClump = FastNoiseLite.Fbm01(seed ^ 0x53454447, worldXZ.x, worldXZ.y, 0.085f, 2);
-            float sedgeRaw = math.max(shoreZone * FastNoiseLite.Smoothstep(0.42f, 0.72f, twi01), paleoChannel01 * 0.92f);
+            float sedgeRaw = math.max(
+                math.max(shoreZone * FastNoiseLite.Smoothstep(0.42f, 0.72f, twi01), paleoChannel01 * 0.92f),
+                puddleRim01 * 0.78f);
             riparianSedgeW = math.saturate(sedgeRaw * (0.55f + 0.45f * sedgeClump) * p.RiparianSedgeDensity);
 
-            // ③ 野花与宽叶杂草：紧簇小漂带，偏好林缘与巨岩护石微生境，绝不均匀撒糖豆
-            float flowerPatch = FastNoiseLite.OpenSimplex201(seed ^ 0x464C4F57, worldXZ.x * 0.125f, worldXZ.y * 0.125f);
-            float flowerTight = FastNoiseLite.Smoothstep(0.54f, 0.78f, flowerPatch);
-            float flowerBoost = 1.0f + 0.90f * ecotoneMask01 * p.EcotoneForbBoost + 0.85f * nurseRockBoost01;
+            // ③ 野花与宽叶杂草：紧簇飘带，偏好肥沃亮地、林缘与巨岩护石微生境
+            float flowerPatch = FastNoiseLite.OpenSimplex201(seed ^ 0x464C4F57, worldXZ.x * 0.135f, worldXZ.y * 0.135f);
+            float flowerTight = FastNoiseLite.Smoothstep(0.56f, 0.80f, flowerPatch);
+            float brightFertile = FastNoiseLite.Smoothstep(0.44f, 0.72f, fertility01) * (1.0f - FastNoiseLite.Smoothstep(0.18f, 0.40f, crownCover01));
+            float flowerBoost = 1.0f + 0.95f * ecotoneMask01 * p.EcotoneForbBoost + 0.85f * nurseRockBoost01;
             wildflowerW = math.saturate(
-                flowerTight * (0.45f + 0.55f * FastNoiseLite.Triangular(twi01, 0.25f, 0.55f, 0.82f))
+                flowerTight * (0.30f + 0.70f * brightFertile)
                 * flowerBoost
                 * openCanopy
-                * (p.WildflowerDriftDensity / 0.03f));
+                * (p.WildflowerDriftDensity / 0.024f));
         }
 
         /// <summary>

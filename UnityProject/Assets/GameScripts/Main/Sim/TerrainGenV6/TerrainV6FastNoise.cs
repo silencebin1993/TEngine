@@ -312,6 +312,73 @@ namespace BinGames.Sim.TerrainGenV6
         }
 
         /// <summary>
+        /// 锐利阿尔卑斯刃脊分形（极窄 ridgeEps + 幂次折棱 + 强级联权重），输出清晰刀锋山脊与折面陡壁。
+        /// 返回 float3(val in [0..1], dVal/dx, dVal/dy)。
+        /// </summary>
+        public static float3 SharpRidgedOpenSimplex2SWithDeriv(
+            int seed,
+            float x,
+            float y,
+            float frequency,
+            int octaves = 4,
+            float lacunarity = 2.12f,
+            float gain = 0.52f,
+            float sharpness = 1.85f)
+        {
+            float sum = 0f;
+            float gx = 0f;
+            float gy = 0f;
+            float amp = 1.0f;
+            float ampSum = 0f;
+            float weight = 1.0f;
+
+            float j00 = frequency;
+            float j01 = 0f;
+            float j10 = 0f;
+            float j11 = frequency;
+
+            const float rotC = 0.8f;
+            const float rotS = 0.6f;
+            const float ridgeEps = 0.0015f;
+            float sharpT = math.saturate(sharpness - 1.0f);
+
+            for (int o = 0; o < octaves; o++)
+            {
+                float px = j00 * x + j01 * y;
+                float py = j10 * x + j11 * y;
+                float3 n = OpenSimplex2SWithDeriv(seed + o * 1847, px, py);
+
+                float s = math.sqrt(n.x * n.x + ridgeEps);
+                float u = math.saturate(1.0f - s);
+                // 无超越函数快速折棱近似（在 sharpness=1 与 2 处精确相等，Burst 性能提升数倍）
+                float r = math.lerp(u, u * u, sharpT);
+                float drdu = math.lerp(1.0f, 2.0f * u, sharpT);
+                float drdn = u > 1e-5f ? (drdu * (-n.x / s)) : 0f;
+
+                float rWeighted = r * weight;
+                float scaleW = amp * weight;
+
+                sum += rWeighted * amp;
+                gx += scaleW * drdn * (n.y * j00 + n.z * j10);
+                gy += scaleW * drdn * (n.y * j01 + n.z * j11);
+                ampSum += amp;
+
+                // 强权重级联：让次级刃脊紧贴主山脊脊线刻出陡峻棱面
+                weight = math.clamp(r * 1.35f, 0.08f, 1.0f);
+                amp *= gain;
+
+                float n00 = (rotC * j00 - rotS * j10) * lacunarity;
+                float n01 = (rotC * j01 - rotS * j11) * lacunarity;
+                float n10 = (rotS * j00 + rotC * j10) * lacunarity;
+                float n11 = (rotS * j01 + rotC * j11) * lacunarity;
+                j00 = n00; j01 = n01; j10 = n10; j11 = n11;
+            }
+
+            float inv = ampSum > 1e-6f ? (1.0f / ampSum) : 1.0f;
+            return new float3(math.saturate(sum * inv), gx * inv, gy * inv);
+        }
+
+        /// <summary>
         /// FastNoiseLite Euclidean Cellular/Voronoi，返回 float3(F1, F2, F2 - F1)。
         /// </summary>
         public static float3 CellularVoronoi(int seed, float x, float y, float frequency, float jitter = 0.90f)

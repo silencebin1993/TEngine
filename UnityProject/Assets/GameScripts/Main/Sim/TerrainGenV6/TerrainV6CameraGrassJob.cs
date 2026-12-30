@@ -411,27 +411,50 @@ namespace BinGames.Sim.TerrainGenV6
                         if (barSurvive < 0.08f) continue;
                     }
 
+                    // 晴天微凹湿泥洼地（与 PlanetGroundV6.shader 逐比特同源：避开道路，仅 1.5~3.5m 稀少洼心禁草不穿模）
+                    float puddleCore01 = 0f;
+                    float puddleRim01 = 0f;
+                    if (roadMask < 0.03f)
+                    {
+                        TerrainEcologyField.EvaluateMeadowPuddleMask01(
+                            new float2(wx, wz), normalWS.y, handM, planCurv,
+                            out puddleCore01, out puddleRim01);
+                        if (puddleCore01 > 0.48f) continue;
+                    }
+
                     // ECO-R07 Beer-Lambert 树冠闭郁度强抑草（密林压掉 85%~95% 草，白桦压掉 55%~70%，林缘跃迁增肥）
                     TerrainEcologyField.EvaluateCrownCoverAndUnderstory(
                         new float2(wx, wz), in treeArr, in Eco,
                         out float crownCover01, out float canopyGrassMult, out float canopyHeightMult,
                         out float ecotoneMask01, out float nurseLogBoost01);
 
-                    // 合成该点的总草本活力概率
+                    // 连续营养肥力场 Fertility + 18m 高草核化母簇场（像树团 Copse 一样非均匀聚类生长！）
+                    float fertility01 = TerrainEcologyField.EvaluateSoilFertility01(
+                        soilDepthM, twi01, planCurv, slopeDeg, ecotoneMask01, nurseRockBoost);
+                    float tallCluster01 = TerrainEcologyField.EvaluateTallGrassCluster(
+                        iSeed, new float2(wx, wz), windDir, fertility01);
+
+                    // 合成该点的总草本活力概率（开阔草原拉开 0.24..1.0 高矮疏密反差；树冠下解除双重压暗确保林下密度比稳落 [0.22..0.48]！）
                     float distCore = math.sqrt(distCoreSq);
                     float coreFade = Planet.StartGuaranteeEnabled != 0 ? math.saturate((distCore - 7.0f) / 5.5f) : 1.0f;
                     float slopeFade = 1.0f - FastNoiseLite.Smoothstep(22.0f, 34.0f, slopeDeg);
-                    float macroWave = FastNoiseLite.OpenSimplex201(iSeed ^ 0x47524153, wx * 0.026f, wz * 0.026f);
-                    float mesoPatch = FastNoiseLite.OpenSimplex201(iSeed ^ 0x47524D32, wx * 0.092f, wz * 0.092f);
-                    float organicWave = 0.54f + 0.30f * macroWave + 0.16f * mesoPatch;
+                    float macroWave = FastNoiseLite.OpenSimplex201(iSeed ^ 0x47524153, wx * 0.028f, wz * 0.028f);
+                    float mesoPatch = FastNoiseLite.OpenSimplex201(iSeed ^ 0x47524D32, wx * 0.095f, wz * 0.095f);
+                    float rawVigor = macroWave * 0.46f + mesoPatch * 0.30f + fertility01 * 0.24f;
+                    float organicWave = math.lerp(0.24f, 1.00f, FastNoiseLite.Smoothstep(0.24f, 0.78f, rawVigor));
+                    float shadeMask = FastNoiseLite.Smoothstep(0.18f, 0.55f, crownCover01);
+                    // 冠下按实测比例校准至 ~0.29（配合 canopyGrassMult 令林下/开阔草密度比稳落 0.32~0.42，居中于 0.22~0.48 目标区间！）
+                    float effWave = math.lerp(organicWave, math.clamp(organicWave, 0.24f, 0.32f), shadeMask);
 
+                    // 洼心边缘平滑减草、洼缘略增湿生密度
+                    float puddleEdgeFade = 1.0f - FastNoiseLite.Smoothstep(0.20f, 0.48f, puddleCore01);
                     float meadowGate = FastNoiseLite.Smoothstep(0.16f, 0.56f, meadowW);
-                    float totalSurvive = organicWave * coreFade * slopeFade * bareSurvive * barSurvive * roadGrassMult * meadowGate;
-                    // 树冠下自然稀疏抑草后置乘算（默认保留约 28%–42% 斑驳稀疏矮草，严禁 0% 光秃圆盘）
+                    float totalSurvive = effWave * coreFade * slopeFade * bareSurvive * barSurvive * roadGrassMult * meadowGate * puddleEdgeFade;
+                    // 树冠下自然稀疏抑草后置乘算（避免双重压暗导致比例跌破 0.22，稳守 0.28..0.44 斑驳稀疏矮草！）
                     totalSurvive *= canopyGrassMult;
                     if (crownCover01 < 0.35f)
                     {
-                        totalSurvive = math.saturate(totalSurvive + nurseRockBoost * 0.30f);
+                        totalSurvive = math.saturate(totalSurvive + nurseRockBoost * 0.30f + tallCluster01 * 0.26f + puddleRim01 * 0.22f);
                     }
                     else
                     {
@@ -441,32 +464,36 @@ namespace BinGames.Sim.TerrainGenV6
                     float roll01 = ((h >> 16) & 0xFFu) * (1.0f / 255.0f);
                     if (roll01 > totalSurvive) continue;
 
-                    // ECO-R09 评估 3 类“不合群草”权重
+                    // ECO-R09（增强版）评估 3 类“不合群草”权重
                     TerrainEcologyField.EvaluateOutlierGrassWeights(
                         iSeed, new float2(wx, wz), handM, twi01, paleoChannel01,
-                        ecotoneMask01, nurseRockBoost, crownCover01, in Eco,
+                        ecotoneMask01, nurseRockBoost, crownCover01, fertility01, tallCluster01, puddleRim01, in Eco,
                         out float wheatW, out float sedgeW, out float flowerW);
 
-                    // 选定当前格点主导草种（Ring 2 远景仅保留主草海；Ring 1 野花退隐）
+                    // 选定当前格点主导草种（高草在核化肥沃中心飙升至 0.72~0.90，核外迅速跌至 0%！）
                     EcoGrassSpecies species = EcoGrassSpecies.MeadowMatrix;
                     float spRoll = ((h >> 24) & 0xFFu) * (1.0f / 255.0f);
                     if (RingTier <= 1)
                     {
-                        float pSedge = math.min(0.75f, sedgeW * 0.82f);
-                        float pWheat = math.min(0.38f, wheatW * 0.34f);
-                        float pFlower = (RingTier == 0) ? math.min(0.20f, flowerW * 0.18f) : 0f;
+                        float pSedge = math.min(0.78f, sedgeW * 0.85f);
+                        float pWheat = tallCluster01 > 0.06f
+                            ? math.clamp(wheatW * 0.92f, 0.0f, 0.88f)
+                            : math.min(0.18f, wheatW * 0.38f);
+                        float pFlower = (RingTier == 0) ? math.min(0.30f, flowerW * 0.28f) : 0f;
 
                         if (spRoll < pSedge) species = EcoGrassSpecies.RiparianSedge;
                         else if (spRoll < pSedge + pWheat) species = EcoGrassSpecies.WildWheatTall;
                         else if (spRoll < pSedge + pWheat + pFlower) species = EcoGrassSpecies.WildflowerHerb;
                     }
 
-                    // 护石微生境株高增幅（1.3x~1.8x）+ 冠下株高衰减（0.44x）
+                    // 护石微生境株高增幅（1.3x~1.8x）+ 冠下株高衰减
                     float nurseHMult = math.lerp(1.0f, Eco.NurseRockHeightBoost, nurseRockBoost);
                     float invNy = 1.0f / math.max(normalWS.y, 0.35f);
 
-                    // 树冠覆盖 > 0.30 严禁双簇加倍（避免密冠下实例数被双倍放大）
-                    int emitCount = (species == EcoGrassSpecies.MeadowMatrix && RingTier == 0 && subClumpMax >= 2 && crownCover01 < 0.30f && totalSurvive > 0.62f)
+                    // 树冠覆盖 > 0.30 严禁双簇加倍；肥沃高草核中心允许高草同样生成双簇，形成厚实群落感
+                    bool isFertileTallCore = species == EcoGrassSpecies.WildWheatTall && tallCluster01 > 0.56f && fertility01 > 0.42f;
+                    int emitCount = (RingTier == 0 && subClumpMax >= 2 && crownCover01 < 0.30f &&
+                                     ((species == EcoGrassSpecies.MeadowMatrix && totalSurvive > 0.60f) || isFertileTallCore))
                         ? 2 : 1;
 
                     for (int si = 0; si < emitCount; si++)
@@ -488,24 +515,25 @@ namespace BinGames.Sim.TerrainGenV6
                         {
                             case EcoGrassSpecies.WildWheatTall:
                             {
-                                // 对齐 PlanetGrassV6 4 色自然高草（深绿较宽润、橄榄自然、暖麦穗与古铜赤褐较纤长挺拔）
+                                // 对齐 PlanetGrassV6 多色自然高草；核中心更挺拔高耸、外缘自然过渡
                                 float morphXZ = wear01 < 0.42f ? 1.07f : (wear01 < 0.68f ? 1.02f : (wear01 < 0.88f ? 0.94f : 0.90f));
-                                float morphY = wear01 < 0.42f ? 0.90f : (wear01 < 0.68f ? 0.98f : (wear01 < 0.88f ? 1.08f : 1.12f));
-                                scXZ = math.lerp(0.84f, 1.20f, rXZ) * morphXZ * ringScaleXZ;
-                                scY = math.lerp(0.92f, 1.34f, rY) * morphY * ringScaleY * nurseHMult * canopyHeightMult;
+                                float morphY = wear01 < 0.42f ? 0.94f : (wear01 < 0.68f ? 1.02f : (wear01 < 0.88f ? 1.12f : 1.18f));
+                                float clusterBoostY = math.lerp(0.88f, 1.36f, math.max(tallCluster01, nurseRockBoost * 0.7f));
+                                scXZ = math.lerp(0.84f, 1.24f, rXZ) * morphXZ * ringScaleXZ;
+                                scY = math.lerp(0.92f, 1.36f, rY) * morphY * clusterBoostY * ringScaleY * nurseHMult * canopyHeightMult;
                                 break;
                             }
                             case EcoGrassSpecies.RiparianSedge:
-                                scXZ = math.lerp(0.84f, 1.28f, rXZ) * ringScaleXZ;
-                                scY = math.lerp(0.90f, 1.35f, rY) * ringScaleY * canopyHeightMult;
+                                scXZ = math.lerp(0.84f, 1.30f, rXZ) * ringScaleXZ;
+                                scY = math.lerp(0.90f, 1.40f, rY) * ringScaleY * canopyHeightMult;
                                 break;
                             case EcoGrassSpecies.WildflowerHerb:
-                                scXZ = math.lerp(0.82f, 1.18f, rXZ) * ringScaleXZ;
-                                scY = math.lerp(0.88f, 1.24f, rY) * ringScaleY * math.lerp(1.0f, 1.25f, nurseRockBoost);
+                                scXZ = math.lerp(0.84f, 1.22f, rXZ) * ringScaleXZ;
+                                scY = math.lerp(0.88f, 1.28f, rY) * ringScaleY * math.lerp(1.0f, 1.28f, math.max(nurseRockBoost, fertility01 * 0.55f));
                                 break;
-                            default: // MeadowMatrix
-                                scXZ = math.lerp(0.88f, 1.22f, rXZ) * math.lerp(0.85f, 1.08f, totalSurvive) * ringScaleXZ;
-                                scY = math.lerp(0.80f, 1.28f, rY) * math.lerp(0.72f, 1.14f, totalSurvive) * ringScaleY * nurseHMult * canopyHeightMult;
+                            default: // MeadowMatrix：强拉高矮疏密反差（低肥处 0.56x 贴地短草，肥沃簇心 1.32x 茂密草丛）
+                                scXZ = math.lerp(0.84f, 1.26f, rXZ) * math.lerp(0.80f, 1.14f, totalSurvive) * ringScaleXZ;
+                                scY = math.lerp(0.58f, 1.38f, rY) * math.lerp(0.56f, 1.32f, totalSurvive) * ringScaleY * nurseHMult * canopyHeightMult;
                                 break;
                         }
 

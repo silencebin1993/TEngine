@@ -14,9 +14,9 @@ namespace BinGames.TerrainVisual.GenV6
     public sealed class TerrainV6FarRingRenderer : IDisposable
     {
         public const string FarRingShaderName = "BinGames/Terrain/PlanetFarRingV6";
-        private const int RadialRings = 18;
-        private const int AngularSegments = 144;
-        private const float OuterRadiusMeters = 540f;
+        private const int RadialRings = 34;
+        private const int AngularSegments = 256;
+        private const float OuterRadiusMeters = 820f;
         private const float InnerOverlapMeters = 14f;
         private const float InnerSinkMeters = 0.28f;
 
@@ -79,6 +79,14 @@ namespace BinGames.TerrainVisual.GenV6
             if (_go.activeSelf != visible) _go.SetActive(visible);
         }
 
+        public const int DefaultRadialRings = RadialRings;
+        public const int DefaultAngularSegments = AngularSegments;
+        public const float DefaultOuterRadiusMeters = OuterRadiusMeters;
+
+        public float[] HeightsBuffer => _heightsA;
+        public byte[] SeaFlagsBuffer => _seaFlags;
+        public Color[] ColorsBuffer => _colors;
+
         public void RebuildForWindow(
             int focusChunkX,
             int focusChunkY,
@@ -107,8 +115,8 @@ namespace BinGames.TerrainVisual.GenV6
             {
                 float curved = _ringRadii[r];
                 float tRing = r / (float)(RadialRings - 1);
-                // 外圈极高峰柔和压缩：保留连绵远山脉轮廓，防止单点采中 24m 陡尖拉成三角楔子
-                float peakSoftCap = Mathf.Lerp(22.0f, 11.5f, tRing * tRing);
+                // 解除远景山峰暴力压矮：保留 55~96m 阿尔卑斯群峰宏伟天际线
+                float peakSoftCap = Mathf.Lerp(72.0f, 96.0f, tRing);
                 int row = r * AngularSegments;
 
                 for (int a = 0; a < AngularSegments; a++)
@@ -125,11 +133,11 @@ namespace BinGames.TerrainVisual.GenV6
 
                     bool isSea = oW > 0.5f || h <= waterY;
                     float finalH = h;
-                    if (!isSea && r >= 2 && finalH > 8.5f)
+                    if (!isSea && r >= 2 && finalH > 62.0f)
                     {
-                        float excess = finalH - 8.5f;
-                        float capSpan = Mathf.Max(2.0f, peakSoftCap - 8.5f);
-                        finalH = 8.5f + capSpan * (excess / (excess + capSpan));
+                        float excess = finalH - 62.0f;
+                        float capSpan = Mathf.Max(12.0f, peakSoftCap - 62.0f);
+                        finalH = 62.0f + capSpan * (excess / (excess + capSpan));
                     }
 
                     int idx = row + a;
@@ -139,9 +147,30 @@ namespace BinGames.TerrainVisual.GenV6
                 }
             }
 
-            // Pass 2：对外圈陆地执行 2 遍 5 点低通滤波（保留 r=0 内缘精确衔接、海面严格平齐）
+            FinalizeMeshFromBuffers(centerWx, centerWz, halfWindow, farEdge, waterY, originOffset);
+        }
+
+        /// <summary>直接使用 AOT Burst 批采样写入的 _heightsA / _seaFlags / _colors 构建远景环网格（主线程零采样开销）。</summary>
+        public void RebuildFromSampleBuffers(int focusChunkX, int focusChunkY, int viewRadiusChunks, Vector3 originOffset, float waterY = -0.45f)
+        {
+            if (_disposed || _mesh == null) return;
+            float centerWx = (focusChunkX + 0.5f) * 32f;
+            float centerWz = (focusChunkY + 0.5f) * 32f;
+            float halfWindow = Mathf.Max(64f, (viewRadiusChunks + 0.5f) * 32f);
+            float farEdge = Mathf.Max(halfWindow * 1.45f + 220f, OuterRadiusMeters);
+            for (int r = 0; r < RadialRings; r++)
+            {
+                float t = r / (float)(RadialRings - 1);
+                _ringRadii[r] = t * t * 0.55f + t * 0.45f;
+            }
+            FinalizeMeshFromBuffers(centerWx, centerWz, halfWindow, farEdge, waterY, originOffset);
+        }
+
+        private void FinalizeMeshFromBuffers(float centerWx, float centerWz, float halfWindow, float farEdge, float waterY, Vector3 originOffset)
+        {
+            // Pass 2：单遍保脊低通滤波（仅柔化低缓平地，保留山峰刃脊与高曲率棱线锐度！）
             SmoothRingHeights(_heightsA, _heightsB);
-            SmoothRingHeights(_heightsB, _heightsA);
+            Array.Copy(_heightsB, _heightsA, _heightsA.Length);
 
             // Pass 3：写入最终顶点坐标并从平滑后的网格 4 邻域直接推导柔和连绵山脉法线
             for (int r = 0; r < RadialRings; r++)
@@ -226,8 +255,8 @@ namespace BinGames.TerrainVisual.GenV6
             }
 
             _mesh.bounds = new Bounds(
-                new Vector3(centerWx + originOffset.x, 8f, centerWz + originOffset.z),
-                new Vector3(farEdge * 2.2f, 96f, farEdge * 2.2f));
+                new Vector3(centerWx + originOffset.x, 32f, centerWz + originOffset.z),
+                new Vector3(farEdge * 2.2f, 240f, farEdge * 2.2f));
         }
 
         private void SmoothRingHeights(float[] src, float[] dst)
@@ -242,8 +271,7 @@ namespace BinGames.TerrainVisual.GenV6
                 int row = r * AngularSegments;
                 int rowIn = rIn * AngularSegments;
                 int rowOut = rOut * AngularSegments;
-                // 越往远景平滑权重越大，保证远山剪影起伏柔和不出现尖刺三角
-                float blend = r == 1 ? 0.35f : Mathf.Lerp(0.68f, 0.92f, (r - 1) / (float)(RadialRings - 2));
+                float baseBlend = r == 1 ? 0.25f : Mathf.Lerp(0.38f, 0.58f, (r - 1) / (float)(RadialRings - 2));
 
                 for (int a = 0; a < AngularSegments; a++)
                 {
@@ -256,8 +284,13 @@ namespace BinGames.TerrainVisual.GenV6
                     int aPrev = (a + AngularSegments - 1) % AngularSegments;
                     int aNext = (a + 1) % AngularSegments;
 
-                    float avg = (src[idx] * 2.0f + src[row + aPrev] + src[row + aNext] + src[rowIn + a] + src[rowOut + a]) * (1.0f / 6.0f);
-                    dst[idx] = Mathf.Lerp(src[idx], avg, blend);
+                    float hC = src[idx];
+                    float avg = (hC * 2.0f + src[row + aPrev] + src[row + aNext] + src[rowIn + a] + src[rowOut + a]) * (1.0f / 6.0f);
+                    // 保脊因子适度留余量：保留宏伟刃脊同时抹除单顶点针尖尖刺
+                    float ridgeCurv = Mathf.Abs(hC - avg);
+                    float preserve = Mathf.Clamp01(Mathf.InverseLerp(0.85f, 4.2f, ridgeCurv)) * Mathf.Clamp01(Mathf.InverseLerp(12.0f, 28.0f, hC));
+                    float blend = Mathf.Lerp(baseBlend, 0.22f, preserve);
+                    dst[idx] = Mathf.Lerp(hC, avg, blend);
                 }
             }
         }

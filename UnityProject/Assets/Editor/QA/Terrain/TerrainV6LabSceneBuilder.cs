@@ -19,6 +19,7 @@ namespace BinGames.Editor.QA.Terrain
     public static class TerrainV6LabSceneBuilder
     {
         public const string ScenePath = "Assets/GameRes/Raw/TerrainLab/Scenes/TerrainLab.unity";
+        public const string RealisticVolumePath = "Assets/GameRes/Raw/Terrain/Planets/earth/ter_earth_realistic_volume.asset";
         public const string VerifyOutputDir = "G:/AI-Work/Output/terrain-pcg-showcase";
         private const int VerifyWidth = 1600;
         private const int VerifyHeight = 900;
@@ -79,20 +80,20 @@ namespace BinGames.Editor.QA.Terrain
             RenderSettings.ambientGroundColor = new Color(0.36f, 0.30f, 0.24f);
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Linear;
-            RenderSettings.fogColor = new Color(0.84f, 0.77f, 0.66f, 1f);
-            RenderSettings.fogStartDistance = 115f;
-            RenderSettings.fogEndDistance = 420f;
+            RenderSettings.fogColor = new Color(0.78f, 0.84f, 0.90f, 1f);
+            RenderSettings.fogStartDistance = 165f;
+            RenderSettings.fogEndDistance = 880f;
 
             var sunGo = new GameObject("下午日光");
             var sun = sunGo.AddComponent<Light>();
             sun.type = LightType.Directional;
-            sun.color = new Color(1.0f, 0.90f, 0.74f, 1f);
-            sun.intensity = 2.05f;
+            sun.color = new Color(1.0f, 0.92f, 0.78f, 1f);
+            sun.intensity = 2.65f;
             sun.shadows = LightShadows.Soft;
-            sun.shadowStrength = 0.62f;
-            sun.shadowBias = 0.03f;
-            sun.shadowNormalBias = 0.35f;
-            sunGo.transform.rotation = Quaternion.Euler(31f, 136f, 0f);
+            sun.shadowStrength = 0.72f;
+            sun.shadowBias = 0.025f;
+            sun.shadowNormalBias = 0.30f;
+            sunGo.transform.rotation = Quaternion.Euler(26f, 138f, 0f);
             RenderSettings.sun = sun;
 
             var camGo = new GameObject("Main Camera");
@@ -102,15 +103,36 @@ namespace BinGames.Editor.QA.Terrain
             cam.backgroundColor = RenderSettings.fogColor;
             cam.fieldOfView = 40f;
             cam.nearClipPlane = 0.5f;
-            cam.farClipPlane = 720f;
+            cam.farClipPlane = 1250f;
             var uacd = cam.GetUniversalAdditionalCameraData();
             uacd.renderPostProcessing = true;
             uacd.renderShadows = true;
+            uacd.requiresDepthOption = CameraOverrideOption.On;
+            uacd.requiresColorOption = CameraOverrideOption.On;
+            uacd.antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
+            uacd.antialiasingQuality = AntialiasingQuality.Medium;
             camGo.transform.position = new Vector3(-34f, 28f, -38f);
             camGo.transform.LookAt(Vector3.zero);
 
+            var volProfile = AssetDatabase.LoadAssetAtPath<VolumeProfile>(RealisticVolumePath);
+            if (volProfile != null)
+            {
+                var volGo = new GameObject("TerrainLab_GlobalVolume");
+                var vol = volGo.AddComponent<Volume>();
+                vol.isGlobal = true;
+                vol.priority = 10f;
+                vol.sharedProfile = volProfile;
+            }
+
+            var ecoPack = AssetDatabase.LoadAssetAtPath<PlanetEcoPackV6>(PlanetEcoPackV6.DefaultAssetPath);
+            var ecoProfile = ecoPack != null && ecoPack.DefaultProfile != null
+                ? ecoPack.DefaultProfile
+                : AssetDatabase.LoadAssetAtPath<TerrainEcologyProfile>(TerrainEcologyProfile.DefaultAssetPath);
+
             var viewer = camGo.AddComponent<TerrainV6LabViewer>();
             viewer.EarthArtPack = pack;
+            viewer.EarthEcoPack = ecoPack;
+            viewer.EcologyProfile = ecoProfile;
             viewer.SunLight = sun;
             viewer.InitialSeed = 20261228;
             viewer.ViewRadiusChunks = 4;

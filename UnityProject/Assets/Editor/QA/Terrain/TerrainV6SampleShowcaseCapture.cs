@@ -39,6 +39,7 @@ namespace BinGames.Editor.QA.Terrain
         private static readonly List<GameObject> ShotCamPool = new List<GameObject>(64);
         private static TerrainV6CameraGrassStreamer _activeGrassStreamer;
         private static TerrainV6EcoPropStreamer _activeEcoPropStreamer;
+        private static TerrainV6AquaticStreamer _activeAquaticStreamer;
         private static int _activeEcoViewRadius = 5;
 
         static TerrainV6SampleShowcaseCapture()
@@ -1377,6 +1378,11 @@ namespace BinGames.Editor.QA.Terrain
                 _activeGrassStreamer.UpdateForCamera(shotCam, lookAt, Vector3.zero, buildAllImmediate: true, submitImmediate: false);
                 _activeGrassStreamer.SubmitForCamera(shotCam, CaptureLayer);
             }
+            if (_activeAquaticStreamer != null)
+            {
+                _activeAquaticStreamer.UpdateForCamera(shotCam, lookAt, Vector3.zero, TerrainV6Const.DefaultWaterLevelY, buildAllImmediate: true, submitImmediate: false, submitLayer: CaptureLayer);
+                _activeAquaticStreamer.SubmitForCamera(shotCam, CaptureLayer);
+            }
             shotCam.Render();
 
             RenderTexture prev = RenderTexture.active;
@@ -1579,12 +1585,14 @@ namespace BinGames.Editor.QA.Terrain
             cam.clearFlags = CameraClearFlags.Skybox;
             cam.fieldOfView = 38f;
             cam.nearClipPlane = 0.5f;
-            cam.farClipPlane = 720f;
+            cam.farClipPlane = 1250f;
             var uacd = cam.GetUniversalAdditionalCameraData();
             uacd.renderPostProcessing = true;
             uacd.renderShadows = true;
             uacd.requiresDepthOption = CameraOverrideOption.On;
             uacd.requiresColorOption = CameraOverrideOption.On;
+            uacd.antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
+            uacd.antialiasingQuality = AntialiasingQuality.Medium;
 
             var sunGo = new GameObject("Phase2Sun");
             var sun = sunGo.AddComponent<Light>();
@@ -1640,6 +1648,7 @@ namespace BinGames.Editor.QA.Terrain
                 presenter = new TerrainV6WorldPresenter(ctx, root.transform, 256);
                 _activeGrassStreamer = new TerrainV6CameraGrassStreamer(ctx, artPack, ecoPack, presenter.Renderer.OriginOffset);
                 _activeEcoPropStreamer = new TerrainV6EcoPropStreamer(ctx, artPack, ecoPack, presenter.Renderer.OriginOffset);
+                _activeAquaticStreamer = new TerrainV6AquaticStreamer(ctx, artPack, ecoPack, presenter.Renderer.OriginOffset);
 
                 TerrainV6MacroPlan plan = ctx.Source.Plan;
                 const float tan55 = 1.428148f;
@@ -1891,6 +1900,8 @@ namespace BinGames.Editor.QA.Terrain
                 _activeGrassStreamer = null;
                 _activeEcoPropStreamer?.Dispose();
                 _activeEcoPropStreamer = null;
+                _activeAquaticStreamer?.Dispose();
+                _activeAquaticStreamer = null;
                 presenter?.Dispose();
                 PlanetRuntimeRegistry.DisposeAll();
                 UnityEngine.Object.DestroyImmediate(volProfile);
@@ -1938,12 +1949,14 @@ namespace BinGames.Editor.QA.Terrain
             cam.clearFlags = CameraClearFlags.Skybox;
             cam.fieldOfView = 38f;
             cam.nearClipPlane = 0.5f;
-            cam.farClipPlane = 720f;
+            cam.farClipPlane = 1250f;
             var uacd = cam.GetUniversalAdditionalCameraData();
             uacd.renderPostProcessing = true;
             uacd.renderShadows = true;
             uacd.requiresDepthOption = CameraOverrideOption.On;
             uacd.requiresColorOption = CameraOverrideOption.On;
+            uacd.antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
+            uacd.antialiasingQuality = AntialiasingQuality.Medium;
 
             var sunGo = new GameObject("Phase3Sun");
             var sun = sunGo.AddComponent<Light>();
@@ -1960,23 +1973,30 @@ namespace BinGames.Editor.QA.Terrain
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Linear;
 
-            var volProfile = ScriptableObject.CreateInstance<VolumeProfile>();
-            var tm = volProfile.Add<Tonemapping>(true);
-            tm.mode.Override(TonemappingMode.ACES);
-            var colorAdj = volProfile.Add<ColorAdjustments>(true);
-            colorAdj.postExposure.Override(0.08f);
-            colorAdj.contrast.Override(activeEco.PostContrast);
-            colorAdj.saturation.Override(activeEco.PostSaturation);
-            var bloom = volProfile.Add<Bloom>(true);
-            bloom.threshold.Override(1.18f);
-            bloom.intensity.Override(0.18f);
-            bloom.scatter.Override(0.50f);
-            var vignette = volProfile.Add<Vignette>(true);
-            vignette.intensity.Override(0.09f);
-            vignette.smoothness.Override(0.45f);
+            var loadedRealVol = AssetDatabase.LoadAssetAtPath<VolumeProfile>(TerrainV6LabSceneBuilder.RealisticVolumePath);
+            var volProfile = loadedRealVol != null
+                ? UnityEngine.Object.Instantiate(loadedRealVol)
+                : ScriptableObject.CreateInstance<VolumeProfile>();
+            if (loadedRealVol == null)
+            {
+                var tm = volProfile.Add<Tonemapping>(true);
+                tm.mode.Override(TonemappingMode.ACES);
+                var colorAdj = volProfile.Add<ColorAdjustments>(true);
+                colorAdj.postExposure.Override(activeEco.PostExposure);
+                colorAdj.contrast.Override(activeEco.PostContrast);
+                colorAdj.saturation.Override(activeEco.PostSaturation);
+                var bloom = volProfile.Add<Bloom>(true);
+                bloom.threshold.Override(1.02f);
+                bloom.intensity.Override(activeEco.PostBloomIntensity);
+                bloom.scatter.Override(0.62f);
+                var vignette = volProfile.Add<Vignette>(true);
+                vignette.intensity.Override(activeEco.PostVignetteIntensity);
+                vignette.smoothness.Override(0.55f);
+            }
             var volGo = new GameObject("Phase3Volume");
             var vol = volGo.AddComponent<Volume>();
             vol.isGlobal = true;
+            vol.priority = 10f;
             vol.sharedProfile = volProfile;
 
             var rt = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32) { antiAliasing = 1 };
@@ -1998,6 +2018,7 @@ namespace BinGames.Editor.QA.Terrain
                 presenter = new TerrainV6WorldPresenter(ctx, root.transform, 256);
                 _activeGrassStreamer = new TerrainV6CameraGrassStreamer(ctx, artPack, ecoPack, presenter.Renderer.OriginOffset);
                 _activeEcoPropStreamer = new TerrainV6EcoPropStreamer(ctx, artPack, ecoPack, presenter.Renderer.OriginOffset);
+                _activeAquaticStreamer = new TerrainV6AquaticStreamer(ctx, artPack, ecoPack, presenter.Renderer.OriginOffset);
 
                 TerrainV6MacroPlan plan = ctx.Source.Plan;
                 const float tan55 = 1.428148f;
@@ -2134,6 +2155,74 @@ namespace BinGames.Editor.QA.Terrain
                 totalMagenta += CaptureViewRaw(cam, rt, readTex, obliqueLook, obliqueCam,
                     Path.Combine(Phase3OutputDir, "p3_07_prairie_valley_imgx2_match.png"), presenter, out _);
 
+                // ── 8. p3_09: 阿尔卑斯积雪刃脊雪峰全景（从活跃区高点远眺 r>=8..22 实心落地宽基座雪峰群，彻底告别悬空洞与浮空树） ──
+                Vector2 sunDirXZ = new Vector2(-sun.transform.forward.x, -sun.transform.forward.z).normalized;
+                float bestPeakScore = -1e6f;
+                float alpineX = 380f, alpineZ = -310f, alpineH = 62f;
+                for (int gz = -620; gz <= 620; gz += 32)
+                {
+                    for (int gx = -620; gx <= 620; gx += 32)
+                    {
+                        float d = Mathf.Sqrt(gx * gx + gz * gz);
+                        if (d < 340f || d > 620f) continue;
+                        ContinuousTerrainSample sp = TerrainV6ContinuousField.Sample(plan, gx, gz);
+                        if (sp.IsOcean != 0) continue;
+                        float liftedH = TerrainV6ContinuousField.ApplyFarAlpineLift(in plan.Planet, plan.PlanetSeed, gx, gz, sp.Height, 0f, 1.0f);
+                        if (liftedH < 34.0f) continue;
+                        float sc = liftedH * 2.1f - Mathf.Abs(d - 470f) * 0.06f;
+                        if (sc > bestPeakScore) { bestPeakScore = sc; alpineX = gx; alpineZ = gz; alpineH = liftedH; }
+                    }
+                }
+                Vector2 toCore = new Vector2(-alpineX, -alpineZ);
+                if (toCore.sqrMagnitude < 1e-4f) toCore = new Vector2(-0.7f, -0.7f);
+                toCore.Normalize();
+                Vector2 alpineCamDir = (toCore * 0.72f + sunDirXZ * 0.28f).normalized;
+                Vector3 alpineLook = new Vector3(alpineX, Mathf.Max(22f, alpineH * 0.50f), alpineZ);
+                // 相机保持在活跃区外高坡侧，距远山焦点 280~380m（正对 r>=8..22 实心山脉群）
+                float alpineDist = Mathf.Clamp(alpineH * 4.8f, 280f, 380f);
+                Vector3 alpineCam = alpineLook + new Vector3(alpineCamDir.x * alpineDist, 18.0f - alpineLook.y, alpineCamDir.y * alpineDist);
+                float alpineCamGround = SampleRenderGroundY(presenter, alpineCam.x, alpineCam.z);
+                alpineCam.y = Mathf.Max(alpineCam.y, alpineCamGround + 22f);
+                _activeEcoViewRadius = 4;
+                Vector3 alpineFocus = new Vector3(alpineCam.x, alpineCamGround, alpineCam.z);
+                var prevGrass = _activeGrassStreamer;
+                var prevEcoProp = _activeEcoPropStreamer;
+                var prevAquatic = _activeAquaticStreamer;
+                _activeGrassStreamer = null;
+                _activeEcoPropStreamer = null;
+                _activeAquaticStreamer = null;
+                SyncAndApplyDay(presenter, sun, cam, alpineFocus, true, viewRadius: 4);
+                sun.intensity = activeEco.SunIntensity;
+                totalMagenta += CaptureViewRaw(cam, rt, readTex, alpineLook, alpineCam,
+                    Path.Combine(Phase3OutputDir, "p3_09_alpine_snow_peaks_panorama.png"), presenter, out _);
+                _activeGrassStreamer = prevGrass;
+                _activeEcoPropStreamer = prevEcoProp;
+                _activeAquaticStreamer = prevAquatic;
+
+                // ── 9. p3_10: 河谷三段式黄金全景（前景冲蚀河岸与活水 → 中景小山包高草树团 → 远景雪峰天际线） ──
+                Vector3 valleyPanLook = new Vector3(heroLook.x, heroLook.y + 2.2f, heroLook.z);
+                Vector3 valleyPanCam = valleyPanLook + new Vector3(heroCamDirXZ.x * 82.0f, 30.0f, heroCamDirXZ.y * 82.0f);
+                valleyPanCam.y = Mathf.Max(valleyPanCam.y, SampleRenderGroundY(presenter, valleyPanCam.x, valleyPanCam.z) + 8f);
+                SyncAndApplyDay(presenter, sun, cam, valleyPanLook, true, viewRadius: 6);
+                sun.intensity = activeEco.SunIntensity;
+                totalMagenta += CaptureViewRaw(cam, rt, readTex, valleyPanLook, valleyPanCam,
+                    Path.Combine(Phase3OutputDir, "p3_10_valley_3stage_panorama.png"), presenter, out _);
+
+                // ── 10. p3_11: 活水流动泡沫、浑浊藻湾与三层水生植物近景 ──
+                Vector3 waterCloseLook = new Vector3(heroLook.x + segTanXZ.x * 4f, TerrainV6Const.DefaultWaterLevelY + 0.10f, heroLook.z + segTanXZ.y * 4f);
+                Vector3 waterCloseCam = waterCloseLook + new Vector3(heroCamDirXZ.x * 13.5f - segTanXZ.x * 5f, 8.2f, heroCamDirXZ.y * 13.5f - segTanXZ.y * 5f);
+                _activeEcoViewRadius = 4;
+                SyncAndApplyDay(presenter, sun, cam, waterCloseLook, true, viewRadius: 4);
+                sun.intensity = activeEco.SunIntensity;
+                totalMagenta += CaptureViewRaw(cam, rt, readTex, waterCloseLook, waterCloseCam,
+                    Path.Combine(Phase3OutputDir, "p3_11_aquatic_foam_water_closeup.png"), presenter, out _);
+
+                int aqSub = _activeAquaticStreamer.LastSubmergedCount;
+                int aqFloat = _activeAquaticStreamer.LastFloatingCount;
+                int aqReed = _activeAquaticStreamer.LastTallReedCount;
+                int aqCat = _activeAquaticStreamer.LastCattailCount;
+                int aqSedge = _activeAquaticStreamer.LastSedgeCount;
+
                 string probeJson = string.Format(
                     CultureInfo.InvariantCulture,
                     "{{\n" +
@@ -2166,7 +2255,13 @@ namespace BinGames.Editor.QA.Terrain
                     "  \"valley_relief_m\": {23:F2},\n" +
                     "  \"valley_max_bank_slope_deg\": {24:F1},\n" +
                     "  \"rock_cluster_width_m\": {25:F2},\n" +
-                    "  \"magenta_pixels\": {26}\n" +
+                    "  \"aquatic_submerged\": {26},\n" +
+                    "  \"aquatic_floating\": {27},\n" +
+                    "  \"aquatic_tall_reed\": {28},\n" +
+                    "  \"aquatic_cattail\": {29},\n" +
+                    "  \"aquatic_sedge\": {30},\n" +
+                    "  \"alpine_peak_height_m\": {31:F2},\n" +
+                    "  \"magenta_pixels\": {32}\n" +
                     "}}\n",
                     ShowcaseSeed,
                     Phase3OutputDir.Replace('\\', '/'),
@@ -2194,12 +2289,19 @@ namespace BinGames.Editor.QA.Terrain
                     valleyReliefM,
                     valleySlopeDeg,
                     rockWidthM,
+                    aqSub,
+                    aqFloat,
+                    aqReed,
+                    aqCat,
+                    aqSedge,
+                    alpineH,
                     totalMagenta);
                 File.WriteAllText(Path.Combine(Phase3OutputDir, "p3_08_perf_and_ecology_probe.json"), probeJson);
 
-                report = $"[Phase3Lookdev] 完成三期写实 8 机位验收图（含 (-57,-122) 用户复现机位）+ 探针 JSON -> {Phase3OutputDir} | " +
+                report = $"[Phase3Lookdev] 完成三期写实 11 机位验收图（含阿尔卑斯雪峰、三段河谷全景、活水泡沫水生近景）+ 探针 JSON -> {Phase3OutputDir} | " +
                          $"55° GPU avg={avgGpuMs:F2}ms p95={p95GpuMs:F2}ms | grass=({heroMeadow}+{heroWheat}+{heroSedge}+{heroFlower}) tiles={heroTiles} | " +
                          $"trees={heroTrees} dead={heroDeadwood} cutbanks={heroCutbanks} scree={heroScree} cobbles={heroCobbles} | " +
+                         $"aquatic=({aqSub}+{aqFloat}+{aqReed}+{aqCat}+{aqSedge}) | alpinePeak={alpineH:F1}m | " +
                          $"understoryGrassRatio={understoryGrassRatio:F3} (target 0.22-0.48) | magenta={totalMagenta}";
                 return totalMagenta == 0;
             }
@@ -2217,6 +2319,8 @@ namespace BinGames.Editor.QA.Terrain
                 _activeGrassStreamer = null;
                 _activeEcoPropStreamer?.Dispose();
                 _activeEcoPropStreamer = null;
+                _activeAquaticStreamer?.Dispose();
+                _activeAquaticStreamer = null;
                 presenter?.Dispose();
                 PlanetRuntimeRegistry.DisposeAll();
                 UnityEngine.Object.DestroyImmediate(volProfile);

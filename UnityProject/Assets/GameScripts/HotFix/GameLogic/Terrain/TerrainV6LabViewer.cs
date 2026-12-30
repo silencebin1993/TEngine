@@ -18,6 +18,7 @@ namespace GameLogic.Terrain
     public sealed class TerrainV6LabViewer : MonoBehaviour
     {
         public const string DefaultEarthArtPackPath = "Assets/GameRes/Raw/Terrain/Planets/earth/planet_earth_artpack.asset";
+        public const string RealisticVolumePath = "Assets/GameRes/Raw/Terrain/Planets/earth/ter_earth_realistic_volume.asset";
 
         [Header("资源与场景绑定")]
         public PlanetArtPack EarthArtPack;
@@ -50,7 +51,10 @@ namespace GameLogic.Terrain
         private GameObject _baseAnchorRoot;
         private GameObject _volumeGo;
         private VolumeProfile _volumeProfile;
+        private bool _ownsVolumeProfile;
         private ColorAdjustments _colorAdjustments;
+        private Bloom _bloom;
+        private Vignette _vignette;
         private readonly List<Material> _ownedMaterials = new List<Material>();
         private readonly List<AnchorPlacement> _anchorPlacements = new List<AnchorPlacement>(8);
         private Camera _cam;
@@ -188,8 +192,24 @@ namespace GameLogic.Terrain
                 : TerrainEcologySharedParams.Get();
             if (_colorAdjustments != null)
             {
+                _colorAdjustments.postExposure.Override(eco.PostExposure);
                 _colorAdjustments.contrast.Override(eco.PostContrast);
                 _colorAdjustments.saturation.Override(eco.PostSaturation);
+            }
+            if (_bloom != null)
+            {
+                _bloom.intensity.Override(eco.PostBloomIntensity);
+            }
+            if (_vignette != null)
+            {
+                _vignette.intensity.Override(eco.PostVignetteIntensity);
+            }
+            if (_presenter?.AmbientWindFx != null)
+            {
+                _presenter.AmbientWindFx.LeafCount = Mathf.RoundToInt(TerrainV6AmbientWindFx.DefaultLeafCount * Mathf.Clamp01(eco.AmbientLeavesDensity));
+                _presenter.AmbientWindFx.TumbleweedCount = Mathf.RoundToInt(TerrainV6AmbientWindFx.DefaultTumbleweedCount * Mathf.Clamp01(eco.AmbientTumbleweedDensity));
+                _presenter.AmbientWindFx.EnableLeaves = eco.AmbientLeavesDensity > 0.01f;
+                _presenter.AmbientWindFx.EnableTumbleweeds = eco.AmbientTumbleweedDensity > 0.01f;
             }
             if (SunLight != null && GetDayFactor() > 0.25f)
             {
@@ -201,14 +221,15 @@ namespace GameLogic.Terrain
         public void SubmitIndirectForCamera(Camera targetCamera)
         {
             _presenter?.Renderer.SubmitAllIndirectBuckets(targetCamera);
-            _grassStreamer?.SubmitForCamera(targetCamera, targetCamera != null ? 0 : 0);
+            _presenter?.SubmitAquaticForCamera(targetCamera, 0);
             _ecoPropStreamer?.SubmitForCamera(targetCamera, 0);
+            _grassStreamer?.SubmitForCamera(targetCamera, 0);
         }
 
         /// <summary>
-        /// 切换 7 大镜头预设：
-        /// 0=开局原野，1=荒漠废墟镇，2=丛林废墟镇，3=自然湖泊与弯道，
-        /// 4=高山与大悬崖，5=广袤大草原，6=蔚蓝海湾与沙滩。
+        /// 切换 8 大镜头预设：
+        /// 0=开局原野 (55°)，1=荒漠废墟镇，2=丛林废墟镇，3=自然湖泊与弯道，
+        /// 4=阿尔卑斯雪峰全景，5=河谷三段式全景，6=蔚蓝海湾与沙滩，7=河岸冲蚀内凹特写 (55°)。
         /// </summary>
         public void FocusPreset(int presetIndex)
         {
@@ -238,10 +259,18 @@ namespace GameLogic.Terrain
                 case 5:
                     lookAt = _grasslandPos;
                     camOffset = _grasslandCamOffset;
+                    preserveLookAtY = true;
                     break;
                 case 6:
                     lookAt = _oceanBayPos;
                     camOffset = _oceanBayCamOffset;
+                    break;
+                case 7:
+                    lookAt = _grasslandPos;
+                    Vector2 hDir = new Vector2(_grasslandCamOffset.x, _grasslandCamOffset.z);
+                    if (hDir.sqrMagnitude < 1e-4f) hDir = new Vector2(-0.707f, -0.707f);
+                    hDir.Normalize();
+                    camOffset = new Vector3(hDir.x * 20f, 20f * 1.428148f, hDir.y * 20f);
                     break;
                 default:
                     float h0 = SampleGroundHeight(0f, 0f);
@@ -270,6 +299,7 @@ namespace GameLogic.Terrain
             if (_presenter != null)
             {
                 _presenter.SyncWindow(_currentFocusPos, ViewRadiusChunks, _timeOfDay01, 0.016f, buildAllImmediate: true, SunLight);
+                _presenter.UpdateAquaticForCamera(_cam, _currentFocusPos, buildAllImmediate: true, submitImmediate: true, layer: 0);
                 _ecoPropStreamer?.UpdateWindow(_cam, _currentFocusPos, ViewRadiusChunks, Vector3.zero, buildAllImmediate: true, submitImmediate: true);
                 _grassStreamer?.UpdateForCamera(_cam, _currentFocusPos, Vector3.zero, buildAllImmediate: true, submitImmediate: true);
                 ApplyAtmosphereToScene();
@@ -286,7 +316,7 @@ namespace GameLogic.Terrain
                 _cam.clearFlags = CameraClearFlags.Skybox;
                 _cam.fieldOfView = 40f;
                 _cam.nearClipPlane = 0.5f;
-                _cam.farClipPlane = 720f;
+                _cam.farClipPlane = 1250f;
                 var uacd = _cam.GetUniversalAdditionalCameraData();
                 if (uacd != null)
                 {
@@ -294,6 +324,8 @@ namespace GameLogic.Terrain
                     uacd.renderShadows = true;
                     uacd.requiresDepthOption = CameraOverrideOption.On;
                     uacd.requiresColorOption = CameraOverrideOption.On;
+                    uacd.antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
+                    uacd.antialiasingQuality = AntialiasingQuality.Medium;
                 }
             }
 
@@ -357,28 +389,79 @@ namespace GameLogic.Terrain
 
             if (_volumeGo == null)
             {
-                _volumeProfile = ScriptableObject.CreateInstance<VolumeProfile>();
-                _volumeProfile.name = "TerrainLab_VolumeProfile";
-                var tm = _volumeProfile.Add<Tonemapping>(true);
-                tm.mode.Override(TonemappingMode.ACES);
-                _colorAdjustments = _volumeProfile.Add<ColorAdjustments>(true);
-                _colorAdjustments.postExposure.Override(0.10f);
-                TerrainEcologyParamsBlittable eco = TerrainEcologySharedParams.Get();
-                _colorAdjustments.contrast.Override(eco.PostContrast);     // 默认 11.5（吉卜力实景对比）
-                _colorAdjustments.saturation.Override(eco.PostSaturation); // 默认 +4.5（撤除旧 -6 灰雾）
-                var bloom = _volumeProfile.Add<Bloom>(true);
-                bloom.threshold.Override(1.15f);
-                bloom.intensity.Override(0.22f);
-                bloom.scatter.Override(0.55f);
-                var vignette = _volumeProfile.Add<Vignette>(true);
-                vignette.intensity.Override(0.12f);
-                vignette.smoothness.Override(0.45f);
+                // 优先复用场景内已挂或磁盘正式写实后期配置（priority=10 高于 PostProcessView 默认 0）
+                Volume existingVol = null;
+                var existingGo = GameObject.Find("TerrainLab_GlobalVolume");
+                if (existingGo != null) existingVol = existingGo.GetComponent<Volume>();
 
-                _volumeGo = new GameObject("TerrainLab_GlobalVolume");
-                _volumeGo.transform.SetParent(_runtimeRoot.transform, false);
-                var vol = _volumeGo.AddComponent<Volume>();
-                vol.isGlobal = true;
-                vol.sharedProfile = _volumeProfile;
+                VolumeProfile loadedAsset = null;
+#if UNITY_EDITOR
+                loadedAsset = UnityEditor.AssetDatabase.LoadAssetAtPath<VolumeProfile>(RealisticVolumePath);
+#endif
+                if (existingVol != null && existingVol.sharedProfile != null)
+                {
+                    _volumeGo = existingGo;
+                    _volumeProfile = Instantiate(existingVol.sharedProfile);
+                    _volumeProfile.name = "TerrainLab_VolumeProfile_Runtime";
+                    _ownsVolumeProfile = true;
+                    existingVol.priority = 10f;
+                    existingVol.profile = _volumeProfile;
+                }
+                else if (loadedAsset != null)
+                {
+                    _volumeProfile = Instantiate(loadedAsset);
+                    _volumeProfile.name = "TerrainLab_VolumeProfile_Runtime";
+                    _ownsVolumeProfile = true;
+                    _volumeGo = new GameObject("TerrainLab_GlobalVolume_Runtime");
+                    _volumeGo.transform.SetParent(_runtimeRoot.transform, false);
+                    var vol = _volumeGo.AddComponent<Volume>();
+                    vol.isGlobal = true;
+                    vol.priority = 10f;
+                    vol.profile = _volumeProfile;
+                }
+                else
+                {
+                    _volumeProfile = ScriptableObject.CreateInstance<VolumeProfile>();
+                    _volumeProfile.name = "TerrainLab_VolumeProfile_Fallback";
+                    _ownsVolumeProfile = true;
+                    var tm = _volumeProfile.Add<Tonemapping>(true);
+                    tm.mode.Override(TonemappingMode.ACES);
+                    var ca = _volumeProfile.Add<ColorAdjustments>(true);
+                    TerrainEcologyParamsBlittable eco = TerrainEcologySharedParams.Get();
+                    ca.postExposure.Override(eco.PostExposure);
+                    ca.contrast.Override(eco.PostContrast);
+                    ca.saturation.Override(eco.PostSaturation);
+                    ca.colorFilter.Override(new Color(1.0f, 0.992f, 0.978f, 1f));
+                    var wb = _volumeProfile.Add<WhiteBalance>(true);
+                    wb.temperature.Override(4f);
+                    var st = _volumeProfile.Add<SplitToning>(true);
+                    st.shadows.Override(new Color(0.42f, 0.48f, 0.56f, 1f));
+                    st.highlights.Override(new Color(0.56f, 0.52f, 0.46f, 1f));
+                    st.balance.Override(-12f);
+                    var smh = _volumeProfile.Add<ShadowsMidtonesHighlights>(true);
+                    smh.shadows.Override(new Vector4(0.95f, 0.96f, 1.00f, -0.02f));
+                    smh.midtones.Override(new Vector4(1.00f, 1.00f, 1.00f, 0.00f));
+                    smh.highlights.Override(new Vector4(1.02f, 1.00f, 0.97f, 0.00f));
+                    var bl = _volumeProfile.Add<Bloom>(true);
+                    bl.threshold.Override(1.02f);
+                    bl.intensity.Override(eco.PostBloomIntensity);
+                    bl.scatter.Override(0.62f);
+                    bl.highQualityFiltering.Override(true);
+                    var vig = _volumeProfile.Add<Vignette>(true);
+                    vig.intensity.Override(eco.PostVignetteIntensity);
+                    vig.smoothness.Override(0.55f);
+
+                    _volumeGo = new GameObject("TerrainLab_GlobalVolume_Runtime");
+                    _volumeGo.transform.SetParent(_runtimeRoot.transform, false);
+                    var vol = _volumeGo.AddComponent<Volume>();
+                    vol.isGlobal = true;
+                    vol.priority = 10f;
+                    vol.sharedProfile = _volumeProfile;
+                }
+
+                _volumeProfile.TryGet(out _colorAdjustments);
+                _volumeProfile.TryGet(out _bloom);
+                _volumeProfile.TryGet(out _vignette);
             }
 
             if (_baseAnchorRoot == null)
@@ -440,6 +523,7 @@ namespace GameLogic.Terrain
             _presenter = new TerrainV6WorldPresenter(_context, _terrainRoot.transform, 256);
             if (useFormal)
             {
+                _presenter.ConfigureEcologyExtensions(EarthArtPack, EarthEcoPack, _cam != null ? _cam.transform : transform);
                 _grassStreamer = new TerrainV6CameraGrassStreamer(_context, EarthArtPack, EarthEcoPack, _presenter.Renderer.OriginOffset);
                 _ecoPropStreamer = new TerrainV6EcoPropStreamer(_context, EarthArtPack, EarthEcoPack, _presenter.Renderer.OriginOffset);
             }
@@ -547,71 +631,50 @@ namespace GameLogic.Terrain
 
         private void LocateMountainCliff(TerrainV6MacroPlan plan, out Vector3 lookAt, out Vector3 camOffset)
         {
-            Vector3 sunToLight = -(Quaternion.Euler(31f, 136f, 0f) * Vector3.forward);
+            Vector3 sunToLight = -(Quaternion.Euler(26f, 138f, 0f) * Vector3.forward);
             Vector2 sunXZ = new Vector2(sunToLight.x, sunToLight.z).normalized;
 
             float bestPeakScore = -1e6f;
-            float peakX = 135f, peakZ = -95f, peakH = 12f;
+            float peakX = 240f, peakZ = -210f, peakH = 48f;
 
-            for (int gz = -264; gz <= 264; gz += 12)
+            // 扩大搜索圈至 110..500m，优先锁定阿尔卑斯主刃脊积雪高峰（55~92m）
+            for (int gz = -480; gz <= 480; gz += 24)
             {
-                for (int gx = -264; gx <= 264; gx += 12)
+                for (int gx = -480; gx <= 480; gx += 24)
                 {
                     float dist = Mathf.Sqrt(gx * gx + gz * gz);
-                    if (dist < 78f || dist > 280f) continue;
+                    if (dist < 110f || dist > 500f) continue;
                     ContinuousTerrainSample s = TerrainV6ContinuousField.Sample(plan, gx, gz);
-                    if (s.IsOcean != 0 || s.Height < 9.0f) continue;
+                    if (s.IsOcean != 0) continue;
+                    float liftedH = TerrainV6ContinuousField.ApplyFarAlpineLift(in plan.Planet, plan.PlanetSeed, gx, gz, s.Height, 0f);
+                    if (liftedH < 24.0f) continue;
 
-                    float score = s.Height * 1.65f + Mathf.Min(s.SlopeGrade, 1.5f) * 5.0f - dist * 0.012f;
+                    float score = liftedH * 1.95f - Mathf.Abs(dist - 360f) * 0.05f;
                     if (score > bestPeakScore)
                     {
                         bestPeakScore = score;
                         peakX = gx;
                         peakZ = gz;
-                        peakH = s.Height;
+                        peakH = liftedH;
                     }
                 }
             }
 
-            // 绕主峰检索最陡峭且受暖金斜射光照亮的岩壁侧面，放置迎面俯仰观景机位
-            float bestCliffScore = -1e6f;
-            Vector3 bestCliffPt = new Vector3(peakX, peakH * 0.65f, peakZ);
-            Vector2 bestOutDir = new Vector2(-0.72f, -0.69f);
+            // 朝核心侧/向阳面选取低仰平视机位，完整框入“山脚草坡松林 → 陡峭岩壁 → 积雪刃脊”
+            Vector2 toCore = new Vector2(-peakX, -peakZ);
+            if (toCore.sqrMagnitude < 1e-4f) toCore = new Vector2(-0.72f, -0.69f);
+            toCore.Normalize();
+            Vector2 bestOutDir = (toCore * 0.65f + sunXZ * 0.35f).normalized;
 
-            for (int rStep = 1; rStep <= 3; rStep++)
-            {
-                float rad = rStep * 8f;
-                for (int k = 0; k < 12; k++)
-                {
-                    float ang = k * (Mathf.PI * 2f / 12f);
-                    float cx = peakX + Mathf.Cos(ang) * rad;
-                    float cz = peakZ + Mathf.Sin(ang) * rad;
-                    ContinuousTerrainSample s = TerrainV6ContinuousField.Sample(plan, cx, cz);
-                    if (s.IsOcean != 0 || s.SlopeGrade < 0.30f) continue;
-
-                    Vector2 nXZ = new Vector2(s.Normal.x, s.Normal.z);
-                    if (nXZ.sqrMagnitude < 1e-4f) nXZ = new Vector2(Mathf.Cos(ang), Mathf.Sin(ang));
-                    nXZ.Normalize();
-
-                    float sunLit = Vector2.Dot(nXZ, sunXZ);
-                    float cScore = s.Height * 0.75f + Mathf.Min(s.SlopeGrade, 1.6f) * 14.0f + sunLit * 6.5f;
-                    if (cScore > bestCliffScore)
-                    {
-                        bestCliffScore = cScore;
-                        bestCliffPt = new Vector3(cx, Mathf.Lerp(s.Height, peakH, 0.35f), cz);
-                        bestOutDir = nXZ;
-                    }
-                }
-            }
-
-            lookAt = new Vector3(bestCliffPt.x, Mathf.Max(bestCliffPt.y, SampleGroundHeight(bestCliffPt.x, bestCliffPt.z)), bestCliffPt.z);
-            float camRise = Mathf.Clamp(peakH - lookAt.y + 15f, 13f, 24f);
-            camOffset = new Vector3(bestOutDir.x * 44f, camRise, bestOutDir.y * 44f);
+            float aimY = Mathf.Max(12f, peakH * 0.46f);
+            lookAt = new Vector3(peakX, aimY, peakZ);
+            float viewDist = Mathf.Clamp(peakH * 2.15f, 120f, 165f);
+            float camRise = Mathf.Clamp(peakH * 0.24f - aimY + 18f, -12f, 16f);
+            camOffset = new Vector3(bestOutDir.x * viewDist, camRise, bestOutDir.y * viewDist);
         }
 
         private void LocateGrassland(TerrainV6MacroPlan plan, out Vector3 lookAt, out Vector3 camOffset)
         {
-            const float tan55 = 1.428148f;
             Vector3 sunToLight = -(Quaternion.Euler(18f, 142f, 0f) * Vector3.forward);
             Vector2 sunXZ = new Vector2(sunToLight.x, sunToLight.z).normalized;
 
@@ -700,13 +763,14 @@ namespace GameLogic.Terrain
 
             if (foundValley)
             {
-                const float horizR = 32.0f;
-                lookAt = bestLook;
-                camOffset = new Vector3(bestCamDirXZ.x * horizR, horizR * tan55, bestCamDirXZ.y * horizR);
+                // 三段式黄金全景构图：俯角 ~20°、距 82m（前景冲蚀河岸与活水 → 中景起伏小山包/高草/树团 → 远景阿尔卑斯雪峰天际线）
+                const float horizR = 82.0f;
+                lookAt = new Vector3(bestLook.x, bestLook.y + 2.2f, bestLook.z);
+                camOffset = new Vector3(bestCamDirXZ.x * horizR, 30.0f, bestCamDirXZ.y * horizR);
                 return;
             }
 
-            camOffset = new Vector3(-22.6f, 32.0f * tan55, -22.6f);
+            camOffset = new Vector3(-58.0f, 30.0f, -58.0f);
             float gx = -130f, gz = -95f;
             if (plan.Zones.IsCreated)
             {
@@ -808,6 +872,7 @@ namespace GameLogic.Terrain
             if (Input.GetKeyDown(KeyCode.Alpha5)) FocusPreset(4);
             if (Input.GetKeyDown(KeyCode.Alpha6)) FocusPreset(5);
             if (Input.GetKeyDown(KeyCode.Alpha7)) FocusPreset(6);
+            if (Input.GetKeyDown(KeyCode.Alpha8)) FocusPreset(7);
 
             if (Input.GetMouseButton(1))
             {
@@ -1037,10 +1102,13 @@ namespace GameLogic.Terrain
             if (GUILayout.Button("4 自然湖泊与弯道", _buttonStyle)) FocusPreset(3);
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("5 高山与大悬崖", _buttonStyle)) FocusPreset(4);
-            if (GUILayout.Button("6 草原河谷 (55°)", _buttonStyle)) FocusPreset(5);
+            if (GUILayout.Button("5 高山雪峰全景", _buttonStyle)) FocusPreset(4);
+            if (GUILayout.Button("6 河谷三段全景", _buttonStyle)) FocusPreset(5);
             GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
             if (GUILayout.Button("7 蔚蓝海湾与沙滩", _buttonStyle)) FocusPreset(6);
+            if (GUILayout.Button("8 河岸冲蚀 (55°)", _buttonStyle)) FocusPreset(7);
+            GUILayout.EndHorizontal();
 
             GUILayout.Space(4);
             int totalMinutes = Mathf.RoundToInt(Mathf.Repeat(_timeOfDay01, 1f) * 1440f) % 1440;
@@ -1160,10 +1228,11 @@ namespace GameLogic.Terrain
             }
             _ownedMaterials.Clear();
 
-            if (_volumeProfile != null)
+            if (_volumeProfile != null && _ownsVolumeProfile)
             {
                 SafeDestroy(_volumeProfile);
                 _volumeProfile = null;
+                _ownsVolumeProfile = false;
             }
             if (_terrainRoot != null)
             {
@@ -1175,11 +1244,11 @@ namespace GameLogic.Terrain
                 SafeDestroy(_baseAnchorRoot);
                 _baseAnchorRoot = null;
             }
-            if (_volumeGo != null)
+            if (_volumeGo != null && _volumeGo.name.EndsWith("_Runtime"))
             {
                 SafeDestroy(_volumeGo);
-                _volumeGo = null;
             }
+            _volumeGo = null;
             if (_runtimeRoot != null)
             {
                 SafeDestroy(_runtimeRoot);
