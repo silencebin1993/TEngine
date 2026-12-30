@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using BinGames.Sim.TerrainEcologyKit;
 using Unity.Burst;
 using Unity.Collections;
 using Unity.Jobs;
@@ -2157,6 +2158,9 @@ namespace BinGames.Sim.TerrainGenV6
             bool isReturn = biomeId == BiomeIdV6.ReturnValley;
             bool isPrairie = isTemp || isReturn;
 
+            // 二期视锥高密 4 态草海流式器启用时，草原/归还谷地的草海全部交由 TerrainV6CameraGrassStreamer 接管（0 重复渲染，0 视锥外浪费）
+            if (isPrairie && TerrainEcologySharedParams.IsCameraGrassStreamerActive) return;
+
             float invNy = 1.0f / math.max(normalWS.y, 0.35f);
             float distCore = math.sqrt(distCoreSq);
             float coreFade = math.saturate((distCore - 7.5f) / 5.5f);
@@ -2208,22 +2212,11 @@ namespace BinGames.Sim.TerrainGenV6
                 return;
             }
 
-            // (2) 河岸水际芦苇：草原河谷极度克制仅在缓岸背湾偶发点缀（杜绝水边尖刺毛刷墙），丛林湖岸保持茂密
+            // (2) 河岸水际芦苇：草原河谷彻底废除旧版糊状平面卡 ShoreReeds（#57 实锤根因，已由真 3D RiparianSedge 取代），丛林湖岸保留
             if (isOcean == 0 && waterDepth >= -0.68f && waterDepth <= -0.04f && (code == TerrainCodeV6.Coast || code == TerrainCodeV6.Buildable))
             {
                 if (isPrairie)
                 {
-                    if (slopeGrade > 0.24f || waterDepth > -0.08f) return;
-                    float reedClump = TerrainV6FastNoise.OpenSimplex2S(iSeed ^ 0x52454544, wx * 0.09f, wz * 0.09f) * 0.5f + 0.5f;
-                    if (reedClump > 0.68f && ((h >> 8) & 0xFFu) <= 42u)
-                    {
-                        float ox = (((h >> 12) & 0x3Fu) / 63f - 0.5f) * 0.90f;
-                        float oz = (((h >> 18) & 0x3Fu) / 63f - 0.5f) * 0.90f;
-                        float subY = y - (normalWS.x * ox + normalWS.z * oz) * invNy;
-                        float yaw = (h & 0xFFu) * (360f / 256f);
-                        float sc = 0.66f + ((h >> 24) & 0x0Fu) * 0.018f;
-                        AddInstanceYaw(ref OutGrass, new float3(x + ox, subY - 0.03f, z + oz), yaw, sc, sc * 0.85f, sc, TerrainGrassArchetypeV6.ShoreReeds, biomeId, 0, wear, TerrainPropPackV6.KindFlagGrass);
-                    }
                     return;
                 }
                 int reedEmit = Lod == TerrainV6LodLevel.Lod0_Full32 ? 2 : 1;

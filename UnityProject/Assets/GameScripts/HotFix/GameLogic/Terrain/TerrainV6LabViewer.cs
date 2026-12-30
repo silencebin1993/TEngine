@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using BinGames.Sim.TerrainEcologyKit;
 using BinGames.Sim.TerrainGenV6;
 using BinGames.TerrainVisual.GenV6;
 using UnityEngine;
@@ -20,6 +21,8 @@ namespace GameLogic.Terrain
 
         [Header("资源与场景绑定")]
         public PlanetArtPack EarthArtPack;
+        public PlanetEcoPackV6 EarthEcoPack;
+        public TerrainEcologyProfile EcologyProfile;
         public Light SunLight;
 
         [Header("初始参数")]
@@ -39,12 +42,15 @@ namespace GameLogic.Terrain
 
         private PlanetRuntimeContext _context;
         private TerrainV6WorldPresenter _presenter;
+        private TerrainV6CameraGrassStreamer _grassStreamer;
+        private TerrainV6EcoPropStreamer _ecoPropStreamer;
         private TerrainV6AmbientDust _ambientDust;
         private GameObject _runtimeRoot;
         private GameObject _terrainRoot;
         private GameObject _baseAnchorRoot;
         private GameObject _volumeGo;
         private VolumeProfile _volumeProfile;
+        private ColorAdjustments _colorAdjustments;
         private readonly List<Material> _ownedMaterials = new List<Material>();
         private readonly List<AnchorPlacement> _anchorPlacements = new List<AnchorPlacement>(8);
         private Camera _cam;
@@ -127,10 +133,76 @@ namespace GameLogic.Terrain
             _initialized = true;
         }
 
+        private void OnEnable()
+        {
+            TerrainEcologyProfile.OnLiveParamsChanged += HandleLiveEcoParamsChanged;
+            TerrainEcologyProfile.OnTileParamsChanged += HandleTileEcoParamsChanged;
+            TerrainEcologyProfile.OnRegenerateTerrainRequested += HandleRegenerateEcoTerrain;
+        }
+
+        private void OnDisable()
+        {
+            TerrainEcologyProfile.OnLiveParamsChanged -= HandleLiveEcoParamsChanged;
+            TerrainEcologyProfile.OnTileParamsChanged -= HandleTileEcoParamsChanged;
+            TerrainEcologyProfile.OnRegenerateTerrainRequested -= HandleRegenerateEcoTerrain;
+        }
+
+        private void HandleLiveEcoParamsChanged(TerrainEcologyProfile profile)
+        {
+            if (profile != null)
+            {
+                EcologyProfile = profile;
+                TerrainEcologyProfileBridge.SyncToRuntime(profile);
+            }
+            SyncPostProcessingFromEcology();
+            ApplyAtmosphereToScene();
+        }
+
+        private void HandleTileEcoParamsChanged(TerrainEcologyProfile profile)
+        {
+            if (profile != null)
+            {
+                EcologyProfile = profile;
+                TerrainEcologyProfileBridge.SyncToRuntime(profile);
+            }
+            _grassStreamer?.InvalidateAllTiles();
+            _ecoPropStreamer?.InvalidateAllTiles();
+            SyncPostProcessingFromEcology();
+        }
+
+        private void HandleRegenerateEcoTerrain(TerrainEcologyProfile profile)
+        {
+            if (profile != null)
+            {
+                EcologyProfile = profile;
+                TerrainEcologyProfileBridge.SyncToRuntime(profile);
+            }
+            if (!_initialized) return;
+            RebuildWorld(_seed, resetCamera: false);
+        }
+
+        private void SyncPostProcessingFromEcology()
+        {
+            TerrainEcologyParamsBlittable eco = EcologyProfile != null
+                ? TerrainEcologyProfileBridge.ToBlittable(EcologyProfile)
+                : TerrainEcologySharedParams.Get();
+            if (_colorAdjustments != null)
+            {
+                _colorAdjustments.contrast.Override(eco.PostContrast);
+                _colorAdjustments.saturation.Override(eco.PostSaturation);
+            }
+            if (SunLight != null && GetDayFactor() > 0.25f)
+            {
+                SunLight.intensity = eco.SunIntensity;
+            }
+        }
+
         /// <summary>向指定相机提交全部间接合批绘制桶（仅限编辑器离屏截图或自定义相机回调使用）。</summary>
         public void SubmitIndirectForCamera(Camera targetCamera)
         {
             _presenter?.Renderer.SubmitAllIndirectBuckets(targetCamera);
+            _grassStreamer?.SubmitForCamera(targetCamera, targetCamera != null ? 0 : 0);
+            _ecoPropStreamer?.SubmitForCamera(targetCamera, 0);
         }
 
         /// <summary>
@@ -198,6 +270,8 @@ namespace GameLogic.Terrain
             if (_presenter != null)
             {
                 _presenter.SyncWindow(_currentFocusPos, ViewRadiusChunks, _timeOfDay01, 0.016f, buildAllImmediate: true, SunLight);
+                _ecoPropStreamer?.UpdateWindow(_cam, _currentFocusPos, ViewRadiusChunks, Vector3.zero, buildAllImmediate: true, submitImmediate: true);
+                _grassStreamer?.UpdateForCamera(_cam, _currentFocusPos, Vector3.zero, buildAllImmediate: true, submitImmediate: true);
                 ApplyAtmosphereToScene();
                 _ambientDust?.Follow(_currentFocusPos, GetDayFactor());
             }
@@ -253,7 +327,28 @@ namespace GameLogic.Terrain
             {
                 EarthArtPack = UnityEditor.AssetDatabase.LoadAssetAtPath<PlanetArtPack>(DefaultEarthArtPackPath);
             }
+            if (EarthEcoPack == null)
+            {
+                EarthEcoPack = UnityEditor.AssetDatabase.LoadAssetAtPath<PlanetEcoPackV6>(PlanetEcoPackV6.DefaultAssetPath);
+            }
+            if (EcologyProfile == null)
+            {
+                EcologyProfile = EarthEcoPack != null && EarthEcoPack.DefaultProfile != null
+                    ? EarthEcoPack.DefaultProfile
+                    : UnityEditor.AssetDatabase.LoadAssetAtPath<TerrainEcologyProfile>(TerrainEcologyProfile.DefaultAssetPath);
+            }
 #endif
+            if (EcologyProfile != null)
+            {
+                EcologyProfile.ApplyToRuntime(notifyLive: false, notifyTiles: false);
+                TerrainEcologyProfileBridge.SyncToRuntime(EcologyProfile);
+            }
+            else
+            {
+                TerrainEcologyParamsBlittable defEco = TerrainEcologyParamsBlittable.GhibliPrairieDefault();
+                TerrainEcologySharedParams.Set(in defEco);
+                TerrainEcologyProfileBridge.PushBlittableLiveGlobals(in defEco);
+            }
 
             if (_runtimeRoot == null)
             {
@@ -266,10 +361,11 @@ namespace GameLogic.Terrain
                 _volumeProfile.name = "TerrainLab_VolumeProfile";
                 var tm = _volumeProfile.Add<Tonemapping>(true);
                 tm.mode.Override(TonemappingMode.ACES);
-                var colorAdj = _volumeProfile.Add<ColorAdjustments>(true);
-                colorAdj.postExposure.Override(0.10f);
-                colorAdj.contrast.Override(9.0f);
-                colorAdj.saturation.Override(-6.0f);
+                _colorAdjustments = _volumeProfile.Add<ColorAdjustments>(true);
+                _colorAdjustments.postExposure.Override(0.10f);
+                TerrainEcologyParamsBlittable eco = TerrainEcologySharedParams.Get();
+                _colorAdjustments.contrast.Override(eco.PostContrast);     // 默认 11.5（吉卜力实景对比）
+                _colorAdjustments.saturation.Override(eco.PostSaturation); // 默认 +4.5（撤除旧 -6 灰雾）
                 var bloom = _volumeProfile.Add<Bloom>(true);
                 bloom.threshold.Override(1.15f);
                 bloom.intensity.Override(0.22f);
@@ -310,6 +406,10 @@ namespace GameLogic.Terrain
             _seed = seed;
             _seedInput = _seed.ToString();
 
+            _grassStreamer?.Dispose();
+            _grassStreamer = null;
+            _ecoPropStreamer?.Dispose();
+            _ecoPropStreamer = null;
             _presenter?.Dispose();
             _presenter = null;
             _context?.Dispose();
@@ -338,6 +438,12 @@ namespace GameLogic.Terrain
             }
 
             _presenter = new TerrainV6WorldPresenter(_context, _terrainRoot.transform, 256);
+            if (useFormal)
+            {
+                _grassStreamer = new TerrainV6CameraGrassStreamer(_context, EarthArtPack, EarthEcoPack, _presenter.Renderer.OriginOffset);
+                _ecoPropStreamer = new TerrainV6EcoPropStreamer(_context, EarthArtPack, EarthEcoPack, _presenter.Renderer.OriginOffset);
+            }
+            SyncPostProcessingFromEcology();
             LocateSamplePoints();
             AlignBaseAnchorsToGround();
 
@@ -349,6 +455,8 @@ namespace GameLogic.Terrain
             {
                 _currentFocusPos = ComputeCameraGroundFocus();
                 _presenter.SyncWindow(_currentFocusPos, ViewRadiusChunks, _timeOfDay01, 0.016f, buildAllImmediate: true, SunLight);
+                _ecoPropStreamer?.UpdateWindow(_cam, _currentFocusPos, ViewRadiusChunks, Vector3.zero, buildAllImmediate: true, submitImmediate: true);
+                _grassStreamer?.UpdateForCamera(_cam, _currentFocusPos, Vector3.zero, buildAllImmediate: true, submitImmediate: true);
                 ApplyAtmosphereToScene();
                 _ambientDust?.Follow(_currentFocusPos, GetDayFactor());
             }
@@ -733,6 +841,8 @@ namespace GameLogic.Terrain
             if (radiusChanged) _lastViewRadius = ViewRadiusChunks;
 
             _presenter.SyncWindow(_currentFocusPos, ViewRadiusChunks, _timeOfDay01, dt, buildAllImmediate: radiusChanged, SunLight);
+            _ecoPropStreamer?.UpdateWindow(_cam, _currentFocusPos, ViewRadiusChunks, Vector3.zero, buildAllImmediate: radiusChanged, submitImmediate: true);
+            _grassStreamer?.UpdateForCamera(_cam, _currentFocusPos, Vector3.zero, buildAllImmediate: radiusChanged, submitImmediate: true);
             ApplyAtmosphereToScene();
             _ambientDust?.Follow(_currentFocusPos, GetDayFactor());
         }
@@ -1030,6 +1140,10 @@ namespace GameLogic.Terrain
         public void DisposeRuntime()
         {
             _initialized = false;
+            _grassStreamer?.Dispose();
+            _grassStreamer = null;
+            _ecoPropStreamer?.Dispose();
+            _ecoPropStreamer = null;
             _ambientDust?.Dispose();
             _ambientDust = null;
 

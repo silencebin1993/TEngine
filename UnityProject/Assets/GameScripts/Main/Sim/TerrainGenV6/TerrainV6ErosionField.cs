@@ -5,6 +5,7 @@
 
 using System;
 using System.Runtime.CompilerServices;
+using BinGames.Sim.TerrainEcologyKit;
 using Unity.Burst;
 using Unity.Collections;
 using Unity.Jobs;
@@ -545,17 +546,18 @@ namespace BinGames.Sim.TerrainGenV6
             float wz,
             float normalEps = 0.5f)
         {
+            TerrainEcologyParamsBlittable eco = TerrainEcologySharedParams.Get();
             float hC = EvaluatePointCore(
-                in planet, planetSeed, hasOceanZone, in oceanZone, in zones, in sortedLocalZones, in runtimeOverrides,
+                in planet, planetSeed, hasOceanZone, in oceanZone, in zones, in sortedLocalZones, in runtimeOverrides, in eco,
                 wx, wz,
                 out float erosion, out float roadMask, out float2 roadTan, out float flatPadMask,
                 out byte biome, out byte hazard, out byte isOcean,
                 out _, out _, out _);
 
-            float hL = EvaluatePointCore(in planet, planetSeed, hasOceanZone, in oceanZone, in zones, in sortedLocalZones, in runtimeOverrides, wx - normalEps, wz, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
-            float hR = EvaluatePointCore(in planet, planetSeed, hasOceanZone, in oceanZone, in zones, in sortedLocalZones, in runtimeOverrides, wx + normalEps, wz, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
-            float hD = EvaluatePointCore(in planet, planetSeed, hasOceanZone, in oceanZone, in zones, in sortedLocalZones, in runtimeOverrides, wx, wz - normalEps, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
-            float hU = EvaluatePointCore(in planet, planetSeed, hasOceanZone, in oceanZone, in zones, in sortedLocalZones, in runtimeOverrides, wx, wz + normalEps, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
+            float hL = EvaluatePointCore(in planet, planetSeed, hasOceanZone, in oceanZone, in zones, in sortedLocalZones, in runtimeOverrides, in eco, wx - normalEps, wz, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
+            float hR = EvaluatePointCore(in planet, planetSeed, hasOceanZone, in oceanZone, in zones, in sortedLocalZones, in runtimeOverrides, in eco, wx + normalEps, wz, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
+            float hD = EvaluatePointCore(in planet, planetSeed, hasOceanZone, in oceanZone, in zones, in sortedLocalZones, in runtimeOverrides, in eco, wx, wz - normalEps, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
+            float hU = EvaluatePointCore(in planet, planetSeed, hasOceanZone, in oceanZone, in zones, in sortedLocalZones, in runtimeOverrides, in eco, wx, wz + normalEps, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
 
             float inv2E = 0.5f / math.max(0.05f, normalEps);
             float dhdx = (hR - hL) * inv2E;
@@ -622,6 +624,39 @@ namespace BinGames.Sim.TerrainGenV6
             in NativeArray<MacroZoneV6> zones,
             in NativeArray<int> sortedLocalZones,
             in NativeArray<BiomeOverrideZone> runtimeOverrides,
+            float wx,
+            float wz,
+            out float outErosion,
+            out float outRoadMask,
+            out float2 outRoadTangent,
+            out float outFlatPadMask,
+            out byte outBiome,
+            out byte outHazard,
+            out byte outIsOcean,
+            out float outJungleW,
+            out float outMeadowW,
+            out float outMountainBelt01)
+        {
+            TerrainEcologyParamsBlittable eco = TerrainEcologySharedParams.Get();
+            return EvaluatePointCore(
+                in planet, planetSeed, hasOceanZone, in oceanZone,
+                in zones, in sortedLocalZones, in runtimeOverrides,
+                in eco,
+                wx, wz,
+                out outErosion, out outRoadMask, out outRoadTangent, out outFlatPadMask,
+                out outBiome, out outHazard, out outIsOcean,
+                out outJungleW, out outMeadowW, out outMountainBelt01);
+        }
+
+        public static float EvaluatePointCore(
+            in PlanetGenConfigBlittable planet,
+            uint planetSeed,
+            int hasOceanZone,
+            in MacroZoneV6 oceanZone,
+            in NativeArray<MacroZoneV6> zones,
+            in NativeArray<int> sortedLocalZones,
+            in NativeArray<BiomeOverrideZone> runtimeOverrides,
+            in TerrainEcologyParamsBlittable eco,
             float wx,
             float wz,
             out float outErosion,
@@ -840,7 +875,9 @@ namespace BinGames.Sim.TerrainGenV6
                                                 + TerrainV6FastNoise.OpenSimplex2S(seed + 439, wx * 0.19f, wz * 0.19f) * 0.45f;
                             float sideSign = (wx - rClosest.x) * (-rTan.y) + (wz - rClosest.y) * rTan.x;
                             float smoothSide = sideSign * math.rsqrt(sideSign * sideSign + 6.25f);
-                            float asymBias = math.clamp(TerrainV6FastNoise.OpenSimplex2S(seed + 419, wx * 0.020f, wz * 0.020f) * 1.45f, -1.0f, 1.0f);
+                            // ECO-R03 Howard-Knutson 曲率空间滞后（外弯最大掏蚀中心顺流向下游偏移 MeanderLagRatio）
+                            float lagDist = eco.MeanderLagRatio * baseHalfW * 1.4f;
+                            float asymBias = math.clamp(TerrainV6FastNoise.OpenSimplex2S(seed + 419, (wx - rTan.x * lagDist) * 0.020f, (wz - rTan.y * lagDist) * 0.020f) * 1.45f, -1.0f, 1.0f);
                             float gentleSide01 = math.saturate(0.5f + 0.5f * smoothSide * asymBias);
 
                             float effHalfW = math.max(2.4f, baseHalfW + meander * 0.45f + bankScallop * 0.48f);
@@ -1208,15 +1245,21 @@ namespace BinGames.Sim.TerrainGenV6
                     float s12 = math.saturate(s1 + s2 - s1 * s2 * 0.68f);
                     float stream01 = math.saturate(s12 + s3 - s12 * s3 * 0.72f);
 
-                    // 沙洲外缘保持宽缓低矮鹅卵石滩（+0.085..+0.25m），河心宽沙洲脊心自然柔缓微隆起至 +0.34..+0.60m 长出斑驳青草小岛（对标 img_x2.png，坡度 6°~12° 零锯齿）
+                    // ECO-R04 顺水流方向各向异性拉伸（L:W = BarAnisoRatio 3:1~5:1）尖头/菱形/分叉燕尾砾石洲（彻底告别圆润椭球岛）
                     float dryCore01 = 1.0f - stream01;
-                    float barHeightT = TerrainV6FastNoise.QuinticSmoothstep(0.20f, 0.90f, dryCore01);
-                    float islandMound = TerrainV6FastNoise.OpenSimplex2S(seed + 541, wx * 0.044f, wz * 0.044f) * 0.5f + 0.5f;
-                    float islandDetail = TerrainV6FastNoise.OpenSimplex2S(seed + 547, wx * 0.105f, wz * 0.105f) * 0.5f + 0.5f;
-                    float islandMask = TerrainV6FastNoise.QuinticSmoothstep(0.50f, 0.92f, dryCore01)
-                                       * TerrainV6FastNoise.Smoothstep(0.26f, 0.68f, islandMound * 0.72f + islandDetail * 0.28f)
-                                       * TerrainV6FastNoise.Smoothstep(0.52f, 0.90f, riverFloorMax);
-                    float barY = dryBarBaseY + barHeightT * 0.165f + islandMask * 0.34f;
+                    float2 flowDir = riverTanWeight > 1e-5f ? math.normalizesafe(riverTanAccum, new float2(1f, 0f)) : new float2(1f, 0f);
+                    float sharpBarField = FastNoiseLite.AnisotropicSharpField(
+                        seed + 541,
+                        new float2(wx, wz),
+                        flowDir,
+                        eco.BarFlowFreqAlong,
+                        eco.BarAnisoRatio,
+                        0.64f);
+                    float barHeightT = TerrainV6FastNoise.QuinticSmoothstep(0.18f, 0.88f, dryCore01 * 0.72f + sharpBarField * 0.36f);
+                    float islandMask = TerrainV6FastNoise.QuinticSmoothstep(0.46f, 0.88f, dryCore01)
+                                       * TerrainV6FastNoise.Smoothstep(0.34f, 0.76f, sharpBarField)
+                                       * TerrainV6FastNoise.Smoothstep(0.50f, 0.88f, riverFloorMax);
+                    float barY = dryBarBaseY + barHeightT * 0.185f + islandMask * 0.34f;
                     float streamBedY = math.lerp(waterY - 0.24f, waterY - 0.35f, s1); // [waterY - 0.24m .. -0.35m]
                     float braidFloorY = math.lerp(barY, streamBedY, stream01);
                     float navChannelY = math.lerp(barY, -1.32f, riverFloorMax);
@@ -1297,15 +1340,35 @@ namespace BinGames.Sim.TerrainGenV6
                 }
                 h = math.lerp(h, hRoad, roadBlendMax);
 
-                // 路基微隆 (+0.09m) 与双侧排水肩沟 (-0.16m)，乡野双辙小径（bestRoadHalfW<=2.1）不挖深排水沟以贴合自然草坡
+                // 路基微隆 (+0.09m) 与双侧排水肩沟 (-0.16m)；乡野双辙小径（bestRoadHalfW<=2.1）改用 ECO-R11 1.5m 标准双车辙下压 (-0.055m) + 中央草脊微隆 (+0.024m)
                 float roadProfileEnv = math.saturate((hRoad - (waterY + 0.48f)) * 2.0f) * (1.0f - townBlendMax) * (1.0f - corePadMask);
                 if (roadProfileEnv > 0.01f && bestRoadDist < bestRoadHalfW + 3.6f)
                 {
                     float isHighway = bestRoadHalfW > 2.1f ? 1.0f : 0.0f;
-                    float crown = (1.0f - TerrainV6FastNoise.QuinticSmoothstep(bestRoadHalfW - 0.8f, bestRoadHalfW + 0.5f, bestRoadDist)) * (isHighway > 0.5f ? 0.09f : 0.03f);
-                    float ditchDist = math.abs(bestRoadDist - (bestRoadHalfW + 1.95f));
-                    float ditch = (1.0f - TerrainV6FastNoise.QuinticSmoothstep(0.0f, 1.35f, ditchDist)) * -0.16f * isHighway;
-                    h += (crown + ditch) * roadProfileEnv;
+                    if (isHighway > 0.5f)
+                    {
+                        float crown = (1.0f - TerrainV6FastNoise.QuinticSmoothstep(bestRoadHalfW - 0.8f, bestRoadHalfW + 0.5f, bestRoadDist)) * 0.09f;
+                        float ditchDist = math.abs(bestRoadDist - (bestRoadHalfW + 1.95f));
+                        float ditch = (1.0f - TerrainV6FastNoise.QuinticSmoothstep(0.0f, 1.35f, ditchDist)) * -0.16f;
+                        h += (crown + ditch) * roadProfileEnv;
+                    }
+                    else if (bestRoadDist < eco.RoadHalfGaugeM + math.max(0.10f, eco.RoadRutHalfWidthM) + 0.65f)
+                    {
+                        float estSlopeDeg = math.degrees(math.atan(math.length(plainGrad)));
+                        TerrainEcologyField.EvaluateTwoTrackRoad(
+                            seed,
+                            new float2(wx, wz),
+                            bestRoadDist,
+                            estSlopeDeg,
+                            0.52f,
+                            0f,
+                            in eco,
+                            out _,
+                            out _,
+                            out _,
+                            out float rutDeltaM);
+                        h += rutDeltaM * roadProfileEnv;
+                    }
                 }
                 if (onFlattenOrRoad && hazard > 1) hazard = 1;
                 // 临河道路角点高度守卫：严格高于 waterY + 0.05f 门禁线（留 0.08m 齐水湿滩余量，既保 floodedAdjWalkable == 0 又不形成高耸拦河硬坝）

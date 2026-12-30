@@ -52,22 +52,22 @@ namespace BinGames.TerrainVisual.GenV6
 
         private static readonly PlanetLightingPreset BrightGoldenDefault = new PlanetLightingPreset
         {
-            SunDayColor = new Color(1.0f, 0.935f, 0.815f, 1.0f),
-            SunDuskColor = new Color(1.0f, 0.86f, 0.70f, 1.0f),
-            SunNightColor = new Color(0.52f, 0.64f, 0.88f, 1.0f),
-            SunDayIntensity = 2.90f,
+            SunDayColor = new Color(1.0f, 0.945f, 0.82f, 1.0f),
+            SunDuskColor = new Color(1.0f, 0.86f, 0.68f, 1.0f),
+            SunNightColor = new Color(0.50f, 0.66f, 0.92f, 1.0f),
+            SunDayIntensity = 2.55f,
             SunNightIntensity = 0.36f,
             SunAzimuthStartDeg = 128f,
             SunAzimuthEndDeg = 148f,
-            AmbientSkyColor = new Color(0.54f, 0.69f, 0.88f, 1.0f),
-            AmbientEquatorColor = new Color(0.62f, 0.66f, 0.72f, 1.0f),
-            AmbientGroundColor = new Color(0.34f, 0.36f, 0.38f, 1.0f),
-            FogLinearStart = 125f,
-            FogLinearEnd = 430f,
+            AmbientSkyColor = new Color(0.44f, 0.66f, 0.90f, 1.0f),
+            AmbientEquatorColor = new Color(0.50f, 0.62f, 0.74f, 1.0f),
+            AmbientGroundColor = new Color(0.24f, 0.28f, 0.34f, 1.0f),
+            FogLinearStart = 145f,
+            FogLinearEnd = 480f,
             AmbientDustAlpha = 0.08f,
         };
 
-        private Color _currentFogColor = new Color(0.76f, 0.79f, 0.82f, 1f);
+        private Color _currentFogColor = new Color(0.66f, 0.78f, 0.90f, 1f);
         private float _currentSunElevDeg = 18.0f;
         private float _currentSunAzimDeg = 142f;
         private byte _lastBiomeId = 255;
@@ -126,9 +126,9 @@ namespace BinGames.TerrainVisual.GenV6
             float azEnd = lighting.SunAzimuthEndDeg > 0.1f ? lighting.SunAzimuthEndDeg : 148f;
             float targetAzim = Mathf.Lerp(azStart, azEnd, t);
 
-            Color dayFogFallback = (profile.DayFogColor.a > 0.001f && profile.DayFogColor.b >= 0.72f)
+            Color dayFogFallback = (profile.DayFogColor.a > 0.001f && profile.DayFogColor.b >= 0.78f)
                 ? profile.DayFogColor
-                : new Color(0.76f, 0.79f, 0.82f, 1f);
+                : new Color(0.66f, 0.78f, 0.90f, 1f);
             Color nightFogFallback = profile.NightFogColor.a > 0.001f
                 ? profile.NightFogColor
                 : new Color(0.08f, 0.11f, 0.16f, 1f);
@@ -171,19 +171,29 @@ namespace BinGames.TerrainVisual.GenV6
                 Color shiftTarget = sunTempShift > 0f ? lighting.SunDuskColor : lighting.SunNightColor;
                 sunCol = Color.Lerp(sunCol, shiftTarget, Mathf.Clamp01(Mathf.Abs(sunTempShift) * 0.20f));
             }
+            TerrainEcologyProfile eco = TerrainEcologyProfile.ActiveProfile;
+            float ecoSunDayInt = eco != null ? Mathf.Clamp(eco.SunIntensity, 1.8f, 4.0f) : (lighting.SunDayIntensity > 0f ? lighting.SunDayIntensity : 2.55f);
             float sunIntensity = Mathf.Lerp(
-                lighting.SunNightIntensity > 0f ? lighting.SunNightIntensity : 0.40f,
-                lighting.SunDayIntensity > 0f ? lighting.SunDayIntensity : 2.65f,
+                lighting.SunNightIntensity > 0f ? lighting.SunNightIntensity : 0.36f,
+                ecoSunDayInt,
                 brightDay);
 
-            Color ambSky = Color.Lerp(new Color(0.16f, 0.21f, 0.30f), lighting.AmbientSkyColor, brightDay);
-            Color ambEq = Color.Lerp(new Color(0.12f, 0.16f, 0.24f), lighting.AmbientEquatorColor, brightDay);
-            Color ambGnd = Color.Lerp(new Color(0.08f, 0.10f, 0.15f), lighting.AmbientGroundColor, brightDay);
+            float shadowBlue = eco != null ? Mathf.Clamp(eco.ShadowBlueShift, 0.0f, 1.2f) : 0.72f;
+            float blueShift01 = Mathf.Clamp01(shadowBlue / 1.0f);
+            Color dayAmbSky = Color.Lerp(new Color(0.56f, 0.64f, 0.72f, 1f), lighting.AmbientSkyColor, Mathf.Lerp(0.45f, 1.15f, blueShift01));
+            Color dayAmbEq = Color.Lerp(new Color(0.60f, 0.63f, 0.66f, 1f), lighting.AmbientEquatorColor, Mathf.Lerp(0.45f, 1.15f, blueShift01));
+            Color dayAmbGnd = Color.Lerp(new Color(0.30f, 0.31f, 0.32f, 1f), lighting.AmbientGroundColor, Mathf.Lerp(0.45f, 1.15f, blueShift01));
+
+            Color ambSky = Color.Lerp(new Color(0.16f, 0.21f, 0.30f), dayAmbSky, brightDay);
+            Color ambEq = Color.Lerp(new Color(0.12f, 0.16f, 0.24f), dayAmbEq, brightDay);
+            Color ambGnd = Color.Lerp(new Color(0.08f, 0.10f, 0.15f), dayAmbGnd, brightDay);
             Quaternion sunRot = Quaternion.Euler(_currentSunElevDeg, _currentSunAzimDeg, 0f);
 
-            // 晴天雾距默认匹配 FarRing（115~420m），保证 144m 外远山逐层隐入天际无截断
-            float fogStart = (lighting.FogLinearStart > 1f && lighting.FogLinearStart <= 135f) ? lighting.FogLinearStart : 115f;
-            float fogEnd = (lighting.FogLinearEnd >= 380f) ? lighting.FogLinearEnd : 420f;
+            // 晴天雾距推远至 145~480m（优先读取实时生态配置 DayFogStartM，去近景灰膜同时无缝隐入 FarRing 远山）
+            float fogStart = eco != null
+                ? Mathf.Clamp(eco.DayFogStartM, 60f, 260f)
+                : ((lighting.FogLinearStart > 1f && lighting.FogLinearStart <= 220f) ? lighting.FogLinearStart : 145f);
+            float fogEnd = Mathf.Max(fogStart + 260f, (lighting.FogLinearEnd >= 380f) ? lighting.FogLinearEnd : 480f);
 
             _snapshot = new AtmosphereLightingSnapshot
             {
@@ -208,11 +218,12 @@ namespace BinGames.TerrainVisual.GenV6
                 directionalSun.transform.rotation = sunRot;
             }
 
-            // 推送全局流动云影强度（白天 0.26、黄昏 0.18、夜晚 0.0；0 压暗 Emission）
-            float cloudStrength = Mathf.Lerp(0.0f, 0.26f, brightDay);
+            // 推送全局流动云影强度（优先同步生态配置 CloudShadowStrength，夜晚强制归 0；0 压暗 Emission）
+            float dayCloudPeak = eco != null ? Mathf.Clamp(eco.CloudShadowStrength, 0.0f, 0.65f) : 0.38f;
+            float cloudStrength = Mathf.Lerp(0.0f, dayCloudPeak, brightDay);
             if (brightDay > 0.05f && twilightBand > 0.0f)
             {
-                cloudStrength = Mathf.Lerp(cloudStrength, 0.18f, twilightBand * 0.85f);
+                cloudStrength = Mathf.Lerp(cloudStrength, dayCloudPeak * 0.65f, twilightBand * 0.85f);
             }
             Shader.SetGlobalFloat(PropCloudShadowStrength, cloudStrength);
         }
@@ -255,12 +266,12 @@ namespace BinGames.TerrainVisual.GenV6
                 RenderSettings.fogEndDistance = _snapshot.FogLinearEnd;
             }
 
-            // 天空地平线始终严格追踪当前生效的 RenderSettings.fogColor（晴天干爽淡暖灰蓝，天顶通透亮蓝供浅溪清晰倒影）
+            // 天空地平线始终严格追踪当前生效的 RenderSettings.fogColor（吉卜力清透天蓝空气透视，天顶通透亮蓝供浅溪清晰倒影）
             Color activeHorizon = RenderSettings.fog ? RenderSettings.fogColor : _snapshot.FogColor;
-            Color zenithCol = Color.Lerp(new Color(0.04f, 0.07f, 0.14f, 1f), new Color(0.44f, 0.62f, 0.84f, 1f), bright);
-            Color midSkyCol = Color.Lerp(new Color(0.08f, 0.12f, 0.21f, 1f), new Color(0.68f, 0.76f, 0.86f, 1f), bright);
-            Color cloudCol = Color.Lerp(new Color(0.16f, 0.20f, 0.28f, 1f), new Color(0.95f, 0.93f, 0.88f, 1f), bright);
-            Color groundCol = Color.Lerp(activeHorizon * 0.78f, activeHorizon * 0.90f, bright);
+            Color zenithCol = Color.Lerp(new Color(0.04f, 0.07f, 0.14f, 1f), new Color(0.24f, 0.52f, 0.86f, 1f), bright);
+            Color midSkyCol = Color.Lerp(new Color(0.08f, 0.12f, 0.21f, 1f), new Color(0.52f, 0.74f, 0.94f, 1f), bright);
+            Color cloudCol = Color.Lerp(new Color(0.16f, 0.20f, 0.28f, 1f), new Color(0.98f, 0.97f, 0.93f, 1f), bright);
+            Color groundCol = Color.Lerp(activeHorizon * 0.78f, activeHorizon * 0.88f, bright);
             Vector3 sunDir = -(_snapshot.SunRotation * Vector3.forward);
             if (sunDir.sqrMagnitude < 1e-4f) sunDir = new Vector3(-0.58f, 0.52f, 0.62f).normalized;
 

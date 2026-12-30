@@ -32,6 +32,7 @@ namespace BinGames.Editor.TerrainVisual
         public const string FoliageShader = "BinGames/Terrain/PlanetFoliageV6";
         public const string GrassShader = "BinGames/Terrain/PlanetGrassV6";
         public const string DecalShader = "BinGames/Terrain/PlanetDecalV6";
+        public const string CutbankShader = "BinGames/Terrain/PlanetCutbankV6";
 
         [Serializable]
         private sealed class CatalogColliderCircle
@@ -151,12 +152,17 @@ namespace BinGames.Editor.TerrainVisual
             ConfigureSourceImporters();
             AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
 
-            // 2. 从 Production~/terrain-v6-build/earth-slices/ 烘焙 16 层 1K BC7 主地表阵列（~42.7 MB）
-            Texture2DArray albedoArr = BuildSliceArray(SlicesSourceDir, "ter_earth_slice_", "albedo_h", 1024, 16, true, EarthRoot + "/ter_earth_albedo_arr.asset", out int builtA);
-            Texture2DArray nrmArr = BuildSliceArray(SlicesSourceDir, "ter_earth_slice_", "nrm_sm_ao", 1024, 16, false, EarthRoot + "/ter_earth_nrm_arr.asset", out int builtN);
-            if (albedoArr == null || nrmArr == null || builtA != 16 || builtN != 16)
+            // 2. 从 Production~/terrain-v6-build/earth-slices/ 烘焙 16 或 18 层 1K BC7 主地表阵列（18槽含 S16 林下枯叶腐殖 + S17 湿淤泥，~48.0 MB）
+            bool hasExt18 = File.Exists(Path.Combine(SlicesSourceDir, "ter_earth_slice_16_albedo_h.png")) &&
+                            File.Exists(Path.Combine(SlicesSourceDir, "ter_earth_slice_16_nrm_sm_ao.png")) &&
+                            File.Exists(Path.Combine(SlicesSourceDir, "ter_earth_slice_17_albedo_h.png")) &&
+                            File.Exists(Path.Combine(SlicesSourceDir, "ter_earth_slice_17_nrm_sm_ao.png"));
+            int targetSliceCount = hasExt18 ? 18 : 16;
+            Texture2DArray albedoArr = BuildSliceArray(SlicesSourceDir, "ter_earth_slice_", "albedo_h", 1024, targetSliceCount, true, EarthRoot + "/ter_earth_albedo_arr.asset", out int builtA);
+            Texture2DArray nrmArr = BuildSliceArray(SlicesSourceDir, "ter_earth_slice_", "nrm_sm_ao", 1024, targetSliceCount, false, EarthRoot + "/ter_earth_nrm_arr.asset", out int builtN);
+            if (albedoArr == null || nrmArr == null || builtA != targetSliceCount || builtN != targetSliceCount)
             {
-                summary = $"[TerrainEarthArtPackBuilder] 地表切片打包不足: albedo={builtA}, nrm={builtN}";
+                summary = $"[TerrainEarthArtPackBuilder] 地表切片打包不足: albedo={builtA}/{targetSliceCount}, nrm={builtN}/{targetSliceCount}";
                 return false;
             }
 
@@ -197,7 +203,7 @@ namespace BinGames.Editor.TerrainVisual
                 mat.SetFloat("_WorldTileScale", 0.24f);
                 mat.SetFloat("_HexScale", 0.42f);
                 mat.SetFloat("_HexBlendSharpness", 2.8f);
-                mat.SetFloat("_HeightBlendContrast", 0.10f);
+                mat.SetFloat("_HeightBlendContrast", 0.09f);
                 mat.SetFloat("_EdgeWarpAmplitude", 0.42f);
                 mat.SetFloat("_MacroTileRatio", 0.27f);
                 mat.SetFloat("_MacroToneStrength", 0.09f);
@@ -213,6 +219,9 @@ namespace BinGames.Editor.TerrainVisual
                 mat.SetFloat("_JungleCliffSliceIndex", 15.0f);
                 mat.SetFloat("_RiverbedSliceIndex", 11.0f);
                 mat.SetFloat("_PurifiedSliceIndex", 4.0f);
+                mat.SetFloat("_UnderstorySliceIndex", 16.0f);
+                mat.SetFloat("_WetSiltSliceIndex", 17.0f);
+                mat.SetFloat("_HasExtendedSlices", hasExt18 ? 1.0f : 0.0f);
                 mat.SetFloat("_CliffStrataScaleY", 1.55f);
                 mat.SetColor("_CliffAlbedoColor", new Color(0.640f, 0.515f, 0.405f, 1.0f));
                 mat.SetFloat("_MicroReliefAmplitude", 0.03f);
@@ -246,11 +255,11 @@ namespace BinGames.Editor.TerrainVisual
                 mat.SetFloat("_EnableRefraction", 1.0f);
                 mat.SetFloat("_RefractionStrength", 0.014f);
                 mat.SetFloat("_WaterLevelY", -0.45f);
-                mat.SetColor("_ShallowColor", new Color(0.40f, 0.54f, 0.60f, 0.34f));
-                mat.SetColor("_DeepColor", new Color(0.12f, 0.24f, 0.34f, 0.86f));
+                mat.SetColor("_ShallowColor", new Color(0.34f, 0.56f, 0.66f, 0.34f));
+                mat.SetColor("_DeepColor", new Color(0.09f, 0.24f, 0.38f, 0.86f));
                 mat.SetFloat("_AbsorptionCoeff", 0.60f);
                 mat.SetFloat("_ShoreTransparentDepth", 0.65f);
-                mat.SetColor("_ShoreFoamColor", new Color(0.86f, 0.90f, 0.92f, 0.32f));
+                mat.SetColor("_ShoreFoamColor", new Color(0.88f, 0.93f, 0.96f, 0.34f));
                 mat.SetFloat("_ShoreFoamWidth", 0.22f);
                 mat.SetFloat("_ShoreFoamStrength", 0.015f);
                 mat.SetFloat("_SwashWaveSpeed", 1.25f);
@@ -262,8 +271,11 @@ namespace BinGames.Editor.TerrainVisual
                 mat.SetFloat("_WaveNormalStrength", 0.20f);
                 mat.SetFloat("_WaveMicroScale", 3.25f);
                 mat.SetFloat("_WaveMicroStrength", 0.26f);
-                mat.SetFloat("_SpecRoughness", 0.034f);
-                mat.SetFloat("_SpecIntensity", 1.45f);
+                mat.SetFloat("_SpecRoughness", 0.032f);
+                mat.SetFloat("_SpecIntensity", 1.55f);
+                mat.SetFloat("_CausticsIntensity", 0.42f);
+                mat.SetFloat("_CausticsScale", 1.85f);
+                mat.SetFloat("_CausticsSpeed", 0.55f);
             });
 
             Texture2D cliffAlb = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Cliffs/ter_earth_cliff_trim_albedo.png");
@@ -280,6 +292,39 @@ namespace BinGames.Editor.TerrainVisual
                 cliffMat.SetFloat("_GroundPivotSinkScale", 0.28f);
                 EditorUtility.SetDirty(cliffMat);
             }
+
+            // 专用内凹滑坡/塌陷断层材质（BinGames/Terrain/PlanetCutbankV6，消费独立 ter_earth_cutbank_trim_* 2K 图集，缺失安全回退）
+            Texture2D cutAlb = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Cliffs/ter_earth_cutbank_trim_albedo.png");
+            Texture2D cutNrm = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Cliffs/ter_earth_cutbank_trim_nrm.png");
+            Texture2D cutMs = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Cliffs/ter_earth_cutbank_trim_ms_ao.png");
+            Material cutbankMat = CreateOrUpdateMat(EarthRoot + "/ter_earth_cutbank_mat.mat", CutbankShader, mat =>
+            {
+                Texture2D useAlb = cutAlb != null ? cutAlb : cliffAlb;
+                Texture2D useNrm = cutNrm != null ? cutNrm : cliffNrm;
+                Texture2D useMs = cutMs != null ? cutMs : cliffMs;
+                if (useAlb != null) mat.SetTexture("_BaseMap", useAlb);
+                if (useNrm != null) mat.SetTexture("_BumpMap", useNrm);
+                if (useMs != null) mat.SetTexture("_MetallicGlossMap", useMs);
+                mat.SetFloat("_UseMetallicGlossMap", useMs != null ? 1.0f : 0.0f);
+                mat.SetColor("_BaseColor", new Color(1.0f, 0.99f, 0.97f, 1.0f));
+                mat.SetFloat("_BumpScale", 1.15f);
+                mat.SetFloat("_Metallic", 0.01f);
+                mat.SetFloat("_Smoothness", 0.22f);
+                mat.SetFloat("_OcclusionStrength", 0.95f);
+                mat.SetFloat("_UseIndirectBuffer", 1.0f);
+                mat.SetColor("_GrassLipColor", new Color(0.52f, 0.62f, 0.36f, 1.0f));
+                mat.SetFloat("_GrassLipBlend", 0.88f);
+                mat.SetFloat("_CavityAO", 0.46f);
+                mat.SetColor("_CavityTint", new Color(0.64f, 0.80f, 0.98f, 1.0f));
+                mat.SetColor("_RootTint", new Color(0.62f, 0.46f, 0.32f, 1.0f));
+                mat.SetFloat("_WetRiseHeight", 0.55f);
+                mat.SetFloat("_WetDarken", 0.68f);
+                mat.SetFloat("_WetSmoothness", 0.78f);
+                mat.SetColor("_FootGroundColor", new Color(0.56f, 0.51f, 0.42f, 1.0f));
+                mat.SetFloat("_FootBlendStrength", 0.68f);
+                mat.SetFloat("_WaterLevelY", -0.45f);
+                mat.EnableKeyword("_TERRAIN_INDIRECT_BUFFER");
+            });
 
             Texture2D ruinAlb = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Ruins/ter_earth_ruin_atlas_albedo.png");
             Texture2D ruinNrm = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Ruins/ter_earth_ruin_atlas_nrm.png");
@@ -320,11 +365,14 @@ namespace BinGames.Editor.TerrainVisual
                 mat.SetFloat("_FlutterSpeed", 4.2f);
                 mat.SetFloat("_FlutterStrength", 0.028f);
                 mat.SetFloat("_WindAnchorHeight", 0.12f);
-                mat.SetColor("_TranslucencyColor", new Color(0.64f, 0.78f, 0.24f, 1.0f));
-                mat.SetFloat("_TranslucencyStrength", 0.58f);
+                mat.SetFloat("_GhibliWrap", 0.56f);
+                mat.SetColor("_GhibliShadowTint", new Color(0.28f, 0.46f, 0.66f, 1.0f));
+                mat.SetColor("_TranslucencyColor", new Color(0.84f, 0.88f, 0.52f, 1.0f));
+                mat.SetFloat("_TranslucencyStrength", 0.40f);
                 mat.SetFloat("_TranslucencyPower", 2.8f);
-                mat.SetColor("_CanopyTipTint", new Color(1.10f, 1.12f, 0.96f, 1.0f));
-                mat.SetFloat("_CanopyBaseShade", 0.78f);
+                mat.SetFloat("_CanopyNormalSmooth", 0.72f);
+                mat.SetColor("_CanopyTipTint", new Color(1.05f, 1.06f, 0.96f, 1.0f));
+                mat.SetFloat("_CanopyBaseShade", 0.74f);
                 mat.SetFloat("_VariationStrength", 0.16f);
                 mat.SetFloat("_GroundBlendHeight", 0.28f);
                 mat.SetFloat("_GroundBlendStrength", 0.34f);
@@ -332,7 +380,7 @@ namespace BinGames.Editor.TerrainVisual
                 mat.EnableKeyword("_TERRAIN_INDIRECT_BUFFER");
             });
 
-            // 突袭4 + 轻吉卜力：加载 2K 镂空植被图集 & 2K 线性战地套件图集，创建 3 个专用材质
+            // 突袭4 + 吉卜力：加载 2K 紧致植物图集 & 2K 线性战地套件图集，创建多树种共享材质
             Texture2D folAlb = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Props/env_earth_foliage_atlas_albedo.png");
             Texture2D folNrm = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Props/env_earth_foliage_atlas_nrm.png");
             Texture2D folMs = AssetDatabase.LoadAssetAtPath<Texture2D>(EarthRoot + "/Props/env_earth_foliage_atlas_ms_ao.png");
@@ -342,28 +390,31 @@ namespace BinGames.Editor.TerrainVisual
                 foliageAlphaMat = CreateOrUpdateMat(EarthRoot + "/ter_earth_foliage_alpha_mat.mat", FoliageShader, mat =>
                 {
                     mat.SetTexture("_BaseMap", folAlb);
-                    mat.SetColor("_BaseColor", new Color(0.98f, 1.0f, 0.95f, 1.0f));
+                    mat.SetColor("_BaseColor", new Color(1.0f, 1.0f, 0.97f, 1.0f));
                     if (folNrm != null) mat.SetTexture("_BumpMap", folNrm);
                     if (folMs != null) mat.SetTexture("_MetallicGlossMap", folMs);
                     mat.SetFloat("_UseMetallicGlossMap", folMs != null ? 1.0f : 0.0f);
                     mat.SetFloat("_Smoothness", 0.20f);
                     mat.SetFloat("_Metallic", 0.0f);
-                    mat.SetFloat("_BumpScale", 0.80f);
+                    mat.SetFloat("_BumpScale", 0.75f);
                     mat.SetFloat("_AlphaClip", 1.0f);
-                    mat.SetFloat("_AlphaCutoff", 0.36f);
+                    mat.SetFloat("_AlphaCutoff", 0.38f);
                     mat.SetFloat("_Cull", 0.0f);
                     mat.SetFloat("_GrassDistanceFade", 0.0f);
                     mat.SetVector("_WindDirection", new Vector4(0.82f, 0.57f, 0.14f, 0.0f));
-                    mat.SetFloat("_WindSpeed", 1.45f);
-                    mat.SetFloat("_WindStrength", 0.14f);
+                    mat.SetFloat("_WindSpeed", 1.40f);
+                    mat.SetFloat("_WindStrength", 0.15f);
                     mat.SetFloat("_FlutterSpeed", 4.2f);
-                    mat.SetFloat("_FlutterStrength", 0.030f);
-                    mat.SetFloat("_WindAnchorHeight", 0.16f);
-                    mat.SetColor("_TranslucencyColor", new Color(0.68f, 0.80f, 0.28f, 1.0f));
-                    mat.SetFloat("_TranslucencyStrength", 0.62f);
-                    mat.SetFloat("_TranslucencyPower", 2.6f);
-                    mat.SetColor("_CanopyTipTint", new Color(1.12f, 1.13f, 0.96f, 1.0f));
-                    mat.SetFloat("_CanopyBaseShade", 0.82f);
+                    mat.SetFloat("_FlutterStrength", 0.032f);
+                    mat.SetFloat("_WindAnchorHeight", 0.20f);
+                    mat.SetFloat("_GhibliWrap", 0.56f);
+                    mat.SetColor("_GhibliShadowTint", new Color(0.28f, 0.46f, 0.66f, 1.0f));
+                    mat.SetColor("_TranslucencyColor", new Color(0.84f, 0.88f, 0.52f, 1.0f));
+                    mat.SetFloat("_TranslucencyStrength", 0.40f);
+                    mat.SetFloat("_TranslucencyPower", 2.8f);
+                    mat.SetFloat("_CanopyNormalSmooth", 0.72f);
+                    mat.SetColor("_CanopyTipTint", new Color(1.05f, 1.06f, 0.96f, 1.0f));
+                    mat.SetFloat("_CanopyBaseShade", 0.74f);
                     mat.SetFloat("_VariationStrength", 0.16f);
                     mat.SetFloat("_GroundBlendHeight", 0.26f);
                     mat.SetFloat("_GroundBlendStrength", 0.30f);
@@ -376,7 +427,7 @@ namespace BinGames.Editor.TerrainVisual
                 log.Add("未找到 env_earth_foliage_atlas_albedo.png，FoliageAlphaMaterial 暂保持 null");
             }
 
-            // 写实摄影级细野草专属材质（PlanetGrassV6：强制朝上法线 + 0.55 Root AO + 85~125m 55°全景覆盖 + 克制 AlphaCutoff/MipBoost 防钝厚楔块）
+            // 写实摄影 × 吉卜力清透细野草专属材质（PlanetGrassV6：4 态不合群草单材质分化 + 0.55 Root AO + 35~65m 风吹麦浪 SSS + 0 ShadowCaster）
             Material grassSeaMat = CreateOrUpdateMat(EarthRoot + "/ter_earth_grass_sea_mat.mat", GrassShader, mat =>
             {
                 if (folAlb != null) mat.SetTexture("_BaseMap", folAlb);
@@ -390,25 +441,25 @@ namespace BinGames.Editor.TerrainVisual
                 mat.SetFloat("_GrassFadeFar", 125.0f);
                 mat.SetFloat("_OrthoFadeNear", 28.0f);
                 mat.SetFloat("_OrthoFadeFar", 52.0f);
-                mat.SetColor("_TempRootColor", new Color(0.51f, 0.47f, 0.30f, 1.0f));
-                mat.SetColor("_TempMidColor", new Color(0.60f, 0.56f, 0.34f, 1.0f));
-                mat.SetColor("_TempTipColor", new Color(0.84f, 0.74f, 0.44f, 1.0f));
-                mat.SetColor("_JungleRootColor", new Color(0.30f, 0.34f, 0.22f, 1.0f));
-                mat.SetColor("_JungleTipColor", new Color(0.46f, 0.49f, 0.30f, 1.0f));
-                mat.SetColor("_AridRootColor", new Color(0.54f, 0.48f, 0.33f, 1.0f));
-                mat.SetColor("_AridTipColor", new Color(0.70f, 0.62f, 0.41f, 1.0f));
-                mat.SetFloat("_RootGroundBlend", 0.92f);
-                mat.SetFloat("_TextureTintWeight", 0.52f);
-                mat.SetVector("_WindDirection", new Vector4(0.82f, 0.57f, 0.12f, 0.07f));
-                mat.SetFloat("_WindSpeed", 1.40f);
-                mat.SetFloat("_WindStrength", 0.16f);
+                mat.SetColor("_TempRootColor", new Color(0.36f, 0.48f, 0.26f, 1.0f));
+                mat.SetColor("_TempMidColor", new Color(0.42f, 0.56f, 0.28f, 1.0f));
+                mat.SetColor("_TempTipColor", new Color(0.68f, 0.72f, 0.36f, 1.0f));
+                mat.SetColor("_JungleRootColor", new Color(0.24f, 0.38f, 0.20f, 1.0f));
+                mat.SetColor("_JungleTipColor", new Color(0.42f, 0.56f, 0.26f, 1.0f));
+                mat.SetColor("_AridRootColor", new Color(0.50f, 0.48f, 0.28f, 1.0f));
+                mat.SetColor("_AridTipColor", new Color(0.72f, 0.66f, 0.38f, 1.0f));
+                mat.SetFloat("_RootGroundBlend", 0.88f);
+                mat.SetFloat("_TextureTintWeight", 0.48f);
+                mat.SetVector("_WindDirection", new Vector4(0.82f, 0.57f, 0.115f, 0.068f));
+                mat.SetFloat("_WindSpeed", 1.35f);
+                mat.SetFloat("_WindStrength", 0.17f);
                 mat.SetFloat("_FlutterSpeed", 3.6f);
-                mat.SetFloat("_FlutterStrength", 0.022f);
-                mat.SetColor("_WindWaveCrestTint", new Color(1.08f, 1.05f, 0.96f, 1.0f));
+                mat.SetFloat("_FlutterStrength", 0.024f);
+                mat.SetColor("_WindWaveCrestTint", new Color(1.08f, 1.07f, 0.92f, 1.0f));
                 mat.SetFloat("_GhibliWrap", 0.62f);
-                mat.SetColor("_ShadowTintColor", new Color(0.36f, 0.44f, 0.54f, 1.0f));
-                mat.SetColor("_TranslucencyColor", new Color(0.95f, 0.86f, 0.56f, 1.0f));
-                mat.SetFloat("_TranslucencyStrength", 0.56f);
+                mat.SetColor("_ShadowTintColor", new Color(0.28f, 0.46f, 0.66f, 1.0f));
+                mat.SetColor("_TranslucencyColor", new Color(0.94f, 0.88f, 0.48f, 1.0f));
+                mat.SetFloat("_TranslucencyStrength", 0.44f);
                 mat.SetFloat("_Smoothness", 0.08f);
                 mat.SetFloat("_NormalUpBlend", 0.10f);
                 mat.SetFloat("_WaterLevelY", -0.45f);
@@ -516,7 +567,7 @@ namespace BinGames.Editor.TerrainVisual
             pack.BiomeTerrainLut = lut;
             pack.Atmosphere = new PlanetAtmosphereProfile
             {
-                DayFogColor = new Color(0.76f, 0.79f, 0.82f, 1f),
+                DayFogColor = new Color(0.66f, 0.78f, 0.90f, 1f),
                 NightFogColor = new Color(0.08f, 0.11f, 0.16f, 1f),
                 SunriseAngleDeg = 17.2f,
                 NoonAngleDeg = 19.0f,
@@ -525,18 +576,18 @@ namespace BinGames.Editor.TerrainVisual
             };
             pack.Lighting = new PlanetLightingPreset
             {
-                SunDayColor = new Color(1.0f, 0.935f, 0.815f, 1.0f),
-                SunDuskColor = new Color(1.0f, 0.86f, 0.70f, 1.0f),
-                SunNightColor = new Color(0.52f, 0.64f, 0.88f, 1.0f),
-                SunDayIntensity = 2.90f,
+                SunDayColor = new Color(1.0f, 0.945f, 0.82f, 1.0f),
+                SunDuskColor = new Color(1.0f, 0.86f, 0.68f, 1.0f),
+                SunNightColor = new Color(0.50f, 0.66f, 0.92f, 1.0f),
+                SunDayIntensity = 2.55f,
                 SunNightIntensity = 0.36f,
                 SunAzimuthStartDeg = 128f,
                 SunAzimuthEndDeg = 148f,
-                AmbientSkyColor = new Color(0.54f, 0.69f, 0.88f, 1.0f),
-                AmbientEquatorColor = new Color(0.62f, 0.66f, 0.72f, 1.0f),
-                AmbientGroundColor = new Color(0.34f, 0.36f, 0.38f, 1.0f),
-                FogLinearStart = 125f,
-                FogLinearEnd = 430f,
+                AmbientSkyColor = new Color(0.44f, 0.66f, 0.90f, 1.0f),
+                AmbientEquatorColor = new Color(0.50f, 0.62f, 0.74f, 1.0f),
+                AmbientGroundColor = new Color(0.24f, 0.28f, 0.34f, 1.0f),
+                FogLinearStart = 145f,
+                FogLinearEnd = 480f,
                 AmbientDustAlpha = 0.08f,
             };
             pack.CliffTrimMaterial = cliffMat;
@@ -564,10 +615,68 @@ namespace BinGames.Editor.TerrainVisual
             pack.Landmarks = lmCatalog;
             EditorUtility.SetDirty(pack);
 
+            // 9. 自动装配二期独立生态配置资产（TerrainEcologyProfile）与独立生态 3D 资产包（PlanetEcoPackV6）
+            bool ecoProfileCreated = AssetDatabase.LoadAssetAtPath<TerrainEcologyProfile>(TerrainEcologyProfile.DefaultAssetPath) == null;
+            var ecoProfile = LoadOrCreate<TerrainEcologyProfile>(TerrainEcologyProfile.DefaultAssetPath);
+            if (ecoProfileCreated || string.IsNullOrWhiteSpace(ecoProfile.PresetLabel) ||
+                (ecoProfile.SunIntensity > 2.95f && ecoProfile.PostSaturation > 4.0f))
+            {
+                ecoProfile.ResetToDefault();
+            }
+            EditorUtility.SetDirty(ecoProfile);
+
+            var ecoPack = LoadOrCreate<PlanetEcoPackV6>(PlanetEcoPackV6.DefaultAssetPath);
+            ecoPack.PlanetId = "earth";
+            ecoPack.SchemaVersion = 1;
+            ecoPack.DefaultProfile = ecoProfile;
+            ecoPack.SharedTreeMaterial = foliageAlphaMat != null ? foliageAlphaMat : foliageMat;
+            ecoPack.PrairieOak = BuildTreeSlot("prairie_oak", 4.2f, 0.96f, ecoPack.SharedTreeMaterial, log);
+            ecoPack.SilverBirch = BuildTreeSlot("silver_birch", 2.6f, 0.80f, ecoPack.SharedTreeMaterial, log);
+            ecoPack.RiparianWillow = BuildTreeSlot("riparian_willow", 3.6f, 0.94f, ecoPack.SharedTreeMaterial, log);
+            ecoPack.UplandPine = BuildTreeSlot("upland_pine", 3.1f, 0.95f, ecoPack.SharedTreeMaterial, log);
+
+            // 倒木/枯立木/残桩复用 env_earth_foliage_atlas Q2 树皮 UV + PlanetFoliageV6 variant==4 刚体青苔分支（+0 MB VRAM）
+            ecoPack.DeadwoodMaterial = ecoPack.SharedTreeMaterial;
+            ecoPack.DeadSnagMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_dead_snag.fbx", EarthRoot + "/Props/env_earth_tree_snag.fbx" });
+            ecoPack.FallenNurseLogMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_nurse_log.fbx", EarthRoot + "/Props/env_earth_tree_nurse_log.fbx" });
+            ecoPack.StumpMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_stump.fbx", EarthRoot + "/Props/env_earth_tree_stump.fbx" });
+
+            ecoPack.CutbankMaterial = cutbankMat;
+            ecoPack.CutbankStraight6mMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Cliffs/env_earth_cutbank_concave_straight_6m.fbx" });
+            ecoPack.CutbankCurveOut6mMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Cliffs/env_earth_cutbank_concave_curve_out_6m.fbx" });
+            ecoPack.CutbankEnd3mMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Cliffs/env_earth_cutbank_concave_end_3m.fbx" });
+            ecoPack.CutbankSlumpFanMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Cliffs/env_earth_cutbank_slump_fan.fbx" });
+
+            ecoPack.GrassSeaMaterial = grassSeaMat;
+            ecoPack.MeadowGrassMesh = grassMeshes.Length > 0 ? grassMeshes[0] : LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_grass_meadow_patch.fbx" });
+            ecoPack.WildWheatTallMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_wild_wheat_tall.fbx" });
+            ecoPack.RiparianSedgeMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_riparian_sedge.fbx", EarthRoot + "/Props/env_earth_prop_shore_reeds.fbx" });
+            ecoPack.WildflowerHerbMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_wildflower_herb.fbx" });
+            ecoPack.DryScrubTuftMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_dry_scrub_tuft.fbx" });
+
+            ecoPack.SharedRockPropMaterial = cliffMat;
+            ecoPack.ScreeClusterAMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Cliffs/env_earth_prop_scree_cluster_a.fbx", EarthRoot + "/Props/env_earth_prop_scree_cluster_a.fbx" });
+            ecoPack.ScreeClusterBMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Cliffs/env_earth_prop_scree_cluster_b.fbx", EarthRoot + "/Props/env_earth_prop_scree_cluster_b.fbx" });
+            ecoPack.CobbleClusterCoarseMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Cliffs/env_earth_prop_cobble_cluster_coarse.fbx", EarthRoot + "/Props/env_earth_prop_cobble_cluster_coarse.fbx" });
+            ecoPack.CobbleClusterFineMesh = LoadFirstMeshOptional(new[] { EarthRoot + "/Cliffs/env_earth_prop_cobble_cluster_fine.fbx", EarthRoot + "/Props/env_earth_prop_cobble_cluster_fine.fbx" });
+            var motherList = new List<Mesh>(8);
+            for (int i = 0; i < cliffMeshes.Length; i++) if (cliffMeshes[i] != null) motherList.Add(cliffMeshes[i]);
+            if (heroMeshes.Length > 7 && heroMeshes[7] != null) motherList.Add(heroMeshes[7]);
+            ecoPack.MotherBoulderMeshes = motherList.ToArray();
+            EditorUtility.SetDirty(ecoPack);
+
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
 
-            summary = $"[TerrainEarthArtPackBuilder] PASS | slices={builtA}/{builtN} | detail={builtDA}/{builtDN} | macro={(hasMacroGeo ? "OK" : "MISSING")} | cliffs={CountNonNull(cliffMeshes)}/7 | ruins={CountNonNull(ruinMeshes)}/4 | props={CountNonNull(propMeshes)}/8 | grass={CountNonNull(grassMeshes)}/2 | linear={CountNonNull(linearMeshes)}/4 | hero={heroOkCount}/8 | artPack={ArtPackPath}" +
+            int ecoTreesOk = (ecoPack.PrairieOak.Lod0Mesh != null ? 1 : 0) + (ecoPack.SilverBirch.Lod0Mesh != null ? 1 : 0) +
+                             (ecoPack.RiparianWillow.Lod0Mesh != null ? 1 : 0) + (ecoPack.UplandPine.Lod0Mesh != null ? 1 : 0);
+            int ecoCutbanksOk = (ecoPack.CutbankStraight6mMesh != null ? 1 : 0) + (ecoPack.CutbankCurveOut6mMesh != null ? 1 : 0) +
+                                (ecoPack.CutbankEnd3mMesh != null ? 1 : 0) + (ecoPack.CutbankSlumpFanMesh != null ? 1 : 0);
+            int ecoGrassOk = (ecoPack.MeadowGrassMesh != null ? 1 : 0) + (ecoPack.WildWheatTallMesh != null ? 1 : 0) +
+                             (ecoPack.RiparianSedgeMesh != null ? 1 : 0) + (ecoPack.WildflowerHerbMesh != null ? 1 : 0);
+            int ecoRocksOk = (ecoPack.ScreeClusterAMesh != null ? 1 : 0) + (ecoPack.ScreeClusterBMesh != null ? 1 : 0) +
+                             (ecoPack.CobbleClusterCoarseMesh != null ? 1 : 0) + (ecoPack.CobbleClusterFineMesh != null ? 1 : 0);
+            summary = $"[TerrainEarthArtPackBuilder] PASS | slices={builtA}/{builtN} | detail={builtDA}/{builtDN} | macro={(hasMacroGeo ? "OK" : "MISSING")} | cliffs={CountNonNull(cliffMeshes)}/7 | ruins={CountNonNull(ruinMeshes)}/4 | props={CountNonNull(propMeshes)}/8 | grass={CountNonNull(grassMeshes)}/2 | linear={CountNonNull(linearMeshes)}/4 | hero={heroOkCount}/8 | ecoPack(trees={ecoTreesOk}/4,cutbank={ecoCutbanksOk}/4,grass={ecoGrassOk}/4,rocks={ecoRocksOk}/4,cutTrim={(cutAlb != null ? "OK" : "FALLBACK")}) | artPack={ArtPackPath}" +
                       (log.Count > 0 ? "\nWarnings:\n - " + string.Join("\n - ", log) : string.Empty);
             return true;
         }
@@ -592,6 +701,8 @@ namespace BinGames.Editor.TerrainVisual
                                          path.EndsWith("env_earth_foliage_atlas_ms_ao.png", StringComparison.OrdinalIgnoreCase);
                     bool isLinearDataMap = path.EndsWith("env_earth_linear_atlas_nrm.png", StringComparison.OrdinalIgnoreCase) ||
                                            path.EndsWith("env_earth_linear_atlas_ms_ao.png", StringComparison.OrdinalIgnoreCase);
+                    bool isCutbankTrim = path.IndexOf("ter_earth_cutbank_trim_", StringComparison.OrdinalIgnoreCase) >= 0;
+                    bool isCutbankMsAo = path.EndsWith("ter_earth_cutbank_trim_ms_ao.png", StringComparison.OrdinalIgnoreCase);
                     bool isMacroGeo = path.EndsWith("_macro_geo.png", StringComparison.OrdinalIgnoreCase);
 
                     bool dirty = false;
@@ -611,14 +722,20 @@ namespace BinGames.Editor.TerrainVisual
                     }
                     bool wantSrgb = !isNormalMap && !isLinearData;
                     if (ti.sRGBTexture != wantSrgb) { ti.sRGBTexture = wantSrgb; dirty = true; }
-                    int targetMaxSize = (isFoliageData || isLinearDataMap) ? 1024 : 2048;
-                    if (ti.maxTextureSize != targetMaxSize && (isFoliageData || isLinearDataMap || ti.maxTextureSize < 2048))
+                    int targetMaxSize = (isFoliageData || isLinearDataMap || isCutbankMsAo) ? 1024 : 2048;
+                    if (ti.maxTextureSize != targetMaxSize && (isFoliageData || isLinearDataMap || isCutbankMsAo || ti.maxTextureSize < 2048))
                     {
                         ti.maxTextureSize = targetMaxSize;
                         dirty = true;
                     }
                     bool wantAlphaTrans = isDecalAlb || isFoliageAlb;
                     if (ti.alphaIsTransparency != wantAlphaTrans) { ti.alphaIsTransparency = wantAlphaTrans; dirty = true; }
+                    if (isCutbankTrim)
+                    {
+                        // 专用三段垂直断层图集：横向 Repeat 无缝衔接、纵向 Clamp 彻底杜绝 V=1 顶唇绿草渗色至 V=0 湿砂脚底
+                        if (ti.wrapModeU != TextureWrapMode.Repeat) { ti.wrapModeU = TextureWrapMode.Repeat; dirty = true; }
+                        if (ti.wrapModeV != TextureWrapMode.Clamp) { ti.wrapModeV = TextureWrapMode.Clamp; dirty = true; }
+                    }
                     if (!isNormalMap)
                     {
                         if (!ti.mipmapEnabled) { ti.mipmapEnabled = true; dirty = true; }
@@ -887,9 +1004,9 @@ namespace BinGames.Editor.TerrainVisual
                 mat.SetFloat("_Metallic", metallic);
                 mat.SetFloat("_AlphaClip", alphaClip ? 1.0f : 0.0f);
                 mat.SetFloat("_BiomeOverlayStrength", biomeOverlay);
-                mat.SetColor("_DesertDustColor", new Color(0.62f, 0.54f, 0.42f, 1.0f));
-                mat.SetColor("_TemperateMossColor", new Color(0.48f, 0.47f, 0.33f, 1.0f));
-                mat.SetColor("_JungleMossColor", new Color(0.32f, 0.40f, 0.25f, 1.0f));
+                mat.SetColor("_DesertDustColor", new Color(0.64f, 0.55f, 0.41f, 1.0f));
+                mat.SetColor("_TemperateMossColor", new Color(0.40f, 0.52f, 0.28f, 1.0f));
+                mat.SetColor("_JungleMossColor", new Color(0.30f, 0.46f, 0.24f, 1.0f));
                 mat.SetFloat("_GroundBlendHeight", groundBlendHeight);
                 mat.SetFloat("_GroundBlendStrength", groundBlendStrength);
                 mat.SetFloat("_GroundContactAO", groundContactAo);
@@ -1092,6 +1209,45 @@ namespace BinGames.Editor.TerrainVisual
                 new Vector3(1.15f, -0.25f, 1.50f),
             };
             return dict;
+        }
+
+        private static TreeSpeciesVisualSlot BuildTreeSlot(string speciesId, float canopyRadiusM, float lightAtten, Material sharedMat, List<string> log)
+        {
+            string basePrefix = EarthRoot + "/Props/env_earth_tree_" + speciesId;
+            string altPrefix = EarthRoot + "/Trees/env_earth_tree_" + speciesId;
+            var slot = new TreeSpeciesVisualSlot
+            {
+                SpeciesId = speciesId,
+                Lod0Mesh = LoadFirstMeshOptional(new[] { basePrefix + "_lod0.fbx", altPrefix + "_lod0.fbx", basePrefix + ".fbx" }),
+                Lod1Mesh = LoadFirstMeshOptional(new[] { basePrefix + "_lod1.fbx", altPrefix + "_lod1.fbx" }),
+                Lod2Mesh = LoadFirstMeshOptional(new[] { basePrefix + "_lod2.fbx", altPrefix + "_lod2.fbx" }),
+                ShadowProxyMesh = LoadFirstMeshOptional(new[] { basePrefix + "_shadow.fbx", altPrefix + "_shadow.fbx" }),
+                FoliageMaterial = sharedMat,
+                BaseCanopyRadiusM = canopyRadiusM,
+                LightAttenuation = lightAtten,
+            };
+            if (slot.Lod0Mesh == null) log.Add($"EcoPack 树种暂缺 LOD0: {speciesId}");
+            return slot;
+        }
+
+        private static Mesh LoadFirstMeshOptional(string[] candidatePaths)
+        {
+            if (candidatePaths == null) return null;
+            for (int i = 0; i < candidatePaths.Length; i++)
+            {
+                string path = candidatePaths[i];
+                if (string.IsNullOrWhiteSpace(path)) continue;
+                UnityEngine.Object[] objs = AssetDatabase.LoadAllAssetsAtPath(path);
+                if (objs == null || objs.Length == 0) continue;
+                foreach (UnityEngine.Object o in objs)
+                {
+                    if (o is Mesh m && !m.name.StartsWith("__preview__", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return m;
+                    }
+                }
+            }
+            return null;
         }
 
         private static T LoadOrCreate<T>(string path) where T : ScriptableObject

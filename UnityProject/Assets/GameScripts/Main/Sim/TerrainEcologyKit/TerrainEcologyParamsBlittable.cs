@@ -1,0 +1,443 @@
+using System;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using Unity.Burst;
+using Unity.Mathematics;
+
+namespace BinGames.Sim.TerrainEcologyKit
+{
+    /// <summary>
+    /// 四套内置一键风格对比预设（与 posthuman-earth-pcg-ecology 宝典 100% 对齐）。
+    /// </summary>
+    public enum TerrainEcologyPresetKind : byte
+    {
+        GhibliPrairieDefault = 0, // 吉卜力默认草原河谷
+        DenseForestValley = 1,    // 茂密森林河谷
+        RockyBraidedShoal = 2,    // 粗犷多岩辫状浅滩
+        WildOvergrownMeadow = 3,  // 荒野高草深返野
+    }
+
+    /// <summary>
+    /// 独立可移植的 60 项后人类自然生态规则与视觉全开放参数结构体（全 Blittable、0 托管引用、Burst 安全）。
+    /// 严禁引用任何项目业务类型，可直接整夹复制到其他游戏项目中复用。
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct TerrainEcologyParamsBlittable
+    {
+        // 非 0 表示已显式初始化；默认 default(struct) 为 0 时自动回退 GhibliPrairieDefault
+        public int Initialized;
+
+        // ── 组 1：地质产土、裸斑与重力碎石（8 项 · ECO-R01 / R02） ──
+        public float SoilMaxDepthM;          // #1  default 1.60  [0.80, 2.60]
+        public float SoilBareCutoffM;        // #2  default 0.12  [0.04, 0.30] [Guard]
+        public float SoilTreeMinDepthM;      // #3  default 0.45  [0.20, 0.80] [Guard]
+        public float SoilSlopeDecayLambda;   // #4  default 2.60  [1.20, 4.50]
+        public float SoilCurvWeight;         // #5  default 0.55  [0.15, 1.00]
+        public float BarePatchThreshold;     // #6  default 0.58  [0.30, 0.85]
+        public float BareEdgeSharpness;      // #7  default 0.09  [0.04, 0.22]
+        public float ScreeClusterDensity;    // #8  default 1.00  [0.00, 2.50]
+
+        // ── 组 2：河流曲流、内凹断层与辫状砾石洲（9 项 · ECO-R03 / R04） ──
+        public float MeanderLagRatio;        // #9  default 0.25  [0.05, 0.45] [Guard]
+        public float CutbankMinBendCurv;     // #10 default -0.25 [-0.50, -0.10]
+        public float CutbankCavityAO;        // #11 default 0.32  [0.15, 0.60]
+        public float CutbankWetRiseM;        // #12 default 0.55  [0.15, 1.20]
+        public float BarAnisoRatio;          // #13 default 4.50  [2.00, 6.50]
+        public float BarFlowFreqAlong;       // #14 default 0.06  [0.03, 0.14]
+        public float ActiveBedNoGrassHandM;  // #15 default 0.15  [0.05, 0.35] [Guard]
+        public float ShoreWetDarken;         // #16 default 0.62  [0.42, 0.85]
+        public float ShoreWetSmoothness;     // #17 default 0.82  [0.45, 0.95]
+
+        // ── 组 3：森林核化聚生、4 树种生态位与自疏龄级（9 项 · ECO-R05 / R06） ──
+        public float CopseGridSizeM;         // #18 default 40.0  [24.0, 64.0]
+        public float CopseDensityScale;      // #19 default 1.00  [0.00, 2.20]
+        public int CopseMaxTrees;            // #20 default 10    [3, 18]
+        public float SelfThinningExclK;      // #21 default 0.85  [0.65, 1.15] [Guard >=0.80]
+        public float AgeCohortCoreRatio;     // #22 default 0.32  [0.15, 0.50]
+        public float SaplingOuterScale;      // #23 default 0.45  [0.28, 0.65]
+        public float RiparianWillowWeight;   // #24 default 1.00  [0.00, 2.00]
+        public float BirchPioneerWeight;     // #25 default 1.00  [0.00, 2.00]
+        public float UplandPineWeight;       // #26 default 1.00  [0.00, 2.00]
+
+        // ── 组 4：树冠抑草、林下腐殖与倒木微生境（7 项 · ECO-R07 / R08） ──
+        public float CanopyGrassSuppressMax; // #27 default 0.90  [0.40, 0.98]
+        public float CanopyDriplineExpand;   // #28 default 1.15  [0.85, 1.45]
+        public float UnderstoryLitterGain;   // #29 default 1.00  [0.20, 1.80]
+        public float UnderstoryMossBoost;    // #30 default 0.45  [0.00, 1.00]
+        public float UnderstoryAO;           // #31 default 0.82  [0.62, 0.96]
+        public float DeadwoodRatio;          // #32 default 0.075 [0.00, 0.18]
+        public float NurseLogMossWeight;     // #33 default 0.75  [0.00, 1.00]
+
+        // ── 组 5：镜头加密草、3 类“不合群草”与护石微生境（8 项 · ECO-R02 / R09） ──
+        public float GrassRing0DensityMult;  // #34 default 3.60  [1.00, 5.00]
+        public float GrassRing0RadiusM;      // #35 default 42.0  [24.0, 60.0]
+        public float GrassRing1RadiusM;      // #36 default 74.0  [55.0, 100.0]
+        public float WildWheatRatio;         // #37 default 0.11  [0.00, 0.28]
+        public float RiparianSedgeDensity;   // #38 default 1.00  [0.00, 2.20]
+        public float WildflowerDriftDensity; // #39 default 0.03  [0.00, 0.12]
+        public float EcotoneForbBoost;       // #40 default 1.35  [0.80, 2.20]
+        public float NurseRockHeightBoost;   // #41 default 1.55  [1.00, 2.10]
+
+        // ── 组 6：荒废双道车辙与百年遗迹返野（7 项 · ECO-R11 / R12） ──
+        public float RoadHalfGaugeM;         // #42 default 0.75  [0.55, 0.95] [Guard 0.72..0.82]
+        public float RoadRutHalfWidthM;      // #43 default 0.18  [0.12, 0.30]
+        public float RoadBasePersist;        // #44 default 0.55  [0.10, 1.00]
+        public float RoadGrassEncroachM;     // #45 default 0.11  [0.02, 0.24]
+        public float RoadRutGrassSuppress;   // #46 default 0.82  [0.30, 0.98]
+        public float WorldAbandonYears;      // #47 default 65.0  [15.0, 150.0]
+        public float RuinMossStrength;       // #48 default 0.70  [0.00, 1.00]
+
+        // ── 组 7：吉卜力清透光影、色调与树冠着色（7 项 · ECO-R05 / R10） ──
+        public float PostSaturation;         // #49 default +4.5  [-6.0, +12.0]
+        public float PostContrast;           // #50 default 11.5  [4.0, 18.0]
+        public float SunIntensity;           // #51 default 3.05  [2.00, 4.00]
+        public float ShadowBlueShift;        // #52 default 0.72  [0.00, 1.20]
+        public float DayFogStartM;           // #53 default 145.0 [60.0, 260.0]
+        public float CanopyNormalSmooth;     // #54 default 0.72  [0.25, 0.95]
+        public float CanopySSSStrength;      // #55 default 0.48  [0.00, 1.00]
+
+        // ── 组 8：动态自然氛围与盛行风微气候（5 项 · ECO-R04 / R09 / R10） ──
+        public float PrevailingWindYawDeg;   // #56 default 35.0  [0.0, 360.0]
+        public float CloudShadowStrength;    // #57 default 0.38  [0.00, 0.65]
+        public float CloudScaleM;            // #58 default 260.0 [120.0, 450.0]
+        public float GrassWaveSSS;           // #59 default 0.38  [0.00, 0.80]
+        public float WaterCausticsIntensity; // #60 default 0.42  [0.00, 0.90]
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public float2 GetPrevailingWindDir()
+        {
+            float rad = math.radians(PrevailingWindYawDeg);
+            math.sincos(rad, out float s, out float c);
+            return new float2(c, s);
+        }
+
+        public static TerrainEcologyParamsBlittable GhibliPrairieDefault()
+        {
+            return new TerrainEcologyParamsBlittable
+            {
+                Initialized = 1,
+
+                // 组 1
+                SoilMaxDepthM = 1.60f,
+                SoilBareCutoffM = 0.12f,
+                SoilTreeMinDepthM = 0.45f,
+                SoilSlopeDecayLambda = 2.60f,
+                SoilCurvWeight = 0.55f,
+                BarePatchThreshold = 0.58f,
+                BareEdgeSharpness = 0.09f,
+                ScreeClusterDensity = 1.00f,
+
+                // 组 2
+                MeanderLagRatio = 0.25f,
+                CutbankMinBendCurv = -0.25f,
+                CutbankCavityAO = 0.32f,
+                CutbankWetRiseM = 0.55f,
+                BarAnisoRatio = 4.50f,
+                BarFlowFreqAlong = 0.06f,
+                ActiveBedNoGrassHandM = 0.15f,
+                ShoreWetDarken = 0.62f,
+                ShoreWetSmoothness = 0.82f,
+
+                // 组 3
+                CopseGridSizeM = 40.0f,
+                CopseDensityScale = 1.00f,
+                CopseMaxTrees = 10,
+                SelfThinningExclK = 0.85f,
+                AgeCohortCoreRatio = 0.32f,
+                SaplingOuterScale = 0.45f,
+                RiparianWillowWeight = 1.00f,
+                BirchPioneerWeight = 1.00f,
+                UplandPineWeight = 1.00f,
+
+                // 组 4
+                CanopyGrassSuppressMax = 0.90f,
+                CanopyDriplineExpand = 1.15f,
+                UnderstoryLitterGain = 1.00f,
+                UnderstoryMossBoost = 0.45f,
+                UnderstoryAO = 0.82f,
+                DeadwoodRatio = 0.075f,
+                NurseLogMossWeight = 0.75f,
+
+                // 组 5
+                GrassRing0DensityMult = 3.60f,
+                GrassRing0RadiusM = 42.0f,
+                GrassRing1RadiusM = 74.0f,
+                WildWheatRatio = 0.11f,
+                RiparianSedgeDensity = 1.00f,
+                WildflowerDriftDensity = 0.03f,
+                EcotoneForbBoost = 1.35f,
+                NurseRockHeightBoost = 1.55f,
+
+                // 组 6
+                RoadHalfGaugeM = 0.75f,
+                RoadRutHalfWidthM = 0.18f,
+                RoadBasePersist = 0.55f,
+                RoadGrassEncroachM = 0.11f,
+                RoadRutGrassSuppress = 0.82f,
+                WorldAbandonYears = 65.0f,
+                RuinMossStrength = 0.70f,
+
+                // 组 7
+                PostSaturation = 1.8f,
+                PostContrast = 11.5f,
+                SunIntensity = 2.55f,
+                ShadowBlueShift = 0.72f,
+                DayFogStartM = 145.0f,
+                CanopyNormalSmooth = 0.72f,
+                CanopySSSStrength = 0.48f,
+
+                // 组 8
+                PrevailingWindYawDeg = 35.0f,
+                CloudShadowStrength = 0.38f,
+                CloudScaleM = 260.0f,
+                GrassWaveSSS = 0.38f,
+                WaterCausticsIntensity = 0.42f,
+            };
+        }
+
+        public static TerrainEcologyParamsBlittable DenseForestValley()
+        {
+            TerrainEcologyParamsBlittable p = GhibliPrairieDefault();
+            p.SoilSlopeDecayLambda = 1.90f;
+            p.BarePatchThreshold = 0.72f;
+            p.ScreeClusterDensity = 0.55f;
+            p.CutbankMinBendCurv = -0.30f;
+            p.CutbankCavityAO = 0.28f;
+            p.BarAnisoRatio = 3.80f;
+            p.CopseGridSizeM = 28.0f;
+            p.CopseDensityScale = 1.75f;
+            p.CopseMaxTrees = 15;
+            p.RiparianWillowWeight = 1.40f;
+            p.BirchPioneerWeight = 1.10f;
+            p.UplandPineWeight = 0.80f;
+            p.CanopyGrassSuppressMax = 0.95f;
+            p.UnderstoryLitterGain = 1.45f;
+            p.UnderstoryMossBoost = 0.78f;
+            p.DeadwoodRatio = 0.11f;
+            p.GrassRing0DensityMult = 3.10f;
+            p.WildWheatRatio = 0.08f;
+            p.RiparianSedgeDensity = 1.45f;
+            p.WildflowerDriftDensity = 0.04f;
+            p.NurseRockHeightBoost = 1.60f;
+            p.RoadBasePersist = 0.40f;
+            p.RoadGrassEncroachM = 0.13f;
+            p.WorldAbandonYears = 110.0f;
+            p.PostSaturation = 1.6f;
+            p.PostContrast = 12.2f;
+            p.SunIntensity = 2.45f;
+            p.ShadowBlueShift = 0.85f;
+            p.CloudShadowStrength = 0.32f;
+            p.GrassWaveSSS = 0.30f;
+            p.WaterCausticsIntensity = 0.35f;
+            return p;
+        }
+
+        public static TerrainEcologyParamsBlittable RockyBraidedShoal()
+        {
+            TerrainEcologyParamsBlittable p = GhibliPrairieDefault();
+            p.SoilSlopeDecayLambda = 3.60f;
+            p.BarePatchThreshold = 0.42f;
+            p.ScreeClusterDensity = 1.95f;
+            p.CutbankMinBendCurv = -0.16f;
+            p.CutbankCavityAO = 0.24f;
+            p.BarAnisoRatio = 5.40f;
+            p.CopseGridSizeM = 52.0f;
+            p.CopseDensityScale = 0.50f;
+            p.CopseMaxTrees = 6;
+            p.RiparianWillowWeight = 0.70f;
+            p.BirchPioneerWeight = 0.60f;
+            p.UplandPineWeight = 1.75f;
+            p.CanopyGrassSuppressMax = 0.85f;
+            p.UnderstoryLitterGain = 0.80f;
+            p.UnderstoryMossBoost = 0.25f;
+            p.DeadwoodRatio = 0.05f;
+            p.GrassRing0DensityMult = 2.60f;
+            p.WildWheatRatio = 0.14f;
+            p.RiparianSedgeDensity = 0.75f;
+            p.WildflowerDriftDensity = 0.015f;
+            p.NurseRockHeightBoost = 1.45f;
+            p.RoadBasePersist = 0.78f;
+            p.RoadGrassEncroachM = 0.07f;
+            p.WorldAbandonYears = 45.0f;
+            p.PostSaturation = 1.2f;
+            p.PostContrast = 12.8f;
+            p.SunIntensity = 2.50f;
+            p.ShadowBlueShift = 0.62f;
+            p.CloudShadowStrength = 0.44f;
+            p.GrassWaveSSS = 0.26f;
+            p.WaterCausticsIntensity = 0.62f;
+            return p;
+        }
+
+        public static TerrainEcologyParamsBlittable WildOvergrownMeadow()
+        {
+            TerrainEcologyParamsBlittable p = GhibliPrairieDefault();
+            p.SoilSlopeDecayLambda = 2.20f;
+            p.BarePatchThreshold = 0.68f;
+            p.ScreeClusterDensity = 0.85f;
+            p.CutbankMinBendCurv = -0.24f;
+            p.CutbankCavityAO = 0.34f;
+            p.BarAnisoRatio = 4.20f;
+            p.CopseGridSizeM = 36.0f;
+            p.CopseDensityScale = 1.15f;
+            p.CopseMaxTrees = 11;
+            p.RiparianWillowWeight = 1.30f;
+            p.BirchPioneerWeight = 1.55f;
+            p.UplandPineWeight = 0.75f;
+            p.CanopyGrassSuppressMax = 0.88f;
+            p.UnderstoryLitterGain = 1.15f;
+            p.UnderstoryMossBoost = 0.62f;
+            p.DeadwoodRatio = 0.12f;
+            p.GrassRing0DensityMult = 4.20f;
+            p.WildWheatRatio = 0.22f;
+            p.RiparianSedgeDensity = 1.65f;
+            p.WildflowerDriftDensity = 0.075f;
+            p.NurseRockHeightBoost = 1.80f;
+            p.RoadBasePersist = 0.28f;
+            p.RoadGrassEncroachM = 0.17f;
+            p.WorldAbandonYears = 95.0f;
+            p.PostSaturation = 2.8f;
+            p.PostContrast = 11.2f;
+            p.SunIntensity = 2.60f;
+            p.ShadowBlueShift = 0.75f;
+            p.CloudShadowStrength = 0.40f;
+            p.GrassWaveSSS = 0.55f;
+            p.WaterCausticsIntensity = 0.40f;
+            return p;
+        }
+
+        public static TerrainEcologyParamsBlittable FromPreset(TerrainEcologyPresetKind preset)
+        {
+            switch (preset)
+            {
+                case TerrainEcologyPresetKind.DenseForestValley: return DenseForestValley();
+                case TerrainEcologyPresetKind.RockyBraidedShoal: return RockyBraidedShoal();
+                case TerrainEcologyPresetKind.WildOvergrownMeadow: return WildOvergrownMeadow();
+                default: return GhibliPrairieDefault();
+            }
+        }
+
+        /// <summary>将全部参数钳位至安全数值范围，防止序列化异常或外部 JSON 传入 NaN/负值导致除零。</summary>
+        public TerrainEcologyParamsBlittable Sanitized()
+        {
+            if (Initialized == 0) return GhibliPrairieDefault();
+            TerrainEcologyParamsBlittable p = this;
+            p.SoilMaxDepthM = math.clamp(p.SoilMaxDepthM, 0.80f, 2.60f);
+            p.SoilBareCutoffM = math.clamp(p.SoilBareCutoffM, 0.04f, 0.30f);
+            p.SoilTreeMinDepthM = math.clamp(p.SoilTreeMinDepthM, 0.20f, 0.80f);
+            p.SoilSlopeDecayLambda = math.clamp(p.SoilSlopeDecayLambda, 1.20f, 4.50f);
+            p.SoilCurvWeight = math.clamp(p.SoilCurvWeight, 0.15f, 1.00f);
+            p.BarePatchThreshold = math.clamp(p.BarePatchThreshold, 0.30f, 0.85f);
+            p.BareEdgeSharpness = math.clamp(p.BareEdgeSharpness, 0.04f, 0.22f);
+            p.ScreeClusterDensity = math.clamp(p.ScreeClusterDensity, 0.00f, 2.50f);
+
+            p.MeanderLagRatio = math.clamp(p.MeanderLagRatio, 0.05f, 0.45f);
+            p.CutbankMinBendCurv = math.clamp(p.CutbankMinBendCurv, -0.50f, -0.10f);
+            p.CutbankCavityAO = math.clamp(p.CutbankCavityAO, 0.15f, 0.60f);
+            p.CutbankWetRiseM = math.clamp(p.CutbankWetRiseM, 0.15f, 1.20f);
+            p.BarAnisoRatio = math.clamp(p.BarAnisoRatio, 2.00f, 6.50f);
+            p.BarFlowFreqAlong = math.clamp(p.BarFlowFreqAlong, 0.03f, 0.14f);
+            p.ActiveBedNoGrassHandM = math.clamp(p.ActiveBedNoGrassHandM, 0.05f, 0.35f);
+            p.ShoreWetDarken = math.clamp(p.ShoreWetDarken, 0.42f, 0.85f);
+            p.ShoreWetSmoothness = math.clamp(p.ShoreWetSmoothness, 0.45f, 0.95f);
+
+            p.CopseGridSizeM = math.clamp(p.CopseGridSizeM, 24.0f, 64.0f);
+            p.CopseDensityScale = math.clamp(p.CopseDensityScale, 0.00f, 2.20f);
+            p.CopseMaxTrees = math.clamp(p.CopseMaxTrees, 3, 18);
+            p.SelfThinningExclK = math.clamp(p.SelfThinningExclK, 0.65f, 1.15f);
+            p.AgeCohortCoreRatio = math.clamp(p.AgeCohortCoreRatio, 0.15f, 0.50f);
+            p.SaplingOuterScale = math.clamp(p.SaplingOuterScale, 0.28f, 0.65f);
+            p.RiparianWillowWeight = math.clamp(p.RiparianWillowWeight, 0.00f, 2.00f);
+            p.BirchPioneerWeight = math.clamp(p.BirchPioneerWeight, 0.00f, 2.00f);
+            p.UplandPineWeight = math.clamp(p.UplandPineWeight, 0.00f, 2.00f);
+
+            p.CanopyGrassSuppressMax = math.clamp(p.CanopyGrassSuppressMax, 0.40f, 0.98f);
+            p.CanopyDriplineExpand = math.clamp(p.CanopyDriplineExpand, 0.85f, 1.45f);
+            p.UnderstoryLitterGain = math.clamp(p.UnderstoryLitterGain, 0.20f, 1.80f);
+            p.UnderstoryMossBoost = math.clamp(p.UnderstoryMossBoost, 0.00f, 1.00f);
+            p.UnderstoryAO = math.clamp(p.UnderstoryAO, 0.62f, 0.96f);
+            p.DeadwoodRatio = math.clamp(p.DeadwoodRatio, 0.00f, 0.18f);
+            p.NurseLogMossWeight = math.clamp(p.NurseLogMossWeight, 0.00f, 1.00f);
+
+            p.GrassRing0DensityMult = math.clamp(p.GrassRing0DensityMult, 1.00f, 5.00f);
+            p.GrassRing0RadiusM = math.clamp(p.GrassRing0RadiusM, 24.0f, 60.0f);
+            p.GrassRing1RadiusM = math.clamp(p.GrassRing1RadiusM, math.max(p.GrassRing0RadiusM + 12.0f, 55.0f), 100.0f);
+            p.WildWheatRatio = math.clamp(p.WildWheatRatio, 0.00f, 0.28f);
+            p.RiparianSedgeDensity = math.clamp(p.RiparianSedgeDensity, 0.00f, 2.20f);
+            p.WildflowerDriftDensity = math.clamp(p.WildflowerDriftDensity, 0.00f, 0.12f);
+            p.EcotoneForbBoost = math.clamp(p.EcotoneForbBoost, 0.80f, 2.20f);
+            p.NurseRockHeightBoost = math.clamp(p.NurseRockHeightBoost, 1.00f, 2.10f);
+
+            p.RoadHalfGaugeM = math.clamp(p.RoadHalfGaugeM, 0.55f, 0.95f);
+            p.RoadRutHalfWidthM = math.clamp(p.RoadRutHalfWidthM, 0.12f, 0.30f);
+            p.RoadBasePersist = math.clamp(p.RoadBasePersist, 0.10f, 1.00f);
+            p.RoadGrassEncroachM = math.clamp(p.RoadGrassEncroachM, 0.02f, 0.24f);
+            p.RoadRutGrassSuppress = math.clamp(p.RoadRutGrassSuppress, 0.30f, 0.98f);
+            p.WorldAbandonYears = math.clamp(p.WorldAbandonYears, 15.0f, 150.0f);
+            p.RuinMossStrength = math.clamp(p.RuinMossStrength, 0.00f, 1.00f);
+
+            p.PostSaturation = math.clamp(p.PostSaturation, -6.0f, 12.0f);
+            p.PostContrast = math.clamp(p.PostContrast, 4.0f, 18.0f);
+            p.SunIntensity = math.clamp(p.SunIntensity, 1.80f, 4.00f);
+            p.ShadowBlueShift = math.clamp(p.ShadowBlueShift, 0.00f, 1.20f);
+            p.DayFogStartM = math.clamp(p.DayFogStartM, 60.0f, 260.0f);
+            p.CanopyNormalSmooth = math.clamp(p.CanopyNormalSmooth, 0.25f, 0.95f);
+            p.CanopySSSStrength = math.clamp(p.CanopySSSStrength, 0.00f, 1.00f);
+
+            p.PrevailingWindYawDeg = ((p.PrevailingWindYawDeg % 360.0f) + 360.0f) % 360.0f;
+            p.CloudShadowStrength = math.clamp(p.CloudShadowStrength, 0.00f, 0.65f);
+            p.CloudScaleM = math.clamp(p.CloudScaleM, 120.0f, 450.0f);
+            p.GrassWaveSSS = math.clamp(p.GrassWaveSSS, 0.00f, 0.80f);
+            p.WaterCausticsIntensity = math.clamp(p.WaterCausticsIntensity, 0.00f, 0.90f);
+            return p;
+        }
+    }
+
+    /// <summary>
+    /// Burst 线程安全共享生态参数槽（0 托管访问、0 改现有 Presenter 签名即可实时切换并重建地形）。
+    /// 主线程在调度新 Chunk/Tile Burst Job 前写入 Set()，Burst Job 内直接调用 Get() 零开销读取。
+    /// </summary>
+    public static class TerrainEcologySharedParams
+    {
+        private sealed class ParamsKey { }
+        private sealed class VersionKey { }
+
+        private static readonly SharedStatic<TerrainEcologyParamsBlittable> CurrentStorage =
+            SharedStatic<TerrainEcologyParamsBlittable>.GetOrCreate<ParamsKey>();
+
+        private static readonly SharedStatic<int> VersionStorage =
+            SharedStatic<int>.GetOrCreate<VersionKey>();
+
+        /// <summary>非 0 表示视锥高密草流式接管器正在运行，旧 Chunk 级草原散草与糊状 ShoreReeds 自动让位。</summary>
+        private sealed class StreamerActiveKey { }
+        private static readonly SharedStatic<int> StreamerActiveStorage =
+            SharedStatic<int>.GetOrCreate<StreamerActiveKey>();
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static TerrainEcologyParamsBlittable Get()
+        {
+            return CurrentStorage.Data.Initialized != 0
+                ? CurrentStorage.Data
+                : TerrainEcologyParamsBlittable.GhibliPrairieDefault();
+        }
+
+        public static void Set(in TerrainEcologyParamsBlittable value)
+        {
+            CurrentStorage.Data = value.Sanitized();
+            VersionStorage.Data = VersionStorage.Data + 1;
+        }
+
+        public static int Version
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => VersionStorage.Data;
+        }
+
+        public static bool IsCameraGrassStreamerActive
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => StreamerActiveStorage.Data != 0;
+            set => StreamerActiveStorage.Data = value ? 1 : 0;
+        }
+    }
+}

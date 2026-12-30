@@ -30,6 +30,17 @@ namespace GameLogic.Campaign.WorldSim
         private static GameObject _terrainRoot;
         private static WorldTerrainOverlay _terrain;
         private static readonly Dictionary<string, GameObject> Markers = new Dictionary<string, GameObject>(StringComparer.Ordinal);
+        private static readonly Dictionary<string, TransitGroupState> MarkerRaidState = new Dictionary<string, TransitGroupState>(StringComparer.Ordinal);
+        private static readonly Dictionary<string, Renderer[]> MarkerRenderers = new Dictionary<string, Renderer[]>(StringComparer.Ordinal);
+        private struct MarkerGroundCacheEntry
+        {
+            public float X;
+            public float Y;
+            public float GroundY;
+            public bool GenV6;
+        }
+        private static readonly Dictionary<string, MarkerGroundCacheEntry> MarkerGroundCache = new Dictionary<string, MarkerGroundCacheEntry>(StringComparer.Ordinal);
+        private static readonly Dictionary<string, string> AnchorMarkerIds = new Dictionary<string, string>(StringComparer.Ordinal);
         private static readonly List<string> GoneScratch = new List<string>(4);
         private static readonly List<Renderer> RendererScratch = new List<Renderer>(4);
         private static readonly List<Collider> ColliderScratch = new List<Collider>(4);
@@ -85,6 +96,9 @@ namespace GameLogic.Campaign.WorldSim
         // GenV6 正式战役 3D URP 独立渲染器挂载（受 TerrainV6CampaignBridge.EnableGenV6VisualInCampaign 控制）
         private static GameObject _genV6Root;
         private static GameLogic.Terrain.TerrainV6WorldPresenter _genV6Presenter;
+        private static GameLogic.Terrain.TerrainV6CameraGrassStreamer _genV6GrassStreamer;
+        private static GameLogic.Terrain.TerrainV6EcoPropStreamer _genV6EcoPropStreamer;
+        private static BinGames.TerrainVisual.GenV6.PlanetEcoPackV6 _earthEcoPack;
         private static BinGames.TerrainVisual.GenV6.TerrainV6AmbientDust _ambientDust;
         private static BinGames.TerrainVisual.GenV6.PlanetArtPack _earthArtPack;
         private static int _genV6Seed;
@@ -249,19 +263,30 @@ namespace GameLogic.Campaign.WorldSim
                 {
                     go.SetActive(true);
                 }
-                float gy = SampleGroundY((float)g.PosX, (float)g.PosY);
+                float gy = SampleGroundYCached(g.GroupId, (float)g.PosX, (float)g.PosY);
                 go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3((float)g.PosX, gy, (float)g.PosY));
-                // 菱形与立柱一起变色（到达态整个标记换色）；只对镜头附近的少数标记做，列表复用不分配。
-                Material want = g.State == TransitGroupState.Arrived ? _arrivedMaterial : _raidMaterial;
-                go.GetComponentsInChildren(RendererScratch);
-                foreach (Renderer r in RendererScratch)
+                // 菱形与立柱一起变色（到达态整个标记换色）；仅状态变化或首次创建时刷新材质，避免每帧 GetComponentsInChildren。
+                if (!MarkerRaidState.TryGetValue(g.GroupId, out TransitGroupState lastState) || lastState != g.State
+                    || !MarkerRenderers.TryGetValue(g.GroupId, out Renderer[] cachedRenderers) || cachedRenderers == null)
                 {
-                    if (r != null && r.sharedMaterial != want)
+                    Material want = g.State == TransitGroupState.Arrived ? _arrivedMaterial : _raidMaterial;
+                    if (!MarkerRenderers.TryGetValue(g.GroupId, out cachedRenderers) || cachedRenderers == null)
                     {
-                        r.sharedMaterial = want;
+                        go.GetComponentsInChildren(RendererScratch);
+                        cachedRenderers = RendererScratch.ToArray();
+                        RendererScratch.Clear();
+                        MarkerRenderers[g.GroupId] = cachedRenderers;
                     }
+                    for (int ri = 0; ri < cachedRenderers.Length; ri++)
+                    {
+                        Renderer r = cachedRenderers[ri];
+                        if (r != null && r.sharedMaterial != want)
+                        {
+                            r.sharedMaterial = want;
+                        }
+                    }
+                    MarkerRaidState[g.GroupId] = g.State;
                 }
-                RendererScratch.Clear();
             }
             TickOutpostMarkers(state, focus, radius);
             TickRelicMarkers(state, focus, radius);
@@ -278,6 +303,9 @@ namespace GameLogic.Campaign.WorldSim
             {
                 ReleaseMarkerObject(id, Markers[id]);
                 Markers.Remove(id);
+                MarkerRaidState.Remove(id);
+                MarkerRenderers.Remove(id);
+                MarkerGroundCache.Remove(id);
                 MarkerPendingKey.Remove(id);
                 MarkerAttachedKey.Remove(id);
                 AnchorMarkerEntry.Remove(id);
@@ -616,7 +644,11 @@ namespace GameLogic.Campaign.WorldSim
                 {
                     continue;
                 }
-                string id = "anchor:" + a.Id;
+                if (!AnchorMarkerIds.TryGetValue(a.Id, out string id))
+                {
+                    id = "anchor:" + a.Id;
+                    AnchorMarkerIds[a.Id] = id;
+                }
                 LiveScratch.Add(id);
                 bool genV6Now = GenV6Active;
                 // 入口挪过位、GenV6 贴地高度刚激活、或异步正式模型就绪时重建锚点。
@@ -852,7 +884,7 @@ namespace GameLogic.Campaign.WorldSim
             LiveScratch.Add(id);
             Markers.TryGetValue(id, out GameObject go);
             bool near = Math.Abs(x - focus.X) <= radius && Math.Abs(y - focus.Y) <= radius;
-            bool explored = near && map.IsExplored(new GridCell(Mathf.RoundToInt(x), Mathf.RoundToInt(y)));
+            bool explored = near && map.IsExploredNoLoad(new GridCell(Mathf.RoundToInt(x), Mathf.RoundToInt(y)));
             if (!explored)
             {
                 if (go != null && go.activeSelf)
@@ -896,9 +928,24 @@ namespace GameLogic.Campaign.WorldSim
             // FG8-EXP-03（DEBT-FG8GEN02-07）：巡逻标记平滑追上逻辑位置；相差超过 snap 才瞬移。
             Vector3 shown = BinGames.Sim.ViewOrigin.ToWorld(go.transform.position);
             Vector2 placed = isPatrol && wasActive ? SmoothPatrol(new Vector2(shown.x, shown.z), new Vector2(x, y), View.CameraDirector.RealDeltaTime()) : new Vector2(x, y);
-            float gy = SampleGroundY(placed.x, placed.y);
+            float gy = SampleGroundYCached(id, placed.x, placed.y);
             go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(placed.x, gy, placed.y));
             VisibleOutpostMarkerCount++;
+        }
+
+        private static float SampleGroundYCached(string id, float wx, float wz)
+        {
+            bool genV6Now = GenV6Active;
+            if (MarkerGroundCache.TryGetValue(id, out MarkerGroundCacheEntry c)
+                && c.GenV6 == genV6Now
+                && Mathf.Abs(c.X - wx) <= 1e-3f
+                && Mathf.Abs(c.Y - wz) <= 1e-3f)
+            {
+                return c.GroundY;
+            }
+            float gy = SampleGroundY(wx, wz);
+            MarkerGroundCache[id] = new MarkerGroundCacheEntry { X = wx, Y = wz, GroundY = gy, GenV6 = genV6Now };
+            return gy;
         }
 
         /// <summary>FG8-EXP-03（DEBT-FG8GEN02-07）：巡逻标记这一帧画在哪——朝逻辑位置最多走 catchup × dt 格；相差超过 snap 格直接放过去。纯函数（自检直接断言）。</summary>
@@ -1384,6 +1431,11 @@ namespace GameLogic.Campaign.WorldSim
             _pcgLoadEpoch++;
             _ambientDust?.Dispose();
             _ambientDust = null;
+            _genV6GrassStreamer?.Dispose();
+            _genV6GrassStreamer = null;
+            _genV6EcoPropStreamer?.Dispose();
+            _genV6EcoPropStreamer = null;
+            _earthEcoPack = null;
             _genV6Presenter?.Dispose();
             _genV6Presenter = null;
             _genV6Root = null;
@@ -1426,6 +1478,10 @@ namespace GameLogic.Campaign.WorldSim
             ModelPoolKey.Clear();
             AnchorMarkerEntry.Clear();
             AnchorMarkerGenV6.Clear();
+            AnchorMarkerIds.Clear();
+            MarkerRaidState.Clear();
+            MarkerRenderers.Clear();
+            MarkerGroundCache.Clear();
             _terrainRoot = null;
             _poolRoot = null;
             Markers.Clear();
@@ -1506,6 +1562,10 @@ namespace GameLogic.Campaign.WorldSim
             if (_genV6Presenter == null || _genV6Seed != seed || _genV6CoreX != core.X || _genV6CoreY != core.Y ||
                 !string.Equals(_genV6SourceId, sourceId, StringComparison.Ordinal))
             {
+                _genV6GrassStreamer?.Dispose();
+                _genV6GrassStreamer = null;
+                _genV6EcoPropStreamer?.Dispose();
+                _genV6EcoPropStreamer = null;
                 _genV6Presenter?.Dispose();
                 var ctx = GameLogic.Terrain.TerrainV6CampaignBridge.GetOrCreateCampaignContext(state);
                 _genV6Presenter = new GameLogic.Terrain.TerrainV6WorldPresenter(ctx, _genV6Root.transform);
@@ -1515,6 +1575,7 @@ namespace GameLogic.Campaign.WorldSim
                 _genV6SourceId = sourceId;
                 _genV6Logged = false;
                 SyncedObstacleRevBySite.Clear();
+                MarkerGroundCache.Clear();
                 if (_pcgProfile != null)
                 {
                     AttachPcgProfileToGenV6(_pcgProfile);
@@ -1545,6 +1606,26 @@ namespace GameLogic.Campaign.WorldSim
             if (_ambientDust != null)
             {
                 _ambientDust.Follow(new Vector3(focus.X, 0f, focus.Y), _genV6Presenter.Atmosphere.CurrentSnapshot.DaylightFactor01);
+            }
+            Camera activeCam = Camera.main;
+            if (activeCam != null && _genV6Presenter != null && _earthArtPack != null)
+            {
+                if (_genV6GrassStreamer == null)
+                {
+#if UNITY_EDITOR
+                    if (_earthEcoPack == null)
+                    {
+                        _earthEcoPack = UnityEditor.AssetDatabase.LoadAssetAtPath<BinGames.TerrainVisual.GenV6.PlanetEcoPackV6>(
+                            BinGames.TerrainVisual.GenV6.PlanetEcoPackV6.DefaultAssetPath);
+                    }
+#endif
+                    _genV6GrassStreamer = new GameLogic.Terrain.TerrainV6CameraGrassStreamer(_genV6Presenter.Context, _earthArtPack, _earthEcoPack, _genV6Presenter.Renderer.OriginOffset);
+                    _genV6EcoPropStreamer = new GameLogic.Terrain.TerrainV6EcoPropStreamer(_genV6Presenter.Context, _earthArtPack, _earthEcoPack, _genV6Presenter.Renderer.OriginOffset);
+                }
+                Vector3 focusWorld = new Vector3(focus.X, 0f, focus.Y);
+                Vector3 viewOrigin = _root != null ? _root.transform.position : Vector3.zero;
+                _genV6EcoPropStreamer?.UpdateWindow(activeCam, focusWorld, radius, viewOrigin, buildAllImmediate: !Application.isPlaying, submitImmediate: true);
+                _genV6GrassStreamer?.UpdateForCamera(activeCam, focusWorld, viewOrigin, buildAllImmediate: !Application.isPlaying, submitImmediate: true);
             }
 
             // 仅在正式 GenV6 地形源战役中同步废墟整块印章与独立巨岩碰撞圆，严禁向传统 v1~v5（worldgen）战役注入未入存档的表现层碰撞圆；

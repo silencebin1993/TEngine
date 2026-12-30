@@ -1,3 +1,4 @@
+using BinGames.Sim.TerrainEcologyKit;
 using Unity.Burst;
 using Unity.Collections;
 using Unity.Jobs;
@@ -75,16 +76,26 @@ namespace BinGames.Sim.TerrainGenV6
             var padZones = new NativeList<int>(16, Allocator.Temp);
             var arenaZones = new NativeList<int>(4, Allocator.Temp);
             var lakeZones = new NativeList<int>(4, Allocator.Temp);
+            var ruralRoadZones = new NativeList<int>(12, Allocator.Temp);
+            var wideRoadZones = new NativeList<int>(8, Allocator.Temp);
 
             for (int k = 0; k < localZones.Length; k++)
             {
                 int zi = localZones[k];
-                switch (Zones[zi].Kind)
+                MacroZoneV6 z = Zones[zi];
+                switch (z.Kind)
                 {
                     case MacroZoneKind.RuinTownBounds: townZones.Add(zi); break;
                     case MacroZoneKind.LandmarkPad: padZones.Add(zi); break;
                     case MacroZoneKind.ArenaSite: arenaZones.Add(zi); break;
                     case MacroZoneKind.LakeBasin: lakeZones.Add(zi); break;
+                    case MacroZoneKind.RoadCorridor:
+                        if (z.Radius <= 2) ruralRoadZones.Add(zi);
+                        else wideRoadZones.Add(zi);
+                        break;
+                    case MacroZoneKind.FlattenCorridor:
+                        wideRoadZones.Add(zi);
+                        break;
                 }
             }
 
@@ -109,8 +120,10 @@ namespace BinGames.Sim.TerrainGenV6
             }
 
             NativeArray<int> sortedArr = localZones.AsArray();
+            TerrainEcologyParamsBlittable eco = TerrainEcologySharedParams.Get();
+            bool anyTreeEligibleBiome = false;
 
-            // ── Pass S1: 批量求值唯一真源连续高度场与连续生态权重 ──
+            // ── Pass S1: 批量求值唯一真源连续高度场与连续生态权重（单次外提 eco 零拷贝透传） ──
             for (int ly = 0; ly < W; ly++)
             {
                 float wz = (minWy + ly) + 0.5f;
@@ -128,6 +141,7 @@ namespace BinGames.Sim.TerrainGenV6
                         in Zones,
                         in sortedArr,
                         in RuntimeOverrides,
+                        in eco,
                         wx,
                         wz,
                         out float er,
@@ -136,7 +150,7 @@ namespace BinGames.Sim.TerrainGenV6
                         out float padMask,
                         out byte bId,
                         out byte haz,
-                        out _,
+                        out byte isOc,
                         out float jW,
                         out float mW,
                         out _);
@@ -149,6 +163,12 @@ namespace BinGames.Sim.TerrainGenV6
                     hazard[idx] = haz;
                     jungleWs[idx] = jW;
                     meadowWs[idx] = mW;
+                    if (!anyTreeEligibleBiome && isOc == 0 &&
+                        (bId == BiomeIdV6.TemperateValley || bId == BiomeIdV6.ReturnValley ||
+                         bId == BiomeIdV6.OvergrownJungle || mW > 0.05f || jW > 0.05f))
+                    {
+                        anyTreeEligibleBiome = true;
+                    }
                 }
             }
 
@@ -634,8 +654,65 @@ namespace BinGames.Sim.TerrainGenV6
                 }
             }
 
-            // ── Pass U2.5: 对纯视觉 featureSofts 做 1 遍对称 3x3 高斯平滑（无矿脉/废墟块零成本直通，跳过全 0 邻域，跨块 100% 逐字节一致）──
+            // ── Pass U2.5: 对纯视觉 featureSofts 做 1 遍对称 3x3 高斯平滑 + 0 显存林下枯叶腐殖通道 (OutBlendPixels34.a) ──
             const int Ctrl = TerrainV6Const.ControlSize; // 34
+            var chunkTrees = new NativeList<EcoTreeInstance>(32, Allocator.Temp);
+            float driplineExpand = math.clamp(math.max(1.24f, eco.CanopyDriplineExpand), 0.90f, 1.50f);
+            if (anyTreeEligibleBiome && eco.CopseDensityScale > 0.001f)
+            {
+                // 精确最大冠幅外径（最大老橡 4.65*1.41*driplineExpand），零视觉变化缩小搜寻外框
+                float treeSearchPad = math.clamp(6.6f * driplineExpand, 8.2f, 10.0f);
+                TerrainV6EcologySampler.CollectDeterministicTreesForRegion(
+                    in Planet,
+                    PlanetSeed,
+                    HasOceanZone,
+                    in OceanZone,
+                    in Zones,
+                    in BucketRanges,
+                    in BucketZoneIndices,
+                    in RuntimeOverrides,
+                    in eco,
+                    minWx + (IntHalo - 1),
+                    minWy + (IntHalo - 1),
+                    minWx + (IntHalo - 1) + Ctrl,
+                    minWy + (IntHalo - 1) + Ctrl,
+                    treeSearchPad,
+                    ref chunkTrees);
+            }
+            bool hasChunkTrees = chunkTrees.Length > 0;
+            NativeArray<EcoTreeInstance> chunkTreeArr = chunkTrees.AsArray();
+
+            // 预计算紧致树冠世界 AABB 与乡野路世界 AABB，内层 34x34 像素循环 100% 逐比特等价早退
+            float treeMinX = float.MaxValue, treeMaxX = float.MinValue;
+            float treeMinZ = float.MaxValue, treeMaxZ = float.MinValue;
+            if (hasChunkTrees)
+            {
+                for (int ti = 0; ti < chunkTreeArr.Length; ti++)
+                {
+                    EcoTreeInstance tr = chunkTreeArr[ti];
+                    float reach = math.max(2.0f, tr.CanopyRadiusM * driplineExpand + 0.1f);
+                    treeMinX = math.min(treeMinX, tr.PosXZ.x - reach);
+                    treeMaxX = math.max(treeMaxX, tr.PosXZ.x + reach);
+                    treeMinZ = math.min(treeMinZ, tr.PosXZ.y - reach);
+                    treeMaxZ = math.max(treeMaxZ, tr.PosXZ.y + reach);
+                }
+            }
+
+            bool hasRuralRoads = ruralRoadZones.Length > 0;
+            float ruralMinX = float.MaxValue, ruralMaxX = float.MinValue;
+            float ruralMinZ = float.MaxValue, ruralMaxZ = float.MinValue;
+            if (hasRuralRoads)
+            {
+                for (int ri = 0; ri < ruralRoadZones.Length; ri++)
+                {
+                    MacroZoneV6 rz = Zones[ruralRoadZones[ri]];
+                    ruralMinX = math.min(ruralMinX, math.min(rz.Ax, rz.Bx) - 3.0f);
+                    ruralMaxX = math.max(ruralMaxX, math.max(rz.Ax, rz.Bx) + 3.0f);
+                    ruralMinZ = math.min(ruralMinZ, math.min(rz.Ay, rz.By) - 3.0f);
+                    ruralMaxZ = math.max(ruralMaxZ, math.max(rz.Ay, rz.By) + 3.0f);
+                }
+            }
+
             if (anyFeatureSoft)
             {
                 var smoothFeat = new NativeArray<float>(N, Allocator.Temp);
@@ -656,9 +733,13 @@ namespace BinGames.Sim.TerrainGenV6
                 for (int cy = 0; cy < Ctrl; cy++)
                 {
                     int wy = cy + (IntHalo - 1); // [4..37]
+                    float wzF = (minWy + wy) + 0.5f;
+                    bool treeZHit = hasChunkTrees && wzF >= treeMinZ && wzF <= treeMaxZ;
+                    bool ruralZHit = hasRuralRoads && wzF >= ruralMinZ && wzF <= ruralMaxZ;
                     for (int cx = 0; cx < Ctrl; cx++)
                     {
                         int wx = cx + (IntHalo - 1); // [4..37]
+                        float wxF = (minWx + wx) + 0.5f;
                         int wIdx = wy * W + wx;
                         int cIdx = cy * Ctrl + cx;
 
@@ -680,11 +761,29 @@ namespace BinGames.Sim.TerrainGenV6
                             (byte)(haz2 | (tac4 << 4)),
                             255);
 
+                        byte smoothByte = (byte)math.clamp((int)math.round(smoothFeat[wIdx] * 255.0f), 0, 255);
+                        bool nearSoftFeat = smoothByte > 0 && HasSoftFeatureIn3x3(code, wx, wy, W);
+                        byte alphaByte = nearSoftFeat ? smoothByte : (byte)0;
+                        if (treeZHit && wxF >= treeMinX && wxF <= treeMaxX &&
+                            !IsSoftFeatureCode(c) && c != TerrainCodeV6.Water && c != TerrainCodeV6.DeepWater)
+                        {
+                            TerrainEcologyField.EvaluateCrownCoverAndUnderstory(
+                                new float2(wxF, wzF), in chunkTreeArr, in eco,
+                                out float crownCover01, out _, out _, out _, out _);
+                            byte crownByte = (byte)math.clamp((int)math.round(crownCover01 * 255.0f), 0, 255);
+                            alphaByte = nearSoftFeat ? (byte)math.max((int)alphaByte, (int)crownByte) : crownByte;
+                        }
+
+                        float rawRoadM = roadMasks[wIdx];
+                        float visualRoadR = (ruralZHit && rawRoadM > 0.002f && wxF >= ruralMinX && wxF <= ruralMaxX)
+                            ? ComputeVisualRoadRamp(rawRoadM, wxF, wzF, in Zones, in ruralRoadZones, in wideRoadZones, in townZones)
+                            : rawRoadM;
+
                         OutBlendPixels34[cIdx] = new Color32(
-                            (byte)math.clamp((int)math.round(roadMasks[wIdx] * 255.0f), 0, 255),
+                            (byte)math.clamp((int)math.round(visualRoadR * 255.0f), 0, 255),
                             (byte)math.clamp((int)math.round(jungleWs[wIdx] * 255.0f), 0, 255),
                             (byte)math.clamp((int)math.round(meadowWs[wIdx] * 255.0f), 0, 255),
-                            (byte)math.clamp((int)math.round(smoothFeat[wIdx] * 255.0f), 0, 255));
+                            alphaByte);
                     }
                 }
                 smoothFeat.Dispose();
@@ -694,9 +793,13 @@ namespace BinGames.Sim.TerrainGenV6
                 for (int cy = 0; cy < Ctrl; cy++)
                 {
                     int wy = cy + (IntHalo - 1);
+                    float wzF = (minWy + wy) + 0.5f;
+                    bool treeZHit = hasChunkTrees && wzF >= treeMinZ && wzF <= treeMaxZ;
+                    bool ruralZHit = hasRuralRoads && wzF >= ruralMinZ && wzF <= ruralMaxZ;
                     for (int cx = 0; cx < Ctrl; cx++)
                     {
                         int wx = cx + (IntHalo - 1);
+                        float wxF = (minWx + wx) + 0.5f;
                         int wIdx = wy * W + wx;
                         int cIdx = cy * Ctrl + cx;
 
@@ -718,14 +821,30 @@ namespace BinGames.Sim.TerrainGenV6
                             (byte)(haz2 | (tac4 << 4)),
                             255);
 
+                        byte alphaByte = 0;
+                        if (treeZHit && wxF >= treeMinX && wxF <= treeMaxX &&
+                            c != TerrainCodeV6.Water && c != TerrainCodeV6.DeepWater)
+                        {
+                            TerrainEcologyField.EvaluateCrownCoverAndUnderstory(
+                                new float2(wxF, wzF), in chunkTreeArr, in eco,
+                                out float crownCover01, out _, out _, out _, out _);
+                            alphaByte = (byte)math.clamp((int)math.round(crownCover01 * 255.0f), 0, 255);
+                        }
+
+                        float rawRoadM = roadMasks[wIdx];
+                        float visualRoadR = (ruralZHit && rawRoadM > 0.002f && wxF >= ruralMinX && wxF <= ruralMaxX)
+                            ? ComputeVisualRoadRamp(rawRoadM, wxF, wzF, in Zones, in ruralRoadZones, in wideRoadZones, in townZones)
+                            : rawRoadM;
+
                         OutBlendPixels34[cIdx] = new Color32(
-                            (byte)math.clamp((int)math.round(roadMasks[wIdx] * 255.0f), 0, 255),
+                            (byte)math.clamp((int)math.round(visualRoadR * 255.0f), 0, 255),
                             (byte)math.clamp((int)math.round(jungleWs[wIdx] * 255.0f), 0, 255),
                             (byte)math.clamp((int)math.round(meadowWs[wIdx] * 255.0f), 0, 255),
-                            0);
+                            alphaByte);
                     }
                 }
             }
+            chunkTrees.Dispose();
 
             heights.Dispose();
             roadMasks.Dispose();
@@ -747,7 +866,81 @@ namespace BinGames.Sim.TerrainGenV6
             padZones.Dispose();
             arenaZones.Dispose();
             lakeZones.Dispose();
+            ruralRoadZones.Dispose();
+            wideRoadZones.Dispose();
             biomeLut.Dispose();
+        }
+
+        /// <summary>
+        /// ECO-R11 乡野双道车辙线性距离坡道编码：仅在视觉 BlendTex.r 输出 saturate(1 - d / 2.40m)，
+        /// 供地表 Shader 精确反算距路中线距离 estDistToCenterM = (1 - r) * 2.40m（0m=中央草脊，±0.75m=双车辙，2.40m=草坡）；
+        /// 城镇街网、主干宽路与逻辑 TerrainCodeV6.Road 保持 100% 原样不变。
+        /// </summary>
+        private static float ComputeVisualRoadRamp(
+            float rawRoadMask,
+            float wx,
+            float wz,
+            in NativeArray<MacroZoneV6> zones,
+            in NativeList<int> ruralRoadZones,
+            in NativeList<int> wideRoadZones,
+            in NativeList<int> townZones)
+        {
+            if (rawRoadMask <= 0.002f || ruralRoadZones.Length == 0)
+            {
+                return rawRoadMask;
+            }
+
+            // 城镇内部街道保持原平顶掩码，不套乡野双车辙
+            for (int k = 0; k < townZones.Length; k++)
+            {
+                MacroZoneV6 tz = zones[townZones[k]];
+                float dx = wx - tz.Ax;
+                float dz = wz - tz.Ay;
+                float guardR = tz.Radius + 2.5f;
+                if (dx * dx + dz * dz <= guardR * guardR)
+                {
+                    return rawRoadMask;
+                }
+            }
+
+            // 若邻近主干宽路或平整廊道，保持主干路原掩码
+            for (int k = 0; k < wideRoadZones.Length; k++)
+            {
+                MacroZoneV6 wzZone = zones[wideRoadZones[k]];
+                float halfW = math.max(2.5f, (float)wzZone.Radius);
+                if (DistToSegment2D(wx, wz, wzZone.Ax, wzZone.Ay, wzZone.Bx, wzZone.By) <= halfW + 1.85f)
+                {
+                    return rawRoadMask;
+                }
+            }
+
+            float bestRuralDist = 1e6f;
+            for (int k = 0; k < ruralRoadZones.Length; k++)
+            {
+                MacroZoneV6 rz = zones[ruralRoadZones[k]];
+                float d = DistToSegment2D(wx, wz, rz.Ax, rz.Ay, rz.Bx, rz.By);
+                if (d < bestRuralDist)
+                {
+                    bestRuralDist = d;
+                }
+            }
+
+            return bestRuralDist <= 2.95f ? math.saturate(1.0f - bestRuralDist * (1.0f / 2.40f)) : rawRoadMask;
+        }
+
+        private static float DistToSegment2D(float px, float pz, float ax, float az, float bx, float bz)
+        {
+            float abx = bx - ax;
+            float abz = bz - az;
+            float lenSq = abx * abx + abz * abz;
+            if (lenSq <= 1e-6f)
+            {
+                return math.length(new float2(px - ax, pz - az));
+            }
+            float t = math.saturate(((px - ax) * abx + (pz - az) * abz) / lenSq);
+            float cx = ax + abx * t;
+            float cz = az + abz * t;
+            return math.length(new float2(px - cx, pz - cz));
         }
 
         private static byte EncodeHeightLow5(float hMeters)
@@ -764,6 +957,23 @@ namespace BinGames.Sim.TerrainGenV6
 
         private static bool IsPureWater(byte c) =>
             c == TerrainCodeV6.Water || c == TerrainCodeV6.DeepWater;
+
+        private static bool IsSoftFeatureCode(byte c) =>
+            c == TerrainCodeV6.OreMetal || c == TerrainCodeV6.OreRare ||
+            c == TerrainCodeV6.Oil || c == TerrainCodeV6.Ruin;
+
+        private static bool HasSoftFeatureIn3x3(NativeArray<byte> code, int x, int y, int w)
+        {
+            for (int dy = -1; dy <= 1; dy++)
+            {
+                int r = (y + dy) * w;
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    if (IsSoftFeatureCode(code[r + x + dx])) return true;
+                }
+            }
+            return false;
+        }
 
         private static bool IsWaterLike(byte c) =>
             c == TerrainCodeV6.Water || c == TerrainCodeV6.DeepWater || c == TerrainCodeV6.Coast;
