@@ -37,6 +37,20 @@ namespace GameLogic.Campaign.Combat
         public EmgMatter MatterRow(int code) => _kernel.MatterRow(code);
         public int WreckCount => _kernel.WreckCount;
         public bool TryGetWreck(int index, out EmgWreck wreck) => _kernel.TryGetWreck(index, out wreck);
+        public int DroneCount => _kernel.DroneCount;
+        public bool TryGetDrone(int index, out CombatDrone drone) => _kernel.TryGetDrone(index, out drone);
+
+        /// <summary>只读判定某内核单位是否为出动中的维修无人机（ExtKey &lt;= -DroneKeyBase 且为己方结构单位）。</summary>
+        public bool IsRepairDroneUnit(int unitId)
+        {
+            if (_kernel == null || unitId <= 0 || !_kernel.TryGetUnit(unitId, out CombatUnitView v))
+            {
+                return false;
+            }
+            return v.ExtKey <= -CombatSite.DroneKeyBase
+                   && v.Kind == CombatUnitKind.Structure
+                   && v.Faction == CombatFaction.Player;
+        }
 
         /// <summary>
         /// 只读查询战斗单位当前是否已绑定表现 Transform（零 GC，不改模拟）：
@@ -71,6 +85,11 @@ namespace GameLogic.Campaign.Combat
                 }
 
                 if (PresentationCombatBridge.TryGetRegisteredRaidView(unitId, out view))
+                {
+                    return true;
+                }
+
+                if (PresentationCombatBridge.TryGetRegisteredDroneView(unitId, out view))
                 {
                     return true;
                 }
@@ -121,6 +140,7 @@ namespace GameLogic.Campaign.Combat
         private static readonly Dictionary<string, Transform> EnemyViewsByInstanceId = new Dictionary<string, Transform>(32, StringComparer.Ordinal);
         private static readonly Dictionary<string, string> EnemyTypesByInstanceId = new Dictionary<string, string>(32, StringComparer.Ordinal);
         private static readonly Dictionary<int, Transform> RaidViewsByUnit = new Dictionary<int, Transform>(32);
+        private static readonly Dictionary<int, Transform> DroneViewsByUnit = new Dictionary<int, Transform>(16);
 
         public static void RegisterTurretView(int unitId, Transform view)
         {
@@ -206,6 +226,30 @@ namespace GameLogic.Campaign.Combat
         public static bool TryGetRegisteredRaidView(int unitId, out Transform view)
         {
             if (unitId > 0 && RaidViewsByUnit.TryGetValue(unitId, out view) && view != null)
+            {
+                return true;
+            }
+            view = null;
+            return false;
+        }
+
+        public static void RegisterDroneView(int unitId, Transform view)
+        {
+            if (unitId <= 0 || view == null) return;
+            DroneViewsByUnit[unitId] = view;
+        }
+
+        public static void UnregisterDroneView(int unitId)
+        {
+            if (unitId <= 0) return;
+            DroneViewsByUnit.Remove(unitId);
+        }
+
+        public static void ClearDroneViews() => DroneViewsByUnit.Clear();
+
+        public static bool TryGetRegisteredDroneView(int unitId, out Transform view)
+        {
+            if (unitId > 0 && DroneViewsByUnit.TryGetValue(unitId, out view) && view != null)
             {
                 return true;
             }

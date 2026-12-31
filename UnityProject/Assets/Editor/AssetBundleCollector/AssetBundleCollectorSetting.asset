@@ -90,6 +90,22 @@ MonoBehaviour:
         FilterRuleName: CollectAll
         AssetTags: 
         UserData: 
+      - CollectPath: Assets/GameRes/Art/ThirdParty/DAVFX/Realistic 6D Lighting Explosions/URP/Prefabs
+        CollectorGUID: 724b2a3c32d038347b8e180f346bbc9e
+        CollectorType: 0
+        AddressRuleName: AddressByFileName
+        PackRuleName: PackDirectory
+        FilterRuleName: CollectAll
+        AssetTags: 
+        UserData: 
+      - CollectPath: Assets/GameRes/Art/ThirdParty/Piloto Studio/Super Realistic FX Bundle 02/Realistic Gunslinger
+        CollectorGUID: 94adb43970e066047b120bbe144e50e7
+        CollectorType: 0
+        AddressRuleName: AddressByFileName
+        PackRuleName: PackDirectory
+        FilterRuleName: CollectAll
+        AssetTags: 
+        UserData: 
     - GroupName: Fonts
       GroupDesc: 
       AssetTags: 

@@ -36,6 +36,8 @@ namespace GameLogic.View.Presentation.Combat
         private CombatFormRenderer _renderer;
         private int _lastRevision = int.MinValue;
         private int _lastProjRevision = int.MinValue;
+        private bool _lastUnitsGenV6Active;
+        private bool _lastProjGenV6Active;
         private int _cachedProjCount = -1;
         private readonly Dictionary<int, float> _prevHealth = new Dictionary<int, float>(256);
         private readonly Dictionary<int, FormInstance> _prevAlive = new Dictionary<int, FormInstance>(256);
@@ -77,6 +79,7 @@ namespace GameLogic.View.Presentation.Combat
             CombatRenderer.PresentationHideUnits = false;
             CombatRenderer.PresentationHideProjectiles = false;
             RaidEnemyArtPresenter.Clear();
+            DroneArtPresenter.Clear();
             CombatVfxTracker.Reset();
             _prevHealth.Clear();
             _prevAlive.Clear();
@@ -107,22 +110,31 @@ namespace GameLogic.View.Presentation.Combat
             if (_renderer == null || !frame.InWorld)
             {
                 RaidEnemyArtPresenter.Clear();
+                DroneArtPresenter.Clear();
                 return;
             }
             if (!PresentationCombatBridge.TryGetObservedCombatView(out ObservedCombatView combat))
             {
                 RaidEnemyArtPresenter.Clear();
+                DroneArtPresenter.Clear();
                 return;
             }
 
+            bool isPlanet = PlanetGroundSampler.IsActiveForSite(combat.SiteId);
+            bool genV6Changed = isPlanet != _lastUnitsGenV6Active;
             bool revisionChanged = combat.Revision != _lastRevision;
             RaidEnemyArtPresenter.Sync(in combat, frame.StepAlpha, frame.Paused, revisionChanged);
+            DroneArtPresenter.Sync(in combat, frame.StepAlpha, frame.Paused, revisionChanged);
 
-            if (revisionChanged)
+            if (revisionChanged || genV6Changed)
             {
                 _lastRevision = combat.Revision;
-                SyncUnitsFromKernel(in combat, frame.GameDt);
-                SyncProjectilesToVfx(in combat, frame.GameDt);
+                _lastUnitsGenV6Active = isPlanet;
+                SyncUnitsFromKernel(in combat, frame.GameDt, isPlanet);
+                if (revisionChanged)
+                {
+                    SyncProjectilesToVfx(in combat, frame.GameDt, isPlanet);
+                }
             }
 
             if (!frame.Paused)
@@ -134,7 +146,7 @@ namespace GameLogic.View.Presentation.Combat
             {
                 GeometryUtility.CalculateFrustumPlanes(frame.Camera, _frustumPlanes);
                 DrawUnits(in combat, frame.Camera);
-                DrawProjectiles(in combat, frame.Camera, frame.StepAlpha, frame.Paused);
+                DrawProjectiles(in combat, frame.Camera, frame.StepAlpha, frame.Paused, isPlanet);
             }
         }
 
@@ -142,6 +154,7 @@ namespace GameLogic.View.Presentation.Combat
         {
             _renderer?.Clear();
             RaidEnemyArtPresenter.Clear();
+            DroneArtPresenter.Clear();
             CombatVfxTracker.Reset();
             _prevHealth.Clear();
             _prevAlive.Clear();
@@ -150,13 +163,15 @@ namespace GameLogic.View.Presentation.Combat
             _toRemove.Clear();
             _lastRevision = int.MinValue;
             _lastProjRevision = int.MinValue;
+            _lastUnitsGenV6Active = false;
+            _lastProjGenV6Active = false;
             _cachedProjCount = -1;
             _allyMat = null;
             _enemyMat = null;
             ReleaseProjMaterial();
         }
 
-        private void SyncUnitsFromKernel(in ObservedCombatView combat, float dt)
+        private void SyncUnitsFromKernel(in ObservedCombatView combat, float dt, bool isPlanet)
         {
             _renderer.BeginFrame();
             _seenAlive.Clear();
@@ -175,14 +190,16 @@ namespace GameLogic.View.Presentation.Combat
                 float yaw = math.lengthsq(v.Facing) > 1e-4f
                     ? math.atan2(v.Facing.x, v.Facing.y)
                     : math.atan2((float)(v.Position.x - v.PrevPosition.x), (float)(v.Position.y - v.PrevPosition.y));
+                float gy = isPlanet ? PlanetGroundSampler.SampleY((float)v.Position.x, (float)v.Position.y, true) : 0f;
+                float prevGy = isPlanet ? PlanetGroundSampler.SampleY((float)v.PrevPosition.x, (float)v.PrevPosition.y, true) : 0f;
 
                 var inst = new FormInstance
                 {
                     UnitId = v.Id,
                     FormId = MapUnitToFormId(in v),
                     Faction = (int)v.Faction,
-                    Position = new float3((float)v.Position.x, 0.25f, (float)v.Position.y),
-                    PrevPosition = new float3((float)v.PrevPosition.x, 0.25f, (float)v.PrevPosition.y),
+                    Position = new float3((float)v.Position.x, gy + 0.25f, (float)v.Position.y),
+                    PrevPosition = new float3((float)v.PrevPosition.x, prevGy + 0.25f, (float)v.PrevPosition.y),
                     YawRad = _prevAlive.TryGetValue(v.Id, out FormInstance old) ? old.YawRad : yaw,
                     TargetYawRad = yaw,
                     Scale = 1f,
@@ -227,7 +244,7 @@ namespace GameLogic.View.Presentation.Combat
             }
         }
 
-        private void SyncProjectilesToVfx(in ObservedCombatView combat, float dt)
+        private void SyncProjectilesToVfx(in ObservedCombatView combat, float dt, bool isPlanet)
         {
             CombatVfxTracker.BeginStep(dt);
             _projOwnerMap.Clear();
@@ -242,10 +259,12 @@ namespace GameLogic.View.Presentation.Combat
                 {
                     _projOwnerMap[p.Id] = p.Owner;
                 }
+                float gy = isPlanet ? PlanetGroundSampler.SampleY((float)p.Pos.x, (float)p.Pos.y, true) : 0f;
+                float prevGy = isPlanet ? PlanetGroundSampler.SampleY((float)p.Prev.x, (float)p.Prev.y, true) : 0f;
                 CombatVfxTracker.ObserveProjectile(
                     p.Id,
-                    new float3((float)p.Prev.x, 0.6f, (float)p.Prev.y),
-                    new float3((float)p.Pos.x, 0.6f, (float)p.Pos.y),
+                    new float3((float)p.Prev.x, prevGy + 0.6f, (float)p.Prev.y),
+                    new float3((float)p.Pos.x, gy + 0.6f, (float)p.Pos.y),
                     p.Damage,
                     p.Radius,
                     p.Life);
@@ -262,6 +281,7 @@ namespace GameLogic.View.Presentation.Combat
                 {
                     if (TryResolveMuzzleWorldPosition(in combat, ev.EntityId, pos, out Vector3 muzzlePos))
                     {
+                        // 真实 3D 挂点已含世界 Y（含地形高度），不重复叠加 gy
                         pos = muzzlePos;
                     }
                     VfxPool.Spawn(3, VfxPriority.P2_Combat, pos, 0.55f + (int)ev.Tier * 0.2f, 0.16f, flashReduced);
@@ -280,9 +300,10 @@ namespace GameLogic.View.Presentation.Combat
 
         private static bool IsDressedUnit(in ObservedCombatView combat, int unitId)
         {
-            return combat.TryGetBoundView(unitId, out Transform view)
-                   && view != null
-                   && PresentationArt.HasActiveVisual(view.gameObject);
+            return DroneArtPresenter.IsDressedUnit(unitId)
+                   || (combat.TryGetBoundView(unitId, out Transform view)
+                       && view != null
+                       && PresentationArt.HasActiveVisual(view.gameObject));
         }
 
         private bool TryResolveMuzzleWorldPosition(in ObservedCombatView combat, int projId, Vector3 fallbackPos, out Vector3 muzzlePos)
@@ -470,13 +491,13 @@ namespace GameLogic.View.Presentation.Combat
             }
         }
 
-        private void DrawProjectiles(in ObservedCombatView combat, Camera cam, float alpha, bool paused)
+        private void DrawProjectiles(in ObservedCombatView combat, Camera cam, float alpha, bool paused, bool isPlanet)
         {
             if (_projMesh == null) return;
             EnsureMaterials();
 
             int drawn;
-            if (paused && _cachedProjCount >= 0 && _lastProjRevision == combat.Revision)
+            if (paused && _cachedProjCount >= 0 && _lastProjRevision == combat.Revision && _lastProjGenV6Active == isPlanet)
             {
                 drawn = _cachedProjCount;
             }
@@ -486,6 +507,7 @@ namespace GameLogic.View.Presentation.Combat
                 if (pc <= 0)
                 {
                     _lastProjRevision = combat.Revision;
+                    _lastProjGenV6Active = isPlanet;
                     _cachedProjCount = 0;
                     return;
                 }
@@ -495,13 +517,15 @@ namespace GameLogic.View.Presentation.Combat
                 {
                     if (!combat.TryGetProjectile(i, out CombatProjectile p)) continue;
                     float2 pos = math.lerp(new float2((float)p.Prev.x, (float)p.Prev.y), new float2((float)p.Pos.x, (float)p.Pos.y), a);
-                    var worldPos = new Vector3(pos.x, 0.65f, pos.y);
+                    float gy = isPlanet ? PlanetGroundSampler.SampleY(pos.x, pos.y, true) : 0f;
+                    var worldPos = new Vector3(pos.x, gy + 0.65f, pos.y);
                     if (!IsSphereVisible(worldPos, 1.5f)) continue;
                     float yaw = math.lengthsq(p.Vel) > 1e-4f ? math.atan2(p.Vel.x, p.Vel.y) : 0f;
                     float len = Mathf.Clamp(0.28f + math.length(p.Vel) * 0.025f, 0.28f, 1.1f);
                     _projMatrices[drawn++] = Matrix4x4.TRS(worldPos, Quaternion.Euler(0f, yaw * Mathf.Rad2Deg, 0f), new Vector3(0.14f, 0.14f, len));
                 }
                 _lastProjRevision = combat.Revision;
+                _lastProjGenV6Active = isPlanet;
                 _cachedProjCount = drawn;
             }
 

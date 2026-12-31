@@ -6,6 +6,7 @@ using GameLogic.Campaign.Economy;
 using GameLogic.Campaign.Grid;
 using GameLogic.Campaign.Regions;
 using GameLogic.UI.Kit;
+using GameLogic.View.Presentation.Art;
 using UnityEngine;
 
 namespace GameLogic.View
@@ -54,7 +55,8 @@ namespace GameLogic.View
 
         private static void SyncBeams(CampaignState state)
         {
-            int key = HashCode.Combine(RepairDroneService.Revision, 17);
+            bool genV6 = PlanetGroundSampler.IsActiveForObserved();
+            int key = HashCode.Combine(RepairDroneService.Revision, 17, genV6);
             if (key == _beamKey)
             {
                 return;
@@ -69,11 +71,15 @@ namespace GameLogic.View
                     continue;
                 }
                 LineRenderer lr = Line(Beams, used++, "RepairBeam", false);
-                lr.widthMultiplier = 0.12f;
+                lr.widthMultiplier = 1f;
+                lr.startWidth = 0.16f;
+                lr.endWidth = 0.08f;
                 lr.sharedMaterial = ViewMaterials.Get("Sprites/Default", new Color(0.4f, 1f, 0.55f, 0.85f));
                 lr.positionCount = 2;
-                lr.SetPosition(0, BinGames.Sim.ViewOrigin.ToView(new Vector3(pos.x, 1.2f, pos.y)));
-                lr.SetPosition(1, BinGames.Sim.ViewOrigin.ToView(new Vector3(target.x, Height, target.y)));
+                float startY = PlanetGroundSampler.SampleY(pos.x, pos.y, true) + 1.45f;
+                float endY = PlanetGroundSampler.SampleY(target.x, target.y, true) + 0.6f;
+                lr.SetPosition(0, BinGames.Sim.ViewOrigin.ToView(new Vector3(pos.x, startY, pos.y)));
+                lr.SetPosition(1, BinGames.Sim.ViewOrigin.ToView(new Vector3(target.x, endY, target.y)));
                 lr.enabled = true;
             }
             for (int i = used; i < Beams.Count; i++)
@@ -86,8 +92,9 @@ namespace GameLogic.View
         private static void SyncZones(CampaignState state, HomeValleyBuildMode mode)
         {
             bool buildOpen = mode != null && mode.IsOpen;
+            bool genV6 = PlanetGroundSampler.IsActiveForObserved();
             int editing = RulesPanelUIToolkit.IsOpen && RulesPanelUIToolkit.Instance != null ? RulesPanelUIToolkit.Instance.SelectedSerial : 0;
-            int key = HashCode.Combine(StandingRuleService.Revision, buildOpen, editing, mode != null ? mode.ZoneRuleSerial : 0);
+            int key = HashCode.Combine(StandingRuleService.Revision, buildOpen, editing, mode != null ? mode.ZoneRuleSerial : 0, genV6);
             if (key == _zoneKey)
             {
                 return;
@@ -113,10 +120,10 @@ namespace GameLogic.View
                     lr.sharedMaterial = ViewMaterials.Get("Sprites/Default", z.Enabled ? new Color(0.35f, 0.9f, 0.45f, 0.85f) : new Color(0.6f, 0.6f, 0.62f, 0.6f));
                     lr.positionCount = 4;
                     float x0 = z.X0 - 0.5f, x1 = z.X1 + 0.5f, y0 = z.Y0 - 0.5f, y1 = z.Y1 + 0.5f;
-                    lr.SetPosition(0, BinGames.Sim.ViewOrigin.ToView(new Vector3(x0, Height, y0)));
-                    lr.SetPosition(1, BinGames.Sim.ViewOrigin.ToView(new Vector3(x1, Height, y0)));
-                    lr.SetPosition(2, BinGames.Sim.ViewOrigin.ToView(new Vector3(x1, Height, y1)));
-                    lr.SetPosition(3, BinGames.Sim.ViewOrigin.ToView(new Vector3(x0, Height, y1)));
+                    lr.SetPosition(0, BinGames.Sim.ViewOrigin.ToView(new Vector3(x0, PlanetGroundSampler.SampleY(x0, y0, true) + Height, y0)));
+                    lr.SetPosition(1, BinGames.Sim.ViewOrigin.ToView(new Vector3(x1, PlanetGroundSampler.SampleY(x1, y0, true) + Height, y0)));
+                    lr.SetPosition(2, BinGames.Sim.ViewOrigin.ToView(new Vector3(x1, PlanetGroundSampler.SampleY(x1, y1, true) + Height, y1)));
+                    lr.SetPosition(3, BinGames.Sim.ViewOrigin.ToView(new Vector3(x0, PlanetGroundSampler.SampleY(x0, y1, true) + Height, y1)));
                     lr.enabled = true;
                     on += z.Enabled ? 1 : 0;
                 }
@@ -134,19 +141,20 @@ namespace GameLogic.View
             Vector2 center = default;
             bool show = false;
             int key = 0;
+            bool genV6 = PlanetGroundSampler.IsActiveForObserved();
             string type = mode != null && mode.IsOpen && mode.HasHover ? mode.SelectedTypeId : null;
             if (type == RepairDroneCatalog.StationTypeId && GridContent.TryGetBuilding(type, out GameConfig.fg.BuildingGrid g))
             {
                 center = GridMath.FootprintCenter(mode.HoverCell, g.FootprintW, g.FootprintH, mode.GhostRotation);
                 show = true;
-                key = HashCode.Combine(1, mode.HoverCell.X, mode.HoverCell.Y, mode.GhostRotation);
+                key = HashCode.Combine(1, mode.HoverCell.X, mode.HoverCell.Y, mode.GhostRotation, genV6);
             }
             else if (ProductionPanelUIToolkit.IsOpen && ProductionPanelUIToolkit.BuildingId is string id
                      && HomeGridService.FindBuilding(state, id) is BuildingRecord b && RepairDroneService.IsStation(b))
             {
                 center = b.Position;
                 show = true;
-                key = HashCode.Combine(2, id, b.GridX, b.GridY);
+                key = HashCode.Combine(2, id, b.GridX, b.GridY, genV6);
             }
             if (!show)
             {
@@ -173,7 +181,10 @@ namespace GameLogic.View
                 for (int i = 0; i < n; i++)
                 {
                     float a = i * Mathf.PI * 2f / n;
-                    _range.SetPosition(i, BinGames.Sim.ViewOrigin.ToView(new Vector3(center.x + Mathf.Cos(a) * radius, Height, center.y + Mathf.Sin(a) * radius)));
+                    float vx = center.x + Mathf.Cos(a) * radius;
+                    float vz = center.y + Mathf.Sin(a) * radius;
+                    float vy = PlanetGroundSampler.SampleY(vx, vz, true) + Height;
+                    _range.SetPosition(i, BinGames.Sim.ViewOrigin.ToView(new Vector3(vx, vy, vz)));
                 }
             }
             _range.enabled = true;

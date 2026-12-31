@@ -12,24 +12,27 @@ using UnityEngine.Rendering;
 namespace GameLogic.View.Presentation.Art
 {
     /// <summary>
-    /// 11 种正式 3D 物流模型（传送带 T1~T3、拐角、分流器、合流器、地下入口/出口、管线、泵、阀门）运行时 GPU 实例化叠层。
+    /// 12 种正式 3D 物流模型（传送带 T1~T3、拐角、分流器、合流器、地下入口/出口、管线、泵、阀门、储罐）运行时 GPU 实例化叠层。
     /// 由 <see cref="PresentationArtModule"/> 生命周期驱动（受 pl.host &amp;&amp; pl.art 控制）。
     /// - 严格通过 <see cref="ArtViewFactory.ActiveSource"/> 加载并维护成对引用计数，禁用/切区/销毁归零；
     /// - 通过 <see cref="ArtMeshParts.TryGetParts"/> 抽取共享 Mesh/PBR 材质/局部矩阵，零材质克隆泄漏；
-    /// - 仅在 BeltKernel.Revision / PipeKernel.Revision 变化时重建 Matrix4x4 桶（稳态零重建、零 GC）；
+    /// - 仅在 BeltKernel.Revision / PipeKernel.Revision 或地形模式（GenV6）变化时重建 Matrix4x4 桶（稳态零重建、零 GC）；
     /// - 每帧按 1023 分批 + 视锥剔除调用 Graphics.RenderMeshInstanced；
-    /// - 全部 8 种传送带模型加载完成前保持 BeltRenderer.SkipCells == false；全部 3 种管线模型加载完成前保持 PipeRenderer.SkipCells == false。
+    /// - 全部 8 种传送带模型加载完成前保持 BeltRenderer.SkipCells == false；全部 4 种管线模型加载完成前保持 PipeRenderer.SkipCells == false。
     /// - 阀门手轮（j_valve_spin）开启时随游戏时间轻转，关闭时垂直锁止。
     /// </summary>
     public sealed class LogisticsArtOverlay
     {
-        public const int KindCount = 11;
+        public const int KindCount = 12;
         public const int BeltKindCount = 8;
         private const int MaxBatchSize = 1023;
         private const string ValveSpinJointName = "j_valve_spin";
         private static readonly Vector3 DefaultValvePivot = new Vector3(0f, 0.4f, 0f);
         private const float ValveSpinDegPerSec = 60f;
         private const float ValveClosedAngleDeg = 90f;
+        // bld_player_tank_base 原始尺寸 2.00m × 1.63m × 2.00m；PipePieceKind.Tank 占 1×1 格，缩放到 0.96 格宽防穿邻格。
+        private const float PipeTankUnitFootprintMeters = 2.0f;
+        private const float PipeTankCellFillRatio = 0.96f;
 
         public enum LogisticsKind
         {
@@ -44,6 +47,7 @@ namespace GameLogic.View.Presentation.Art
             Pipe = 8,
             Pump = 9,
             Valve = 10,
+            PipeTank = 11,
         }
 
         private static readonly string[] ContentIds =
@@ -59,6 +63,7 @@ namespace GameLogic.View.Presentation.Art
             "pipe",            // 8: lgs_player_pipe_base
             "pump",            // 9: lgs_player_pump
             "valve",           // 10: lgs_player_valve
+            "tank",            // 11: bld_player_tank_base
         };
 
         private static readonly Quaternion[] DirRotations =
@@ -96,6 +101,7 @@ namespace GameLogic.View.Presentation.Art
         private PipeRenderer _lastPipeRenderer;
         private int _seenBeltRevision = int.MinValue;
         private int _seenPipeRevision = int.MinValue;
+        private bool _lastGenV6Active;
         private int _loadGeneration;
         private bool _enabled;
         private bool _loadStarted;
@@ -148,6 +154,7 @@ namespace GameLogic.View.Presentation.Art
             _enabled = true;
             _seenBeltRevision = int.MinValue;
             _seenPipeRevision = int.MinValue;
+            _lastGenV6Active = false;
             _seenBeltKernel = null;
             _seenPipeKernel = null;
             _valveSpinAngleDeg = 0f;
@@ -181,6 +188,7 @@ namespace GameLogic.View.Presentation.Art
                 _seenPipeKernel = null;
                 _seenBeltRevision = int.MinValue;
                 _seenPipeRevision = int.MinValue;
+                _lastGenV6Active = false;
                 _valveSpinAngleDeg = 0f;
                 ReleaseAllAssets();
             }
@@ -329,6 +337,15 @@ namespace GameLogic.View.Presentation.Art
                 _valveSpinAngleDeg = Mathf.Repeat(_valveSpinAngleDeg + frame.GameDt * ValveSpinDegPerSec, 360f);
             }
 
+            // 地形起伏模式（GenV6）切换时强制重采全部物流格高程。
+            bool genV6Active = PlanetGroundSampler.IsActiveForObserved();
+            if (genV6Active != _lastGenV6Active)
+            {
+                _lastGenV6Active = genV6Active;
+                _seenBeltRevision = int.MinValue;
+                _seenPipeRevision = int.MinValue;
+            }
+
             // 1) 同步传送带桶（仅在 Revision 或内核实例变化时重建，稳态零重建）
             BeltKernel beltKernel = BeltNetworkService.IsRunning ? BeltNetworkService.Kernel : null;
             if (beltKernel != null)
@@ -382,6 +399,8 @@ namespace GameLogic.View.Presentation.Art
             {
                 return;
             }
+
+            _lastGenV6Active = PlanetGroundSampler.IsActiveForObserved();
 
             if (beltKernel != null && !beltKernel.IsDisposed)
             {
@@ -449,6 +468,7 @@ namespace GameLogic.View.Presentation.Art
             _seenPipeKernel = null;
             _seenBeltRevision = int.MinValue;
             _seenPipeRevision = int.MinValue;
+            _lastGenV6Active = false;
 
             IArtAssetSource source = _boundSource;
             for (int i = 0; i < KindCount; i++)
@@ -534,6 +554,7 @@ namespace GameLogic.View.Presentation.Art
             }
 
             int emitted = 0;
+            bool sampleGround = PlanetGroundSampler.IsActiveForObserved();
             for (int i = 0; i < n; i++)
             {
                 int3 c = _beltCellScratch[i];
@@ -542,7 +563,10 @@ namespace GameLogic.View.Presentation.Art
                 int dir = c.z & 0xFF;
                 int tier = Mathf.Clamp((c.z >> 8) & 0xFF, 0, 2);
                 var kind = (BeltNodeKind)((c.z >> 16) & 0xFF);
-                var pos = new Vector3(gx * cellSize, 0f, gy * cellSize);
+                float wx = gx * cellSize;
+                float wz = gy * cellSize;
+                float wy = sampleGround ? PlanetGroundSampler.SampleY(wx, wz) : 0f;
+                var pos = new Vector3(wx, wy, wz);
 
                 switch (kind)
                 {
@@ -673,6 +697,9 @@ namespace GameLogic.View.Presentation.Art
 
             int n = Math.Min(count, data.Length);
             int emitted = 0;
+            bool sampleGround = PlanetGroundSampler.IsActiveForObserved();
+            float tankScaleVal = (cellSize * PipeTankCellFillRatio) / PipeTankUnitFootprintMeters;
+            var tankScale = new Vector3(tankScaleVal, tankScaleVal, tankScaleVal);
 
             for (int i = 0; i < n; i++)
             {
@@ -682,7 +709,10 @@ namespace GameLogic.View.Presentation.Art
                 var kind = (PipePieceKind)(kindDir & 7);
                 int mask = Mathf.RoundToInt(it.Aw);
                 int flags = Mathf.RoundToInt(it.Bw);
-                var pos = new Vector3(it.Ax * cellSize, 0f, it.Ay * cellSize);
+                float wx = it.Ax * cellSize;
+                float wz = it.Ay * cellSize;
+                float wy = sampleGround ? PlanetGroundSampler.SampleY(wx, wz) : 0f;
+                var pos = new Vector3(wx, wy, wz);
 
                 bool ns = (mask & (1 | 4)) != 0;
                 bool ew = (mask & (2 | 8)) != 0;
@@ -695,6 +725,12 @@ namespace GameLogic.View.Presentation.Art
                         emitted++;
                         break;
 
+                    case PipePieceKind.Tank:
+                        _buckets[(int)LogisticsKind.PipeTank].Add(
+                            Matrix4x4.TRS(pos, GetKindRotation((int)LogisticsKind.PipeTank, ew && !ns ? 1 : 0), tankScale));
+                        emitted++;
+                        break;
+
                     case PipePieceKind.Valve:
                         _buckets[(int)LogisticsKind.Valve].Add(
                             Matrix4x4.TRS(pos, GetKindRotation((int)LogisticsKind.Valve, dir), Vector3.one));
@@ -703,7 +739,7 @@ namespace GameLogic.View.Presentation.Art
                         break;
 
                     default:
-                        // Pipe（及暂无独立 3D 模型的 Tank/Underground）按连接轴铺直段；十字/T型/弯头叠加双轴保证不断口。
+                        // Pipe（及暂无独立 3D 地下管线口模型的 Underground）按连接轴铺直段；十字/T型/弯头叠加双轴保证不断口。
                         if (ns && ew)
                         {
                             _buckets[(int)LogisticsKind.Pipe].Add(

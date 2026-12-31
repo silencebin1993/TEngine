@@ -61,6 +61,30 @@ namespace GameLogic.View.Presentation.Vfx
         }
     }
 
+    /// <summary>第三方高保真 URP 特效覆写映射条目（DAVFX 6D 爆炸 / Piloto Studio 枪口命中轰炸烟雾等）。</summary>
+    public readonly struct ThirdPartyOverrideSpec
+    {
+        public readonly string BasePrefabName;
+        public readonly string Location;
+        public readonly string AssetPath;
+        public readonly float ScaleMultiplier;
+        public readonly bool ForceNonLooping;
+
+        public ThirdPartyOverrideSpec(
+            string basePrefabName,
+            string location,
+            string assetPath,
+            float scaleMultiplier,
+            bool forceNonLooping)
+        {
+            BasePrefabName = basePrefabName;
+            Location = location;
+            AssetPath = assetPath;
+            ScaleMultiplier = scaleMultiplier;
+            ForceNonLooping = forceNonLooping;
+        }
+    }
+
     /// <summary>
     /// Binding table connecting all 63 formal URP prefabs under Assets/GameRes/Raw/Effects/vfx_*
     /// to FeedbackCueId, reaction/status/signal/warning/weather/carrier/logistics keys, and the
@@ -149,6 +173,20 @@ namespace GameLogic.View.Presentation.Vfx
         private static readonly HashSet<string> InFlightPrefabs =
             new HashSet<string>(16, StringComparer.Ordinal);
 
+        // 精选 18 条第三方 URP 高保真特效覆写（DAVFX 6 条 + Piloto Studio 12 条）。
+        // DistortionGrabber.cs 已核查：本项目使用 URP，Awake 中 currentRenderPipeline != null 时立即 enabled = false，
+        // 无 CommandBuffer 创建与 Camera.main 解引用，在 URP + -nographics 下安全。
+        private static readonly ThirdPartyOverrideSpec[] ThirdPartyOverrides = BuildThirdPartyOverrides();
+        private static readonly bool[] HasOverrideById = new bool[ExpectedPrefabCount];
+        private static readonly ThirdPartyOverrideSpec[] OverrideById = BuildOverrideByIdTable();
+        private static readonly Dictionary<int, GameObject> LoadedOverrides =
+            new Dictionary<int, GameObject>(24);
+        private static readonly HashSet<int> SourceOwnedOverrides =
+            new HashSet<int>();
+        private static readonly HashSet<int> InFlightOverrides =
+            new HashSet<int>();
+        private static readonly GameObject[] LoadedOverridesById = new GameObject[ExpectedPrefabCount];
+
         private static readonly Dictionary<string, string> ReactionPrefabs = BuildReactionMap();
         private static readonly Dictionary<string, string> StatusPrefabs = BuildStatusMap();
         private static readonly Dictionary<string, string> SignalPrefabs = BuildSignalMap();
@@ -191,6 +229,8 @@ namespace GameLogic.View.Presentation.Vfx
         private sealed class VisualNode
         {
             public int RecipeId;
+            public bool IsThirdParty;
+            public float ScaleMultiplier;
             public GameObject Go;
             public Transform Transform;
             public ParticleSystem[] Systems;
@@ -218,6 +258,8 @@ namespace GameLogic.View.Presentation.Vfx
         private static readonly List<VisualNode> AllCreatedNodes = new List<VisualNode>(64);
         private static GameObject _vfxRoot;
         private static int _activeVisualCount;
+        private static int _activeThirdPartyVisualCount;
+        private static bool _enableThirdPartyOverrides = true;
 
         private static int _loadGeneration = 1;
         private static bool _installed;
@@ -230,6 +272,31 @@ namespace GameLogic.View.Presentation.Vfx
 
         /// <summary>Number of cached prefab references currently held (released to 0 on Unbind/Rebuild).</summary>
         public static int LoadedPrefabCount => LoadedPrefabs.Count;
+
+        /// <summary>是否启用第三方高保真 URP 特效覆写层（切换时自动清空池桶避免复用错模）。</summary>
+        public static bool EnableThirdPartyOverrides
+        {
+            get => _enableThirdPartyOverrides;
+            set
+            {
+                if (_enableThirdPartyOverrides == value)
+                {
+                    return;
+                }
+                _enableThirdPartyOverrides = value;
+                VfxPool.Clear();
+                DestroyAllVisualNodes();
+            }
+        }
+
+        /// <summary>已登记的第三方高保真覆写映射总数。</summary>
+        public static int ThirdPartyOverrideCount => ThirdPartyOverrides.Length;
+
+        /// <summary>当前已缓存的第三方覆写 Prefab 引用数量（ReleaseAllPrefabs / Unbind 后归 0）。</summary>
+        public static int LoadedThirdPartyOverrideCount => LoadedOverrides.Count;
+
+        /// <summary>当前正在场景中激活播放的第三方覆写粒子实例数。</summary>
+        public static int ActiveThirdPartyVisualCount => _activeThirdPartyVisualCount;
 
         /// <summary>当前正在场景中激活播放的正式 URP 粒子实例数（用于自动化验证与防残留检查）。</summary>
         public static int ActiveVisualCount => _activeVisualCount;
@@ -425,14 +492,40 @@ namespace GameLogic.View.Presentation.Vfx
         public static bool TryGetPrefabForLogistics(string key, out string prefabName)
             => LookupMap(LogisticsPrefabs, key, out prefabName);
 
-        /// <summary>Returns cached prefab if already loaded; returns null otherwise (caller uses procedural fallback).</summary>
+        /// <summary>查询基础 vfx_* 槽位对应的第三方覆写配置。</summary>
+        public static bool TryGetThirdPartyOverride(string basePrefabName, out ThirdPartyOverrideSpec spec)
+        {
+            if (!string.IsNullOrEmpty(basePrefabName) &&
+                PrefabToRecipeId.TryGetValue(basePrefabName, out int rid) &&
+                rid >= 0 && rid < ExpectedPrefabCount &&
+                HasOverrideById[rid])
+            {
+                spec = OverrideById[rid];
+                return true;
+            }
+            spec = default;
+            return false;
+        }
+
+        /// <summary>Returns cached prefab if already loaded (prefers active third-party override when cached); returns null otherwise.</summary>
         public static GameObject GetCachedPrefab(string prefabName)
         {
             if (string.IsNullOrEmpty(prefabName))
             {
                 return null;
             }
-            return LoadedPrefabs.TryGetValue(prefabName, out GameObject go) ? go : null;
+            if (LoadedPrefabs.TryGetValue(prefabName, out GameObject go) && go != null)
+            {
+                return go;
+            }
+            if (_enableThirdPartyOverrides &&
+                PrefabToRecipeId.TryGetValue(prefabName, out int rid) &&
+                rid >= 0 && rid < ExpectedPrefabCount &&
+                HasOverrideById[rid])
+            {
+                return LoadedOverridesById[rid];
+            }
+            return null;
         }
 
         /// <summary>Asynchronously loads and caches a formal vfx_* prefab via ArtViewFactory.ActiveSource.</summary>
@@ -494,10 +587,88 @@ namespace GameLogic.View.Presentation.Vfx
             return loaded;
         }
 
-        /// <summary>异步预加载全部 63 个正式 vfx_* 预制体，杜绝真实游戏运行期首次触发特效因尚未加载而静默丢失。</summary>
+        /// <summary>异步预加载指定槽位的第三方覆写 Prefab（独立记录引用，释放时成对 Release）。</summary>
+        private static async UniTask<GameObject> PreloadOverrideAsync(int recipeId)
+        {
+            if (!_enableThirdPartyOverrides || recipeId < 0 || recipeId >= ExpectedPrefabCount || !HasOverrideById[recipeId])
+            {
+                return null;
+            }
+            if (LoadedOverrides.TryGetValue(recipeId, out GameObject cached) && cached != null)
+            {
+                return cached;
+            }
+            if (!InFlightOverrides.Add(recipeId))
+            {
+                return null;
+            }
+
+            ThirdPartyOverrideSpec spec = OverrideById[recipeId];
+            int gen = _loadGeneration;
+            IArtAssetSource source = ArtViewFactory.ActiveSource;
+            string requestKey = spec.Location;
+#if UNITY_EDITOR
+            if (source is EditorArtAssetSource)
+            {
+                requestKey = spec.AssetPath;
+            }
+#endif
+            GameObject loaded = null;
+            try
+            {
+                loaded = await source.LoadPrefabAsync(requestKey);
+            }
+            catch (Exception)
+            {
+                loaded = null;
+            }
+            finally
+            {
+                if (gen == _loadGeneration)
+                {
+                    InFlightOverrides.Remove(recipeId);
+                }
+            }
+
+            if (loaded == null)
+            {
+                return null;
+            }
+            if (gen != _loadGeneration)
+            {
+                source.Release(loaded);
+                return null;
+            }
+            if (LoadedOverrides.TryGetValue(recipeId, out GameObject existing) && existing != null)
+            {
+                source.Release(loaded);
+                return existing;
+            }
+
+            LoadedOverrides[recipeId] = loaded;
+            SourceOwnedOverrides.Add(recipeId);
+            LoadedOverridesById[recipeId] = loaded;
+            return loaded;
+        }
+
+        /// <summary>异步预加载全部 63 个正式 vfx_* 预制体；启用第三方覆写时一并预加载覆写条目。</summary>
         public static async UniTask PreloadAllPrefabsAsync()
         {
             int gen = _loadGeneration;
+            if (_enableThirdPartyOverrides)
+            {
+                for (int i = 0; i < ThirdPartyOverrides.Length; i++)
+                {
+                    if (gen != _loadGeneration || !IsBound)
+                    {
+                        return;
+                    }
+                    if (PrefabToRecipeId.TryGetValue(ThirdPartyOverrides[i].BasePrefabName, out int rid))
+                    {
+                        await PreloadOverrideAsync(rid);
+                    }
+                }
+            }
             for (int i = 0; i < AllPrefabNames.Length; i++)
             {
                 if (gen != _loadGeneration || !IsBound)
@@ -508,7 +679,7 @@ namespace GameLogic.View.Presentation.Vfx
             }
         }
 
-        /// <summary>Releases all cached prefab references back to ArtViewFactory.ActiveSource.</summary>
+        /// <summary>Releases all cached prefab references (base + third-party overrides) back to ArtViewFactory.ActiveSource.</summary>
         public static void ReleaseAllPrefabs()
         {
             _loadGeneration++;
@@ -524,6 +695,18 @@ namespace GameLogic.View.Presentation.Vfx
             SourceOwnedPrefabs.Clear();
             InFlightPrefabs.Clear();
             Array.Clear(LoadedPrefabsById, 0, LoadedPrefabsById.Length);
+
+            foreach (KeyValuePair<int, GameObject> kv in LoadedOverrides)
+            {
+                if (kv.Value != null && SourceOwnedOverrides.Contains(kv.Key))
+                {
+                    source.Release(kv.Value);
+                }
+            }
+            LoadedOverrides.Clear();
+            SourceOwnedOverrides.Clear();
+            InFlightOverrides.Clear();
+            Array.Clear(LoadedOverridesById, 0, LoadedOverridesById.Length);
         }
 
         /// <summary>读取指定激活池句柄下首个粒子发射器当前 startColor 的 min/max Alpha（供自动化无障碍降闪实测）。</summary>
@@ -547,11 +730,36 @@ namespace GameLogic.View.Presentation.Vfx
                 if (existing == handle)
                 {
                     VisualNode node = ActiveMapNodes[slot];
-                    if (node?.Systems == null || node.Systems.Length == 0 || node.Systems[0] == null)
+                    if (node?.Systems == null || node.Systems.Length == 0)
                     {
                         return false;
                     }
-                    ParticleSystem.MinMaxGradient sc = node.Systems[0].main.startColor;
+                    // 多层第三方特效首层可能是极淡辉光（如 Light Muzzle 首层 a≈0.086），优先取基础主不透明度最大的代表发射器。
+                    int repIdx = -1;
+                    float bestBaseMaxA = -1f;
+                    for (int i = 0; i < node.Systems.Length; i++)
+                    {
+                        if (node.Systems[i] == null)
+                        {
+                            continue;
+                        }
+                        float baseMaxA = GetBaseMaxAlpha(node, i);
+                        if (baseMaxA >= 0.99f && GetBaseMinAlpha(node, i) >= 0.99f)
+                        {
+                            repIdx = i;
+                            break;
+                        }
+                        if (baseMaxA > bestBaseMaxA)
+                        {
+                            bestBaseMaxA = baseMaxA;
+                            repIdx = i;
+                        }
+                    }
+                    if (repIdx < 0 || node.Systems[repIdx] == null)
+                    {
+                        return false;
+                    }
+                    ParticleSystem.MinMaxGradient sc = node.Systems[repIdx].main.startColor;
                     switch (sc.mode)
                     {
                         case ParticleSystemGradientMode.Color:
@@ -574,6 +782,41 @@ namespace GameLogic.View.Presentation.Vfx
                 }
             }
             return false;
+        }
+
+        private static float GetBaseMaxAlpha(VisualNode node, int idx)
+        {
+            switch (node.ColorModes[idx])
+            {
+                case ParticleSystemGradientMode.Color:
+                case ParticleSystemGradientMode.TwoColors:
+                    return node.BaseColorMax[idx].a;
+                case ParticleSystemGradientMode.Gradient:
+                case ParticleSystemGradientMode.TwoGradients:
+                    GradientAlphaKey[] keys = node.BaseAlphaKeysMax[idx];
+                    return keys != null && keys.Length > 0 ? keys[0].alpha : 1f;
+                default:
+                    return -1f;
+            }
+        }
+
+        private static float GetBaseMinAlpha(VisualNode node, int idx)
+        {
+            switch (node.ColorModes[idx])
+            {
+                case ParticleSystemGradientMode.Color:
+                    return node.BaseColorMax[idx].a;
+                case ParticleSystemGradientMode.TwoColors:
+                    return node.BaseColorMin[idx].a;
+                case ParticleSystemGradientMode.Gradient:
+                    GradientAlphaKey[] keys = node.BaseAlphaKeysMax[idx];
+                    return keys != null && keys.Length > 0 ? keys[0].alpha : 1f;
+                case ParticleSystemGradientMode.TwoGradients:
+                    GradientAlphaKey[] minKeys = node.BaseAlphaKeysMin[idx];
+                    return minKeys != null && minKeys.Length > 0 ? minKeys[0].alpha : 1f;
+                default:
+                    return -1f;
+            }
         }
 
         /// <summary>非 Play 离屏验证/截帧时推进当前所有激活粒子系统的模拟时间。</summary>
@@ -662,8 +905,10 @@ namespace GameLogic.View.Presentation.Vfx
             }
 
             node.InUse = true;
+            // 地形高度 gy 由调用方一次性传入，此处严禁重复叠加 SampleGroundY。
             node.Transform.position = ViewOrigin.ToView(instance.Position);
-            float scale = instance.Scale > 0.01f ? instance.Scale : 1f;
+            float baseScale = instance.Scale > 0.01f ? instance.Scale : 1f;
+            float scale = baseScale * (node.ScaleMultiplier > 0.001f ? node.ScaleMultiplier : 1f);
             node.Transform.localScale = new Vector3(scale, scale, scale);
             ApplyNodeFlashScale(node, instance.AlphaScale);
             if (!node.Go.activeSelf)
@@ -686,7 +931,11 @@ namespace GameLogic.View.Presentation.Vfx
             if (InsertActiveHandle(instance.Handle, node))
             {
                 _activeVisualCount++;
-                TrySpawnFlashLight(rid, node.Transform.position, scale, instance.AlphaScale);
+                if (node.IsThirdParty)
+                {
+                    _activeThirdPartyVisualCount++;
+                }
+                TrySpawnFlashLight(rid, node.Transform.position, baseScale, instance.AlphaScale);
             }
             else
             {
@@ -703,6 +952,10 @@ namespace GameLogic.View.Presentation.Vfx
             if (RemoveActiveHandle(instance.Handle, out VisualNode node))
             {
                 _activeVisualCount = Mathf.Max(0, _activeVisualCount - 1);
+                if (node != null && node.IsThirdParty)
+                {
+                    _activeThirdPartyVisualCount = Mathf.Max(0, _activeThirdPartyVisualCount - 1);
+                }
                 ReturnNodeToFreeStack(node);
             }
         }
@@ -712,6 +965,7 @@ namespace GameLogic.View.Presentation.Vfx
             TransientExplosionLightPool.Clear();
             if (_activeVisualCount <= 0)
             {
+                _activeThirdPartyVisualCount = 0;
                 return;
             }
             for (int i = 0; i < ActiveMapSize; i++)
@@ -725,17 +979,19 @@ namespace GameLogic.View.Presentation.Vfx
                 }
             }
             _activeVisualCount = 0;
+            _activeThirdPartyVisualCount = 0;
         }
 
         private static VisualNode AcquireNode(int recipeId)
         {
+            bool wantOverride = _enableThirdPartyOverrides && HasOverrideById[recipeId];
             int freeCount = BucketFreeCounts[recipeId];
-            if (freeCount > 0)
+            while (freeCount > 0)
             {
                 VisualNode reused = BucketFreeStacks[recipeId][--freeCount];
                 BucketFreeStacks[recipeId][freeCount] = null;
                 BucketFreeCounts[recipeId] = freeCount;
-                if (reused != null && reused.Go != null)
+                if (reused != null && reused.Go != null && reused.IsThirdParty == wantOverride)
                 {
                     return reused;
                 }
@@ -746,38 +1002,75 @@ namespace GameLogic.View.Presentation.Vfx
                 return null;
             }
 
-            GameObject prefab = LoadedPrefabsById[recipeId];
-            if (prefab == null)
+            GameObject prefab = null;
+            bool usingThirdParty = false;
+            float scaleMultiplier = 1f;
+            bool forceNonLooping = false;
+
+            if (wantOverride)
             {
-                string prefabName = AllPrefabNames[recipeId];
+                ref readonly ThirdPartyOverrideSpec ov = ref OverrideById[recipeId];
+                prefab = LoadedOverridesById[recipeId];
 #if UNITY_EDITOR
-                if (!Application.isPlaying)
+                if (prefab == null && !Application.isPlaying)
                 {
-                    // 编辑态同步加载（63 个正式 VFX 均位于 Raw/Effects/<prefabName>/<prefabName>.prefab 子目录，兼容平铺路径兜底）
-                    string nestedPath = $"Assets/GameRes/Raw/Effects/{prefabName}/{prefabName}.prefab";
-                    prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(nestedPath);
-                    if (prefab == null)
-                    {
-                        string flatPath = $"Assets/GameRes/Raw/Effects/{prefabName}.prefab";
-                        prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(flatPath);
-                    }
+                    prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(ov.AssetPath);
                     if (prefab != null)
                     {
-                        LoadedPrefabsById[recipeId] = prefab;
-                        LoadedPrefabs[prefabName] = prefab;
+                        LoadedOverridesById[recipeId] = prefab;
+                        LoadedOverrides[recipeId] = prefab;
                     }
                 }
 #endif
+                if (prefab != null)
+                {
+                    usingThirdParty = true;
+                    scaleMultiplier = ov.ScaleMultiplier > 0.001f ? ov.ScaleMultiplier : 1f;
+                    forceNonLooping = ov.ForceNonLooping;
+                }
+                else
+                {
+                    PreloadOverrideAsync(recipeId).Forget();
+                }
+            }
+
+            if (prefab == null)
+            {
+                prefab = LoadedPrefabsById[recipeId];
                 if (prefab == null)
                 {
-                    PreloadPrefabAsync(prefabName).Forget();
-                    return null;
+                    string prefabName = AllPrefabNames[recipeId];
+#if UNITY_EDITOR
+                    if (!Application.isPlaying)
+                    {
+                        // 编辑态同步加载（63 个正式 VFX 均位于 Raw/Effects/<prefabName>/<prefabName>.prefab 子目录，兼容平铺路径兜底）
+                        string nestedPath = $"Assets/GameRes/Raw/Effects/{prefabName}/{prefabName}.prefab";
+                        prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(nestedPath);
+                        if (prefab == null)
+                        {
+                            string flatPath = $"Assets/GameRes/Raw/Effects/{prefabName}.prefab";
+                            prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(flatPath);
+                        }
+                        if (prefab != null)
+                        {
+                            LoadedPrefabsById[recipeId] = prefab;
+                            LoadedPrefabs[prefabName] = prefab;
+                        }
+                    }
+#endif
+                    if (prefab == null)
+                    {
+                        PreloadPrefabAsync(prefabName).Forget();
+                        return null;
+                    }
                 }
             }
 
             Transform root = EnsurePoolRoot();
             GameObject inst = Object.Instantiate(prefab, root, false);
-            inst.name = $"{AllPrefabNames[recipeId]}_{BucketCreatedCounts[recipeId]}";
+            inst.name = usingThirdParty
+                ? $"{AllPrefabNames[recipeId]}_tp_{BucketCreatedCounts[recipeId]}"
+                : $"{AllPrefabNames[recipeId]}_{BucketCreatedCounts[recipeId]}";
             if (!Application.isPlaying)
             {
                 Transform[] all = inst.GetComponentsInChildren<Transform>(true);
@@ -803,6 +1096,10 @@ namespace GameLogic.View.Presentation.Vfx
             {
                 ParticleSystem.MainModule main = systems[i].main;
                 main.stopAction = ParticleSystemStopAction.None;
+                if (forceNonLooping)
+                {
+                    main.loop = false;
+                }
                 ParticleSystem.MinMaxGradient sc = main.startColor;
                 colorModes[i] = sc.mode;
                 switch (sc.mode)
@@ -852,6 +1149,8 @@ namespace GameLogic.View.Presentation.Vfx
             var node = new VisualNode
             {
                 RecipeId = recipeId,
+                IsThirdParty = usingThirdParty,
+                ScaleMultiplier = scaleMultiplier,
                 Go = inst,
                 Transform = inst.transform,
                 Systems = systems,
@@ -995,7 +1294,7 @@ namespace GameLogic.View.Presentation.Vfx
                     ParticleSystem ps = node.Systems[i];
                     if (ps != null)
                     {
-                        ps.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
+                        ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
                     }
                 }
             }
@@ -1080,6 +1379,7 @@ namespace GameLogic.View.Presentation.Vfx
             Array.Clear(ActiveMapHandles, 0, ActiveMapHandles.Length);
             Array.Clear(ActiveMapNodes, 0, ActiveMapNodes.Length);
             _activeVisualCount = 0;
+            _activeThirdPartyVisualCount = 0;
 
             for (int b = 0; b < ExpectedPrefabCount; b++)
             {
@@ -1200,6 +1500,51 @@ namespace GameLogic.View.Presentation.Vfx
                 dict[AllPrefabNames[i]] = i;
             }
             return dict;
+        }
+
+        private static ThirdPartyOverrideSpec[] BuildThirdPartyOverrides()
+        {
+            const string davfxDir = "Assets/GameRes/Art/ThirdParty/DAVFX/Realistic 6D Lighting Explosions/URP/Prefabs/";
+            const string pilotoDir = "Assets/GameRes/Art/ThirdParty/Piloto Studio/Super Realistic FX Bundle 02/Realistic Gunslinger/";
+            return new[]
+            {
+                // DAVFX 6D 光照写实爆炸（6 条，均无脚本、无循环、无内置光源）
+                new ThirdPartyOverrideSpec("vfx_attack_explosion",          "Explosion 1",            davfxDir  + "Explosion 1.prefab",            0.35f, true),
+                new ThirdPartyOverrideSpec("vfx_reaction_deflagrate",       "Explosion 3",            davfxDir  + "Explosion 3.prefab",            0.28f, true),
+                new ThirdPartyOverrideSpec("vfx_reaction_fuel_blast",       "Explosion 5",            davfxDir  + "Explosion 5.prefab",            0.30f, true),
+                new ThirdPartyOverrideSpec("vfx_reaction_circuit_fuse",     "Explosion 8",            davfxDir  + "Explosion 8.prefab",            0.28f, true),
+                new ThirdPartyOverrideSpec("vfx_reaction_thermal_shock",    "Explosion 12",           davfxDir  + "Explosion 12.prefab",           0.25f, true),
+                new ThirdPartyOverrideSpec("vfx_reaction_molten_overload",  "Explosion 15",           davfxDir  + "Explosion 15.prefab",           0.30f, true),
+
+                // Piloto Studio 枪口/命中/轰炸/烟雾/标记/闪光等（7 条无脚本 + 5 条含 URP 下自动禁用的 DistortionGrabber）
+                new ThirdPartyOverrideSpec("vfx_attack_muzzle",             "Light Muzzle",           pilotoDir + "Light Muzzle.prefab",           0.90f, true),
+                new ThirdPartyOverrideSpec("vfx_attack_hit",                "Light hit",              pilotoDir + "Light hit.prefab",              0.65f, true),
+                new ThirdPartyOverrideSpec("vfx_carrier_heavy",             "Shotgun Hit",            pilotoDir + "Shotgun Hit.prefab",            0.50f, true),
+                new ThirdPartyOverrideSpec("vfx_carrier_area",              "Air Strike",             pilotoDir + "Air Strike.prefab",             0.18f, true),
+                new ThirdPartyOverrideSpec("vfx_reaction_marked_hop",       "Mark Debuff",            pilotoDir + "Mark Debuff.prefab",            0.38f, true),
+                new ThirdPartyOverrideSpec("vfx_attack_overheat",           "Smoke Granade",          pilotoDir + "Smoke Granade.prefab",          0.28f, true),
+                new ThirdPartyOverrideSpec("vfx_reaction_short_circuit",    "Flashbang granade",      pilotoDir + "Flashbang granade.prefab",      0.16f, true),
+                new ThirdPartyOverrideSpec("vfx_reaction_annihilate",       "Big Explosion Sequence", pilotoDir + "Big Explosion Sequence.prefab", 0.16f, true),
+                new ThirdPartyOverrideSpec("vfx_warning_orbital",           "Rocket barrage",         pilotoDir + "Rocket barrage.prefab",         0.12f, true),
+                new ThirdPartyOverrideSpec("vfx_status_burning",            "Molotov Shot",           pilotoDir + "Molotov Shot.prefab",           0.18f, false),
+                new ThirdPartyOverrideSpec("vfx_status_deflect",            "Piercing Hit",           pilotoDir + "Piercing Hit.prefab",           0.40f, true),
+                new ThirdPartyOverrideSpec("vfx_carrier_projectile",        "Frag Granade",           pilotoDir + "Frag Granade.prefab",           0.14f, true),
+            };
+        }
+
+        private static ThirdPartyOverrideSpec[] BuildOverrideByIdTable()
+        {
+            var table = new ThirdPartyOverrideSpec[ExpectedPrefabCount];
+            for (int i = 0; i < ThirdPartyOverrides.Length; i++)
+            {
+                ThirdPartyOverrideSpec spec = ThirdPartyOverrides[i];
+                if (PrefabToRecipeId.TryGetValue(spec.BasePrefabName, out int rid) && rid >= 0 && rid < ExpectedPrefabCount)
+                {
+                    HasOverrideById[rid] = true;
+                    table[rid] = spec;
+                }
+            }
+            return table;
         }
 
         private static VfxCueSpec[] BuildCueSpecs()

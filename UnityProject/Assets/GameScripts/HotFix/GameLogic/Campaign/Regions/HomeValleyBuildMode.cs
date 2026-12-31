@@ -2054,7 +2054,8 @@ namespace GameLogic.Campaign.Regions
                     {
                         bar.localScale = new Vector3(1.4f, 0.15f, 0.3f);
                     }
-                    _cross.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(shown.Cells[0].X, 0.6f, shown.Cells[0].Y));
+                    float gy = GameLogic.View.Presentation.Art.PlanetGroundSampler.SampleY(shown.Cells[0].X, shown.Cells[0].Y, true);
+                    _cross.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(shown.Cells[0].X, gy + 0.6f, shown.Cells[0].Y));
                 }
             }
             else if (BeltPlan != null)
@@ -2090,7 +2091,8 @@ namespace GameLogic.Campaign.Regions
                     {
                         bar.localScale = new Vector3(1.4f, 0.15f, 0.3f);
                     }
-                    _cross.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(bad.X, 0.6f, bad.Y));
+                    float gy = GameLogic.View.Presentation.Art.PlanetGroundSampler.SampleY(bad.X, bad.Y, true);
+                    _cross.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(bad.X, gy + 0.6f, bad.Y));
                 }
             }
             else if (WallPlan != null)
@@ -2154,7 +2156,8 @@ namespace GameLogic.Campaign.Regions
                             bar.localScale = new Vector3(len, 0.15f, 0.35f);
                         }
                     }
-                    _cross.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(c.x, 0.6f, c.y));
+                    float gy = GameLogic.View.Presentation.Art.PlanetGroundSampler.SampleY(c.x, c.y, true);
+                    _cross.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(c.x, gy + 0.6f, c.y));
                 }
                 HomeGridService.PortsFor(Preview.TypeId, Preview.Pivot, Preview.Rotation, _ports);
                 foreach (PortPlacement p in _ports)
@@ -2238,7 +2241,8 @@ namespace GameLogic.Campaign.Regions
             }
             GameObject e = _boxEdges[i];
             e.SetActive(true);
-            e.transform.position = BinGames.Sim.ViewOrigin.ToView(center);
+            float gy = GameLogic.View.Presentation.Art.PlanetGroundSampler.SampleY(center.x, center.z, true);
+            e.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(center.x, gy + center.y, center.z));
             e.transform.localScale = scale;
         }
 
@@ -2255,7 +2259,8 @@ namespace GameLogic.Campaign.Regions
             }
             GameObject go = _tiles[index];
             go.SetActive(true);
-            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(cell.X, height, cell.Y));
+            float gy = GameLogic.View.Presentation.Art.PlanetGroundSampler.SampleY(cell.X, cell.Y, true);
+            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(cell.X, gy + height, cell.Y));
             go.transform.localScale = new Vector3(0.9f, 0.08f, 0.9f); // FG3-LOG-04：地下段的小方块会改尺寸，池化复用时先复原。
             Renderer r = go.GetComponent<Renderer>();
             if (r.sharedMaterial != material)
@@ -2282,7 +2287,8 @@ namespace GameLogic.Campaign.Regions
             Vector3 origin = new Vector3(port.Cell.X + d.x * 0.5f, 2.4f, port.Cell.Y + d.y * 0.5f);
             Vector3 dir = new Vector3(d.x, 0f, d.y) * (port.IsOutput ? 1f : -1f);
             Vector3 start = port.IsOutput ? origin : origin - dir * length;
-            go.transform.position = BinGames.Sim.ViewOrigin.ToView(start);
+            float gy = GameLogic.View.Presentation.Art.PlanetGroundSampler.SampleY(start.x, start.z, true);
+            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(start.x, gy + start.y, start.z));
             go.transform.rotation = Quaternion.LookRotation(dir, Vector3.up);
             Transform shaft = go.transform.Find("Shaft");
             Transform head = go.transform.Find("Head");

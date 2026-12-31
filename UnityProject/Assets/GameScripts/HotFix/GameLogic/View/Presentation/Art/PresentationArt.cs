@@ -29,6 +29,31 @@ namespace GameLogic.View.Presentation.Art
             PresentationFeatureRegistry.IsOn(PresentationFeatureRegistry.HostId)
             && PresentationFeatureRegistry.IsOn(PresentationFeatureRegistry.ArtId);
 
+        public static string ResolveBuildingContentId(BuildingRecord building, CampaignState state = null)
+        {
+            if (building == null || string.IsNullOrEmpty(building.BuildingTypeId))
+            {
+                return string.Empty;
+            }
+
+            if (string.Equals(building.BuildingTypeId, GameLogic.Campaign.Endgame.MegastructureService.TypeId, StringComparison.Ordinal))
+            {
+                CampaignState s = state ?? CampaignSession.Current;
+                if (GameLogic.Campaign.Endgame.MegastructureService.AllDone(s))
+                {
+                    return "mega_stage_ignition";
+                }
+                GameLogic.Campaign.Endgame.MegaStageDef stage = GameLogic.Campaign.Endgame.MegastructureService.Current(s);
+                if (stage != null && !string.IsNullOrEmpty(stage.Id))
+                {
+                    return "mega_stage_" + stage.Id;
+                }
+                return GameLogic.Campaign.Endgame.MegastructureService.TypeId;
+            }
+
+            return building.BuildingTypeId;
+        }
+
         public static void DressBuilding(GameObject hitbox, BuildingRecord building)
         {
             if (!IsEnabled) return;
@@ -37,7 +62,7 @@ namespace GameLogic.View.Presentation.Art
             ArtViewFactory.DressAsync(
                 hitbox,
                 "building",
-                building.BuildingTypeId,
+                ResolveBuildingContentId(building),
                 ArtAnchorLayout.BuildingCube).Forget();
         }
 

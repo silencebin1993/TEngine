@@ -55,6 +55,7 @@ namespace GameLogic.View
         private static LineRenderer _ring;
         private static Vector2 _ringCenter;
         private static float _ringRadius = -1f;
+        private static bool _ringGenV6Active;
         private static CombatSite _site;
         private static Transform _root;
         private static int _structKey;
@@ -96,6 +97,32 @@ namespace GameLogic.View
             }
             UpdateRing(state, mode);
             SyncHeads(state, site, root);
+        }
+
+        private static float ResolveHeadHeight(Head h) => HeadHeight;
+
+        /// <summary>在 CombatSite.FrameRender 写入水平位置后，把全部活跃炮塔头的 Y 叠加当前草地地形高度（稳态零重建、零 GC）。</summary>
+        public static void ApplyPlanetGroundHeights()
+        {
+            if (Heads.Count == 0 || !PlanetGroundSampler.IsActiveForObserved())
+            {
+                return;
+            }
+            foreach (Head h in Heads.Values)
+            {
+                if (h?.Root == null)
+                {
+                    continue;
+                }
+                Vector3 worldPos = BinGames.Sim.ViewOrigin.ToWorld(h.Root.position);
+                float targetY = PlanetGroundSampler.SampleY(worldPos.x, worldPos.z, true) + ResolveHeadHeight(h);
+                Vector3 viewPos = h.Root.position;
+                if (Mathf.Abs(viewPos.y - targetY) > 1e-4f)
+                {
+                    viewPos.y = targetY;
+                    h.Root.position = viewPos;
+                }
+            }
         }
 
         private static void UpdateRing(CampaignState state, HomeValleyBuildMode mode)
@@ -141,9 +168,12 @@ namespace GameLogic.View
                 _ring.receiveShadows = false;
                 _ring.sharedMaterial = ViewMaterials.Get("Sprites/Default", new Color(0.47f, 0.86f, 0.94f, 0.85f));
                 _ringRadius = -1f;
+            _ringGenV6Active = false;
             }
-            if (!Mathf.Approximately(radius, _ringRadius) || (center - _ringCenter).sqrMagnitude > 1e-4f)
+            bool genV6Now = GameLogic.Campaign.WorldSim.WorldPlanetView.GenV6Active;
+            if (genV6Now != _ringGenV6Active || !Mathf.Approximately(radius, _ringRadius) || (center - _ringCenter).sqrMagnitude > 1e-4f)
             {
+                _ringGenV6Active = genV6Now;
                 _ringCenter = center;
                 _ringRadius = radius;
                 int n = TurretCatalog.RingSegments;
@@ -151,7 +181,10 @@ namespace GameLogic.View
                 for (int i = 0; i < n; i++)
                 {
                     float a = i * Mathf.PI * 2f / n;
-                    _ring.SetPosition(i, BinGames.Sim.ViewOrigin.ToView(new Vector3(center.x + Mathf.Cos(a) * radius, RingHeight, center.y + Mathf.Sin(a) * radius)));
+                    float vx = center.x + Mathf.Cos(a) * radius;
+                    float vz = center.y + Mathf.Sin(a) * radius;
+                    float vy = PlanetGroundSampler.SampleY(vx, vz, true) + RingHeight;
+                    _ring.SetPosition(i, BinGames.Sim.ViewOrigin.ToView(new Vector3(vx, vy, vz)));
                 }
             }
             _ring.enabled = true;
@@ -231,7 +264,8 @@ namespace GameLogic.View
                             PresentationCombatBridge.UnregisterTurretView(h.Unit);
                         }
                         // 先摆到当前位置 / 朝向（本帧画面同步之前不在原点闪一下），之后每帧由画面同步写入。
-                        h.Root.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(us.Position.x, HeadHeight, us.Position.y));
+                        float headY = PlanetGroundSampler.SampleY(us.Position.x, us.Position.y, true) + ResolveHeadHeight(h);
+                        h.Root.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(us.Position.x, headY, us.Position.y));
                         if (us.Facing.sqrMagnitude > 1e-6f)
                         {
                             h.Root.rotation = Quaternion.LookRotation(new Vector3(us.Facing.x, 0f, us.Facing.y), Vector3.up);
@@ -472,6 +506,7 @@ namespace GameLogic.View
                 _ring = null;
             }
             _ringRadius = -1f;
+            _ringGenV6Active = false;
         }
     }
 }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Cysharp.Threading.Tasks;
 using GameLogic.Campaign.Blueprint;
 using GameLogic.Campaign.Combat;
 using GameLogic.Campaign.Grid;
@@ -54,6 +55,8 @@ namespace GameLogic.Campaign.Regions
         private HomeValleyMachineMarker _possessed;
         private readonly List<(Vector2 Position, float Radius)> _obstacles = new List<(Vector2, float)>(256);
         private readonly List<Vector2> _pillars = new List<Vector2>(64);
+        private readonly List<GameObject> _dressedProps = new List<GameObject>(32);
+        private const string InteriorPillarAssetLocation = "env_pcg_pillar_base";
         private CameraDirector _cameraDirector => IsActive && WorldView.Director.IsBound ? WorldView.Director : null;
         private const float AttackRange = 8f;
 
@@ -640,7 +643,21 @@ namespace GameLogic.Campaign.Regions
             Box("WallEast", new Vector3(Width, 1f, Height / 2f), new Vector3(1f, 2f, Height), wall, collider: false);
             foreach (Vector2 p in _pillars)
             {
-                Box("Pillar", new Vector3(p.x, 1.5f, p.y), new Vector3(2f, 3f, 2f), pillar, collider: false);
+                GameObject pillarGo = Box("Pillar", new Vector3(p.x, 1.5f, p.y), new Vector3(2f, 3f, 2f), pillar, collider: false);
+                if (PresentationArt.IsEnabled && pillarGo != null)
+                {
+                    _dressedProps.Add(pillarGo);
+                    float yaw = ((Mathf.RoundToInt(p.x * 7f) + Mathf.RoundToInt(p.y * 13f)) & 3) * 90f;
+                    // env_pcg_pillar_base 原生约 1.82×1.82×4.00m，贴合 2×2m 柱基不遮挡俯视操作视角
+                    ArtViewFactory.DressAsync(
+                        pillarGo,
+                        "env",
+                        InteriorPillarAssetLocation,
+                        ArtAnchorLayout.BuildingCube,
+                        directBaseLocation: InteriorPillarAssetLocation,
+                        visualScale: 0.95f,
+                        visualYawDeg: yaw).Forget();
+                }
             }
             // 出口：入口格上的蓝色光环 + 门框（形状 + 颜色，B15）。
             GameObject ring = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
@@ -650,8 +667,33 @@ namespace GameLogic.Campaign.Regions
             ring.transform.localScale = new Vector3(6f, 0.03f, 6f);
             UnityObjects.Release(ring.GetComponent<Collider>());
             ring.GetComponent<Renderer>().sharedMaterial = ViewMaterials.Standard(new Color(0.3f, 0.75f, 0.95f, 0.6f));
-            Box("ExitFrameL", new Vector3(ExitPoint.x - 2.5f, 1.5f, 0.2f), new Vector3(0.6f, 3f, 0.6f), new Color(0.3f, 0.75f, 0.95f), collider: false);
-            Box("ExitFrameR", new Vector3(ExitPoint.x + 2.5f, 1.5f, 0.2f), new Vector3(0.6f, 3f, 0.6f), new Color(0.3f, 0.75f, 0.95f), collider: false);
+            GameObject frameL = Box("ExitFrameL", new Vector3(ExitPoint.x - 2.5f, 1.5f, 0.2f), new Vector3(0.6f, 3f, 0.6f), new Color(0.3f, 0.75f, 0.95f), collider: false);
+            GameObject frameR = Box("ExitFrameR", new Vector3(ExitPoint.x + 2.5f, 1.5f, 0.2f), new Vector3(0.6f, 3f, 0.6f), new Color(0.3f, 0.75f, 0.95f), collider: false);
+            if (PresentationArt.IsEnabled)
+            {
+                if (frameL != null)
+                {
+                    _dressedProps.Add(frameL);
+                    ArtViewFactory.DressAsync(
+                        frameL,
+                        "env",
+                        InteriorPillarAssetLocation,
+                        ArtAnchorLayout.BuildingCube,
+                        directBaseLocation: InteriorPillarAssetLocation,
+                        visualScale: 0.55f).Forget();
+                }
+                if (frameR != null)
+                {
+                    _dressedProps.Add(frameR);
+                    ArtViewFactory.DressAsync(
+                        frameR,
+                        "env",
+                        InteriorPillarAssetLocation,
+                        ArtAnchorLayout.BuildingCube,
+                        directBaseLocation: InteriorPillarAssetLocation,
+                        visualScale: 0.55f).Forget();
+                }
+            }
             foreach (HomeValleyMachineMarker marker in _machineMarkers)
             {
                 if (marker != null && MachineRegistry.TryGetRecord(marker.LogicId, out MachineRecord m) && m.IsAlive)
@@ -666,7 +708,7 @@ namespace GameLogic.Campaign.Regions
             _content?.BuildVisuals(state, _root.transform);
         }
 
-        private void Box(string name, Vector3 at, Vector3 size, Color color, bool collider)
+        private GameObject Box(string name, Vector3 at, Vector3 size, Color color, bool collider)
         {
             GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
             go.name = name;
@@ -678,6 +720,7 @@ namespace GameLogic.Campaign.Regions
                 UnityObjects.Release(go.GetComponent<Collider>());
             }
             go.GetComponent<Renderer>().sharedMaterial = ViewMaterials.Standard(color);
+            return go;
         }
 
         private void BuildMachineView(HomeValleyMachineMarker marker, MachineRecord machine)
@@ -704,6 +747,15 @@ namespace GameLogic.Campaign.Regions
 
         private void DestroyVisuals()
         {
+            for (int i = 0; i < _dressedProps.Count; i++)
+            {
+                GameObject prop = _dressedProps[i];
+                if (prop != null)
+                {
+                    ArtViewFactory.Undress(prop);
+                }
+            }
+            _dressedProps.Clear();
             _content?.DestroyVisuals();
             foreach (HomeValleyMachineMarker m in _machineMarkers)
             {

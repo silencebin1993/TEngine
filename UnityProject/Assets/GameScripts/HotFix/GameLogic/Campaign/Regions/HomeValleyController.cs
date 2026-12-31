@@ -74,6 +74,7 @@ namespace GameLogic.Campaign.Regions
         // FG3-LOG-09（DEBT-FG0ARCH04-09）：画面对账改为变化驱动 + 分帧轮询（见 SyncWorldVisuals），下面是它的缓存（纯表现，随表现对象一起清空）。
         private readonly Dictionary<string, Renderer> _buildingRenderers = new Dictionary<string, Renderer>(StringComparer.Ordinal);
         private readonly Dictionary<string, int> _buildingVisualSig = new Dictionary<string, int>(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> _dressedMegaContentId = new Dictionary<string, string>(StringComparer.Ordinal);
         private readonly Dictionary<string, string> _localKeyById = new Dictionary<string, string>(StringComparer.Ordinal);
         private readonly Dictionary<string, BuildingRecord> _visualRecordById = new Dictionary<string, BuildingRecord>(StringComparer.Ordinal);
         private readonly Dictionary<string, Transform> _groundVisuals = new Dictionary<string, Transform>(StringComparer.Ordinal);
@@ -84,6 +85,7 @@ namespace GameLogic.Campaign.Regions
         private readonly Dictionary<string, Transform> _namedVisuals = new Dictionary<string, Transform>(StringComparer.Ordinal);
         private int _visualCursor;
         private bool _visualCvd;
+        private bool _lastGenV6Active;
         private bool _visualBeaconExists;
         private int _anchorCheckCountdown;
         /// <summary>自检读：画面真正写了几次（外观签名变了才写）、整份对账次数、最近一帧重画（含轮询）的建筑数。</summary>
@@ -330,6 +332,22 @@ namespace GameLogic.Campaign.Regions
             // FG0-ARCH-03：机器表现对象按内核位置插值 + 突袭者 / 炮塔 / 弹体实例化绘制（常数次调用，与单位数无关）。
             GameLogic.View.SeizeViews.FrameUpdate(_combat, _root != null ? _root.transform : null); // FG12-EVT-03：被夺控机器的故障特效与红色信号标记（O(夺控数)）
             _combat?.FrameRender(_camera, GameClock.StepAlpha);
+            if (PlanetGroundSampler.IsActiveForObserved())
+            {
+                for (int i = 0; i < _machineMarkers.Count; i++)
+                {
+                    HomeValleyMachineMarker m = _machineMarkers[i];
+                    if (m?.View == null || !m.View.gameObject.activeInHierarchy)
+                    {
+                        continue;
+                    }
+                    Vector3 vp = m.View.transform.position;
+                    Vector3 wp = BinGames.Sim.ViewOrigin.ToWorld(vp);
+                    vp.y = PlanetGroundSampler.SampleY(wp.x, wp.z) + 1.0f;
+                    m.View.transform.position = vp;
+                }
+                GameLogic.View.TurretViews.ApplyPlanetGroundHeights();
+            }
             // FG5-RND-03（FGR-RND-031）：靶场的仿真投影 / 投影靶 / 弹体按全息画（每座常数次绘制）。
             Economy.TestRangeService.FrameRender(_camera, GameClock.StepAlpha);
         }
@@ -1412,7 +1430,8 @@ namespace GameLogic.Campaign.Regions
                 _objectiveMarker.SetVisible(false);
                 return;
             }
-            _objectiveMarker.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(where.x, ObjectiveMarkerHeight, where.y));
+            float gy = PlanetGroundSampler.SampleY(where.x, where.y);
+            _objectiveMarker.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(where.x, gy + ObjectiveMarkerHeight, where.y));
             _objectiveMarker.SetIcon(ContentIcons.ObjectiveMarker);
             _objectiveMarker.SetVisible(true);
         }
@@ -1433,9 +1452,17 @@ namespace GameLogic.Campaign.Regions
             bool ghost = IsPlannedGhost(building);
             float fraction = ghost ? _siteView.FractionOf(CampaignSession.Current, building.BuildingId) : 0f;
             string icon = ghost ? _siteView.IconOf(building) : StateIconFor(building);
-            // FG3-LOG-09（DEBT-FG0ARCH04-09）：外观签名没变就什么都不写（颜色 / 朝向 / 位置 / 虚影高度 / 状态标记 / 色盲配色）。
+            bool isMega = Endgame.MegastructureService.IsSite(building.BuildingTypeId);
+            int megaSig = 0;
+            if (isMega)
+            {
+                CampaignState megaState = CampaignSession.Current;
+                MegastructureState ms = Endgame.MegastructureService.StateOf(megaState);
+                megaSig = HashCode.Combine(ms?.StageIndex ?? -1, Endgame.MegastructureService.AllDone(megaState));
+            }
+            // FG3-LOG-09（DEBT-FG0ARCH04-09）：外观签名没变就什么都不写（颜色 / 朝向 / 位置 / 虚影高度 / 状态标记 / 色盲配色 / 巨构阶段）。
             int sig = HashCode.Combine((int)building.ConstructionState, (int)building.PowerState, building.Rotation, building.GridX, building.GridY,
-                Mathf.RoundToInt(fraction * 64f), icon, HashCode.Combine(_visualCvd, IsSupplyBuilding(building) && IsSupplying(building)));
+                Mathf.RoundToInt(fraction * 64f), icon, HashCode.Combine(_visualCvd, IsSupplyBuilding(building) && IsSupplying(building), megaSig));
             if (_buildingVisualSig.TryGetValue(key, out int seen) && seen == sig)
             {
                 return;
@@ -1453,6 +1480,17 @@ namespace GameLogic.Campaign.Regions
                 PlaceBuildingTransform(go, building, fraction); // FG0-ARCH-04：旋转后占地 / 朝向跟着变（格网是唯一真相）。
                 if (PresentationArt.IsEnabled)
                 {
+                    if (isMega)
+                    {
+                        string nextMegaId = PresentationArt.ResolveBuildingContentId(building, CampaignSession.Current);
+                        if (!_dressedMegaContentId.TryGetValue(key, out string prevMegaId)
+                            || !string.Equals(prevMegaId, nextMegaId, StringComparison.Ordinal))
+                        {
+                            _dressedMegaContentId[key] = nextMegaId;
+                            PresentationArt.Undress(go.gameObject);
+                            PresentationArt.DressBuilding(go.gameObject, building);
+                        }
+                    }
                     ArtViewFactory.RefreshAnchorLayout(go.gameObject);
                     GameLogic.View.Presentation.Building.BuildingArtStateHelper.ApplyBuildingState(
                         go.gameObject,
@@ -1464,6 +1502,8 @@ namespace GameLogic.Campaign.Regions
             }
             if (_buildingBadges.TryGetValue(key, out WorldBadge badge) && badge != null)
             {
+                float bgy = PlanetGroundSampler.SampleY(building.Position.x, building.Position.y);
+                badge.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(building.Position.x, bgy + 2.9f, building.Position.y));
                 badge.SetIcon(icon);
             }
             GameLogic.View.Presentation.Building.PresentationBuildingHooks.VisualChanged?.Invoke(building, go.gameObject);
@@ -1507,7 +1547,8 @@ namespace GameLogic.Campaign.Regions
             {
                 height = 0.15f;
             }
-            t.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(building.Position.x, height * 0.5f, building.Position.y));
+            float gy = PlanetGroundSampler.SampleY(building.Position.x, building.Position.y);
+            t.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(building.Position.x, gy + height * 0.5f, building.Position.y));
             t.rotation = Quaternion.Euler(0f, GridMath.NormalizeRotation(building.Rotation), 0f);
             t.localScale = new Vector3(Mathf.Max(0.5f, size.x - 0.2f), height, Mathf.Max(0.5f, size.y - 0.2f));
         }
@@ -1521,6 +1562,7 @@ namespace GameLogic.Campaign.Regions
             _buildingBadges.Clear();
             _buildingVisuals.Clear();
             _visualsRecordsRef = null;
+            _lastGenV6Active = WorldPlanetView.GenV6Active;
             ClearVisualCaches();
             ArtViewFactory.OnArtDressed -= HandleArtDressed;
             ArtViewFactory.OnArtDressed += HandleArtDressed;
@@ -1608,8 +1650,15 @@ namespace GameLogic.Campaign.Regions
             _lootVisuals.Sync(state, HomeValleyLayout.RegionId, _root.transform, includeGround: false);
             _siteView.BeginFrame(state); // FG3-LOG-02：现场 → 施工单索引（工单数组或施工修订号变了才重建），下面逐座刷新虚影进度 O(1)。
             bool cvd = GameSettings.ColorblindSafeIconsEnabled;
+            bool genV6 = WorldPlanetView.GenV6Active;
+            bool genV6Flipped = genV6 != _lastGenV6Active;
+            if (genV6Flipped)
+            {
+                _lastGenV6Active = genV6;
+                RefreshAllStaticPlanetHeights(state);
+            }
             bool recordsChanged = !ReferenceEquals(_visualsRecordsRef, state.BuildingRecords);
-            if (recordsChanged || cvd != _visualCvd)
+            if (recordsChanged || cvd != _visualCvd || genV6Flipped)
             {
                 _visualCvd = cvd;
                 FullBuildingPass(state, recordsChanged);
@@ -1747,6 +1796,7 @@ namespace GameLogic.Campaign.Regions
                     _buildingVisuals.Remove(gone);
                     _buildingRenderers.Remove(gone);
                     _buildingVisualSig.Remove(gone);
+                    _dressedMegaContentId.Remove(gone);
                     if (_buildingBadges.TryGetValue(gone, out WorldBadge badge) && badge != null)
                     {
                         GameLogic.View.UnityObjects.Release(badge.gameObject);
@@ -1876,12 +1926,17 @@ namespace GameLogic.Campaign.Regions
 
             // ER8-CONTENT-01 AC-ACC-002：状态标记挂在区域根节点、悬在建筑正上方（建筑立方体是非等比缩放，
             // 挂在它下面会把贴图拉斜）。没有碰撞体，不影响点选建筑的射线。
+            float bgy = PlanetGroundSampler.SampleY(building.Position.x, building.Position.y);
             WorldBadge badge = WorldBadge.Create(_root.transform, "Badge_" + key,
-                new Vector3(building.Position.x, 2.9f, building.Position.y), 1.3f);
+                new Vector3(building.Position.x, bgy + 2.9f, building.Position.y), 1.3f);
             _buildingBadges[key] = badge;
             badge.SetIcon(StateIconFor(building));
             // FG3-LOG-09：建好就按当前状态（虚影进度、施工标记）重画一次并记下外观签名——之后状态不变的轮询一次都不写。
             _visualRecordById[building.BuildingId] = building;
+            if (Endgame.MegastructureService.IsSite(building.BuildingTypeId))
+            {
+                _dressedMegaContentId[key] = PresentationArt.ResolveBuildingContentId(building, CampaignSession.Current);
+            }
             RefreshBuildingVisual(building);
             PresentationArt.DressBuilding(go, building);
             GameLogic.View.Presentation.Building.PresentationBuildingHooks.Placed?.Invoke(building, go);
@@ -2002,7 +2057,8 @@ namespace GameLogic.Campaign.Regions
             go.name = "Wreckage_" + wreckage.Id;
             go.transform.SetParent(_root.transform, false);
             RememberNamed(go);
-            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(wreckage.Position.x, 0.5f, wreckage.Position.y));
+            float gy = PlanetGroundSampler.SampleY(wreckage.Position.x, wreckage.Position.y);
+            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(wreckage.Position.x, gy + 0.5f, wreckage.Position.y));
             go.transform.localScale = new Vector3(2.5f, 0.5f, 2.5f);
             Renderer renderer = go.GetComponent<Renderer>();
             renderer.sharedMaterial = ViewMaterials.Standard(new Color(0.45f, 0.35f, 0.25f));
@@ -2019,7 +2075,8 @@ namespace GameLogic.Campaign.Regions
             go.name = "BuildSite_" + site.Id;
             go.transform.SetParent(_root.transform, false);
             RememberNamed(go);
-            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(site.Position.x, 0.1f, site.Position.y));
+            float gy = PlanetGroundSampler.SampleY(site.Position.x, site.Position.y);
+            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(site.Position.x, gy + 0.1f, site.Position.y));
             Vector2Int size = GridContent.TryGetBuilding(typeId, out GameConfig.fg.BuildingGrid g) ? new Vector2Int(g.FootprintW, g.FootprintH) : new Vector2Int(3, 3);
             go.transform.localScale = new Vector3(size.x, 0.2f, size.y);
             Renderer renderer = go.GetComponent<Renderer>();
@@ -2035,7 +2092,8 @@ namespace GameLogic.Campaign.Regions
             go.name = "GroundItem_" + item.GroundItemId;
             go.transform.SetParent(_root.transform, false);
             _groundVisuals[item.GroundItemId] = go.transform;
-            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(item.Position.x, 0.35f, item.Position.y));
+            float gy = PlanetGroundSampler.SampleY(item.Position.x, item.Position.y);
+            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(item.Position.x, gy + 0.35f, item.Position.y));
             go.transform.localScale = new Vector3(0.9f, 0.7f, 0.9f);
             Renderer renderer = go.GetComponent<Renderer>();
             renderer.sharedMaterial = ViewMaterials.Standard(new Color(0.85f, 0.75f, 0.35f));
@@ -2055,7 +2113,8 @@ namespace GameLogic.Campaign.Regions
             go.transform.SetParent(_root.transform, false);
             RememberNamed(go);
             Vector2 pos = HomeValleyLayout.LowThreatTargetPosition;
-            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(pos.x, 0.6f, pos.y));
+            float gy = PlanetGroundSampler.SampleY(pos.x, pos.y);
+            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(pos.x, gy + 0.6f, pos.y));
             go.transform.localScale = new Vector3(1.6f, 0.6f, 1.6f);
             Renderer renderer = go.GetComponent<Renderer>();
             renderer.sharedMaterial = ViewMaterials.Standard(new Color(0.8f, 0.2f, 0.2f));
@@ -2089,7 +2148,8 @@ namespace GameLogic.Campaign.Regions
             go.name = "BeaconSlot_Reserved";
             go.transform.SetParent(_root.transform, false);
             RememberNamed(go);
-            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(HomeValleyLayout.BeaconSlot.Position.x, 0.05f,
+            float gy = PlanetGroundSampler.SampleY(HomeValleyLayout.BeaconSlot.Position.x, HomeValleyLayout.BeaconSlot.Position.y);
+            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(HomeValleyLayout.BeaconSlot.Position.x, gy + 0.05f,
                 HomeValleyLayout.BeaconSlot.Position.y));
             go.transform.localScale = new Vector3(HomeValleyLayout.BeaconSlot.ClearanceRadius * 2f, 0.1f,
                 HomeValleyLayout.BeaconSlot.ClearanceRadius * 2f);
@@ -2131,7 +2191,8 @@ namespace GameLogic.Campaign.Regions
             GameObject go = GameObject.CreatePrimitive(PrimitiveType.Capsule);
             go.name = "Machine_" + machine.ChassisId;
             go.transform.SetParent(_root.transform, false);
-            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(at.x, 1f, at.y));
+            float gy = PlanetGroundSampler.SampleY(at.x, at.y);
+            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(at.x, gy + 1f, at.y));
             go.transform.localScale = new Vector3(1f, 1f, 1f);
             Renderer renderer = go.GetComponent<Renderer>();
             Color baseColor = new Color(0.7f, 0.75f, 0.8f);
@@ -2548,13 +2609,7 @@ namespace GameLogic.Campaign.Regions
                 world = BinGames.Sim.ViewOrigin.ToWorld(hit.point);
                 return true;
             }
-            var plane = new Plane(Vector3.up, Vector3.zero);
-            if (!plane.Raycast(ray, out float enter))
-            {
-                return false;
-            }
-            world = BinGames.Sim.ViewOrigin.ToWorld(ray.GetPoint(enter)); // 画面射线的地面交点也要加回原点（同上面的物理命中点）
-            return true;
+            return PlanetGroundSampler.TryRayToPlanetGround(ray, out world);
         }
 
         /// <summary>单台机器的直接移动（厂内机器的兜底路径）：先让出它手上的工单（规则见 YieldWorkOrderForPlayerCommand）。</summary>
@@ -3179,10 +3234,56 @@ namespace GameLogic.Campaign.Regions
         }
 
         /// <summary>FG3-LOG-09：画面对账的缓存（纯表现），随表现对象一起清空。</summary>
+        private void RefreshAllStaticPlanetHeights(CampaignState state)
+        {
+            _buildingVisualSig.Clear();
+            RefreshObjectiveMarker(state);
+
+            if (_namedVisuals.TryGetValue("Wreckage_" + HomeValleyLayout.Wreckage1NodeId, out Transform w1) && w1 != null)
+            {
+                Vector2 p = HomeValleyLayout.Wreckage1.Position;
+                w1.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(p.x, PlanetGroundSampler.SampleY(p.x, p.y) + 0.5f, p.y));
+            }
+            if (_namedVisuals.TryGetValue("Wreckage_" + HomeValleyLayout.Wreckage2NodeId, out Transform w2) && w2 != null)
+            {
+                Vector2 p = HomeValleyLayout.Wreckage2.Position;
+                w2.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(p.x, PlanetGroundSampler.SampleY(p.x, p.y) + 0.5f, p.y));
+            }
+            if (_namedVisuals.TryGetValue("BuildSite_" + HomeValleyLayout.Generator2Site.Id, out Transform g2) && g2 != null)
+            {
+                Vector2 p = HomeValleyLayout.Generator2Site.Position;
+                g2.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(p.x, PlanetGroundSampler.SampleY(p.x, p.y) + 0.1f, p.y));
+            }
+            if (_namedVisuals.TryGetValue("BuildSite_" + HomeValleyLayout.BeaconSlot.Id, out Transform bs) && bs != null)
+            {
+                Vector2 p = HomeValleyLayout.BeaconSlot.Position;
+                bs.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(p.x, PlanetGroundSampler.SampleY(p.x, p.y) + 0.1f, p.y));
+            }
+            if (_namedVisuals.TryGetValue("BeaconSlot_Reserved", out Transform br) && br != null)
+            {
+                Vector2 p = HomeValleyLayout.BeaconSlot.Position;
+                br.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(p.x, PlanetGroundSampler.SampleY(p.x, p.y) + 0.05f, p.y));
+            }
+            if (_namedVisuals.TryGetValue("CombatTarget_" + HomeValleyCombatTargets.LowThreatTargetId, out Transform ct) && ct != null)
+            {
+                Vector2 p = HomeValleyLayout.LowThreatTargetPosition;
+                ct.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(p.x, PlanetGroundSampler.SampleY(p.x, p.y) + 0.6f, p.y));
+            }
+            foreach (GroundItemRecord item in state?.GroundItems ?? Array.Empty<GroundItemRecord>())
+            {
+                if (item != null && item.RegionId == HomeValleyLayout.RegionId
+                    && _groundVisuals.TryGetValue(item.GroundItemId, out Transform gt) && gt != null)
+                {
+                    gt.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(item.Position.x, PlanetGroundSampler.SampleY(item.Position.x, item.Position.y) + 0.35f, item.Position.y));
+                }
+            }
+        }
+
         private void ClearVisualCaches()
         {
             _buildingRenderers.Clear();
             _buildingVisualSig.Clear();
+            _dressedMegaContentId.Clear();
             _visualRecordById.Clear();
             _groundVisuals.Clear();
             _namedVisuals.Clear();

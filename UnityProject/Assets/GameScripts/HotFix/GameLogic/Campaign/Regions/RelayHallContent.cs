@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using BinGames.Sim.Combat;
+using Cysharp.Threading.Tasks;
 using GameConfig.fg;
 using GameLogic.Campaign.Combat;
 using GameLogic.Campaign.Content;
@@ -40,6 +41,7 @@ namespace GameLogic.Campaign.Regions
         private readonly Dictionary<string, GameObject> _fields = new Dictionary<string, GameObject>(StringComparer.Ordinal);
         private readonly Dictionary<string, LineRenderer> _beams = new Dictionary<string, LineRenderer>(StringComparer.Ordinal);
         private readonly List<InteriorPoint> _pois = new List<InteriorPoint>(2);
+        private readonly List<GameObject> _poiArtNodes = new List<GameObject>(4);
         private readonly GroundLootVisuals _loot = new GroundLootVisuals();
         private int _bossRevision = int.MinValue;
         private int _recordsSeen = -1;
@@ -224,7 +226,7 @@ namespace GameLogic.Campaign.Regions
             {
                 if (RelayHallLayout.TryPoint(state, p.Id, out Vector2 at))
                 {
-                    // 天空扫描墙：贴墙的一面浅色板 + 名字标（B15 形状 + 颜色区分）。
+                    // 天空扫描墙：贴墙的一面浅色板 + 名字标（B15 形状 + 颜色区分）；开启正式美术时叠装终端 3D 模型并隐藏浅色板。
                     GameObject wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
                     wall.name = "Poi_" + p.Id;
                     wall.transform.SetParent(_root.transform, false);
@@ -232,14 +234,53 @@ namespace GameLogic.Campaign.Regions
                     wall.transform.localScale = new Vector3(0.3f, 3f, 5f);
                     UnityObjects.Release(wall.GetComponent<Collider>());
                     wall.GetComponent<Renderer>().sharedMaterial = ViewMaterials.Standard(new Color(0.85f, 0.85f, 0.7f));
+
+                    if (PresentationArt.IsEnabled)
+                    {
+                        var poiArt = new GameObject("PoiArt_" + p.Id);
+                        poiArt.transform.SetParent(_root.transform, false);
+                        poiArt.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(at.x, 0f, at.y));
+                        poiArt.transform.localRotation = Quaternion.identity;
+                        poiArt.transform.localScale = Vector3.one;
+                        _poiArtNodes.Add(poiArt);
+                        DressPoiTerminalAsync(poiArt, wall).Forget();
+                    }
                 }
             }
             _dirtyVisuals = true;
             SyncVisuals(state);
         }
 
+        private static async UniTaskVoid DressPoiTerminalAsync(GameObject poiArt, GameObject placeholderWall)
+        {
+            // env_prop_data_terminal_base 原生约 1.11×1.04×1.60m，1.5× 缩放提升俯视可辨识度
+            ArtInstanceHandle handle = await ArtViewFactory.DressAsync(
+                poiArt,
+                "env",
+                "poi_relay_terminal",
+                ArtAnchorLayout.TurretHead,
+                visualScale: 1.5f);
+            if (handle != null && handle.HasActiveArt && placeholderWall != null)
+            {
+                Renderer r = placeholderWall.GetComponent<Renderer>();
+                if (r != null)
+                {
+                    r.enabled = false;
+                }
+            }
+        }
+
         public void DestroyVisuals()
         {
+            for (int i = 0; i < _poiArtNodes.Count; i++)
+            {
+                GameObject poiArt = _poiArtNodes[i];
+                if (poiArt != null)
+                {
+                    ArtViewFactory.Undress(poiArt);
+                }
+            }
+            _poiArtNodes.Clear();
             foreach (GameObject go in _views.Values)
             {
                 if (go != null && _combat != null && !_combat.IsDisposed && _combat.TryGetEnemyUnit(go.name.Substring(6), out int unit))

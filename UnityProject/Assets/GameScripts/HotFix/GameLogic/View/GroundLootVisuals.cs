@@ -47,7 +47,9 @@ namespace GameLogic.View
                     boxesDown++;
                 }
             }
-            int key = HashCode.Combine(LootPickService.Revision, BlackBoxService.Revision ^ (Campaign.Env.HeritageService.Revision * 397), s.RegionQuestItems, s.LootPackets?.Packets, includeGround ? s.GroundItems : null, root, boxesDown);
+            bool isPlanet = string.Equals(regionId, Campaign.Regions.HomeValleyLayout.RegionId, StringComparison.Ordinal);
+            bool genV6 = isPlanet && Campaign.WorldSim.WorldPlanetView.GenV6Active;
+            int key = HashCode.Combine(LootPickService.Revision, BlackBoxService.Revision ^ (Campaign.Env.HeritageService.Revision * 397), s.RegionQuestItems, s.LootPackets?.Packets, includeGround ? s.GroundItems : null, root, HashCode.Combine(boxesDown, genV6));
             if (key == _key)
             {
                 return;
@@ -60,7 +62,8 @@ namespace GameLogic.View
                 {
                     continue;
                 }
-                if (Ensure(PacketId(p), root, new Vector3(p.X, 0.3f, p.Y), PrimitiveType.Cube, new Vector3(0.7f, 0.35f, 0.7f), new Color(0.35f, 0.85f, 0.9f)))
+                float gy = isPlanet ? PlanetGroundSampler.SampleY(p.X, p.Y, true) : 0f;
+                if (Ensure(PacketId(p), root, new Vector3(p.X, gy + 0.3f, p.Y), PrimitiveType.Cube, new Vector3(0.7f, 0.35f, 0.7f), new Color(0.35f, 0.85f, 0.9f)))
                     PresentationArt.DressItem(_views[PacketId(p)].gameObject, "data_core");
             }
             foreach (RegionQuestItemRecord q in s.RegionQuestItems ?? Array.Empty<RegionQuestItemRecord>())
@@ -69,10 +72,11 @@ namespace GameLogic.View
                 {
                     continue;
                 }
+                float gy = isPlanet ? PlanetGroundSampler.SampleY(q.Position.x, q.Position.y, true) : 0f;
                 if (Campaign.Env.HeritageService.IsHeritage(q))
                 {
                     // FG8-EXP-04（B05 状态可见）：地上的人类遗产（留在遗迹 / 携带者阵亡掉下）占位标记：浅金色方块，美术阶段替换（DEBT-FG8EXP04-02）。
-                    if (Ensure("heritage_" + q.SalvageInstanceId, root, new Vector3(q.Position.x, 0.35f, q.Position.y), PrimitiveType.Cube, new Vector3(0.55f, 0.7f, 0.55f), new Color(0.95f, 0.82f, 0.45f)))
+                    if (Ensure("heritage_" + q.SalvageInstanceId, root, new Vector3(q.Position.x, gy + 0.35f, q.Position.y), PrimitiveType.Cube, new Vector3(0.55f, 0.7f, 0.55f), new Color(0.95f, 0.82f, 0.45f)))
                         PresentationArt.DressItem(_views["heritage_" + q.SalvageInstanceId].gameObject, "human_legacy");
                     continue;
                 }
@@ -81,7 +85,7 @@ namespace GameLogic.View
                     continue;
                 }
                 string id = BoxId(q);
-                if (Ensure(id, root, new Vector3(q.Position.x, 0.3f, q.Position.y), PrimitiveType.Cube, new Vector3(0.6f, 0.6f, 0.6f), new Color(0.18f, 0.18f, 0.2f)))
+                if (Ensure(id, root, new Vector3(q.Position.x, gy + 0.3f, q.Position.y), PrimitiveType.Cube, new Vector3(0.6f, 0.6f, 0.6f), new Color(0.18f, 0.18f, 0.2f)))
                 {
                     GameObject beacon = GameObject.CreatePrimitive(PrimitiveType.Sphere);
                     beacon.name = id + "_Beacon";
@@ -99,7 +103,8 @@ namespace GameLogic.View
                 {
                     if (g != null && g.RegionId == regionId && g.Amount > 0)
                     {
-                        if (Ensure(GroundId(g), root, new Vector3(g.Position.x, 0.3f, g.Position.y), PrimitiveType.Cube, new Vector3(0.8f, 0.6f, 0.8f), new Color(0.85f, 0.75f, 0.35f)))
+                        float gy = isPlanet ? PlanetGroundSampler.SampleY(g.Position.x, g.Position.y, true) : 0f;
+                        if (Ensure(GroundId(g), root, new Vector3(g.Position.x, gy + 0.3f, g.Position.y), PrimitiveType.Cube, new Vector3(0.8f, 0.6f, 0.8f), new Color(0.85f, 0.75f, 0.35f)))
                             PresentationArt.DressItem(_views[GroundId(g)].gameObject, g.ResourceType);
                     }
                 }

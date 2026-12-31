@@ -35,6 +35,7 @@ namespace GameLogic.View.Presentation.Combat
         private static readonly List<int> ScratchRemove = new List<int>(32);
         private static GameObject _root;
         private static string _lastSiteId;
+        private static bool _lastGenV6Active;
         private static int _stamp;
 
         public static int ActiveCount => Nodes.Count;
@@ -118,11 +119,18 @@ namespace GameLogic.View.Presentation.Combat
             }
 
             string siteId = combat.SiteId;
+            bool isPlanet = PlanetGroundSampler.IsActiveForSite(siteId);
+            bool genV6Changed = isPlanet != _lastGenV6Active;
             if (!string.Equals(_lastSiteId, siteId, StringComparison.Ordinal))
             {
                 Clear();
                 _lastSiteId = siteId;
+                _lastGenV6Active = isPlanet;
                 reconcileUnits = true;
+            }
+            else if (genV6Changed)
+            {
+                _lastGenV6Active = isPlanet;
             }
 
             float alpha = Mathf.Clamp01(stepAlpha);
@@ -130,7 +138,7 @@ namespace GameLogic.View.Presentation.Combat
 
             if (!reconcileUnits)
             {
-                if (Nodes.Count == 0 || paused)
+                if (Nodes.Count == 0 || (paused && !genV6Changed))
                 {
                     return;
                 }
@@ -141,7 +149,7 @@ namespace GameLogic.View.Presentation.Combat
                     {
                         continue;
                     }
-                    ApplyTransform(node, in v, alpha);
+                    ApplyTransform(node, in v, alpha, isPlanet);
                 }
                 return;
             }
@@ -186,7 +194,7 @@ namespace GameLogic.View.Presentation.Combat
                 }
 
                 node.Stamp = _stamp;
-                ApplyTransform(node, in v, alpha);
+                ApplyTransform(node, in v, alpha, isPlanet);
             }
 
             ScratchRemove.Clear();
@@ -223,6 +231,7 @@ namespace GameLogic.View.Presentation.Combat
 
             PresentationCombatBridge.ClearRaidViews();
             _lastSiteId = null;
+            _lastGenV6Active = false;
 
             if (_root != null)
             {
@@ -257,10 +266,11 @@ namespace GameLogic.View.Presentation.Combat
             };
         }
 
-        private static void ApplyTransform(RaidNode node, in CombatUnitView v, float alpha)
+        private static void ApplyTransform(RaidNode node, in CombatUnitView v, float alpha, bool isPlanet)
         {
             double2 pos = math.lerp(v.PrevPosition, v.Position, alpha);
-            node.Transform.position = ViewOrigin.ToView(new Vector3((float)pos.x, UnitHostHeightY, (float)pos.y));
+            float gy = isPlanet ? PlanetGroundSampler.SampleY((float)pos.x, (float)pos.y, true) : 0f;
+            node.Transform.position = ViewOrigin.ToView(new Vector3((float)pos.x, gy + UnitHostHeightY, (float)pos.y));
 
             float dx = v.Facing.x;
             float dz = v.Facing.y;

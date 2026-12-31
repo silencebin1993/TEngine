@@ -252,8 +252,9 @@ namespace GameLogic.View.Presentation.Indicators
                 return;
             }
 
-            // 与 HomeValleyController.PlaceBuildingTransform + ArtViewFactory.ApplyAnchorLayout 精确一致（底面贴合 y = 0）
-            _previewRoot.transform.position = ViewOrigin.ToView(new Vector3(_lastCenter.x, 0f, _lastCenter.y));
+            // 与 HomeValleyController.PlaceBuildingTransform + ArtViewFactory.ApplyAnchorLayout 精确一致（底面贴合地形表面）
+            float gy = PlanetGroundSampler.SampleY(_lastCenter.x, _lastCenter.y, true);
+            _previewRoot.transform.position = ViewOrigin.ToView(new Vector3(_lastCenter.x, gy, _lastCenter.y));
             _previewRoot.transform.rotation = Quaternion.Euler(0f, _lastYaw, 0f);
         }
 

@@ -11,14 +11,21 @@ using BinGames.Sim.Logistics;
 using Cysharp.Threading.Tasks;
 using GameLogic.Campaign;
 using GameLogic.Campaign.Combat;
+using GameLogic.Campaign.Defense;
+using GameLogic.Campaign.Endgame;
+using GameLogic.Campaign.Env;
 using GameLogic.Campaign.Grid;
 using GameLogic.Campaign.Regions;
+using GameLogic.Campaign.WorldGen;
 using GameLogic.Campaign.WorldSim;
+using GameLogic.Terrain;
 using GameLogic.UI.Common;
+using GameLogic.View;
 using GameLogic.View.Presentation.Art;
 using GameLogic.View.Presentation.Building;
 using GameLogic.View.Presentation.Combat;
 using GameLogic.View.Presentation.Indicators;
+using GameLogic.View.Presentation.Vfx;
 using Unity.Mathematics;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -75,12 +82,21 @@ namespace GameLogic.EditorTools
                 CheckCombatFormSkipsDressedUnits();
                 CheckLogisticsArtOverlayAll11Kinds();
                 CheckArtMountDataAndMuzzleResolve();
+                CheckPlanetGroundSamplerContract();
+                CheckDroneArtPresenterLifecycle();
+                CheckRoofViewFormalArtLifecycle();
+                CheckMegastructure5StageContentIds();
+                CheckSiteGenAndInteriorPrefabKeys();
+                CheckVfxThirdPartyOverridesAndFlashReduction();
             }
             finally
             {
                 BuildingArtStateHelper.Reset();
                 BuildGhostArtPreview.ReleaseSharedMaterials();
                 RaidEnemyArtPresenter.Clear();
+                DroneArtPresenter.Clear();
+                RoofView.Clear();
+                VfxCueBinding.Unbind();
                 ArtViewFactory.ClearAll();
                 GroundScarVisuals.Clear();
                 PresentationArt.ReleaseGroundScarTextures();
@@ -88,6 +104,12 @@ namespace GameLogic.EditorTools
                 PresentationFeatureRegistry.Set(PresentationFeatureRegistry.HostId, savedHost);
                 PresentationFeatureRegistry.Set(PresentationFeatureRegistry.ArtId, savedArt);
             }
+        }
+
+        public static void RunBatch()
+        {
+            Environment.SetEnvironmentVariable("PL_VALIDATE_SEGMENTS", "ArtResolve");
+            PresentationValidate.RunAll();
         }
 
         // ── 1. 缺表 / 坏 JSON / 重复映射 → 100% 整表拒用回退，零未捕获异常 ──
@@ -423,7 +445,24 @@ namespace GameLogic.EditorTools
                 int idx = hvText.IndexOf("private void BuildBuildingVisual(", StringComparison.Ordinal);
                 if (idx >= 0)
                 {
-                    string body = hvText.Substring(idx, Math.Min(1600, hvText.Length - idx));
+                    int openBrace = hvText.IndexOf('{', idx);
+                    int endIdx = -1;
+                    if (openBrace >= 0)
+                    {
+                        int depth = 0;
+                        for (int i = openBrace; i < hvText.Length; i++)
+                        {
+                            if (hvText[i] == '{') depth++;
+                            else if (hvText[i] == '}')
+                            {
+                                depth--;
+                                if (depth == 0) { endIdx = i; break; }
+                            }
+                        }
+                    }
+                    string body = endIdx > idx
+                        ? hvText.Substring(idx, endIdx - idx + 1)
+                        : hvText.Substring(idx, Math.Min(3200, hvText.Length - idx));
                     hvOk = body.Contains("PresentationArt.DressBuilding(");
                 }
             }
@@ -1125,6 +1164,7 @@ namespace GameLogic.EditorTools
                 pipeKernel.Place(1, 8, PipePieceKind.Pump, 0, 1, 1);
                 pipeKernel.Place(2, 8, PipePieceKind.Valve, 0, 1, 0);
                 pipeKernel.Place(3, 8, PipePieceKind.Pipe, 0, 1, 0);
+                pipeKernel.Place(4, 8, PipePieceKind.Tank, 0, 0, 0); // PipeTank (bld_player_tank_base)
 
                 overlay.SyncNow(beltKernel, pipeKernel, 1f, 1f);
 
@@ -1136,8 +1176,12 @@ namespace GameLogic.EditorTools
                         emptyKinds.Add(LogisticsArtOverlay.GetContentId(k));
                     }
                 }
-                Expect(emptyKinds.Count == 0 && overlay.ActiveBeltInstanceCount >= 8 && overlay.ActivePipeInstanceCount >= 3,
-                    $"全部 11 种物流渲染桶均有实例（beltInst={overlay.ActiveBeltInstanceCount}, pipeInst={overlay.ActivePipeInstanceCount}, 空桶：{string.Join(",", emptyKinds)}）");
+                Expect(LogisticsArtOverlay.KindCount == 12
+                       && emptyKinds.Count == 0
+                       && overlay.GetBucketCount((int)LogisticsArtOverlay.LogisticsKind.PipeTank) == 1
+                       && overlay.ActiveBeltInstanceCount >= 8
+                       && overlay.ActivePipeInstanceCount >= 4,
+                    $"全部 {LogisticsArtOverlay.KindCount} 种物流渲染桶（含 PipeTank/tank）均有实例（beltInst={overlay.ActiveBeltInstanceCount}, pipeInst={overlay.ActivePipeInstanceCount}, tank={overlay.GetBucketCount((int)LogisticsArtOverlay.LogisticsKind.PipeTank)}, 空桶：{string.Join(",", emptyKinds)}）");
 
                 // 模拟 BeltRenderer / PipeRenderer SkipCells 开关置位后 OnDisable 复位
                 var dummyBeltRenderer = new BeltRenderer { SkipCells = true };
@@ -1605,6 +1649,935 @@ namespace GameLogic.EditorTools
                 }
                 EditorSceneManager.ClosePreviewScene(previewScene);
             }
+        }
+
+        // ── 15. PlanetGroundSampler 只读契约（非 GenV6 恒 0f，仅家园星球表面生效，射线收敛 y=0）──
+
+        private static void CheckPlanetGroundSamplerContract()
+        {
+            WorldPlanetView.Shutdown();
+            ViewOrigin.Reset();
+            bool activeObsOff = PlanetGroundSampler.IsActiveForObserved();
+            bool activeHomeOff = PlanetGroundSampler.IsActiveForSite(HomeValleyLayout.RegionId);
+            bool activeOtherOff = PlanetGroundSampler.IsActiveForSite("fractured_city");
+            float sampleFlat = PlanetGroundSampler.SampleY(12.5f, -7.25f, true);
+            float sampleNonPlanet = PlanetGroundSampler.SampleY(12.5f, -7.25f, false);
+            bool rayOk = PlanetGroundSampler.TryRayToPlanetGround(
+                new Ray(new Vector3(5f, 10f, -3f), Vector3.down),
+                out Vector3 hitPt);
+            bool rayExact = rayOk && Vector3.Distance(hitPt, new Vector3(5f, 0f, -3f)) < 1e-3f;
+
+            Expect(!activeObsOff && !activeHomeOff && !activeOtherOff
+                   && Mathf.Approximately(sampleFlat, 0f)
+                   && Mathf.Approximately(sampleNonPlanet, 0f)
+                   && rayExact,
+                $"PlanetGroundSampler 非 GenV6 契约校验通过（obs={activeObsOff}, home={activeHomeOff}, other={activeOtherOff}, sample={sampleFlat:F3}, ray={hitPt}）");
+        }
+
+        // ── 16. 维修无人机 / 蜂群无人机真模装配与 DroneArtPresenter.Clear() 归零 ──
+
+        private static void CheckDroneArtPresenterLifecycle()
+        {
+            var source = new EditorArtAssetSource();
+            ArtContentMap map = LoadRealMapOrNull();
+            if (map == null || !map.IsValid)
+            {
+                Expect(false, "无人机真模测试缺少有效 art_content_map.json");
+                return;
+            }
+
+            ArtViewFactory.SetAssetSource(source);
+            ArtViewFactory.SetContentMap(map);
+            PresentationFeatureRegistry.Set(PresentationFeatureRegistry.HostId, true);
+            PresentationFeatureRegistry.Set(PresentationFeatureRegistry.ArtId, true);
+
+            // 1) 直接装配 repair_drone 与 swarm_drone（TurretHead 布局保证零 -1m 垂直下沉）
+            GameObject repairGo = new GameObject("TestRepairDrone");
+            GameObject swarmGo = new GameObject("TestSwarmDrone");
+            try
+            {
+                repairGo.transform.position = new Vector3(0f, DroneArtPresenter.RepairHoverHeightY, 0f);
+                swarmGo.transform.position = new Vector3(3f, DroneArtPresenter.SwarmHoverHeightY, 0f);
+
+                ArtInstanceHandle rh = ArtViewFactory.DressAsync(repairGo, "chassis", DroneArtPresenter.RepairDroneContentId, ArtAnchorLayout.TurretHead).GetAwaiter().GetResult();
+                ArtInstanceHandle sh = ArtViewFactory.DressAsync(swarmGo, "chassis", DroneArtPresenter.SwarmDroneContentId, ArtAnchorLayout.TurretHead).GetAwaiter().GetResult();
+
+                bool repairOk = rh != null && rh.HasActiveArt
+                                && rh.transform.localPosition.sqrMagnitude < 1e-6f
+                                && AllSubPartsUnitScale(rh.transform, out _);
+                bool swarmOk = sh != null && sh.HasActiveArt
+                               && sh.transform.localPosition.sqrMagnitude < 1e-6f
+                               && AllSubPartsUnitScale(sh.transform, out _);
+                Expect(repairOk && swarmOk,
+                    $"维修无人机（{rh?.AssetId}）与蜂群无人机（{sh?.AssetId}）真模装配成功且零偏移/子部件全1缩放");
+            }
+            finally
+            {
+                ArtViewFactory.Undress(repairGo);
+                ArtViewFactory.Undress(swarmGo);
+                Object.DestroyImmediate(repairGo);
+                Object.DestroyImmediate(swarmGo);
+            }
+
+            // 2) 通过真实 CombatSite + CombatFormModule 驱动 DroneArtPresenter.Sync -> Clear 归零
+            var artMod = new PresentationArtModule();
+            var cmbMod = new CombatFormModule();
+            bool repairSynced = false;
+            bool repairSkippedLowPoly = false;
+            bool clearedZero = false;
+            try
+            {
+                ArtViewFactory.SetAssetSource(source);
+                ArtViewFactory.SetContentMap(map);
+
+                PresentationSimHash.Run(
+                    seed: 202611,
+                    steps: 1,
+                    featuresOn: true,
+                    modules: new IPresentationModule[] { artMod, cmbMod },
+                    inWorld: () =>
+                    {
+                        CombatSite site = CombatSites.Get(WorldView.ObservedSiteId);
+                        if (site == null || site.IsDisposed || site.Kernel == null) return;
+                        site.FrameRender(null, 0f);
+                        if (site.Renderer != null) site.Renderer.Hologram = false;
+
+                        int repairId = site.Kernel.Spawn(new CombatSpawn
+                        {
+                            ExtKey = -CombatSite.DroneKeyBase - 7,
+                            Kind = CombatUnitKind.Structure,
+                            Faction = CombatFaction.Player,
+                            Behavior = CombatBehavior.HoldFire,
+                            Flags = CombatUnitFlags.Alive | CombatUnitFlags.Targetable,
+                            Position = new double2(6.0, 6.0),
+                            Home = new double2(6.0, 6.0),
+                            Radius = 0.5f,
+                            Health = 80f,
+                            MaxHealth = 80f,
+                            Weapon = CombatConst.None,
+                            BehaviorProfile = CombatConst.None,
+                        });
+
+                        site.Kernel.Step(1f / 20f, site.Kernel.Time + 1.0 / 20.0);
+                        var frame = new PresentationFrame(1f / 60f, 1f / 60f, site.Kernel.Time, 2L, 0f, false, true, WorldView.ObservedSiteId, null);
+                        cmbMod.Tick(in frame);
+
+                        repairSynced = DroneArtPresenter.RepairDroneCount == 1
+                                       && DroneArtPresenter.DressedCount >= 1
+                                       && DroneArtPresenter.IsDressedUnit(repairId);
+
+                        repairSkippedLowPoly = true;
+                        int instCount = cmbMod.Renderer != null ? cmbMod.Renderer.InstanceCount : 0;
+                        for (int i = 0; i < instCount; i++)
+                        {
+                            if (cmbMod.Renderer.TryGetInstance(i, out FormInstance fi) && fi.UnitId == repairId)
+                            {
+                                repairSkippedLowPoly = false;
+                                break;
+                            }
+                        }
+
+                        DroneArtPresenter.Clear();
+                        clearedZero = DroneArtPresenter.RepairDroneCount == 0
+                                      && DroneArtPresenter.SwarmDroneCount == 0
+                                      && DroneArtPresenter.DressedCount == 0
+                                      && DroneArtPresenter.Root == null;
+                    });
+            }
+            finally
+            {
+                DroneArtPresenter.Clear();
+                ArtViewFactory.ClearAll();
+                ArtViewFactory.ResetOverrides();
+            }
+
+            Expect(repairSynced && repairSkippedLowPoly && clearedZero && source.ActiveHandleCount == 0,
+                $"DroneArtPresenter 托管维修无人机、防低模叠影与 Clear 归零通过（synced={repairSynced}, skippedLowPoly={repairSkippedLowPoly}, cleared={clearedZero}, handles={source.ActiveHandleCount}）");
+        }
+
+        // ── 17. 顶棚 3D RoofView（加载 bld_player_roof_base、正常/建造半透明/Ctrl+H 隐藏、零碰撞体、Clear 归零）──
+
+        private static void CheckRoofViewFormalArtLifecycle()
+        {
+            var source = new EditorArtAssetSource();
+            ArtContentMap map = LoadRealMapOrNull();
+            if (map == null || !map.IsValid)
+            {
+                Expect(false, "RoofView 测试缺少有效 art_content_map.json");
+                return;
+            }
+
+            ArtViewFactory.SetAssetSource(source);
+            ArtViewFactory.SetContentMap(map);
+            PresentationFeatureRegistry.Set(PresentationFeatureRegistry.HostId, true);
+            PresentationFeatureRegistry.Set(PresentationFeatureRegistry.ArtId, true);
+
+            try
+            {
+                RoofView.Clear();
+                CampaignState state = CampaignState.CreateNew("roof-test", "Standard", 1234);
+                state.Weather ??= new WeatherState();
+                state.Weather.Roofs = new RoofState
+                {
+                    Built = new[] { new RoofRecord { Bx = 0, By = 0 }, new RoofRecord { Bx = 1, By = 0 } },
+                    Plans = Array.Empty<PlannedBeltRecord>(),
+                    Hidden = false,
+                };
+
+                RoofView.Refresh(state, observed: true, buildMode: false);
+                bool readyNormal = RoofView.FormalArtReady
+                                   && RoofView.Visible
+                                   && RoofView.Quads == 2
+                                   && Mathf.Approximately(RoofView.Alpha, RoofView.NormalAlpha);
+
+                GameObject roofGo = GameObject.Find("Roofs");
+                bool zeroColliderAndFlatHidden = roofGo != null
+                                                 && roofGo.GetComponentsInChildren<Collider>(true).Length == 0
+                                                 && roofGo.GetComponent<MeshRenderer>() != null
+                                                 && !roofGo.GetComponent<MeshRenderer>().enabled;
+
+                RoofView.Refresh(state, observed: true, buildMode: true);
+                bool buildModeAlphaOk = RoofView.Visible && Mathf.Approximately(RoofView.Alpha, RoofView.BuildAlpha);
+
+                state.Weather.Roofs.Hidden = true;
+                RoofView.Refresh(state, observed: true, buildMode: false);
+                bool ctrlHHideOk = !RoofView.Visible;
+
+                RoofView.Clear();
+                bool clearedOk = !RoofView.FormalArtReady
+                                 && RoofView.FormalDrawnCount == 0
+                                 && source.ActiveHandleCount == 0;
+
+                Expect(readyNormal && zeroColliderAndFlatHidden && buildModeAlphaOk && ctrlHHideOk && clearedOk,
+                    $"RoofView 3D 顶棚全生命周期通过（ready={readyNormal}, zeroColFlatOff={zeroColliderAndFlatHidden}, buildAlpha={buildModeAlphaOk}, ctrlH={ctrlHHideOk}, cleared={clearedOk}, handles={source.ActiveHandleCount}）");
+            }
+            finally
+            {
+                RoofView.Clear();
+                ArtViewFactory.ResetOverrides();
+            }
+        }
+
+        // ── 18. 巨构 5 阶段 PresentationArt.ResolveBuildingContentId 与真实 Prefab 映射校验 ──
+
+        private static void CheckMegastructure5StageContentIds()
+        {
+            var source = new EditorArtAssetSource();
+            ArtContentMap map = LoadRealMapOrNull();
+            if (map == null || !map.IsValid)
+            {
+                Expect(false, "巨构 5 阶段测试缺少有效 art_content_map.json");
+                return;
+            }
+            ArtViewFactory.SetAssetSource(source);
+            ArtViewFactory.SetContentMap(map);
+            PresentationFeatureRegistry.Set(PresentationFeatureRegistry.HostId, true);
+            PresentationFeatureRegistry.Set(PresentationFeatureRegistry.ArtId, true);
+
+            try
+            {
+                ConfigSystem.Instance.Load();
+                MegastructureService.Reload();
+                CampaignState state = CampaignState.CreateNew("mega-stage-test", "Standard", 2026);
+                MegastructureState ms = MegastructureService.StateOf(state);
+                var siteRec = new BuildingRecord
+                {
+                    BuildingId = "home_valley:mega_site",
+                    BuildingTypeId = MegastructureService.TypeId,
+                    ConstructionState = BuildingConstructionState.Operational,
+                };
+
+                string[] expectedStageIds =
+                {
+                    "mega_stage_anchor",
+                    "mega_stage_energy",
+                    "mega_stage_antenna",
+                    "mega_stage_orbit",
+                    "mega_stage_ignition",
+                };
+
+                var problems = new List<string>();
+                if (MegastructureService.StageCount != 5)
+                {
+                    problems.Add($"StageCount={MegastructureService.StageCount}(应 5)");
+                }
+                else
+                {
+                    for (int i = 0; i < 5; i++)
+                    {
+                        ms.StageIndex = i;
+                        string resolved = PresentationArt.ResolveBuildingContentId(siteRec, state);
+                        if (resolved != expectedStageIds[i])
+                        {
+                            problems.Add($"stage[{i}]={resolved}(应 {expectedStageIds[i]})");
+                        }
+                        if (!map.TryResolveCatalogKey(resolved, out string loc, out _))
+                        {
+                            problems.Add($"{resolved} 未入 art_content_map");
+                            continue;
+                        }
+                        GameObject pf = source.LoadPrefabAsync(loc).GetAwaiter().GetResult();
+                        if (pf == null)
+                        {
+                            problems.Add($"{resolved}({loc}) Prefab 加载失败");
+                        }
+                        else
+                        {
+                            source.Release(pf);
+                        }
+                    }
+
+                    // 完工态（StageIndex >= StageCount）必须返回 mega_stage_ignition
+                    ms.StageIndex = MegastructureService.StageCount;
+                    string doneId = PresentationArt.ResolveBuildingContentId(siteRec, state);
+                    if (doneId != "mega_stage_ignition")
+                    {
+                        problems.Add($"AllDone={doneId}(应 mega_stage_ignition)");
+                    }
+                }
+
+                Expect(problems.Count == 0 && source.ActiveHandleCount == 0,
+                    $"巨构 5 阶段（anchor/energy/antenna/orbit/ignition）与完工态映射及 Prefab 加载全部通过（异常：{string.Join("；", problems)}，handles={source.ActiveHandleCount}）");
+            }
+            finally
+            {
+                ArtViewFactory.ResetOverrides();
+            }
+        }
+
+        // ── 19. SiteGenVisuals / InteriorSiteController / RelayHallContent 全部 Prefab 资产键可加载 ──
+
+        private static void CheckSiteGenAndInteriorPrefabKeys()
+        {
+            var source = new EditorArtAssetSource();
+            ArtContentMap map = LoadRealMapOrNull();
+            if (map == null || !map.IsValid)
+            {
+                Expect(false, "SiteGen/Interior 资产核查缺少有效 art_content_map.json");
+                return;
+            }
+
+            var territories = new[] { "foundry", "silent", "pristine", "overclocked", "cinder", "white_tide", "whitetide", "nomad" };
+            var keysToCheck = new HashSet<string>(StringComparer.Ordinal)
+            {
+                "env_prop_cliff",
+                "env_prop_ruin",
+                "env_pcg_pillar_base",
+                "env_prop_data_terminal_base",
+            };
+            for (int i = 0; i < territories.Length; i++)
+            {
+                keysToCheck.Add(SiteGenVisuals.ResolveOutpostLocation(territories[i]));
+            }
+            if (map.TryResolveCatalogKey("poi_relay_terminal", out string poiLoc, out _))
+            {
+                keysToCheck.Add(poiLoc);
+            }
+            else
+            {
+                Expect(false, "poi_relay_terminal 未在 art_content_map.json 中绑定");
+            }
+
+            var problems = new List<string>();
+            foreach (string loc in keysToCheck)
+            {
+                GameObject pf = source.LoadPrefabAsync(loc).GetAwaiter().GetResult();
+                if (pf == null)
+                {
+                    problems.Add($"{loc}: Prefab 缺失");
+                    continue;
+                }
+                if (!ArtMeshParts.TryGetParts(loc, pf, out ArtMeshParts parts, out string err) || parts.Count == 0)
+                {
+                    problems.Add($"{loc}: ArtMeshParts 抽取失败({err})");
+                }
+                source.Release(pf);
+            }
+
+            Expect(problems.Count == 0 && source.ActiveHandleCount == 0,
+                $"SiteGenVisuals / InteriorSiteController / RelayHallContent 共 {keysToCheck.Count} 个正式 Prefab 全部可加载且句柄归零（异常：{string.Join("；", problems)}，handles={source.ActiveHandleCount}）");
+        }
+
+        // ── 20. VfxCueBinding 18 条第三方覆写预加载、无障碍降闪缩放、开关切换与 Unbind 归零 ──
+
+        private static void CheckVfxThirdPartyOverridesAndFlashReduction()
+        {
+            var source = new EditorArtAssetSource();
+            bool savedEnable = VfxCueBinding.EnableThirdPartyOverrides;
+            bool savedPlayback = VfxCueBinding.VisualPlaybackEnabled;
+            bool savedWasBound = VfxCueBinding.IsBound;
+            try
+            {
+                ArtViewFactory.SetAssetSource(source);
+                VfxCueBinding.Unbind();
+                VfxCueBinding.VisualPlaybackEnabled = true;
+                VfxCueBinding.EnableThirdPartyOverrides = true;
+                VfxCueBinding.Bind();
+
+                VfxCueBinding.PreloadAllPrefabsAsync().GetAwaiter().GetResult();
+                int loadedOverrides = VfxCueBinding.LoadedThirdPartyOverrideCount;
+                int loadedBase = VfxCueBinding.LoadedPrefabCount;
+                Expect(VfxCueBinding.ExpectedPrefabCount == 63
+                       && VfxCueBinding.AllPrefabNames.Length == 63
+                       && VfxCueBinding.ThirdPartyOverrideCount == 18
+                       && loadedOverrides == 18
+                       && loadedBase == 63,
+                    $"VfxCueBinding 63 基础槽 + 18 第三方覆写全部预加载成功（expected={VfxCueBinding.ExpectedPrefabCount}, overrides={loadedOverrides}/{VfxCueBinding.ThirdPartyOverrideCount}, base={loadedBase}/63）");
+
+                // 实测第三方覆写实例生成与无障碍降闪缩放（0.45× Alpha）
+                VfxPool.Clear();
+                int hNormal = VfxCueBinding.SpawnByPrefab("vfx_attack_explosion", VfxPriority.P2_Combat, Vector3.zero, 1f, 2f, ProceduralVfxRecipe.Burst, flashReducedOverride: false);
+                int hReduced = VfxCueBinding.SpawnByPrefab("vfx_attack_explosion", VfxPriority.P2_Combat, new Vector3(4f, 0f, 0f), 1f, 2f, ProceduralVfxRecipe.Burst, flashReducedOverride: true);
+                int hMuzzle = VfxCueBinding.SpawnByPrefab("vfx_attack_muzzle", VfxPriority.P2_Combat, new Vector3(8f, 0f, 0f), 1f, 1f, ProceduralVfxRecipe.Spark, flashReducedOverride: false);
+
+                bool activeTpOk = VfxCueBinding.ActiveThirdPartyVisualCount == 3 && hNormal > 0 && hReduced > 0 && hMuzzle > 0;
+                bool alphaN = VfxCueBinding.TryInspectActiveVisualAlpha(hNormal, out _, out float maxNormalA);
+                bool alphaR = VfxCueBinding.TryInspectActiveVisualAlpha(hReduced, out _, out float maxReducedA);
+                bool flashScaleOk = alphaN && alphaR && maxNormalA > 0.1f && maxReducedA <= maxNormalA * 0.50f;
+                Expect(activeTpOk && flashScaleOk,
+                    $"第三方覆写激活播放与降闪 0.45× 实测通过（activeTp={VfxCueBinding.ActiveThirdPartyVisualCount}, normalA={maxNormalA:F3}, reducedA={maxReducedA:F3}）");
+
+                // 关闭第三方覆写开关：自动清空池桶并回退基础 vfx_*
+                VfxCueBinding.EnableThirdPartyOverrides = false;
+                bool clearedOnToggleOff = VfxCueBinding.ActiveThirdPartyVisualCount == 0 && VfxCueBinding.ActiveVisualCount == 0;
+                int hFallback = VfxCueBinding.SpawnByPrefab("vfx_attack_explosion", VfxPriority.P2_Combat, Vector3.zero, 1f, 2f, ProceduralVfxRecipe.Burst, flashReducedOverride: false);
+                bool fallbackUsedBase = hFallback > 0 && VfxCueBinding.ActiveVisualCount == 1 && VfxCueBinding.ActiveThirdPartyVisualCount == 0;
+                VfxCueBinding.EnableThirdPartyOverrides = true;
+
+                VfxCueBinding.Unbind();
+                bool unboundZero = VfxCueBinding.LoadedThirdPartyOverrideCount == 0
+                                   && VfxCueBinding.LoadedPrefabCount == 0
+                                   && VfxCueBinding.ActiveThirdPartyVisualCount == 0
+                                   && VfxCueBinding.ActiveVisualCount == 0
+                                   && source.ActiveHandleCount == 0;
+                Expect(clearedOnToggleOff && fallbackUsedBase && unboundZero,
+                    $"EnableThirdPartyOverrides 切换回退基础槽与 Unbind 归零通过（toggleClear={clearedOnToggleOff}, fallbackBase={fallbackUsedBase}, unboundZero={unboundZero}, handles={source.ActiveHandleCount}）");
+            }
+            finally
+            {
+                VfxCueBinding.Unbind();
+                VfxCueBinding.EnableThirdPartyOverrides = savedEnable;
+                VfxCueBinding.VisualPlaybackEnabled = savedPlayback;
+                if (savedWasBound) VfxCueBinding.Bind();
+                ArtViewFactory.ResetOverrides();
+            }
+        }
+
+        // ── 21. 第 2 轮主编辑器 DX11 离屏实拍 5 张视觉验收图（不进 Run()，无 [MenuItem]，不改当前场景）──
+
+        public static string CaptureRound2AcceptanceShots(string outDir = null)
+        {
+            if (string.IsNullOrEmpty(outDir))
+            {
+                outDir = "C:/Users/wb143/.gemini/antigravity/brain/099e324b-39fd-4079-94c0-a64a12397de8";
+            }
+            Directory.CreateDirectory(outDir);
+
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
+            {
+                throw new InvalidOperationException("CaptureRound2AcceptanceShots requires a GPU graphics device.");
+            }
+
+            bool savedHost = PresentationFeatureRegistry.IsOn(PresentationFeatureRegistry.HostId);
+            bool savedArt = PresentationFeatureRegistry.IsOn(PresentationFeatureRegistry.ArtId);
+            bool savedVfx = PresentationFeatureRegistry.IsOn(PresentationFeatureRegistry.VfxId);
+            var source = new EditorArtAssetSource();
+            ArtContentMap map = LoadRealMapOrNull();
+            if (map == null || !map.IsValid)
+            {
+                throw new InvalidOperationException("art_content_map.json invalid or missing.");
+            }
+
+            var reportLines = new List<string>();
+            try
+            {
+                ArtViewFactory.SetAssetSource(source);
+                ArtViewFactory.SetContentMap(map);
+                PresentationFeatureRegistry.Set(PresentationFeatureRegistry.HostId, true);
+                PresentationFeatureRegistry.Set(PresentationFeatureRegistry.ArtId, true);
+                PresentationFeatureRegistry.Set(PresentationFeatureRegistry.VfxId, true);
+
+                reportLines.Add(CaptureR2Shot1GrassTerrainGrounded(outDir));
+                reportLines.Add(CaptureR2Shot2MegaStagesRoofTank(outDir));
+                reportLines.Add(CaptureR2Shot3DronesSiteGenInterior(outDir));
+                reportLines.Add(CaptureR2Shot4ThirdPartyVfxExplosions(outDir));
+                reportLines.Add(CaptureR2Shot5VfxFlashReduction(outDir));
+            }
+            finally
+            {
+                VfxCueBinding.Unbind();
+                RoofView.Clear();
+                DroneArtPresenter.Clear();
+                WorldPlanetView.Shutdown();
+                HomeGridService.Invalidate();
+                ViewOrigin.Reset();
+                ArtViewFactory.ClearAll();
+                ArtViewFactory.ResetOverrides();
+                PresentationFeatureRegistry.Set(PresentationFeatureRegistry.HostId, savedHost);
+                PresentationFeatureRegistry.Set(PresentationFeatureRegistry.ArtId, savedArt);
+                PresentationFeatureRegistry.Set(PresentationFeatureRegistry.VfxId, savedVfx);
+            }
+
+            string summary = string.Join("\n", reportLines) + $"\nRemainingHandles={source.ActiveHandleCount}";
+            Debug.Log("[ArtResolveValidate.CaptureRound2AcceptanceShots]\n" + summary);
+            return summary;
+        }
+
+        private static string CaptureR2Shot1GrassTerrainGrounded(string outDir)
+        {
+            const int width = 1280;
+            const int height = 720;
+            Scene previewScene = EditorSceneManager.NewPreviewScene();
+            var created = new List<GameObject>();
+            RenderTexture rt = null;
+            Texture2D tex = null;
+            try
+            {
+                ConfigSystem.Instance.Load();
+                GridContent.Reload();
+                WorldGenContent.Reload();
+                ViewOrigin.Reset();
+
+                CampaignState genV6Campaign = MainMenuUI.BuildNewCampaignState(
+                    "r2-grass-capture",
+                    20261217,
+                    WorldSettings.Resolve(WorldGenVersions.Current, WorldGenContent.DefaultPresetId),
+                    DifficultyService.Preset(DifficultyService.Standard));
+                genV6Campaign.Grid.TerrainSourceId = TerrainV6GridSource.Id;
+
+                GridCell pivot = HomeGridService.CorePivot(genV6Campaign);
+                WorldPlanetView.SetVisible(true);
+                WorldPlanetView.Tick(genV6Campaign, pivot);
+
+                GameObject planetRoot = GameObject.Find("[PlanetView]");
+                if (planetRoot != null)
+                {
+                    SceneManager.MoveGameObjectToScene(planetRoot, previewScene);
+                }
+
+                // 在核心周边寻找一处带起伏草地坡面、无深水的实拍点（优先绿草/丛林带轻微坡度）
+                float cx = pivot.X;
+                float cz = pivot.Y;
+                float bestScore = -999f;
+                float bestVar = 0f;
+                TerrainV6GridSource v6Src = HomeGridService.BoundMap(genV6Campaign)?.TerrainSource as TerrainV6GridSource;
+                for (int oz = -72; oz <= 72; oz += 8)
+                {
+                    for (int ox = -72; ox <= 72; ox += 8)
+                    {
+                        float tx = pivot.X + ox;
+                        float tz = pivot.Y + oz;
+                        float h0 = PlanetGroundSampler.SampleY(tx, tz, true);
+                        float h1 = PlanetGroundSampler.SampleY(tx + 6f, tz, true);
+                        float h2 = PlanetGroundSampler.SampleY(tx - 6f, tz, true);
+                        float h3 = PlanetGroundSampler.SampleY(tx, tz + 6f, true);
+                        float h4 = PlanetGroundSampler.SampleY(tx, tz - 6f, true);
+                        float minH = Mathf.Min(h0, Mathf.Min(Mathf.Min(h1, h2), Mathf.Min(h3, h4)));
+                        float maxH = Mathf.Max(h0, Mathf.Max(Mathf.Max(h1, h2), Mathf.Max(h3, h4)));
+                        float span = maxH - minH;
+                        if (minH > -0.15f && maxH < 2.4f && span < 1.8f)
+                        {
+                            float score = span;
+                            if (v6Src != null)
+                            {
+                                v6Src.Sample(Mathf.RoundToInt(tx), Mathf.RoundToInt(tz), out byte tCode, out _);
+                                string tId = GridContent.TerrainByCode(tCode)?.Id ?? string.Empty;
+                                if (tId.IndexOf("grass", StringComparison.OrdinalIgnoreCase) >= 0
+                                    || tId.IndexOf("jungle", StringComparison.OrdinalIgnoreCase) >= 0
+                                    || tId.IndexOf("meadow", StringComparison.OrdinalIgnoreCase) >= 0
+                                    || tId.IndexOf("forest", StringComparison.OrdinalIgnoreCase) >= 0)
+                                {
+                                    score += 10f;
+                                }
+                            }
+                            if (score > bestScore)
+                            {
+                                bestScore = score;
+                                bestVar = span;
+                                cx = tx;
+                                cz = tz;
+                            }
+                        }
+                    }
+                }
+                // 确保选定实拍点周边 chunk 已生成并保留在 previewScene
+                WorldPlanetView.Tick(genV6Campaign, new GridCell(Mathf.RoundToInt(cx), Mathf.RoundToInt(cz)));
+                if (planetRoot != null && planetRoot.scene != previewScene)
+                {
+                    planetRoot.transform.SetParent(null, true);
+                    SceneManager.MoveGameObjectToScene(planetRoot, previewScene);
+                }
+
+                float centerY = PlanetGroundSampler.SampleY(cx, cz, true);
+
+                var sunGo = new GameObject("R2Sun");
+                SceneManager.MoveGameObjectToScene(sunGo, previewScene);
+                Light sun = sunGo.AddComponent<Light>();
+                sun.type = LightType.Directional;
+                sun.intensity = 1.75f;
+                sun.color = new Color(1f, 0.96f, 0.90f);
+                sun.shadows = LightShadows.Soft;
+                sunGo.transform.rotation = Quaternion.Euler(46f, -35f, 0f);
+                created.Add(sunGo);
+
+                // 放置建筑（使用真实 PlanetGroundSampler.SampleY）
+                var buildings = new (string Id, float dx, float dz, float w, float d)[]
+                {
+                    ("generator", -4.5f, 2.5f, 3f, 3f),
+                    ("warehouse", 2.5f, 3.0f, 5f, 3f),
+                };
+                foreach (var b in buildings)
+                {
+                    float wx = cx + b.dx, wz = cz + b.dz;
+                    float gy = PlanetGroundSampler.SampleY(wx, wz, true);
+                    GameObject go = CreatePreviewPrimitive(previewScene, created, PrimitiveType.Cube, $"Bld_{b.Id}",
+                        new Vector3(wx, gy + 1.0f, wz), new Vector3(b.w, 2f, b.d), Color.gray);
+                    ArtViewFactory.DressAsync(go, "building", b.Id, ArtAnchorLayout.BuildingCube).GetAwaiter().GetResult();
+                }
+
+                // 放置轻/重防御炮塔（地面底座 + 武器头均按 PlanetGroundSampler 贴地）
+                {
+                    float tx = cx - 4.5f, tz = cz - 2.8f;
+                    float tgy = PlanetGroundSampler.SampleY(tx, tz, true);
+                    GameObject tb = CreatePreviewPrimitive(previewScene, created, PrimitiveType.Cube, "TurretBase_G",
+                        new Vector3(tx, tgy + 1f, tz), new Vector3(2f, 2f, 2f), Color.gray);
+                    ArtViewFactory.DressAsync(tb, "building", "turret_light", ArtAnchorLayout.BuildingCube).GetAwaiter().GetResult();
+                    var th = new GameObject("TurretHead_G");
+                    SceneManager.MoveGameObjectToScene(th, previewScene);
+                    th.transform.position = new Vector3(tx, tgy + 1.7f, tz);
+                    th.transform.rotation = Quaternion.Euler(0f, 35f, 0f);
+                    created.Add(th);
+                    PresentationArt.DressTurret(th, "t_grass", "comp_gun", false);
+                }
+
+                // 放置玩家机甲（轮式 + 履带）贴合起伏草地
+                var mechs = new (string Chassis, string Weapon, float dx, float dz)[]
+                {
+                    ("chassis_wheel", "comp_gun", -0.5f, -3.2f),
+                    ("chassis_track", "comp_cannon", 3.2f, -3.0f),
+                };
+                foreach (var m in mechs)
+                {
+                    float wx = cx + m.dx, wz = cz + m.dz;
+                    float gy = PlanetGroundSampler.SampleY(wx, wz, true);
+                    GameObject go = CreatePreviewPrimitive(previewScene, created, PrimitiveType.Capsule, $"Mech_{m.Chassis}",
+                        new Vector3(wx, gy + 1.0f, wz), Vector3.one, Color.gray);
+                    ArtViewFactory.DressAsync(go, "machine", m.Chassis, ArtAnchorLayout.UnitCapsule, weaponContentId: m.Weapon).GetAwaiter().GetResult();
+                }
+
+                // 放置一段传送带与管线（每格采样 PlanetGroundSampler.SampleY）
+                for (int i = 0; i < 6; i++)
+                {
+                    float bx = cx - 2.5f + i;
+                    float bz = cz - 0.5f;
+                    float bgy = PlanetGroundSampler.SampleY(bx, bz, true);
+                    GameObject beltGo = CreatePreviewPrimitive(previewScene, created, PrimitiveType.Cube, $"Belt_{i}",
+                        new Vector3(bx, bgy + 0.5f, bz), Vector3.one, Color.gray);
+                    ArtViewFactory.DressAsync(beltGo, "logistics", i < 3 ? "belt_t1" : "belt_t2", ArtAnchorLayout.BuildingCube, visualYawDeg: 90f).GetAwaiter().GetResult();
+
+                    float pz = cz + 0.8f;
+                    float pgy = PlanetGroundSampler.SampleY(bx, pz, true);
+                    GameObject pipeGo = CreatePreviewPrimitive(previewScene, created, PrimitiveType.Cube, $"Pipe_{i}",
+                        new Vector3(bx, pgy + 0.5f, pz), Vector3.one, Color.gray);
+                    ArtViewFactory.DressAsync(pipeGo, "logistics", i == 2 ? "pump" : (i == 4 ? "valve" : "pipe"), ArtAnchorLayout.BuildingCube, visualYawDeg: 90f).GetAwaiter().GetResult();
+                }
+
+                var camGo = new GameObject("R2Cam1");
+                SceneManager.MoveGameObjectToScene(camGo, previewScene);
+                Camera cam = camGo.AddComponent<Camera>();
+                cam.scene = previewScene;
+                cam.orthographic = false;
+                cam.fieldOfView = 36f;
+                cam.nearClipPlane = 0.2f;
+                cam.farClipPlane = 200f;
+                cam.clearFlags = CameraClearFlags.SolidColor;
+                cam.backgroundColor = new Color(0.45f, 0.62f, 0.78f);
+                cam.transform.position = new Vector3(cx + 1.5f, centerY + 12.5f, cz - 15.5f);
+                cam.transform.LookAt(new Vector3(cx, centerY + 0.8f, cz), Vector3.up);
+                created.Add(camGo);
+
+                rt = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32) { antiAliasing = 1 };
+                tex = new Texture2D(width, height, TextureFormat.RGBA32, false);
+                cam.targetTexture = rt;
+                cam.aspect = (float)width / height;
+                for (int i = 0; i < 3; i++) cam.Render();
+
+                RenderTexture prev = RenderTexture.active;
+                RenderTexture.active = rt;
+                tex.ReadPixels(new Rect(0, 0, width, height), 0, 0);
+                tex.Apply();
+                RenderTexture.active = prev;
+
+                float magentaRatio = ComputeMagentaRatio(tex);
+                string fullPath = Path.Combine(outDir, "verify_r2_01_grass_terrain_grounded.png");
+                File.WriteAllBytes(fullPath, tex.EncodeToPNG());
+                return $"verify_r2_01_grass_terrain_grounded.png: magenta={magentaRatio:P3}, genV6={WorldPlanetView.GenV6Active}, centerY={centerY:F2}m, span={bestVar:F2}m, path={fullPath}";
+            }
+            finally
+            {
+                ArtViewFactory.ClearAll();
+                WorldPlanetView.Shutdown();
+                HomeGridService.Invalidate();
+                foreach (GameObject g in created) if (g != null) Object.DestroyImmediate(g);
+                if (rt != null) { rt.Release(); Object.DestroyImmediate(rt); }
+                if (tex != null) Object.DestroyImmediate(tex);
+                EditorSceneManager.ClosePreviewScene(previewScene);
+            }
+        }
+
+        private static string CaptureR2Shot2MegaStagesRoofTank(string outDir)
+        {
+            return RenderPreviewShot(outDir, "verify_r2_02_mega_stages_and_roof_tank.png", new Vector3(0f, 18f, -21f), new Vector3(0f, 1.8f, 0f), 11.5f, (scene, created) =>
+            {
+                // 后排：巨构 3 个代表阶段（地基 / 能源 / 点火）按等比缩略展示对比
+                var stages = new (string Id, Vector3 Pos)[]
+                {
+                    ("mega_stage_anchor", new Vector3(-9.5f, 0f, 5.0f)),
+                    ("mega_stage_energy", new Vector3(0f, 0f, 5.0f)),
+                    ("mega_stage_ignition", new Vector3(9.5f, 0f, 5.0f)),
+                };
+                foreach (var st in stages)
+                {
+                    GameObject go = CreatePreviewPrimitive(scene, created, PrimitiveType.Cube, $"Mega_{st.Id}",
+                        new Vector3(st.Pos.x, 1.0f, st.Pos.z), new Vector3(6f, 2f, 6f), Color.gray);
+                    ArtViewFactory.DressAsync(go, "building", st.Id, ArtAnchorLayout.BuildingCube, visualScale: 0.45f).GetAwaiter().GetResult();
+                }
+
+                // 前排左/中：3D 顶棚真模（正常不透明 PBR vs 建造模式半透明）
+                GameObject roofNormal = CreatePreviewPrimitive(scene, created, PrimitiveType.Cube, "Roof_Normal",
+                    new Vector3(-7.0f, 1.0f, -4.5f), new Vector3(4f, 2f, 4f), Color.gray);
+                ArtViewFactory.DressAsync(roofNormal, "building", "roof", ArtAnchorLayout.BuildingCube, visualScale: 4f / 3f).GetAwaiter().GetResult();
+
+                GameObject roofBuild = CreatePreviewPrimitive(scene, created, PrimitiveType.Cube, "Roof_BuildAlpha",
+                    new Vector3(-0.5f, 1.0f, -4.5f), new Vector3(4f, 2f, 4f), Color.gray);
+                ArtInstanceHandle roofBuildH = ArtViewFactory.DressAsync(roofBuild, "building", "roof", ArtAnchorLayout.BuildingCube, visualScale: 4f / 3f).GetAwaiter().GetResult();
+                if (roofBuildH != null)
+                {
+                    Shader soft = PresentationMaterials.FindSoftParticleShader();
+                    var transMat = new Material(soft) { hideFlags = HideFlags.DontSave, renderQueue = (int)RenderQueue.Transparent + 1 };
+                    if (transMat.HasProperty("_BaseMap")) transMat.SetTexture("_BaseMap", Texture2D.whiteTexture);
+                    Color c = new Color(0.76f, 0.86f, 0.94f, RoofView.BuildAlpha);
+                    if (transMat.HasProperty("_BaseColor")) transMat.SetColor("_BaseColor", c);
+                    if (transMat.HasProperty("_Color")) transMat.SetColor("_Color", c);
+                    if (transMat.HasProperty("_SrcBlend")) transMat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+                    if (transMat.HasProperty("_DstBlend")) transMat.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+                    foreach (MeshRenderer mr in roofBuildH.GetComponentsInChildren<MeshRenderer>(true))
+                    {
+                        var arr = new Material[Mathf.Max(1, mr.sharedMaterials.Length)];
+                        for (int k = 0; k < arr.Length; k++) arr[k] = transMat;
+                        mr.sharedMaterials = arr;
+                        mr.shadowCastingMode = ShadowCastingMode.Off;
+                    }
+                    // 顶棚下方放一台轮式机甲，展示建造模式半透明顶棚下清晰可见内部物体
+                    GameObject underMech = CreatePreviewPrimitive(scene, created, PrimitiveType.Capsule, "UnderRoofMech",
+                        new Vector3(-0.5f, 1.0f, -4.5f), Vector3.one, Color.gray);
+                    ArtViewFactory.DressAsync(underMech, "machine", "chassis_wheel", ArtAnchorLayout.UnitCapsule, weaponContentId: "comp_gun").GetAwaiter().GetResult();
+                }
+
+                // 前排右：管线储罐 3D 真模（tank，0.48× 单格校准）与前后管线串联
+                for (int i = 0; i < 5; i++)
+                {
+                    string cid = i == 2 ? "tank" : (i == 1 ? "pump" : "pipe");
+                    float vScale = i == 2 ? 0.48f : 1f;
+                    GameObject pGo = CreatePreviewPrimitive(scene, created, PrimitiveType.Cube, $"PipeTank_{i}",
+                        new Vector3(5.0f + i * 1.15f, 0.5f, -4.5f), Vector3.one, Color.gray);
+                    ArtViewFactory.DressAsync(pGo, "logistics", cid, ArtAnchorLayout.BuildingCube, visualScale: vScale, visualYawDeg: 90f).GetAwaiter().GetResult();
+                }
+            });
+        }
+
+        private static string CaptureR2Shot3DronesSiteGenInterior(string outDir)
+        {
+            return RenderPreviewShot(outDir, "verify_r2_03_drones_and_sitegen_interior.png", new Vector3(0f, 10.5f, -13.5f), new Vector3(0f, 1.2f, 0f), 7.2f, (scene, created) =>
+            {
+                // 左区：维修无人机（1.45m）+ 升级 0.16->0.08 渐变修理光束 + 被修建筑 + 蜂群无人机（1.35m）
+                GameObject repairTarget = CreatePreviewPrimitive(scene, created, PrimitiveType.Cube, "RepairTarget",
+                    new Vector3(-6.2f, 1.0f, -2.0f), new Vector3(2f, 2f, 2f), Color.gray);
+                ArtViewFactory.DressAsync(repairTarget, "building", "shield_gen", ArtAnchorLayout.BuildingCube).GetAwaiter().GetResult();
+
+                var repairDrone = new GameObject("RepairDrone_Show");
+                SceneManager.MoveGameObjectToScene(repairDrone, scene);
+                repairDrone.transform.position = new Vector3(-4.0f, DroneArtPresenter.RepairHoverHeightY, -2.0f);
+                repairDrone.transform.rotation = Quaternion.Euler(0f, -90f, 0f);
+                created.Add(repairDrone);
+                ArtViewFactory.DressAsync(repairDrone, "chassis", DroneArtPresenter.RepairDroneContentId, ArtAnchorLayout.TurretHead).GetAwaiter().GetResult();
+
+                var beamGo = new GameObject("RepairBeam_Show");
+                SceneManager.MoveGameObjectToScene(beamGo, scene);
+                LineRenderer lr = beamGo.AddComponent<LineRenderer>();
+                lr.useWorldSpace = true;
+                lr.positionCount = 2;
+                lr.widthMultiplier = 1f;
+                lr.startWidth = 0.16f;
+                lr.endWidth = 0.08f;
+                lr.sharedMaterial = PresentationMaterials.Get(PresentationMaterialUse.Glow, new Color(0.35f, 1f, 0.55f, 0.92f));
+                lr.SetPosition(0, new Vector3(-4.0f, DroneArtPresenter.RepairHoverHeightY, -2.0f));
+                lr.SetPosition(1, new Vector3(-6.2f, 0.6f, -2.0f));
+                created.Add(beamGo);
+
+                var swarmDrone = new GameObject("SwarmDrone_Show");
+                SceneManager.MoveGameObjectToScene(swarmDrone, scene);
+                swarmDrone.transform.position = new Vector3(-5.0f, DroneArtPresenter.SwarmHoverHeightY, 2.2f);
+                swarmDrone.transform.rotation = Quaternion.Euler(0f, 30f, 0f);
+                created.Add(swarmDrone);
+                ArtViewFactory.DressAsync(swarmDrone, "chassis", DroneArtPresenter.SwarmDroneContentId, ArtAnchorLayout.TurretHead).GetAwaiter().GetResult();
+
+                // 中区：野外据点（env_prop_outpost_foundry）+ 悬崖（env_prop_cliff）+ 废墟（env_prop_ruin）
+                var outpost = new GameObject("Outpost_Foundry");
+                SceneManager.MoveGameObjectToScene(outpost, scene);
+                outpost.transform.position = new Vector3(0.5f, 0f, 1.5f);
+                created.Add(outpost);
+                ArtViewFactory.DressAsync(outpost, "env", "env_prop_outpost_foundry", ArtAnchorLayout.TurretHead, directBaseLocation: "env_prop_outpost_foundry").GetAwaiter().GetResult();
+
+                var cliff = new GameObject("Cliff_Show");
+                SceneManager.MoveGameObjectToScene(cliff, scene);
+                cliff.transform.position = new Vector3(-1.4f, 0f, -2.4f);
+                created.Add(cliff);
+                ArtViewFactory.DressAsync(cliff, "env", "env_prop_cliff", ArtAnchorLayout.TurretHead, directBaseLocation: "env_prop_cliff", visualScale: 1.4f).GetAwaiter().GetResult();
+
+                var ruin = new GameObject("Ruin_Show");
+                SceneManager.MoveGameObjectToScene(ruin, scene);
+                ruin.transform.position = new Vector3(1.8f, 0f, -2.4f);
+                created.Add(ruin);
+                ArtViewFactory.DressAsync(ruin, "env", "env_prop_ruin", ArtAnchorLayout.TurretHead, directBaseLocation: "env_prop_ruin", visualScale: 1.1f).GetAwaiter().GetResult();
+
+                // 右区：室内立柱/门框（env_pcg_pillar_base）+ 室内终端（poi_relay_terminal）
+                GameObject pillar = CreatePreviewPrimitive(scene, created, PrimitiveType.Cube, "InteriorPillar",
+                    new Vector3(5.6f, 1.5f, 2.2f), new Vector3(2f, 3f, 2f), Color.gray);
+                ArtViewFactory.DressAsync(pillar, "env", "env_pcg_pillar_base", ArtAnchorLayout.BuildingCube, directBaseLocation: "env_pcg_pillar_base", visualScale: 0.95f).GetAwaiter().GetResult();
+
+                GameObject frameL = CreatePreviewPrimitive(scene, created, PrimitiveType.Cube, "ExitFrameL",
+                    new Vector3(4.5f, 1.5f, -2.2f), new Vector3(0.6f, 3f, 0.6f), Color.gray);
+                ArtViewFactory.DressAsync(frameL, "env", "env_pcg_pillar_base", ArtAnchorLayout.BuildingCube, directBaseLocation: "env_pcg_pillar_base", visualScale: 0.55f).GetAwaiter().GetResult();
+                GameObject frameR = CreatePreviewPrimitive(scene, created, PrimitiveType.Cube, "ExitFrameR",
+                    new Vector3(6.9f, 1.5f, -2.2f), new Vector3(0.6f, 3f, 0.6f), Color.gray);
+                ArtViewFactory.DressAsync(frameR, "env", "env_pcg_pillar_base", ArtAnchorLayout.BuildingCube, directBaseLocation: "env_pcg_pillar_base", visualScale: 0.55f).GetAwaiter().GetResult();
+
+                var terminal = new GameObject("PoiTerminal_Show");
+                SceneManager.MoveGameObjectToScene(terminal, scene);
+                terminal.transform.position = new Vector3(5.7f, 0f, -0.2f);
+                created.Add(terminal);
+                ArtViewFactory.DressAsync(terminal, "env", "poi_relay_terminal", ArtAnchorLayout.TurretHead, visualScale: 1.5f).GetAwaiter().GetResult();
+            });
+        }
+
+        private static string CaptureR2Shot4ThirdPartyVfxExplosions(string outDir)
+        {
+            return RenderPreviewShot(outDir, "verify_r2_04_thirdparty_vfx_explosions.png", new Vector3(0f, 11f, -15f), new Vector3(0f, 1.4f, 0f), 7.8f, (scene, created) =>
+            {
+                VfxCueBinding.Unbind();
+                VfxCueBinding.VisualPlaybackEnabled = true;
+                VfxCueBinding.EnableThirdPartyOverrides = true;
+                VfxCueBinding.Bind();
+                VfxCueBinding.PreloadAllPrefabsAsync().GetAwaiter().GetResult();
+
+                // 暗色地板提升爆炸与火光视觉对比度
+                GameObject darkStage = CreatePreviewPrimitive(scene, created, PrimitiveType.Cube, "VfxDarkFloor",
+                    new Vector3(0f, -0.02f, 0f), new Vector3(40f, 0.04f, 40f), new Color(0.14f, 0.17f, 0.21f));
+                Object.DestroyImmediate(darkStage.GetComponent<Collider>());
+
+                // 地面参考比例机甲（1m = 1格），对照特效真实尺寸比例
+                GameObject refMech = CreatePreviewPrimitive(scene, created, PrimitiveType.Capsule, "ScaleRefMech",
+                    new Vector3(0f, 1f, -4.5f), Vector3.one, Color.gray);
+                ArtViewFactory.DressAsync(refMech, "machine", "chassis_track", ArtAnchorLayout.UnitCapsule, weaponContentId: "comp_cannon").GetAwaiter().GetResult();
+
+                // 后排：DAVFX 6D 光照爆炸（Explosion 1 / Explosion 3 / Explosion 15）
+                VfxCueBinding.SpawnByPrefab("vfx_attack_explosion", VfxPriority.P2_Combat, new Vector3(-6.2f, 0.2f, 2.2f), 1.4f, 3f, ProceduralVfxRecipe.Burst, false);
+                VfxCueBinding.SpawnByPrefab("vfx_reaction_deflagrate", VfxPriority.P1_ReactionFaction, new Vector3(0f, 0.2f, 2.2f), 1.4f, 3f, ProceduralVfxRecipe.Burst, false);
+                VfxCueBinding.SpawnByPrefab("vfx_reaction_molten_overload", VfxPriority.P1_ReactionFaction, new Vector3(6.2f, 0.2f, 2.2f), 1.4f, 3f, ProceduralVfxRecipe.Burst, false);
+
+                // 前排：Piloto Studio（Light Muzzle / Light hit / Air Strike / Smoke Granade / Mark Debuff）
+                VfxCueBinding.SpawnByPrefab("vfx_attack_muzzle", VfxPriority.P2_Combat, new Vector3(-7.0f, 0.9f, -1.8f), 1.4f, 2f, ProceduralVfxRecipe.Spark, false);
+                VfxCueBinding.SpawnByPrefab("vfx_attack_hit", VfxPriority.P2_Combat, new Vector3(-3.5f, 0.9f, -1.8f), 1.4f, 2f, ProceduralVfxRecipe.Spark, false);
+                VfxCueBinding.SpawnByPrefab("vfx_carrier_area", VfxPriority.P1_ReactionFaction, new Vector3(0.5f, 0.2f, -1.8f), 1.4f, 3f, ProceduralVfxRecipe.Burst, false);
+                VfxCueBinding.SpawnByPrefab("vfx_attack_overheat", VfxPriority.P2_Combat, new Vector3(4.5f, 0.2f, -1.8f), 1.4f, 3f, ProceduralVfxRecipe.SteamPuff, false);
+                VfxCueBinding.SpawnByPrefab("vfx_reaction_marked_hop", VfxPriority.P1_ReactionFaction, new Vector3(7.6f, 0.3f, -1.8f), 1.4f, 3f, ProceduralVfxRecipe.Ring, false);
+
+                GameObject vfxRoot = GameObject.Find("[VfxPool]");
+                if (vfxRoot != null)
+                {
+                    vfxRoot.transform.SetParent(null, true);
+                    SceneManager.MoveGameObjectToScene(vfxRoot, scene);
+                    foreach (Transform t in vfxRoot.GetComponentsInChildren<Transform>(true))
+                    {
+                        t.gameObject.hideFlags = HideFlags.None;
+                    }
+                    foreach (Transform child in vfxRoot.transform)
+                    {
+                        if (!child.gameObject.activeSelf) continue;
+                        float peakT = child.name.Contains("muzzle") || child.name.Contains("_hit")
+                            ? 0.08f
+                            : (child.name.Contains("overheat") || child.name.Contains("marked") || child.name.Contains("carrier") ? 0.32f : 0.22f);
+                        foreach (ParticleSystem ps in child.GetComponentsInChildren<ParticleSystem>(true))
+                        {
+                            ps.Simulate(peakT, false, true, true);
+                        }
+                    }
+                }
+            });
+        }
+
+        private static string CaptureR2Shot5VfxFlashReduction(string outDir)
+        {
+            return RenderPreviewShot(outDir, "verify_r2_05_vfx_flash_reduction.png", new Vector3(0f, 9.5f, -13.5f), new Vector3(0f, 1.3f, 0f), 6.5f, (scene, created) =>
+            {
+                VfxCueBinding.Unbind();
+                VfxCueBinding.VisualPlaybackEnabled = true;
+                VfxCueBinding.EnableThirdPartyOverrides = true;
+                VfxCueBinding.Bind();
+                VfxCueBinding.PreloadAllPrefabsAsync().GetAwaiter().GetResult();
+
+                // 暗色地板提升正常态 vs 降闪态的视觉对比度
+                GameObject darkStage = CreatePreviewPrimitive(scene, created, PrimitiveType.Cube, "VfxDarkFloor5",
+                    new Vector3(0f, -0.02f, 0f), new Vector3(40f, 0.04f, 40f), new Color(0.14f, 0.17f, 0.21f));
+                Object.DestroyImmediate(darkStage.GetComponent<Collider>());
+
+                // 中线分隔条：左 = 降闪关（正常 100% 亮度），右 = 降闪开（0.45× Alpha / 0.70× 幅度）
+                GameObject divider = CreatePreviewPrimitive(scene, created, PrimitiveType.Cube, "FlashDivider",
+                    new Vector3(0f, 0.05f, 0f), new Vector3(0.12f, 0.08f, 10f), new Color(0.75f, 0.85f, 0.95f));
+                Object.DestroyImmediate(divider.GetComponent<Collider>());
+
+                // 左侧（flashReduced = false）
+                VfxCueBinding.SpawnByPrefab("vfx_attack_explosion", VfxPriority.P2_Combat, new Vector3(-4.2f, 0.2f, 1.6f), 1.5f, 3f, ProceduralVfxRecipe.Burst, flashReducedOverride: false);
+                VfxCueBinding.SpawnByPrefab("vfx_reaction_fuel_blast", VfxPriority.P1_ReactionFaction, new Vector3(-4.2f, 0.2f, -2.0f), 1.5f, 3f, ProceduralVfxRecipe.Burst, flashReducedOverride: false);
+                VfxCueBinding.SpawnByPrefab("vfx_attack_muzzle", VfxPriority.P2_Combat, new Vector3(-1.8f, 0.8f, -0.2f), 1.6f, 2f, ProceduralVfxRecipe.Spark, flashReducedOverride: false);
+
+                // 右侧（flashReduced = true）
+                VfxCueBinding.SpawnByPrefab("vfx_attack_explosion", VfxPriority.P2_Combat, new Vector3(4.2f, 0.2f, 1.6f), 1.5f, 3f, ProceduralVfxRecipe.Burst, flashReducedOverride: true);
+                VfxCueBinding.SpawnByPrefab("vfx_reaction_fuel_blast", VfxPriority.P1_ReactionFaction, new Vector3(4.2f, 0.2f, -2.0f), 1.5f, 3f, ProceduralVfxRecipe.Burst, flashReducedOverride: true);
+                VfxCueBinding.SpawnByPrefab("vfx_attack_muzzle", VfxPriority.P2_Combat, new Vector3(1.8f, 0.8f, -0.2f), 1.6f, 2f, ProceduralVfxRecipe.Spark, flashReducedOverride: true);
+
+                GameObject vfxRoot = GameObject.Find("[VfxPool]");
+                if (vfxRoot != null)
+                {
+                    vfxRoot.transform.SetParent(null, true);
+                    SceneManager.MoveGameObjectToScene(vfxRoot, scene);
+                    foreach (Transform t in vfxRoot.GetComponentsInChildren<Transform>(true))
+                    {
+                        t.gameObject.hideFlags = HideFlags.None;
+                    }
+                    foreach (Transform child in vfxRoot.transform)
+                    {
+                        if (!child.gameObject.activeSelf) continue;
+                        float peakT = child.name.Contains("muzzle") ? 0.08f : 0.20f;
+                        foreach (ParticleSystem ps in child.GetComponentsInChildren<ParticleSystem>(true))
+                        {
+                            ps.Simulate(peakT, false, true, true);
+                        }
+                    }
+                }
+            });
+        }
+
+        private static float ComputeMagentaRatio(Texture2D tex)
+        {
+            Color32[] px = tex.GetPixels32();
+            int magenta = 0;
+            for (int i = 0; i < px.Length; i++)
+            {
+                if (px[i].r > 200 && px[i].b > 200 && px[i].g < 60) magenta++;
+            }
+            return (float)magenta / px.Length;
         }
 
         private static GameObject CreatePreviewPrimitive(Scene scene, List<GameObject> created, PrimitiveType type, string name, Vector3 pos, Vector3 scale, Color color)
