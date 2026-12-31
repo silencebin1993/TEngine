@@ -44,6 +44,7 @@ namespace GameLogic.Terrain
 
         private static readonly int PropZoomPixelFootprint = Shader.PropertyToID("_TerrainZoomPixelFootprint");
         private static readonly int PropZoomAltitudeAgl = Shader.PropertyToID("_TerrainZoomAltitudeAGL");
+        private static readonly int PropGrassZoomFade01 = Shader.PropertyToID("_TerrainGrassZoomFade01");
 
         private static readonly List<TerrainV6ZoomLodController> ActiveControllers = new List<TerrainV6ZoomLodController>(4);
 
@@ -82,6 +83,8 @@ namespace GameLogic.Terrain
         private CameraOverrideOption _origRequiresColorOption;
         private bool _origRenderShadows;
         private bool _hasSavedUacd;
+        private TemporalAA.Settings _origTaaSettings;
+        private bool _hasSavedTaaSettings;
 
         private static UniversalRenderPipelineAsset _savedUrpAsset;
         private static float _savedUrpShadowDistance;
@@ -138,6 +141,7 @@ namespace GameLogic.Terrain
             TerrainV6ZoomLodBus.Reset();
             Shader.SetGlobalFloat(PropZoomPixelFootprint, 0f);
             Shader.SetGlobalFloat(PropZoomAltitudeAgl, 0f);
+            Shader.SetGlobalFloat(PropGrassZoomFade01, 0f);
         }
 
         /// <summary>
@@ -260,9 +264,9 @@ namespace GameLogic.Terrain
             // 5. 30 帧滑动平均自适应帧率油门阀
             UpdateAdaptiveBudget(deltaTime);
 
-            // 6. 组装零 GC 快照（50~78m 平滑淡出，保证 45m 常规俯视主视角 100% 满密绒毯草海，绝不提前稀疏露地）
-            float grassFadeT = SmoothStep01(50f, 78f, effectiveAgl);
-            float grassDensityScale = effectiveAgl >= 78f ? 0f : (1f - grassFadeT);
+            // 6. 组装零 GC 快照（35~56m 提前优雅淡出 3D 细草海，在沦为亚像素雪花沸腾前交棒给丝绒风浪地表）
+            float grassFadeT = SmoothStep01(35f, 56f, effectiveAgl);
+            float grassDensityScale = effectiveAgl >= 56f ? 0f : (1f - grassFadeT);
             int waterTier = tier == 0 ? 0 : ((tier == 1 && effectiveAgl < 65f) ? 1 : 2);
             float shadowDist = tier == 0 ? 100f : (tier == 1 ? 135f : 0f);
             int lod0Cheb = tier == 0 ? 2 : (tier == 1 ? 1 : 0);
@@ -285,7 +289,7 @@ namespace GameLogic.Terrain
                 QuadC2 = _cachedC2,
                 QuadC3 = _cachedC3,
                 GrassDensityScale = grassDensityScale,
-                GrassDisabled = effectiveAgl >= 78f,
+                GrassDisabled = effectiveAgl >= 56f,
                 AquaticDisabled = effectiveAgl >= 60f,
                 TrampleSuspended = effectiveAgl >= 55f,
                 WaterComputeTier = waterTier,
@@ -310,6 +314,7 @@ namespace GameLogic.Terrain
             // 7. 同步全局 Shader 参数与底层模拟挂起开关
             Shader.SetGlobalFloat(PropZoomPixelFootprint, snap.PixelFootprint);
             Shader.SetGlobalFloat(PropZoomAltitudeAgl, snap.AltitudeAGL);
+            Shader.SetGlobalFloat(PropGrassZoomFade01, grassFadeT);
 
             TerrainGrassTrampleSystem.ExternalSuspended = snap.TrampleSuspended;
             TerrainWaterInteractSystem.ExternalSuspended = snap.WaterComputeTier >= 2;
@@ -357,6 +362,21 @@ namespace GameLogic.Terrain
                 {
                     _boundUacd.renderShadows = wantShadows;
                 }
+
+                // 中景细草带动态收敛 TAA Jitter（抑制 0.3~0.5px 亚像素草叶在静止/慢移下的沸腾雪花，0 GC）
+                if (_hasSavedTaaSettings && _boundUacd.antialiasing == AntialiasingMode.TemporalAntiAliasing)
+                {
+                    float midGrassBand = SmoothStep01(22f, 36f, _lastSnapshot.AltitudeAGL)
+                        * (1f - SmoothStep01(54f, 64f, _lastSnapshot.AltitudeAGL));
+                    float targetJitter = _origTaaSettings.jitterScale
+                        * Mathf.Lerp(1.0f, _lastSnapshot.IsCameraStatic ? 0.45f : 0.70f, midGrassBand);
+                    TemporalAA.Settings curTaa = _boundUacd.taaSettings;
+                    if (Mathf.Abs(curTaa.jitterScale - targetJitter) > 0.02f)
+                    {
+                        curTaa.jitterScale = targetJitter;
+                        _boundUacd.taaSettings = curTaa;
+                    }
+                }
             }
 
             // 仅在 Play 模式动态收紧运行时阴影距离（静态共享首次磁盘原值，杜绝多实例覆盖原值，退出/域重载 100% 恢复）
@@ -396,11 +416,16 @@ namespace GameLogic.Terrain
             {
                 _boundUacd.requiresColorOption = _origRequiresColorOption;
                 _boundUacd.renderShadows = _origRenderShadows;
+                if (_hasSavedTaaSettings)
+                {
+                    _boundUacd.taaSettings = _origTaaSettings;
+                }
             }
             _boundCamera = null;
             _boundUacd = null;
             _hasSavedCameraFlags = false;
             _hasSavedUacd = false;
+            _hasSavedTaaSettings = false;
 
             ReleaseUrpShadowOverride();
 
@@ -409,6 +434,7 @@ namespace GameLogic.Terrain
 
             Shader.SetGlobalFloat(PropZoomPixelFootprint, 0f);
             Shader.SetGlobalFloat(PropZoomAltitudeAgl, 0f);
+            Shader.SetGlobalFloat(PropGrassZoomFade01, 0f);
 
             TerrainV6ZoomLodBus.Reset();
             _lastSnapshot = default;
@@ -463,6 +489,10 @@ namespace GameLogic.Terrain
                 {
                     _boundUacd.requiresColorOption = _origRequiresColorOption;
                     _boundUacd.renderShadows = _origRenderShadows;
+                    if (_hasSavedTaaSettings)
+                    {
+                        _boundUacd.taaSettings = _origTaaSettings;
+                    }
                 }
             }
 
@@ -476,10 +506,13 @@ namespace GameLogic.Terrain
                 _origRequiresColorOption = _boundUacd.requiresColorOption;
                 _origRenderShadows = _boundUacd.renderShadows;
                 _hasSavedUacd = true;
+                _origTaaSettings = _boundUacd.taaSettings;
+                _hasSavedTaaSettings = true;
             }
             else
             {
                 _hasSavedUacd = false;
+                _hasSavedTaaSettings = false;
             }
         }
 

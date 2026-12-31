@@ -264,6 +264,20 @@ namespace GameLogic.Terrain
             EnsureSharedWindNoiseTexture();
         }
 
+        private static readonly float[] GradCos16 = InitGradTable(useSin: false);
+        private static readonly float[] GradSin16 = InitGradTable(useSin: true);
+
+        private static float[] InitGradTable(bool useSin)
+        {
+            var arr = new float[16];
+            for (int i = 0; i < 16; i++)
+            {
+                float a = i * (Mathf.PI * 2f / 16f);
+                arr[i] = useSin ? Mathf.Sin(a) : Mathf.Cos(a);
+            }
+            return arr;
+        }
+
         private static void EnsureSharedWindNoiseTexture()
         {
             if (_sharedWindNoiseTex == null)
@@ -281,7 +295,12 @@ namespace GameLogic.Terrain
                 var rBuf = new float[size * size];
                 var gBuf = new float[size * size];
                 var bBuf = new float[size * size];
+                var warpedFlow = new float[size * size];
                 var pixels = new Color32[size * size];
+
+                float rMin = float.MaxValue, rMax = float.MinValue;
+                float gMin = float.MaxValue, gMax = float.MinValue;
+                float bMin = float.MaxValue, bMax = float.MinValue;
 
                 for (int y = 0; y < size; y++)
                 {
@@ -291,13 +310,45 @@ namespace GameLogic.Terrain
                     {
                         float u = (x + 0.5f) / size;
                         int idx = row + x;
-                        rBuf[idx] = PeriodicValueNoise(u, v, 16, 1013);
-                        gBuf[idx] = PeriodicValueNoise(u, v, 16, 1019);
-                        bBuf[idx] = PeriodicValueNoise(u, v, 32, 1031);
+                        // 多八度整数矩阵旋转周期 2D 梯度噪声（零轴对齐晶格、严格周期无缝）
+                        float rv = 0.60f * PeriodicGradNoiseRotated(u, v, 6, 2, 1013) + 0.40f * PeriodicGradNoiseRotated(u, v, 9, -7, 1021);
+                        float gv = 0.60f * PeriodicGradNoiseRotated(u, v, 5, -3, 1019) + 0.40f * PeriodicGradNoiseRotated(u, v, 8, 7, 1033);
+                        float bv = 0.65f * PeriodicGradNoiseRotated(u, v, 11, 5, 1031) + 0.35f * PeriodicGradNoiseRotated(u, v, 15, -11, 1049);
+                        rBuf[idx] = rv;
+                        gBuf[idx] = gv;
+                        bBuf[idx] = bv;
+                        if (rv < rMin) rMin = rv; if (rv > rMax) rMax = rv;
+                        if (gv < gMin) gMin = gv; if (gv > gMax) gMax = gv;
+                        if (bv < bMin) bMin = bv; if (bv > bMax) bMax = bv;
                     }
                 }
 
-                // A 通道改为低频周期矢量流场真实散度 -(dFx/dx + dFz/dz)，消灭 8px 高频泡状碎斑，还原舒展大片风梳丝带！
+                float rInv = 1f / Mathf.Max(rMax - rMin, 1e-5f);
+                float gInv = 1f / Mathf.Max(gMax - gMin, 1e-5f);
+                float bInv = 1f / Mathf.Max(bMax - bMin, 1e-5f);
+                for (int i = 0; i < rBuf.Length; i++)
+                {
+                    rBuf[i] = Mathf.Clamp01((rBuf[i] - rMin) * rInv);
+                    gBuf[i] = Mathf.Clamp01((gBuf[i] - gMin) * gInv);
+                    bBuf[i] = Mathf.Clamp01((bBuf[i] - bMin) * bInv);
+                }
+
+                // 先用 (gBuf-0.5, rBuf-0.5) 对 rBuf 做一次周期双线性域扭曲，拉弯流场彻底打散任何残留方向感
+                for (int y = 0; y < size; y++)
+                {
+                    float v = (y + 0.5f) / size;
+                    int row = y * size;
+                    for (int x = 0; x < size; x++)
+                    {
+                        float u = (x + 0.5f) / size;
+                        int idx = row + x;
+                        float wu = u + (gBuf[idx] - 0.5f) * 0.14f;
+                        float wv = v + (rBuf[idx] - 0.5f) * 0.14f;
+                        warpedFlow[idx] = SamplePeriodicBilinear(rBuf, size, wu, wv);
+                    }
+                }
+
+                // A 通道存扭曲流场的大步长(step=8)方向散度，饱和映射至 [0,1] 呈现柔和连绵亮脊/暗缝
                 const int step = 8;
                 for (int y = 0; y < size; y++)
                 {
@@ -310,18 +361,13 @@ namespace GameLogic.Terrain
                         int xL = (x - step + size) & (size - 1);
                         int idx = row + x;
 
-                        float fL = EvalLowFreqFlowScalar(rBuf, bBuf, row + xL, xL, y, size, step);
-                        float fR = EvalLowFreqFlowScalar(rBuf, bBuf, row + xR, xR, y, size, step);
-                        float fD = EvalLowFreqFlowScalar(rBuf, bBuf, rowD + x, x, (y - step + size) & (size - 1), size, step);
-                        float fU = EvalLowFreqFlowScalar(rBuf, bBuf, rowU + x, x, (y + step) & (size - 1), size, step);
+                        float angL = (warpedFlow[row + xL] * 2f - 1f) * 1.0123f;
+                        float angR = (warpedFlow[row + xR] * 2f - 1f) * 1.0123f;
+                        float angD = (warpedFlow[rowD + x] * 2f - 1f) * 1.0123f;
+                        float angU = (warpedFlow[rowU + x] * 2f - 1f) * 1.0123f;
 
-                        float angL = (fL * 2f - 1f) * 1.0123f;
-                        float angR = (fR * 2f - 1f) * 1.0123f;
-                        float angD = (fD * 2f - 1f) * 1.0123f;
-                        float angU = (fU * 2f - 1f) * 1.0123f;
-
-                        float conv = -((Mathf.Cos(angR) - Mathf.Cos(angL)) + (Mathf.Sin(angU) - Mathf.Sin(angD))) * 3.1f;
-                        float satConv = Mathf.Clamp(conv / (1.0f + Mathf.Abs(conv) * 0.28f), -1.0f, 1.0f);
+                        float conv = -((Mathf.Cos(angR) - Mathf.Cos(angL)) + (Mathf.Sin(angU) - Mathf.Sin(angD))) * 3.05f;
+                        float satConv = Mathf.Clamp(conv / (1.0f + Mathf.Abs(conv) * 0.30f), -1.0f, 1.0f);
                         float ridge = satConv * 0.5f + 0.5f;
                         pixels[idx] = new Color32(
                             (byte)Mathf.Clamp(Mathf.RoundToInt(rBuf[idx] * 255f), 0, 255),
@@ -352,46 +398,58 @@ namespace GameLogic.Terrain
             }
         }
 
-        private static float EvalLowFreqFlowScalar(float[] rBuf, float[] bBuf, int idx, int x, int y, int size, int step)
+        private static float SamplePeriodicBilinear(float[] buf, int size, float u, float v)
         {
             int mask = size - 1;
-            int rU = ((y + step) & mask) * size;
-            int rD = ((y - step + size) & mask) * size;
-            int rC = y * size;
-            int xL = (x - step + size) & mask;
-            int xR = (x + step) & mask;
-            float bLow = 0.2f * (bBuf[idx] + bBuf[rU + x] + bBuf[rD + x] + bBuf[rC + xL] + bBuf[rC + xR]);
-            return rBuf[idx] * 0.72f + bLow * 0.28f;
-        }
-
-        private static float PeriodicCellHash(int x, int y, int period, int seed)
-        {
-            int wx = ((x % period) + period) % period;
-            int wy = ((y % period) + period) % period;
-            unchecked
-            {
-                uint h = (uint)(wx * 374761393 + wy * 668265263 + seed * 1442695041);
-                h = (h ^ (h >> 13)) * 1274126177u;
-                h ^= h >> 16;
-                return (h & 0x00FFFFFFu) * (1.0f / 16777215.0f);
-            }
-        }
-
-        private static float PeriodicValueNoise(float u, float v, int period, int seed)
-        {
-            float px = u * period;
-            float py = v * period;
+            float px = u * size - 0.5f;
+            float py = v * size - 0.5f;
             int x0 = Mathf.FloorToInt(px);
             int y0 = Mathf.FloorToInt(py);
             float fx = px - x0;
             float fy = py - y0;
-            float ux = fx * fx * (3f - 2f * fx);
-            float uy = fy * fy * (3f - 2f * fy);
-            float a = PeriodicCellHash(x0, y0, period, seed);
-            float b = PeriodicCellHash(x0 + 1, y0, period, seed);
-            float c = PeriodicCellHash(x0, y0 + 1, period, seed);
-            float d = PeriodicCellHash(x0 + 1, y0 + 1, period, seed);
-            return Mathf.Lerp(Mathf.Lerp(a, b, ux), Mathf.Lerp(c, d, ux), uy);
+            int ix0 = x0 & mask;
+            int ix1 = (x0 + 1) & mask;
+            int iy0 = (y0 & mask) * size;
+            int iy1 = ((y0 + 1) & mask) * size;
+            float s0 = Mathf.Lerp(buf[iy0 + ix0], buf[iy0 + ix1], fx);
+            float s1 = Mathf.Lerp(buf[iy1 + ix0], buf[iy1 + ix1], fx);
+            return Mathf.Lerp(s0, s1, fy);
+        }
+
+        private static float QuinticFade(float t) => t * t * t * (t * (t * 6f - 15f) + 10f);
+
+        private static float RotGradDot(int ix, int iy, float dx, float dy, int a, int b, int periodN, int seed)
+        {
+            // 整数旋转矩阵模 N = a² + b² 等价环面坐标，确保 u/v 跨 [0,1] 边界数学 100% 严格周期无缝
+            int rx = ((a * ix - b * iy) % periodN + periodN) % periodN;
+            int ry = ((b * ix + a * iy) % periodN + periodN) % periodN;
+            unchecked
+            {
+                uint h = (uint)(rx * 374761393 + ry * 668265263 + seed * 1442695041);
+                h = (h ^ (h >> 13)) * 1274126177u;
+                h ^= h >> 16;
+                int g = (int)(h & 15u);
+                return GradCos16[g] * dx + GradSin16[g] * dy;
+            }
+        }
+
+        private static float PeriodicGradNoiseRotated(float u, float v, int a, int b, int seed)
+        {
+            int periodN = a * a + b * b;
+            float px = a * u + b * v;
+            float py = -b * u + a * v;
+            int x0 = Mathf.FloorToInt(px);
+            int y0 = Mathf.FloorToInt(py);
+            float fx = px - x0;
+            float fy = py - y0;
+            float ux = QuinticFade(fx);
+            float uy = QuinticFade(fy);
+
+            float d00 = RotGradDot(x0, y0, fx, fy, a, b, periodN, seed);
+            float d10 = RotGradDot(x0 + 1, y0, fx - 1f, fy, a, b, periodN, seed);
+            float d01 = RotGradDot(x0, y0 + 1, fx, fy - 1f, a, b, periodN, seed);
+            float d11 = RotGradDot(x0 + 1, y0 + 1, fx - 1f, fy - 1f, a, b, periodN, seed);
+            return Mathf.Lerp(Mathf.Lerp(d00, d10, ux), Mathf.Lerp(d01, d11, ux), uy);
         }
 
         public void InvalidateAllTiles()
@@ -529,6 +587,11 @@ namespace GameLogic.Terrain
             float r0 = eco.GrassRing0RadiusM;
             float r1 = eco.GrassRing1RadiusM;
             float r2 = Mathf.Max(r1 + 36f, 118f);
+            // 中高俯视将 Ring0 半径扩至 56m，消除屏幕中部 16m 草瓦片 Ring0 -> Ring1 直角硬切阶梯
+            if (hasZoom && zoom.AltitudeAGL >= 28f)
+            {
+                r0 = Mathf.Max(r0, 56f);
+            }
 
             // 视锥裁剪参数（兼容透视 6 平面、正交视口 AABB 与 ZoomLod 地面梯形投影）
             bool useOrthoBox = cam.orthographic;
@@ -614,11 +677,11 @@ namespace GameLogic.Terrain
                     else if (distXZ <= r1) ringTier = 1;
                     else ringTier = 2;
 
-                    // 按高度缩放密度平滑降档（避开 0.45..1.0 期间将 Ring0 整片踢成低密 Ring1 造成的断崖秃草）
+                    // 按高度缩放密度平滑降档（下移降环门槛至 0.35 / 0.15，消除屏幕中部 16m 阶梯）
                     if (hasZoom)
                     {
-                        if (effDensity < 0.22f) ringTier = 2;
-                        else if (effDensity < 0.45f && ringTier == 0) ringTier = 1;
+                        if (effDensity < 0.15f) ringTier = 2;
+                        else if (effDensity < 0.35f && ringTier == 0) ringTier = 1;
                     }
                     else if (useOrthoBox && cam.orthographicSize > 24f && ringTier == 0)
                     {
@@ -730,10 +793,14 @@ namespace GameLogic.Terrain
 
             Bounds drawBounds = new Bounds(worldCenter, new Vector3(boundsRadius * 2f, 96f, boundsRadius * 2f));
             for (int i = 0; i < BucketCount; i++) _bucketCounts[i] = 0;
-            bool skipHetero = effDensity < 0.32f;
+            bool skipHetero = effDensity < 0.25f;
             float dScale = Mathf.Clamp01(effDensity);
-            // 当高度淡出进入 Ring1 替补区间（0.22..0.45）时，按区间内连续比例过渡，防止“降环 + 前缀截断”双重叠乘断崖
-            float meadowTierScale = dScale >= 0.995f ? 1f : (dScale < 0.45f && dScale >= 0.22f ? Mathf.Clamp01(dScale / 0.45f) : dScale);
+            // 当高度淡出进入 Ring1（0.15..0.35）或 Ring2（<0.15）替补区间时，按对应区间内连续比例过渡，消除“降环 + 前缀截断”双重叠乘断崖
+            float meadowTierScale = dScale >= 0.995f
+                ? 1f
+                : (dScale < 0.15f
+                    ? Mathf.Clamp01(dScale / 0.15f)
+                    : (dScale < 0.35f ? Mathf.Clamp01(dScale / 0.35f) : dScale));
 
             for (int i = 0; i < _visibleTiles.Count; i++)
             {
