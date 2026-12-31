@@ -27,6 +27,7 @@ namespace BinGames.Editor.QA.Terrain
     {
         public const string WaterShaderName = "BinGames/Terrain/PlanetWaterV6";
         public const string InteractSimShaderName = "Hidden/BinGames/Terrain/PlanetWaterInteractSim";
+        public const string SubmergeLensShaderName = "BinGames/Terrain/PlanetWaterSubmergeLens";
         public const string CreekMatPath = "Assets/GameRes/Raw/Terrain/Planets/earth/ter_earth_water_mat.mat";
         public const string CrystalMatPath = "Assets/GameRes/Raw/Terrain/Planets/earth/ter_earth_water_crystal_preset_mat.mat";
         public const string WaterProfilePath = "Assets/GameRes/Raw/Terrain/Planets/earth/planet_earth_water_profile.asset";
@@ -195,12 +196,42 @@ namespace BinGames.Editor.QA.Terrain
                 }
             }
 
+            // 检查新增半水镜头着色器与受波及地表/物件/断层着色器 0 Error / 0 Warning
+            string[] extraShaders =
+            {
+                SubmergeLensShaderName,
+                "BinGames/Terrain/PlanetGroundV6",
+                "BinGames/Terrain/PlanetPropIndirectV6",
+                "BinGames/Terrain/PlanetCutbankV6"
+            };
+            for (int es = 0; es < extraShaders.Length; es++)
+            {
+                string sn = extraShaders[es];
+                Shader sh = Shader.Find(sn);
+                if (sh == null || !sh.isSupported)
+                {
+                    failures.Add($"Shader missing or unsupported: {sn}");
+                    continue;
+                }
+                ShaderMessage[] eMsgs = ShaderUtil.GetShaderMessages(sh);
+                if (eMsgs == null) continue;
+                for (int i = 0; i < eMsgs.Length; i++)
+                {
+                    string line = $"[{sn}][{eMsgs[i].severity}][{eMsgs[i].platform}:L{eMsgs[i].line}] {eMsgs[i].message}";
+                    compilerMessages.Add(line);
+                    if (eMsgs[i].severity == ShaderCompilerMessageSeverity.Error)
+                        failures.Add(line);
+                    else if (eMsgs[i].severity == ShaderCompilerMessageSeverity.Warning)
+                        failures.Add($"[0-Warning Gate] {line}");
+                }
+            }
+
             // ── 2. 两套材质、3 张贴图与水体参数档案资产校验 ──
             Material creekMatAsset = AssetDatabase.LoadAssetAtPath<Material>(CreekMatPath);
             Material crystalMatAsset = AssetDatabase.LoadAssetAtPath<Material>(CrystalMatPath);
             TerrainWaterProfile profileAsset = AssetDatabase.LoadAssetAtPath<TerrainWaterProfile>(WaterProfilePath);
 
-            ValidateMaterialAsset("LegacyRiverEnhancedDefault", creekMatAsset, waterShader, isCrystal: false, failures, notes);
+            ValidateMaterialAsset("PhysicalRealisticStreamDefault", creekMatAsset, waterShader, isCrystal: false, failures, notes);
             ValidateMaterialAsset("CrystalPreset", crystalMatAsset, waterShader, isCrystal: true, failures, notes);
             ValidateWaterProfileAsset(profileAsset, failures, notes);
 
@@ -331,27 +362,19 @@ namespace BinGames.Editor.QA.Terrain
             }
             else
             {
-                // 默认材质已切换为「老版自然河谷加强版（默认）」：强水波/强水流/强岸沫 + 自然河谷浑浊与浮藻层次
-                if (mat.HasProperty("_TurbidityStrength") && mat.GetFloat("_TurbidityStrength") < 0.65f)
-                    failures.Add($"{label}: _TurbidityStrength={mat.GetFloat("_TurbidityStrength"):F3} < 0.65");
-                if (mat.HasProperty("_AlgaeStrength") && mat.GetFloat("_AlgaeStrength") < 0.45f)
-                    failures.Add($"{label}: _AlgaeStrength={mat.GetFloat("_AlgaeStrength"):F3} < 0.45");
-                if (mat.HasProperty("_AbsorptionCoeff") && mat.GetFloat("_AbsorptionCoeff") < 0.70f)
-                    failures.Add($"{label}: _AbsorptionCoeff={mat.GetFloat("_AbsorptionCoeff"):F3} < 0.70");
+                // 默认材质已升级为「物理清溪与深海（默认·视频同款）」：清澈见底、强正向焦散、低浑浊零浮藻、柔和微沫（无白纸片）
+                if (mat.HasProperty("_TurbidityStrength") && mat.GetFloat("_TurbidityStrength") > 0.20f)
+                    failures.Add($"{label}: _TurbidityStrength={mat.GetFloat("_TurbidityStrength"):F3} > 0.20");
+                if (mat.HasProperty("_AlgaeStrength") && mat.GetFloat("_AlgaeStrength") > 0.05f)
+                    failures.Add($"{label}: _AlgaeStrength={mat.GetFloat("_AlgaeStrength"):F3} > 0.05");
+                if (mat.HasProperty("_CausticsIntensity") && mat.GetFloat("_CausticsIntensity") < 0.75f)
+                    failures.Add($"{label}: _CausticsIntensity={mat.GetFloat("_CausticsIntensity"):F3} < 0.75");
+                if (mat.HasProperty("_ShoreFoamStrength") && mat.GetFloat("_ShoreFoamStrength") > 0.65f)
+                    failures.Add($"{label}: _ShoreFoamStrength={mat.GetFloat("_ShoreFoamStrength"):F3} > 0.65 (防止回归白纸片泡沫)");
+                if (mat.HasProperty("_CrestFoamStrength") && mat.GetFloat("_CrestFoamStrength") > 0.45f)
+                    failures.Add($"{label}: _CrestFoamStrength={mat.GetFloat("_CrestFoamStrength"):F3} > 0.45 (防止海面奶牛白块)");
                 if (mat.HasProperty("_GerstnerAmplitude") && mat.GetFloat("_GerstnerAmplitude") < 0.08f)
                     failures.Add($"{label}: _GerstnerAmplitude={mat.GetFloat("_GerstnerAmplitude"):F3} < 0.08");
-                if (mat.HasProperty("_WaveNormalStrengthA") && mat.GetFloat("_WaveNormalStrengthA") < 0.90f)
-                    failures.Add($"{label}: _WaveNormalStrengthA={mat.GetFloat("_WaveNormalStrengthA"):F3} < 0.90");
-                if (mat.HasProperty("_FlowStreakStrength") && mat.GetFloat("_FlowStreakStrength") < 0.80f)
-                    failures.Add($"{label}: _FlowStreakStrength={mat.GetFloat("_FlowStreakStrength"):F3} < 0.80");
-                if (mat.HasProperty("_ShoreFoamWidth") && mat.GetFloat("_ShoreFoamWidth") < 0.35f)
-                    failures.Add($"{label}: _ShoreFoamWidth={mat.GetFloat("_ShoreFoamWidth"):F3} < 0.35");
-                if (mat.HasProperty("_ShoreFoamStrength") && mat.GetFloat("_ShoreFoamStrength") < 0.80f)
-                    failures.Add($"{label}: _ShoreFoamStrength={mat.GetFloat("_ShoreFoamStrength"):F3} < 0.80");
-                if (mat.HasProperty("_SwashFoamIntensity") && mat.GetFloat("_SwashFoamIntensity") < 0.75f)
-                    failures.Add($"{label}: _SwashFoamIntensity={mat.GetFloat("_SwashFoamIntensity"):F3} < 0.75");
-                if (mat.HasProperty("_ObstacleWakeStrength") && mat.GetFloat("_ObstacleWakeStrength") < 0.95f)
-                    failures.Add($"{label}: _ObstacleWakeStrength={mat.GetFloat("_ObstacleWakeStrength"):F3} < 0.95");
             }
         }
 
@@ -365,14 +388,17 @@ namespace BinGames.Editor.QA.Terrain
                 failures.Add($"TerrainWaterProfile asset missing: {WaterProfilePath}");
                 return;
             }
-            if (profile.StyleMode != WaterStyleMode.LegacyRiverEnhanced)
-                failures.Add($"WaterProfile default StyleMode={profile.StyleMode} != LegacyRiverEnhanced");
+            if (profile.StyleMode != WaterStyleMode.PhysicalRealisticStream)
+                failures.Add($"WaterProfile default StyleMode={profile.StyleMode} != PhysicalRealisticStream");
             if (profile.EnableLiveOverride)
                 failures.Add("WaterProfile default EnableLiveOverride should be false");
-            if (!profile.EnableGerstnerAndTess || !profile.EnableWaveNormalMap || !profile.EnableRefractionDepthGuard || !profile.EnableDynamicInteract)
-                failures.Add("WaterProfile default feature toggles should all be enabled");
+            if (profile.PhysicsSimCompute == null)
+                failures.Add("WaterProfile.PhysicsSimCompute is null (必须绑定 PlanetWaterPhysicsSim.compute)");
+            if (!profile.EnableGerstnerAndTess || !profile.EnableWaveNormalMap || !profile.EnableRefractionDepthGuard ||
+                !profile.EnableDynamicInteract || !profile.EnableForwardCaustics || !profile.EnableDielectricFresnel || !profile.EnableSubmergeLens)
+                failures.Add("WaterProfile default physical feature toggles should all be enabled");
 
-            notes.Add($"WaterProfile -> {WaterProfilePath} (StyleMode={profile.StyleMode}, Turbidity={profile.TurbidityStrength:F2}, FlowStreak={profile.FlowStreakStrength:F2}, ShoreFoam={profile.ShoreFoamStrength:F2})");
+            notes.Add($"WaterProfile -> {WaterProfilePath} (StyleMode={profile.StyleMode}, Compute={(profile.PhysicsSimCompute != null ? profile.PhysicsSimCompute.name : "null")}, Caustics={profile.CausticsIntensity:F2}, ShoreFoam={profile.ShoreFoamStrength:F2})");
         }
 
         private static void ValidateTextureBinding(
@@ -695,10 +721,14 @@ namespace BinGames.Editor.QA.Terrain
                 cam.fieldOfView = 42f;
                 RenderToTex2D(cam, hdrRt, readTex, heroCamPos, heroLookAt);
 
-                // ── Shot 1: 低角度迎光远眺 — 老版自然河谷加强版（默认） ──
-                ShotMetric shot1 = RenderAndSaveShot(cam, hdrRt, readTex, heroCamPos, heroLookAt, "01_hero_low_angle_creek.png", failures);
+                // ── Shot 1: 低角度迎光远眺 — 物理清溪与深海（新默认·视频同款） ──
+                ShotMetric shot1 = RenderAndSaveShot(cam, hdrRt, readTex, heroCamPos, heroLookAt, "01_hero_low_angle_physical.png", failures);
                 shots.Add(shot1);
                 Color32[] shot1Pixels = readTex.GetPixels32();
+                float whitePatchRatio1 = MeasureWaterBrightWhiteRatio(readTex);
+                notes.Add($"Shot1 bright-white foam patch ratio={whitePatchRatio1 * 100f:F2}%");
+                if (whitePatchRatio1 > 0.08f)
+                    failures.Add($"Shot1 bright-white patch ratio={whitePatchRatio1 * 100f:F2}% > 8% (疑似回归白色剪纸块泡沫)");
 
                 // ── 实时覆写契约定量核验：同一张默认材质不换球，通过 TerrainWaterProfile 推 _WaterTune* 实时切清澈玻璃水 + 开关新版特性 + GlobalEnabled 同步 ──
                 TerrainWaterProfile tempProfile = ScriptableObject.CreateInstance<TerrainWaterProfile>();
@@ -753,8 +783,8 @@ namespace BinGames.Editor.QA.Terrain
                 ShotMetric shot3 = RenderAndSaveShot(cam, hdrRt, readTex, topCamPos, topLookAt, "03_topdown_refract_guard.png", failures);
                 shots.Add(shot3);
 
-                // ── Shot 4: 动态水体交互波纹（静水基线 vs 推进 25 帧涉水移动轨迹 + 冲击圆环，含像素差分） ──
-                AssignWaterMaterial(waterRenderers, crystalMat);
+                // ── Shot 4: 动态水体交互波纹（静水基线 vs 90Hz 512x512 涉水 V 波 + 动量尾迹 + 正向焦散联动聚焦） ──
+                AssignWaterMaterial(waterRenderers, creekMat);
                 DisableInteractGlobals();
                 cam.fieldOfView = 44f;
                 Vector3 interactCamPos = new Vector3(23.5f, WaterY + 11.2f, 15.0f);
@@ -764,8 +794,9 @@ namespace BinGames.Editor.QA.Terrain
                 RenderToTex2D(cam, hdrRt, readTex, interactCamPos, interactLookAt);
                 Color32[] stillPixels = readTex.GetPixels32();
 
-                // 驱动 TerrainWaterInteractSystem 推进 25 帧：涉水移动 V 形尾迹 + 强力圆环冲击
+                // 驱动 TerrainWaterInteractSystem 90Hz 推进 38 帧：涉水移动 V 形船首波 + 动量尾迹 + 静态岩石绕流
                 TerrainWaterInteractSystem.WaterLevelY = WaterY;
+                TerrainWaterInteractSystem.FixedSimTimeOverride = FixedTestTime;
                 TerrainWaterInteractSystem sys = TerrainWaterInteractSystem.Instance;
                 if (sys == null)
                 {
@@ -773,41 +804,56 @@ namespace BinGames.Editor.QA.Terrain
                 }
                 else
                 {
+                    sys.AreaSize = 48f;
                     TerrainWaterInteractSystem.ResetSimulation();
                     Vector2 simCenter = new Vector2(32f, 32f);
                     TerrainWaterInteractSystem.SetCenterForTest(simCenter);
 
-                    Vector3 wadeStart = new Vector3(25.0f, WaterY, 28.5f);
-                    Vector3 wadeEnd = new Vector3(34.5f, WaterY, 34.5f);
-                    Vector3 realisticVel = (wadeEnd - wadeStart).normalized * 4.2f;
+                    Vector3 wadeStart = new Vector3(25.5f, WaterY, 27.5f);
+                    Vector3 wadeEnd = new Vector3(35.0f, WaterY, 34.5f);
+                    Vector3 realisticVel = (wadeEnd - wadeStart).normalized * 4.6f;
 
-                    for (int step = 0; step < 25; step++)
+                    for (int step = 0; step < 38; step++)
                     {
-                        float u = step / 24f;
+                        float u = step / 37f;
                         Vector3 curPos = Vector3.Lerp(wadeStart, wadeEnd, u);
-                        TerrainWaterInteractSystem.PushImpulse(curPos, 1.25f, 0.68f, 0.72f, realisticVel);
+                        TerrainWaterInteractSystem.PushCouplingBody(curPos, 1.15f, 0.85f, 0.65f, realisticVel, 0.68f, 1.1f, false);
 
-                        // 在右侧独立净水区投下清晰同心圆环冲击，与左侧涉水 V 形尾迹错开展示
-                        if (step == 3)
-                            TerrainWaterInteractSystem.PushImpulse(new Vector3(36.8f, WaterY, 26.8f), 1.45f, 1.15f, 0.55f, Vector3.zero);
-                        if (step == 13)
-                            TerrainWaterInteractSystem.PushImpulse(new Vector3(36.8f, WaterY, 26.8f), 1.15f, 0.95f, 0.45f, Vector3.zero);
-                        if (step == 16)
-                            TerrainWaterInteractSystem.PushImpulse(new Vector3(31.2f, WaterY, 25.2f), 1.10f, 1.00f, 0.50f, Vector3.zero);
+                        // 静态障碍岩石持续绕流耦合
+                        TerrainWaterInteractSystem.PushCouplingBody(new Vector3(31.4f, WaterY, 20.4f), 1.35f, 0.35f, 0.25f, Vector3.zero, 0.90f, 1.0f, true);
 
-                        sys.StepSimulationForTest(1f / 60f, simCenter);
+                        // 在右侧净水区投下同心圆环冲击
+                        if (step == 4)
+                            TerrainWaterInteractSystem.PushCouplingBody(new Vector3(36.8f, WaterY, 26.8f), 1.30f, 1.25f, 0.55f, Vector3.zero, 0.75f, 1.1f, false);
+                        if (step == 18)
+                            TerrainWaterInteractSystem.PushCouplingBody(new Vector3(36.8f, WaterY, 26.8f), 1.05f, 1.05f, 0.45f, Vector3.zero, 0.70f, 1.0f, false);
+                        if (step == 22)
+                            TerrainWaterInteractSystem.PushCouplingBody(new Vector3(31.2f, WaterY, 25.2f), 1.00f, 1.05f, 0.48f, Vector3.zero, 0.65f, 1.0f, false);
+
+                        sys.StepSimulationForTest(1f / 90f, simCenter);
                     }
+
+                    notes.Add($"WaterSim path: compute={sys.IsUsingComputePath}, res={sys.ActiveResolution}, causticsReady={sys.HasForwardCausticsReady}");
 
                     // 定量回读 _WaterInteractTex RT 像素核验波高/梯度/白沫非零且未发散 NaN
                     MeasureInteractRT(sys.ActiveInteractTexture, failures, out rtMaxAbsH, out rtMaxAbsGrad, out rtMaxFoam, out rtActiveTexels);
-                    if (rtActiveTexels < 200)
-                        failures.Add($"InteractRT activeTexels={rtActiveTexels} < 200 (动态交互波纹未生效)");
+                    if (rtActiveTexels < 400)
+                        failures.Add($"InteractRT activeTexels={rtActiveTexels} < 400 (动态交互波纹未生效)");
                     if (rtMaxAbsH < 0.05f)
                         failures.Add($"InteractRT maxAbsH={rtMaxAbsH:F4} < 0.05");
                     if (rtMaxAbsGrad < 0.05f)
                         failures.Add($"InteractRT maxAbsGrad={rtMaxAbsGrad:F4} < 0.05");
                     if (rtMaxFoam < 0.05f)
                         failures.Add($"InteractRT maxFoam={rtMaxFoam:F4} < 0.05");
+
+                    // 定量回读正向三层焦散场 RT（若 Compute 路径启用）
+                    if (sys.IsUsingComputePath && sys.ActiveCausticsTexture != null)
+                    {
+                        MeasureCausticsRT(sys.ActiveCausticsTexture, failures, out float cMax, out int cActive);
+                        notes.Add($"ForwardCausticsRT: maxEnergy={cMax:F3}, activeTexels={cActive}");
+                        if (cActive < 500 || cMax < 1.15f)
+                            failures.Add($"ForwardCausticsRT weak or empty: maxEnergy={cMax:F3}, activeTexels={cActive}");
+                    }
                 }
 
                 // 拍摄动态交互实景图并与静水基线做逐像素差分
@@ -822,16 +868,42 @@ namespace BinGames.Editor.QA.Terrain
 
                 // ── Shot 5: 紧贴 x=32/z=32 跨 Chunk 接缝低角度近景特写（验曲面细分+格斯特纳波零裂纹） ──
                 DisableInteractGlobals();
-                AssignWaterMaterial(waterRenderers, crystalMat);
+                AssignWaterMaterial(waterRenderers, creekMat);
                 cam.fieldOfView = 36f;
                 Vector3 seamCamPos = new Vector3(27.8f, WaterY + 2.05f, 26.8f);
                 Vector3 seamLookAt = new Vector3(33.2f, WaterY - 0.08f, 33.2f);
                 ShotMetric shot5 = RenderAndSaveShot(cam, hdrRt, readTex, seamCamPos, seamLookAt, "05_chunk_seam_closeup.png", failures);
                 shots.Add(shot5);
 
-                // 检查接缝特写中心下半区（全水面区域）是否存在异常高亮度裂纹/穿帮（背景天空色不会在全水域特写中心裂开）
                 seamSkyBleedRatio = MeasureSeamCrackAnomaly(readTex);
                 notes.Add($"Seam closeup anomaly ratio={seamSkyBleedRatio * 100f:F3}%");
+
+                // ── Shot 6: 岸边湿滩与半露岩块水线特写（孔隙暗化 + 清漆水膜 + 正向焦散） ──
+                cam.fieldOfView = 40f;
+                Vector3 wetCamPos = new Vector3(25.2f, WaterY + 1.85f, 14.5f);
+                Vector3 wetLookAt = new Vector3(29.8f, WaterY - 0.05f, 21.6f);
+                ShotMetric shot6 = RenderAndSaveShot(cam, hdrRt, readTex, wetCamPos, wetLookAt, "06_shoreline_wet_clearcoat.png", failures);
+                shots.Add(shot6);
+
+                // ── Shot 7: 半水镜头球面防水罩弯月面光学（相机贴近水面 y=WaterY+0.02m） ──
+                TerrainWaterSubmergeLensSystem.SetOverrideForTest(true, WaterY, FixedTestTime);
+                if (!TerrainWaterSubmergeLensSystem.IsFeatureActive)
+                {
+                    notes.Add("WARNING: PlanetWaterSubmergeLens FullScreenPassRendererFeature 未在当前管线找到或激活");
+                }
+                cam.fieldOfView = 52f;
+                Vector3 halfCamPos = new Vector3(29.5f, WaterY + 0.02f, 17.5f);
+                Vector3 halfLookAt = new Vector3(31.0f, WaterY + 0.05f, 29.0f);
+                ShotMetric shot7 = RenderAndSaveShot(cam, hdrRt, readTex, halfCamPos, halfLookAt, "07_half_water_meniscus.png", failures);
+                shots.Add(shot7);
+
+                // ── Shot 8: 水下仰视水面（验证水下吸收雾 + 背面斯涅尔窗与全内反射） ──
+                Vector3 underCamPos = new Vector3(30.5f, WaterY - 0.92f, 28.0f);
+                Vector3 underLookAt = new Vector3(31.5f, WaterY + 1.45f, 34.5f);
+                ShotMetric shot8 = RenderAndSaveShot(cam, hdrRt, readTex, underCamPos, underLookAt, "08_underwater_snell_window.png", failures);
+                shots.Add(shot8);
+
+                TerrainWaterSubmergeLensSystem.ClearOverrideForTest();
             }
             catch (Exception ex)
             {
@@ -839,6 +911,8 @@ namespace BinGames.Editor.QA.Terrain
             }
             finally
             {
+                TerrainWaterSubmergeLensSystem.ClearOverrideForTest();
+                TerrainWaterInteractSystem.FixedSimTimeOverride = -1f;
                 TerrainWaterProfile.ClearLiveOverride();
                 TerrainWaterProfile.ActiveProfile = savedActiveProfile;
                 TerrainWaterInteractSystem.GlobalEnabled = savedInteractGlobalEnabled;
@@ -882,8 +956,73 @@ namespace BinGames.Editor.QA.Terrain
 
         private static void DisableInteractGlobals()
         {
-            Shader.SetGlobalVector("_WaterInteractArea", new Vector4(32f, 32f, 1f / 96f, 0f));
+            Shader.SetGlobalVector("_WaterInteractArea", new Vector4(32f, 32f, 1f / 48f, 0f));
             Shader.SetGlobalTexture("_WaterInteractTex", null);
+            Shader.SetGlobalVector("_WaterCausticsArea", new Vector4(32f, 32f, 1f / 48f, 0f));
+            Shader.SetGlobalTexture("_WaterCausticsFieldTex", null);
+        }
+
+        private static float MeasureWaterBrightWhiteRatio(Texture2D tex)
+        {
+            Color32[] px = tex.GetPixels32();
+            int w = tex.width;
+            int h = tex.height;
+            int whiteCnt = 0;
+            int total = 0;
+            // 取屏幕中下水域带（避开天空）统计极高亮度低饱和近白剪纸片占比
+            for (int y = h / 6; y < h / 2; y++)
+            {
+                int row = y * w;
+                for (int x = w / 8; x < (w * 7) / 8; x++)
+                {
+                    Color32 c = px[row + x];
+                    int mx = Mathf.Max(c.r, Mathf.Max(c.g, c.b));
+                    int mn = Mathf.Min(c.r, Mathf.Min(c.g, c.b));
+                    if (c.r > 228 && c.g > 228 && c.b > 228 && (mx - mn) < 20)
+                        whiteCnt++;
+                    total++;
+                }
+            }
+            return total > 0 ? (float)whiteCnt / total : 0f;
+        }
+
+        private static void MeasureCausticsRT(
+            RenderTexture rt,
+            List<string> failures,
+            out float maxEnergy,
+            out int activeTexels)
+        {
+            maxEnergy = 0f;
+            activeTexels = 0;
+            var tex = new Texture2D(rt.width, rt.height, TextureFormat.RGBAHalf, false, true);
+            RenderTexture prev = RenderTexture.active;
+            try
+            {
+                RenderTexture.active = rt;
+                tex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0);
+                tex.Apply(false, false);
+                Color[] pixels = tex.GetPixels();
+                int nanCnt = 0;
+                for (int i = 0; i < pixels.Length; i++)
+                {
+                    Color c = pixels[i];
+                    if (float.IsNaN(c.r) || float.IsInfinity(c.r) || float.IsNaN(c.g) || float.IsInfinity(c.g) || float.IsNaN(c.b) || float.IsInfinity(c.b))
+                    {
+                        nanCnt++;
+                        continue;
+                    }
+                    float m = Mathf.Max(c.r, Mathf.Max(c.g, c.b));
+                    if (m > maxEnergy) maxEnergy = m;
+                    if (m > 0.90f) activeTexels++;
+                }
+                if (nanCnt > 0)
+                    failures.Add($"ForwardCausticsRT contains {nanCnt} NaN/Inf texels");
+            }
+            finally
+            {
+                RenderTexture.active = prev;
+                Object.DestroyImmediate(tex);
+            }
         }
 
         private static void AssignWaterMaterial(List<MeshRenderer> renderers, Material mat)

@@ -4,29 +4,31 @@ using UnityEngine;
 namespace BinGames.TerrainVisual.GenV6
 {
     /// <summary>
-    /// GPU 浅水波动模拟全局驱动器。
-    /// 自动探测场景中使用 BinGames/Terrain/PlanetWaterV6 的活跃水面渲染器，
-    /// 驱动 3 张 256x256 ARGBHalf RenderTexture Ping-Pong 浅水波动模拟，并发布全局 Shader 变量：
-    ///   - _WaterInteractTex (R=H, G=dH/dx, B=dH/dz, A=foam)
-    ///   - _WaterInteractArea (xy=centerXZ, z=1/areaSize, w=activeFlag)
-    ///   - _WaterInteractParams (x=dispHeightM, y=normalStrength, z=foamStrength, w=0)
+    /// 90Hz 512x512 GPU 浅水波与流固耦合 + 正向光路追踪三层焦散全局驱动器。
+    /// 主路径：Compute Shader (PlanetWaterPhysicsSim.compute) 3-Kernel：
+    ///   - EvolveShallowWater   (90Hz 稳定拉普拉斯波方程 + CFL + 动量回溯平流 + 障碍反弹 + 拍湿记忆)
+    ///   - InjectFluidCoupling  (穿水高度场、船首 V 波、动量注入与水中岩石绕流)
+    ///   - TraceForwardCaustics (n=1.333 斯涅尔折射 + 3 层水深平面雅可比汇聚焦散)
+    /// 回退路径：不支持 Compute Shader 时无缝降级至 PlanetWaterInteractSim 像素着色器。
     /// </summary>
     [DefaultExecutionOrder(20)]
     public sealed class TerrainWaterInteractSystem : MonoBehaviour
     {
-        public const int SimResolution = 256;
+        public const int SimResolution = 512;
+        public const int FallbackSimResolution = 256;
         public const int MaxImpulsesPerFrame = 32;
-        public const float DefaultAreaSize = 96f;
+        public const float DefaultAreaSize = 48f;
         public const float DefaultDispHeightM = 0.22f;
-        public const float DefaultNormalStrength = 1.25f;
-        public const float DefaultFoamStrength = 0.72f;
+        public const float DefaultNormalStrength = 1.35f;
+        public const float DefaultFoamStrength = 0.65f;
 
+        private const string ComputeAssetPath = "Assets/GameRes/Raw/Terrain/GenV6/Shaders/PlanetWaterPhysicsSim.compute";
         private const string SimShaderName = "Hidden/BinGames/Terrain/PlanetWaterInteractSim";
         private const string WaterShaderName = "BinGames/Terrain/PlanetWaterV6";
-        private const float FixedSimDt = 1f / 60f;
-        private const int MaxSubstepsPerFrame = 3;
+        private const float FixedSimDt = 1f / 90f;
+        private const int MaxSubstepsPerFrame = 4;
         private const float WaterDetectIntervalSec = 1.5f;
-        private const float FallbackProbeIntervalSec = 0.1f;
+        private const float FallbackProbeIntervalSec = 0.08f;
         private const float FallbackRefreshIntervalSec = 2.0f;
         private const int MaxFallbackCandidates = 12;
         private const float FallbackDepthTolerance = 1.8f;
@@ -34,6 +36,10 @@ namespace BinGames.TerrainVisual.GenV6
         private static readonly int PropWaterInteractTex = Shader.PropertyToID("_WaterInteractTex");
         private static readonly int PropWaterInteractArea = Shader.PropertyToID("_WaterInteractArea");
         private static readonly int PropWaterInteractParams = Shader.PropertyToID("_WaterInteractParams");
+        private static readonly int PropWaterCausticsTex = Shader.PropertyToID("_WaterCausticsFieldTex");
+        private static readonly int PropWaterCausticsArea = Shader.PropertyToID("_WaterCausticsArea");
+        private static readonly int PropWaterMomentumTex = Shader.PropertyToID("_WaterMomentumTex");
+        private static readonly int PropWaterSunDirWS = Shader.PropertyToID("_WaterSunDirWS");
 
         private static readonly int PropPrevHeightTex = Shader.PropertyToID("_PrevHeightTex");
         private static readonly int PropCurrHeightTex = Shader.PropertyToID("_CurrHeightTex");
@@ -46,6 +52,20 @@ namespace BinGames.TerrainVisual.GenV6
         private static readonly int PropImpulseCount = Shader.PropertyToID("_ImpulseCount");
         private static readonly int PropImpulsesPosRad = Shader.PropertyToID("_ImpulsesPosRad");
         private static readonly int PropImpulsesVelStr = Shader.PropertyToID("_ImpulsesVelStr");
+        private static readonly int PropImpulsesSubmerge = Shader.PropertyToID("_ImpulsesSubmerge");
+
+        // Compute Shader 专属属性 ID
+        private static readonly int PropSimResolution = Shader.PropertyToID("_SimResolution");
+        private static readonly int PropSimStepParams = Shader.PropertyToID("_SimStepParams");
+        private static readonly int PropMomParams = Shader.PropertyToID("_MomParams");
+        private static readonly int PropSunDirWS = Shader.PropertyToID("_SunDirWS");
+        private static readonly int PropBaseFlowDirXZ = Shader.PropertyToID("_BaseFlowDirXZ");
+        private static readonly int PropPrevStateTex = Shader.PropertyToID("_PrevStateTex");
+        private static readonly int PropCurrStateTex = Shader.PropertyToID("_CurrStateTex");
+        private static readonly int PropCurrMomentumTex = Shader.PropertyToID("_CurrMomentumTex");
+        private static readonly int PropNextStateTex = Shader.PropertyToID("_NextStateTex");
+        private static readonly int PropNextMomentumTex = Shader.PropertyToID("_NextMomentumTex");
+        private static readonly int PropCausticsOutTex = Shader.PropertyToID("_CausticsOutTex");
 
         private static TerrainWaterInteractSystem _instance;
         private static bool _isQuitting;
@@ -54,32 +74,55 @@ namespace BinGames.TerrainVisual.GenV6
 
         private static readonly Vector4[] PendingPosRad = new Vector4[MaxImpulsesPerFrame];
         private static readonly Vector4[] PendingVelStr = new Vector4[MaxImpulsesPerFrame];
+        private static readonly Vector4[] PendingSubmerge = new Vector4[MaxImpulsesPerFrame];
         private static int _pendingCount;
 
         public static bool GlobalEnabled = true;
         public static float WaterLevelY { get; set; } = -0.45f;
+        public static float CapillaryStrength { get; set; } = 0.90f;
+        public static ComputeShader OverrideComputeShader { get; set; }
+        public static Vector2 BaseFlowDirXZ { get; set; } = new Vector2(0.86f, 0.51f);
+        public static float BaseFlowSpeed { get; set; } = 0.72f;
+        public static float FixedSimTimeOverride { get; set; } = -1f;
 
         public float AreaSize { get; set; } = DefaultAreaSize;
         public float DispHeightM { get; set; } = DefaultDispHeightM;
         public float NormalStrength { get; set; } = DefaultNormalStrength;
         public float FoamStrength { get; set; } = DefaultFoamStrength;
-        public float Damping { get; set; } = 0.982f;
-        public float FoamDecay { get; set; } = 0.965f;
+        public float WaveSpeedMps { get; set; } = 3.2f;
+        public float Damping { get; set; } = 0.986f;
+        public float FoamDecay { get; set; } = 0.970f;
+        public float MomentumDecay { get; set; } = 0.968f;
+        public float AdvectionScale { get; set; } = 0.85f;
+        public float WetMemoryDecay { get; set; } = 0.992f;
 
         private RenderTexture _rtPrev;
         private RenderTexture _rtCurr;
         private RenderTexture _rtNext;
+        private RenderTexture _rtMomCurr;
+        private RenderTexture _rtMomNext;
+        private RenderTexture _rtCaustics;
+
+        private ComputeShader _computeShader;
+        private int _kEvolve = -1;
+        private int _kInject = -1;
+        private int _kCaustics = -1;
+        private bool _usingCompute;
+
         private Material _simMat;
         private Shader _simShader;
 
         private Vector2 _centerXZ;
         private bool _hasCenter;
         private bool _isSimActive;
+        private bool _hasCausticsReady;
         private bool _hasActiveWaterRenderer;
         private bool _hardwareSupported;
         private bool _resourcesReady;
+        private int _activeRes = SimResolution;
 
         private float _simAccum;
+        private float _simTimeSec;
         private float _waterDetectTimer = WaterDetectIntervalSec;
         private float _fallbackProbeTimer;
         private float _fallbackRefreshTimer = FallbackRefreshIntervalSec;
@@ -89,8 +132,13 @@ namespace BinGames.TerrainVisual.GenV6
         private readonly List<Transform> _pruneKeys = new List<Transform>(MaxFallbackCandidates);
 
         public RenderTexture ActiveInteractTexture => _rtCurr;
+        public RenderTexture ActiveCausticsTexture => _rtCaustics;
+        public RenderTexture ActiveMomentumTexture => _rtMomCurr;
         public Vector2 CurrentCenterXZ => _centerXZ;
         public bool IsSimulationActive => _isSimActive;
+        public bool IsUsingComputePath => _usingCompute;
+        public bool HasForwardCausticsReady => _hasCausticsReady;
+        public int ActiveResolution => _activeRes;
 
         public static TerrainWaterInteractSystem Instance => EnsureInstance();
 
@@ -159,13 +207,29 @@ namespace BinGames.TerrainVisual.GenV6
                 RegisteredInteractors.Remove(interactor);
         }
 
-        public static void PushImpulse(Vector3 worldPos, float radiusM, float strength, float foamStrength = 0.65f, Vector3 velocity = default)
+        public static void PushImpulse(Vector3 worldPos, float radiusM, float strength, float foamStrength = 0.55f, Vector3 velocity = default)
+        {
+            PushCouplingBody(worldPos, radiusM, strength, foamStrength, velocity, submergeDepth: 0.55f, displacementFactor: 1.0f, isStaticObstacle: false);
+        }
+
+        /// <summary>
+        /// 推送带穿水高度与障碍绕流语义的流固耦合体（零 GC，上限 32/帧）。
+        /// </summary>
+        public static void PushCouplingBody(
+            Vector3 worldPos,
+            float radiusM,
+            float strength,
+            float foamStrength,
+            Vector3 velocity,
+            float submergeDepth,
+            float displacementFactor = 1.0f,
+            bool isStaticObstacle = false)
         {
             if (_pendingCount >= MaxImpulsesPerFrame)
                 return;
 
             float horizSpeedSq = velocity.x * velocity.x + velocity.z * velocity.z;
-            float mode = horizSpeedSq > 0.04f ? 1f : 0f;
+            float mode = isStaticObstacle ? 2f : (horizSpeedSq > 0.04f ? 1f : 0f);
 
             PendingPosRad[_pendingCount] = new Vector4(
                 worldPos.x,
@@ -177,6 +241,11 @@ namespace BinGames.TerrainVisual.GenV6
                 velocity.z,
                 Mathf.Clamp(strength, -2.0f, 2.0f),
                 Mathf.Clamp01(foamStrength));
+            PendingSubmerge[_pendingCount] = new Vector4(
+                Mathf.Clamp(submergeDepth, 0.05f, 2.5f),
+                Mathf.Clamp(displacementFactor, 0.2f, 2.0f),
+                isStaticObstacle ? 1f : 0f,
+                0f);
             _pendingCount++;
         }
 
@@ -188,10 +257,12 @@ namespace BinGames.TerrainVisual.GenV6
 
             _instance._fallbackPrevPos.Clear();
             _instance._simAccum = 0f;
+            _instance._hasCausticsReady = false;
             if (_instance._resourcesReady)
             {
                 _instance.ClearAllRenderTextures();
                 Shader.SetGlobalTexture(PropWaterInteractTex, _instance._rtCurr);
+                Shader.SetGlobalTexture(PropWaterCausticsTex, _instance._rtCaustics);
             }
         }
 
@@ -208,7 +279,7 @@ namespace BinGames.TerrainVisual.GenV6
         }
 
         /// <summary>
-        /// 供编辑模式/离屏自检直接推进一帧模拟并绑定全局纹理（跳过低频水面探测器门控）。
+        /// 供编辑模式/离屏自检直接推进 90Hz 模拟 + 正向光路追踪焦散并绑定全局纹理。
         /// </summary>
         public void StepSimulationForTest(float dt, Vector2 centerXZ)
         {
@@ -221,10 +292,10 @@ namespace BinGames.TerrainVisual.GenV6
             }
 
             Vector2 targetCenter = QuantizeCenter(centerXZ);
-            float stepDt = dt > 1e-4f ? Mathf.Min(dt, 0.05f) : FixedSimDt;
+            float stepDt = dt > 1e-4f ? Mathf.Min(dt, 0.025f) : FixedSimDt;
 
             SampleRegisteredInteractors(stepDt);
-            StepSimulationInternal(targetCenter, true);
+            StepSimulationInternal(targetCenter, stepDt, true);
             _isSimActive = true;
         }
 
@@ -303,7 +374,7 @@ namespace BinGames.TerrainVisual.GenV6
                 return;
             }
 
-            float dt = Mathf.Min(Time.deltaTime, 0.1f);
+            float dt = Mathf.Min(Time.deltaTime, 0.08f);
             if (dt <= 1e-5f)
                 return;
 
@@ -313,7 +384,6 @@ namespace BinGames.TerrainVisual.GenV6
             _simAccum += dt;
             if (_simAccum < FixedSimDt)
             {
-                // 高帧率未达固定步长时保持全局绑定活跃
                 PublishGlobals(1f);
                 _isSimActive = true;
                 return;
@@ -325,7 +395,7 @@ namespace BinGames.TerrainVisual.GenV6
             while (_simAccum >= FixedSimDt && steps < MaxSubstepsPerFrame)
             {
                 _simAccum -= FixedSimDt;
-                StepSimulationInternal(targetCenter, steps == 0);
+                StepSimulationInternal(targetCenter, FixedSimDt, steps == 0);
                 steps++;
             }
 
@@ -337,33 +407,81 @@ namespace BinGames.TerrainVisual.GenV6
             if (_isSimActive)
             {
                 _isSimActive = false;
+                _hasCausticsReady = false;
                 _pendingCount = 0;
-                PublishDisabledGlobals();
             }
-            else
-            {
-                PublishDisabledGlobals();
-            }
+            PublishDisabledGlobals();
+        }
+
+        private ComputeShader ResolveComputeShader()
+        {
+            if (OverrideComputeShader != null)
+                return OverrideComputeShader;
+            if (TerrainWaterProfile.ActiveProfile != null && TerrainWaterProfile.ActiveProfile.PhysicsSimCompute != null)
+                return TerrainWaterProfile.ActiveProfile.PhysicsSimCompute;
+#if UNITY_EDITOR
+            var cs = UnityEditor.AssetDatabase.LoadAssetAtPath<ComputeShader>(ComputeAssetPath);
+            if (cs != null)
+                return cs;
+#endif
+            return null;
         }
 
         private bool EnsureResources()
         {
-            if (_resourcesReady && _rtPrev != null && _rtCurr != null && _rtNext != null && _simMat != null)
-                return true;
+            if (_resourcesReady && _rtPrev != null && _rtCurr != null && _rtNext != null)
+            {
+                if (_usingCompute && _computeShader != null && _rtMomCurr != null && _rtMomNext != null && _rtCaustics != null)
+                    return true;
+                if (!_usingCompute && _simMat != null)
+                    return true;
+            }
 
             if (!_hardwareSupported)
                 return false;
 
+            ReleaseResources();
+
+            // 优先使用 512x512 Compute Shader 主路径（90Hz 浅水波 + 动量平流 + 正向三层焦散）
+            ComputeShader cs = SystemInfo.supportsComputeShaders ? ResolveComputeShader() : null;
+            if (cs != null)
+            {
+                int kEv = cs.FindKernel("EvolveShallowWater");
+                int kIn = cs.FindKernel("InjectFluidCoupling");
+                int kCa = cs.FindKernel("TraceForwardCaustics");
+                if (kEv >= 0 && kIn >= 0 && kCa >= 0)
+                {
+                    _computeShader = cs;
+                    _kEvolve = kEv;
+                    _kInject = kIn;
+                    _kCaustics = kCa;
+                    _usingCompute = true;
+                    _activeRes = SimResolution;
+
+                    _rtPrev = CreateSimRT("WaterInteract_Prev_512", _activeRes, enableRandomWrite: true);
+                    _rtCurr = CreateSimRT("WaterInteract_Curr_512", _activeRes, enableRandomWrite: true);
+                    _rtNext = CreateSimRT("WaterInteract_Next_512", _activeRes, enableRandomWrite: true);
+                    _rtMomCurr = CreateSimRT("WaterMomentum_Curr_512", _activeRes, enableRandomWrite: true);
+                    _rtMomNext = CreateSimRT("WaterMomentum_Next_512", _activeRes, enableRandomWrite: true);
+                    _rtCaustics = CreateSimRT("WaterCaustics_512", _activeRes, enableRandomWrite: true);
+
+                    ClearAllRenderTextures();
+                    _resourcesReady = true;
+                    return true;
+                }
+            }
+
+            // 回退路径：PlanetWaterInteractSim 像素着色器
             Shader shader = _simShader != null ? _simShader : Shader.Find(SimShaderName);
             if (shader == null || !shader.isSupported)
                 return false;
 
-            ReleaseResources();
-
+            _usingCompute = false;
+            _activeRes = FallbackSimResolution;
             _simShader = shader;
-            _rtPrev = CreateSimRT("WaterInteract_Prev");
-            _rtCurr = CreateSimRT("WaterInteract_Curr");
-            _rtNext = CreateSimRT("WaterInteract_Next");
+            _rtPrev = CreateSimRT("WaterInteract_Prev_FB", _activeRes, enableRandomWrite: false);
+            _rtCurr = CreateSimRT("WaterInteract_Curr_FB", _activeRes, enableRandomWrite: false);
+            _rtNext = CreateSimRT("WaterInteract_Next_FB", _activeRes, enableRandomWrite: false);
             _simMat = new Material(_simShader)
             {
                 name = "PlanetWaterInteractSim_RuntimeMat",
@@ -375,15 +493,16 @@ namespace BinGames.TerrainVisual.GenV6
             return true;
         }
 
-        private static RenderTexture CreateSimRT(string rtName)
+        private static RenderTexture CreateSimRT(string rtName, int res, bool enableRandomWrite)
         {
-            RenderTexture rt = new RenderTexture(SimResolution, SimResolution, 0, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear)
+            RenderTexture rt = new RenderTexture(res, res, 0, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear)
             {
                 name = rtName,
                 wrapMode = TextureWrapMode.Clamp,
                 filterMode = FilterMode.Bilinear,
                 useMipMap = false,
                 autoGenerateMips = false,
+                enableRandomWrite = enableRandomWrite,
                 hideFlags = HideFlags.DontSave
             };
             rt.Create();
@@ -398,6 +517,9 @@ namespace BinGames.TerrainVisual.GenV6
                 ClearSingleRT(_rtPrev);
                 ClearSingleRT(_rtCurr);
                 ClearSingleRT(_rtNext);
+                ClearSingleRT(_rtMomCurr);
+                ClearSingleRT(_rtMomNext);
+                ClearSingleRT(_rtCaustics);
             }
             finally
             {
@@ -417,10 +539,14 @@ namespace BinGames.TerrainVisual.GenV6
         {
             _resourcesReady = false;
             _isSimActive = false;
+            _hasCausticsReady = false;
 
             DestroyRT(ref _rtPrev);
             DestroyRT(ref _rtCurr);
             DestroyRT(ref _rtNext);
+            DestroyRT(ref _rtMomCurr);
+            DestroyRT(ref _rtMomNext);
+            DestroyRT(ref _rtCaustics);
 
             if (_simMat != null)
             {
@@ -430,6 +556,8 @@ namespace BinGames.TerrainVisual.GenV6
             }
 
             _simShader = null;
+            _computeShader = null;
+            _usingCompute = false;
             _fallbackBodies.Clear();
             _fallbackPrevPos.Clear();
             _pruneKeys.Clear();
@@ -447,10 +575,10 @@ namespace BinGames.TerrainVisual.GenV6
             rt = null;
         }
 
-        private void StepSimulationInternal(Vector2 quantizedTargetCenter, bool injectImpulses)
+        private void StepSimulationInternal(Vector2 quantizedTargetCenter, float dt, bool injectImpulses)
         {
             float safeArea = Mathf.Max(AreaSize, 4f);
-            float texelWorldSize = safeArea / SimResolution;
+            float texelWorldSize = safeArea / _activeRes;
             Vector2 shiftUV = Vector2.zero;
 
             if (!_hasCenter)
@@ -470,29 +598,119 @@ namespace BinGames.TerrainVisual.GenV6
                 _centerXZ = quantizedTargetCenter;
             }
 
+            _simTimeSec += dt;
+            float effTime = FixedSimTimeOverride >= 0f ? FixedSimTimeOverride : _simTimeSec;
+
+            Vector3 sunDir = Vector3.Normalize(new Vector3(0.32f, 0.52f, 0.79f));
+            if (RenderSettings.sun != null)
+            {
+                sunDir = -RenderSettings.sun.transform.forward;
+            }
+
+            if (_usingCompute && _computeShader != null)
+            {
+                DispatchComputeStep(safeArea, texelWorldSize, shiftUV, dt, effTime, sunDir, injectImpulses);
+            }
+            else
+            {
+                DispatchBlitFallbackStep(safeArea, texelWorldSize, shiftUV, injectImpulses);
+            }
+
+            Shader.SetGlobalVector(PropWaterSunDirWS, new Vector4(sunDir.x, sunDir.y, sunDir.z, 1f));
+            PublishGlobals(1f);
+        }
+
+        private void DispatchComputeStep(
+            float safeArea,
+            float texelWorldSize,
+            Vector2 shiftUV,
+            float dt,
+            float effTime,
+            Vector3 sunDir,
+            bool injectImpulses)
+        {
+            int groups = Mathf.CeilToInt(_activeRes / 8.0f);
+            Vector2 flowDir = BaseFlowDirXZ.sqrMagnitude > 1e-4f ? BaseFlowDirXZ.normalized : new Vector2(0.86f, 0.51f);
+
+            _computeShader.SetInt(PropSimResolution, _activeRes);
+            _computeShader.SetVector(PropAreaParams, new Vector4(_centerXZ.x, _centerXZ.y, safeArea, texelWorldSize));
+            _computeShader.SetVector(PropShiftUV, new Vector4(shiftUV.x, shiftUV.y, 0f, 0f));
+            _computeShader.SetVector(PropSimStepParams, new Vector4(dt, WaveSpeedMps, Mathf.Clamp(Damping, 0.92f, 0.9985f), Mathf.Clamp(FoamDecay, 0.88f, 0.995f)));
+            _computeShader.SetVector(PropMomParams, new Vector4(MomentumDecay, AdvectionScale, WetMemoryDecay, effTime));
+            _computeShader.SetVector(PropSunDirWS, new Vector4(sunDir.x, sunDir.y, sunDir.z, 1f));
+            _computeShader.SetVector(PropBaseFlowDirXZ, new Vector4(flowDir.x, flowDir.y, BaseFlowSpeed, CapillaryStrength));
+
+            // Kernel 0: 90Hz 2D 拉普拉斯浅水波演化 + 动量回溯平流 + 障碍反射 + 拍湿记忆
+            _computeShader.SetTexture(_kEvolve, PropPrevStateTex, _rtPrev);
+            _computeShader.SetTexture(_kEvolve, PropCurrStateTex, _rtCurr);
+            _computeShader.SetTexture(_kEvolve, PropCurrMomentumTex, _rtMomCurr);
+            _computeShader.SetTexture(_kEvolve, PropNextStateTex, _rtNext);
+            _computeShader.SetTexture(_kEvolve, PropNextMomentumTex, _rtMomNext);
+            _computeShader.Dispatch(_kEvolve, groups, groups, 1);
+
+            // 轮转三缓冲 + 双缓冲动量场
+            RenderTexture oldPrev = _rtPrev;
+            _rtPrev = _rtCurr;
+            _rtCurr = _rtNext;
+            _rtNext = oldPrev;
+
+            RenderTexture oldMom = _rtMomCurr;
+            _rtMomCurr = _rtMomNext;
+            _rtMomNext = oldMom;
+
+            // Kernel 1: 批量流固耦合注入（穿水高度场、船首 V 波、动量尾迹、静态障碍）
+            if (injectImpulses && _pendingCount > 0)
+            {
+                _computeShader.SetInt(PropImpulseCount, _pendingCount);
+                _computeShader.SetVectorArray(PropImpulsesPosRad, PendingPosRad);
+                _computeShader.SetVectorArray(PropImpulsesVelStr, PendingVelStr);
+                _computeShader.SetVectorArray(PropImpulsesSubmerge, PendingSubmerge);
+
+                _computeShader.SetTexture(_kInject, PropCurrStateTex, _rtCurr);
+                _computeShader.SetTexture(_kInject, PropCurrMomentumTex, _rtMomCurr);
+                _computeShader.SetTexture(_kInject, PropNextStateTex, _rtNext);
+                _computeShader.SetTexture(_kInject, PropNextMomentumTex, _rtMomNext);
+                _computeShader.Dispatch(_kInject, groups, groups, 1);
+
+                RenderTexture swapS = _rtCurr;
+                _rtCurr = _rtNext;
+                _rtNext = swapS;
+
+                RenderTexture swapM = _rtMomCurr;
+                _rtMomCurr = _rtMomNext;
+                _rtMomNext = swapM;
+
+                _pendingCount = 0;
+            }
+
+            // Kernel 2: 正向光路追踪 3 层水深平面雅可比焦散场
+            _computeShader.SetTexture(_kCaustics, PropCurrStateTex, _rtCurr);
+            _computeShader.SetTexture(_kCaustics, PropCausticsOutTex, _rtCaustics);
+            _computeShader.Dispatch(_kCaustics, groups, groups, 1);
+            _hasCausticsReady = true;
+        }
+
+        private void DispatchBlitFallbackStep(float safeArea, float texelWorldSize, Vector2 shiftUV, bool injectImpulses)
+        {
             RenderTexture prevActive = RenderTexture.active;
             try
             {
-                // Pass 0: 波动演化 + 平移重投影 + 中心差分梯度 + 尾迹白沫扩散衰减
                 _simMat.SetTexture(PropPrevHeightTex, _rtPrev);
                 _simMat.SetTexture(PropCurrHeightTex, _rtCurr);
                 _simMat.SetVector(PropShiftUV, new Vector4(shiftUV.x, shiftUV.y, 0f, 0f));
-                _simMat.SetVector(PropTexelSize, new Vector4(1f / SimResolution, 1f / SimResolution, SimResolution, SimResolution));
+                _simMat.SetVector(PropTexelSize, new Vector4(1f / _activeRes, 1f / _activeRes, _activeRes, _activeRes));
                 _simMat.SetVector(PropAreaParams, new Vector4(_centerXZ.x, _centerXZ.y, safeArea, texelWorldSize));
                 _simMat.SetFloat(PropDamping, Mathf.Clamp(Damping, 0.90f, 0.996f));
                 _simMat.SetFloat(PropFoamDecay, Mathf.Clamp(FoamDecay, 0.85f, 0.995f));
                 _simMat.SetFloat(PropGradScale, 0.5f / texelWorldSize);
 
-                // 目标 _rtNext 与源 _rtCurr/_rtPrev 完全分离
                 Graphics.Blit(_rtCurr, _rtNext, _simMat, 0);
 
-                // 轮转三缓冲: oldCurr -> prev, oldNext -> curr, oldPrev -> next (scratch)
                 RenderTexture oldPrev = _rtPrev;
                 _rtPrev = _rtCurr;
                 _rtCurr = _rtNext;
                 _rtNext = oldPrev;
 
-                // Pass 1: 批量涉水扰动注入 (读 _rtCurr 写到独立 _rtNext，随后交换)
                 if (injectImpulses && _pendingCount > 0)
                 {
                     _simMat.SetTexture(PropCurrHeightTex, _rtCurr);
@@ -508,33 +726,50 @@ namespace BinGames.TerrainVisual.GenV6
 
                     _pendingCount = 0;
                 }
+                _hasCausticsReady = false;
             }
             finally
             {
                 RenderTexture.active = prevActive;
             }
-
-            PublishGlobals(1f);
         }
 
         private void PublishGlobals(float activeFlag)
         {
             float safeArea = Mathf.Max(AreaSize, 4f);
+            float invArea = 1f / safeArea;
             Shader.SetGlobalTexture(PropWaterInteractTex, _rtCurr);
-            Shader.SetGlobalVector(PropWaterInteractArea, new Vector4(_centerXZ.x, _centerXZ.y, 1f / safeArea, activeFlag));
-            Shader.SetGlobalVector(PropWaterInteractParams, new Vector4(DispHeightM, NormalStrength, FoamStrength, 0f));
+            Shader.SetGlobalVector(PropWaterInteractArea, new Vector4(_centerXZ.x, _centerXZ.y, invArea, activeFlag));
+            Shader.SetGlobalVector(PropWaterInteractParams, new Vector4(DispHeightM, NormalStrength, FoamStrength, _usingCompute ? 1f : 0f));
+
+            if (_hasCausticsReady && _rtCaustics != null)
+            {
+                Shader.SetGlobalTexture(PropWaterCausticsTex, _rtCaustics);
+                Shader.SetGlobalVector(PropWaterCausticsArea, new Vector4(_centerXZ.x, _centerXZ.y, invArea, activeFlag));
+            }
+            else
+            {
+                Shader.SetGlobalVector(PropWaterCausticsArea, new Vector4(_centerXZ.x, _centerXZ.y, invArea, 0f));
+            }
+
+            if (_usingCompute && _rtMomCurr != null)
+            {
+                Shader.SetGlobalTexture(PropWaterMomentumTex, _rtMomCurr);
+            }
         }
 
         private static void PublishDisabledGlobals()
         {
             Shader.SetGlobalVector(PropWaterInteractArea, new Vector4(0f, 0f, 1f / DefaultAreaSize, 0f));
             Shader.SetGlobalTexture(PropWaterInteractTex, null);
+            Shader.SetGlobalVector(PropWaterCausticsArea, new Vector4(0f, 0f, 1f / DefaultAreaSize, 0f));
+            Shader.SetGlobalTexture(PropWaterCausticsTex, null);
         }
 
         private Vector2 QuantizeCenter(Vector2 rawCenterXZ)
         {
             float safeArea = Mathf.Max(AreaSize, 4f);
-            float texelWorldSize = safeArea / SimResolution;
+            float texelWorldSize = safeArea / _activeRes;
             float qx = Mathf.Round(rawCenterXZ.x / texelWorldSize) * texelWorldSize;
             float qz = Mathf.Round(rawCenterXZ.y / texelWorldSize) * texelWorldSize;
             return new Vector2(qx, qz);
@@ -647,16 +882,20 @@ namespace BinGames.TerrainVisual.GenV6
 
                 Vector3 vel = (pos - prevPos) / Mathf.Max(probeDt, 1e-4f);
                 float horizSpeed = new Vector2(vel.x, vel.z).magnitude;
-                if (horizSpeed < 0.25f || horizSpeed > 30f)
+                if (horizSpeed < 0.20f || horizSpeed > 30f)
                     continue;
 
                 float speed01 = Mathf.Clamp01(horizSpeed / 4.0f);
-                PushImpulse(
+                float subDepth = Mathf.Clamp(WaterLevelY - pos.y + 0.55f, 0.10f, 1.8f);
+                PushCouplingBody(
                     new Vector3(pos.x, WaterLevelY, pos.z),
-                    1.25f,
-                    Mathf.Lerp(0.18f, 0.50f, speed01),
-                    Mathf.Lerp(0.20f, 0.60f, speed01),
-                    vel);
+                    1.20f,
+                    Mathf.Lerp(0.22f, 0.58f, speed01),
+                    Mathf.Lerp(0.20f, 0.58f, speed01),
+                    vel,
+                    subDepth,
+                    1.0f,
+                    false);
             }
         }
 
@@ -669,7 +908,6 @@ namespace BinGames.TerrainVisual.GenV6
                 Rigidbody rb = allBodies[i];
                 if (rb == null || rb.isKinematic || rb.gameObject.isStatic)
                     continue;
-                // 已有显式 TerrainWaterInteractor 的物体走主路径，不重复触发
                 if (rb.GetComponent<TerrainWaterInteractor>() != null)
                     continue;
                 _fallbackBodies.Add(rb);

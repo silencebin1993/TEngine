@@ -1842,10 +1842,22 @@ namespace GameLogic.Campaign.WorldSim
                 float r = Mathf.Clamp(u.RadiusM * 1.35f, 0.85f, 3.2f);
                 float speed = Mathf.Sqrt(u.VelXZ.x * u.VelXZ.x + u.VelXZ.y * u.VelXZ.y);
 
-                if (groundY <= waterY + 0.40f && speed > 0.15f)
+                if (groundY <= waterY + 0.45f)
                 {
-                    BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.PushImpulse(
-                        wPos, r * 1.1f, Mathf.Clamp(speed * 0.25f, 0.35f, 1.35f), 0.75f, vel3);
+                    float submergeDepth = Mathf.Clamp(waterY - groundY + 0.40f, 0.08f, 1.85f);
+                    if (speed > 0.12f)
+                    {
+                        BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.PushCouplingBody(
+                            wPos, r * 1.15f, Mathf.Clamp(speed * 0.28f, 0.32f, 1.35f), 0.62f, vel3,
+                            submergeDepth, displacementFactor: 1.05f, isStaticObstacle: false);
+                    }
+                    else if (groundY < waterY + 0.08f)
+                    {
+                        // 涉水静止单位持续形成温和阻水微涟漪与绕流边界
+                        BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.PushCouplingBody(
+                            wPos, r * 0.95f, 0.16f, 0.15f, Vector3.zero,
+                            submergeDepth, displacementFactor: 0.85f, isStaticObstacle: true);
+                    }
                 }
                 if (groundY > waterY + 0.10f)
                 {
