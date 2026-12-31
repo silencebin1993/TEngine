@@ -90,10 +90,17 @@ namespace GameLogic.View
         private DirectAnchorProvider _anchorProvider;
         private Vector3 _followOffset;
         private float _perspectiveDistance;
+        private float _initialYawDeg;
         private float _arenaHalfExtent = 40f;
         private float _directOrthographicSize = 16f;
         /// <summary>FG1-HUD-01：接入视野的基准正交半高（绑定时给定）；实际 = 基准 × 设置“接入时镜头距离”（<see cref="DirectTargetSize"/>）。</summary>
         private float _directBaseSize = 16f;
+
+        /// <summary>
+        /// Phase 2 全尺度真高度缩放开关（默认 false，保障依赖固定距离缩 FOV 的既有镜头单测零回归）。
+        /// 启用后滚轮推拉真实改变相机高度并平滑过渡俯仰角 35°→55°→72°→82°→88°，同时保留全部既有属性与 ZoomOutOverflowEvent。
+        /// </summary>
+        public bool TrueAltitudeZoom { get; set; }
 
         private ViewMode _mode = ViewMode.Direct;
         /// <summary>过渡结束后要进入的状态。过渡本身不是稳定态，一定有去处。</summary>
@@ -101,6 +108,8 @@ namespace GameLogic.View
         private float _transitionRemaining;
         private Vector3 _transitionFrom;
         private Vector3 _transitionTo;
+        private float2 _transitionFromFocus;
+        private float2 _transitionToFocus;
         private float _transitionFromSize;
         private float _transitionToSize;
         /// <summary>FG0-ARCH-01：本次过渡的时长（视角切换 0.35 秒；镜头飞跃 camera.fly_seconds）。</summary>
@@ -177,6 +186,7 @@ namespace GameLogic.View
             _tilted = false;
             _followOffset = followOffset;
             _perspectiveDistance = 0f;
+            _initialYawDeg = _camera != null ? _camera.transform.eulerAngles.y : 0f;
             if (_camera != null && !_camera.orthographic)
             {
                 // 保持弱透视：最远视野使用绑定时的视角，拉近只收窄视角，焦点与平移坐标不变。
@@ -474,6 +484,8 @@ namespace GameLogic.View
             _transitionRemaining = duration;
             _transitionFrom = BinGames.Sim.ViewOrigin.ToWorld(_camera.transform.position); // FG15-SYS-02：过渡端点存世界坐标，写镜头时再减原点
             _transitionTo = targetPosition;
+            _transitionFromFocus = new float2(_transitionFrom.x - _followOffset.x, _transitionFrom.z - _followOffset.z);
+            _transitionToFocus = new float2(targetPosition.x - _followOffset.x, targetPosition.z - _followOffset.z);
             _transitionFromSize = _camera.orthographicSize;
             _transitionToSize = targetSize;
             // 过渡一开始就把输入收走，不等下一帧——否则按下切换键的那一帧仍会漏一次玩法输入。
@@ -494,10 +506,24 @@ namespace GameLogic.View
             if (_pendingMode == ViewMode.Direct && TryGetDirectAnchor(out float2 anchor))
             {
                 _transitionTo = CameraPositionFor(anchor);
+                _transitionToFocus = anchor;
+            }
+            else if (_pendingMode == ViewMode.Strategy)
+            {
+                _transitionToFocus = _strategyFocus;
             }
 
-            _camera.transform.position = BinGames.Sim.ViewOrigin.ToView(Vector3.Lerp(_transitionFrom, _transitionTo, eased));
-            ApplyViewSize(Mathf.Lerp(_transitionFromSize, _transitionToSize, eased));
+            float targetViewSize = Mathf.Lerp(_transitionFromSize, _transitionToSize, eased);
+            if (TrueAltitudeZoom && !_camera.orthographic)
+            {
+                float2 focusNow = math.lerp(_transitionFromFocus, _transitionToFocus, eased);
+                ApplyViewSize(targetViewSize, focusNow);
+            }
+            else
+            {
+                _camera.transform.position = BinGames.Sim.ViewOrigin.ToView(Vector3.Lerp(_transitionFrom, _transitionTo, eased));
+                ApplyViewSize(targetViewSize);
+            }
 
             if (_transitionRemaining > 0f)
             {
@@ -738,6 +764,11 @@ namespace GameLogic.View
 
         private void ApplyViewSize(float halfView)
         {
+            ApplyViewSize(halfView, null);
+        }
+
+        private void ApplyViewSize(float halfView, float2? explicitFocus)
+        {
             if (PlZoomSmoothHook != null)
             {
                 float stepDt = _lastStepDt > 0f ? _lastStepDt : math.min(RealDeltaTime(), MaxStepSeconds);
@@ -745,10 +776,76 @@ namespace GameLogic.View
             }
             // 半高继续作为缩放、地点记忆与震屏的统一尺度；透视相机同步换算实际视角。
             _camera.orthographicSize = halfView;
-            if (!_camera.orthographic && _perspectiveDistance > 0f)
+            if (!_camera.orthographic)
             {
-                _camera.fieldOfView = 2f * Mathf.Atan(halfView / _perspectiveDistance) * Mathf.Rad2Deg;
+                if (TrueAltitudeZoom)
+                {
+                    Vector3 focusWorld;
+                    if (explicitFocus.HasValue)
+                    {
+                        focusWorld = new Vector3(explicitFocus.Value.x, 0f, explicitFocus.Value.y);
+                    }
+                    else
+                    {
+                        Vector3 camWorld = BinGames.Sim.ViewOrigin.ToWorld(_camera.transform.position);
+                        focusWorld = camWorld - _followOffset;
+                    }
+
+                    EvaluateTrueAltitudeRig(halfView, out float dist, out float pitchDeg, out float fovDeg);
+                    Quaternion rot = Quaternion.Euler(pitchDeg, _initialYawDeg, 0f);
+                    Vector3 fwd = rot * Vector3.forward;
+                    _followOffset = -fwd * dist;
+                    _camera.transform.rotation = rot;
+                    _camera.fieldOfView = fovDeg;
+                    _camera.farClipPlane = Mathf.Max(260f, dist * 3.2f + 180f);
+                    _camera.transform.position = BinGames.Sim.ViewOrigin.ToView(focusWorld + _followOffset);
+                }
+                else if (_perspectiveDistance > 0f)
+                {
+                    _camera.fieldOfView = 2f * Mathf.Atan(halfView / _perspectiveDistance) * Mathf.Rad2Deg;
+                }
             }
+        }
+
+        /// <summary>
+        /// Phase 2 全尺度真高度相机曲线：按可视地面半高平滑映射俯仰角（35°→55°→72°→82°→88°）、FOV 与真实斜距。
+        /// </summary>
+        public static void EvaluateTrueAltitudeRig(float halfView, out float distanceM, out float pitchDeg, out float fovDeg)
+        {
+            float hv = Mathf.Max(3f, halfView);
+            if (hv <= 12f)
+            {
+                float t = Mathf.Clamp01((hv - 4f) / 8f);
+                pitchDeg = Mathf.Lerp(35f, 55f, t);
+                fovDeg = Mathf.Lerp(42f, 38f, t);
+            }
+            else if (hv <= 36f)
+            {
+                float t = Mathf.Clamp01((hv - 12f) / 24f);
+                pitchDeg = Mathf.Lerp(55f, 72f, t);
+                fovDeg = Mathf.Lerp(38f, 34f, t);
+            }
+            else if (hv <= 120f)
+            {
+                float t = Mathf.Clamp01((hv - 36f) / 84f);
+                pitchDeg = Mathf.Lerp(72f, 82f, t);
+                fovDeg = Mathf.Lerp(34f, 36f, t);
+            }
+            else if (hv <= 340f)
+            {
+                float t = Mathf.Clamp01((hv - 120f) / 220f);
+                pitchDeg = Mathf.Lerp(82f, 88f, t);
+                fovDeg = Mathf.Lerp(36f, 42f, t);
+            }
+            else
+            {
+                float t = Mathf.Clamp01((hv - 340f) / 340f);
+                pitchDeg = 88f;
+                fovDeg = Mathf.Lerp(42f, 45f, t);
+            }
+
+            float tanHalf = Mathf.Tan(fovDeg * 0.5f * Mathf.Deg2Rad);
+            distanceM = hv / Mathf.Max(0.05f, tanHalf);
         }
 
         /// <summary>直控跟随目标。只认"确实有受控实体"，回退锚点不算——那是战略视角的活。</summary>

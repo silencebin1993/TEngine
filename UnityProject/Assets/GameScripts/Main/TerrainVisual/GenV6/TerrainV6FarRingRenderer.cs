@@ -16,9 +16,9 @@ namespace BinGames.TerrainVisual.GenV6
         public const string FarRingShaderName = "BinGames/Terrain/PlanetFarRingV6";
         private const int RadialRings = 34;
         private const int AngularSegments = 256;
-        private const float OuterRadiusMeters = 820f;
+        private const float OuterRadiusMeters = 1200f;
         private const float InnerOverlapMeters = 14f;
-        private const float InnerSinkMeters = 0.28f;
+        private const float InnerSinkMeters = 0.16f;
 
         public delegate void SampleFarPoint(float wx, float wz, out float heightY, out float meadowW, out float jungleW, out float oceanW);
 
@@ -176,7 +176,8 @@ namespace BinGames.TerrainVisual.GenV6
             for (int r = 0; r < RadialRings; r++)
             {
                 float curved = _ringRadii[r];
-                float sink = r == 0 ? Mathf.Max(InnerSinkMeters, 0.72f) : (r == 1 ? 0.28f : 0f);
+                // 柔和下沉过渡，消除 r=0/r=1 方形硬折坡暗带
+                float sink = r == 0 ? 0.32f : (r == 1 ? 0.10f : 0f);
                 int row = r * AngularSegments;
                 for (int a = 0; a < AngularSegments; a++)
                 {
@@ -184,13 +185,17 @@ namespace BinGames.TerrainVisual.GenV6
                     float ca = _cosTable[a];
                     float sa = _sinTable[a];
                     float sqEdge = halfWindow / Mathf.Max(Mathf.Abs(ca), Mathf.Abs(sa));
-                    float rInner = Mathf.Max(64f, sqEdge - 3.5f);
+                    float rInner = Mathf.Max(64f, sqEdge - 6.0f);
                     float rad = Mathf.Lerp(rInner, farEdge, curved);
 
                     float wx = centerWx + ca * rad;
                     float wz = centerWz + sa * rad;
                     float y = _seaFlags[idx] != 0 ? (waterY - 0.06f) : (_heightsA[idx] - sink);
                     _verts[idx] = new Vector3(wx + originOffset.x, y + originOffset.y, wz + originOffset.z);
+                    // 在 color.a 写入内缘羽化因子（仅用于着色过渡），避免破坏 r/g/b 生态权重
+                    Color c = _colors[idx];
+                    c.a = r == 0 ? 0.0f : (r == 1 ? 0.55f : 1.0f);
+                    _colors[idx] = c;
                 }
             }
 

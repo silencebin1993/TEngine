@@ -34,6 +34,7 @@ namespace BinGames.TerrainVisual.GenV6
         private const float WaterRescanRetryIntervalSec = 12.0f;
         private const float FallbackProbeIntervalSec = 0.08f;
         private const float FallbackRefreshIntervalSec = 15.0f;
+        private const float IdleTier2ReleaseDelaySec = 3.0f;
         private const int MaxFallbackCandidates = 12;
         private const float FallbackDepthTolerance = 1.8f;
 
@@ -132,6 +133,8 @@ namespace BinGames.TerrainVisual.GenV6
         private float _simAccum;
         private float _simTimeSec;
         private int _perfTier;
+        private bool _tierDrivenByBus;
+        private float _tier2IdleTimer;
         private bool _waterInitScanned;
         private float _waterDetectTimer;
         private bool _fallbackInitScanned;
@@ -159,6 +162,7 @@ namespace BinGames.TerrainVisual.GenV6
         public void SetPerformanceTier(int tier)
         {
             _perfTier = Mathf.Max(0, tier);
+            if (_perfTier < 2) _tier2IdleTimer = 0f;
             float tessScale = _perfTier <= 0 ? 1.0f : (_perfTier == 1 ? 0.5f : 0.001f);
             Shader.SetGlobalFloat(PropWaterTessScale, tessScale);
             if (_perfTier >= 2)
@@ -405,11 +409,41 @@ namespace BinGames.TerrainVisual.GenV6
             if (!Application.isPlaying)
                 return;
 
+            // Phase 2：主动接入统一缩放状态机（退出 Bus 接管或 IsValid==false 时安全复位为 0，杜绝永久卡死在 2）
+            if (TerrainV6ZoomLodBus.Current.IsValid)
+            {
+                _tierDrivenByBus = true;
+                int busTier = TerrainV6ZoomLodBus.Current.WaterComputeTier;
+                if (busTier != _perfTier)
+                {
+                    SetPerformanceTier(busTier);
+                }
+            }
+            else if (_tierDrivenByBus)
+            {
+                _tierDrivenByBus = false;
+                if (_perfTier != 0)
+                {
+                    SetPerformanceTier(0);
+                }
+            }
+
             if (!GlobalEnabled || ExternalSuspended || _perfTier >= 2)
             {
                 SetInactiveState();
+                // 连续处于 T2+ 或外部挂起超过 3 秒，安全释放 6 张 512x512 物理 RT（省 12MB 显存），回 T0/T1 自动惰性重建
+                if (_perfTier >= 2 && _resourcesReady)
+                {
+                    _tier2IdleTimer += Time.unscaledDeltaTime;
+                    if (_tier2IdleTimer >= IdleTier2ReleaseDelaySec)
+                    {
+                        _tier2IdleTimer = 0f;
+                        ReleaseResources();
+                    }
+                }
                 return;
             }
+            _tier2IdleTimer = 0f;
 
             _hardwareSupported = SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBHalf);
             if (!_hardwareSupported)

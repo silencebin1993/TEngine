@@ -230,6 +230,7 @@ namespace GameLogic.Terrain
         private bool _lastWhiteTide;
         private Vector3 _lastParentPos;
         private bool _hasParentPos;
+        private bool _groundWorldVisible = true;
         private int _disposedCount;
         private bool _disposed;
 
@@ -238,6 +239,7 @@ namespace GameLogic.Terrain
             public int X;
             public int Y;
             public byte Lod;
+            public byte InFrustum;
             public int Stamp;
             public int DistSq;
         }
@@ -261,7 +263,23 @@ namespace GameLogic.Terrain
         public void SetFarRingStrategicMapHidden(bool strategicMapOpen)
         {
             _farRingStrategicHidden = strategicMapOpen;
-            _farRingRenderer?.SetVisible(!strategicMapOpen);
+            _farRingRenderer?.SetVisible(_groundWorldVisible && !strategicMapOpen);
+        }
+
+        /// <summary>一键开关整棵地面/远景/水草渲染树（供穿云换景与全屏战略图零空跑挂起）。</summary>
+        public void SetGroundWorldVisible(bool visible)
+        {
+            if (_disposed || _groundWorldVisible == visible) return;
+            _groundWorldVisible = visible;
+            if (_parentTransform != null && _parentTransform.gameObject.activeSelf != visible)
+            {
+                _parentTransform.gameObject.SetActive(visible);
+            }
+            _farRingRenderer?.SetVisible(visible && !_farRingStrategicHidden);
+            if (_ambientWindFxGo != null && _ambientWindFxGo.activeSelf != visible)
+            {
+                _ambientWindFxGo.SetActive(visible);
+            }
         }
 
         /// <summary>采样唯一真源连续自然地形高度（供 LabViewer 锚点贴地、镜头防穿地与表现层对齐）。</summary>
@@ -427,7 +445,8 @@ namespace GameLogic.Terrain
         private void UpdateFarRing(int focusCx, int focusCy, int radius, bool buildAllImmediate = false)
         {
             if (_farRingRenderer == null || _context?.Source?.Plan == null) return;
-            bool strategicHidden = _farRingStrategicHidden;
+            bool zoomHide = TerrainV6ZoomLodBus.Current.IsValid && TerrainV6ZoomLodBus.Current.HideFarRing;
+            bool strategicHidden = _farRingStrategicHidden || !_groundWorldVisible || zoomHide;
             bool chunkMoved = _farRingState.UpdateWindowChunk(focusCx, focusCy, strategicHidden);
             _farRingRenderer.SetVisible(_farRingState.Visible);
             if (!_farRingState.Visible) return;
@@ -496,7 +515,7 @@ namespace GameLogic.Terrain
             bool buildAllImmediate = false,
             Light directionalSun = null)
         {
-            if (_disposed) return;
+            if (_disposed || !_groundWorldVisible) return;
 
             _context.Source.PollCompletedPrefetches();
 
@@ -548,7 +567,18 @@ namespace GameLogic.Terrain
                 _renderer.ReleaseSlot(rk);
             }
 
-            // 2. 收集需要新建或切换 LOD 的 Chunk，按近到远排序
+            // 2. 收集需要新建或切换 LOD 的 Chunk，按视锥梯形优先 + 近到远排序
+            TerrainV6ZoomLodSnapshot zoomSnap = TerrainV6ZoomLodBus.Current;
+            bool useZoomLod = !buildAllImmediate && zoomSnap.IsValid;
+            int lod0Cheb = useZoomLod ? zoomSnap.DynamicLod0Cheb : 3;
+            // T2 下 AGL < 160m 保留中心 7x7 区域为 LOD1，避免 LOD2 粗网格拉平陡岸造成河道米白三角缺口/破洞
+            bool keepCenterLod1 = useZoomLod && zoomSnap.AltitudeAGL < 160f;
+            int lod1Cheb = useZoomLod
+                ? (lod0Cheb <= 0 ? (keepCenterLod1 ? 3 : -1) : Mathf.Max(lod0Cheb + 2, 3))
+                : 5;
+            bool useFrustum = useZoomLod && zoomSnap.HasGroundFrustum;
+            bool fastZoom = useZoomLod && zoomSnap.IsFastZooming;
+
             _pendingBuild.Clear();
             for (int cy = focusCy - radius; cy <= focusCy + radius; cy++)
             {
@@ -558,17 +588,29 @@ namespace GameLogic.Terrain
                     int dx = cx - focusCx;
                     int dy = cy - focusCy;
                     int cheb = Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dy));
-                    byte targetLod = cheb <= 3 ? (byte)TerrainV6LodLevel.Lod0_Full32
-                        : (cheb <= 5 ? (byte)TerrainV6LodLevel.Lod1_Half16 : (byte)TerrainV6LodLevel.Lod2_Coarse8);
+                    byte targetLod = (useZoomLod && lod0Cheb <= 0)
+                        ? (cheb <= lod1Cheb ? (byte)TerrainV6LodLevel.Lod1_Half16 : (byte)TerrainV6LodLevel.Lod2_Coarse8)
+                        : (cheb <= lod0Cheb ? (byte)TerrainV6LodLevel.Lod0_Full32
+                            : (cheb <= lod1Cheb ? (byte)TerrainV6LodLevel.Lod1_Half16 : (byte)TerrainV6LodLevel.Lod2_Coarse8));
 
                     long key = TerrainV6Math.PackChunkKey(cx, cy);
-                    if (!_loadedLods.TryGetValue(key, out byte loadedLod) || loadedLod != targetLod)
-                    {
-                        _pendingBuild.Add(new ChunkCoord { X = cx, Y = cy, Lod = targetLod, DistSq = dx * dx + dy * dy });
-                    }
+                    bool alreadyLoaded = _loadedLods.TryGetValue(key, out byte loadedLod);
+                    if (alreadyLoaded && loadedLod == targetLod) continue;
+
+                    float chunkMinX = cx * TerrainV6Const.ChunkSize + _renderer.OriginOffset.x;
+                    float chunkMinZ = cy * TerrainV6Const.ChunkSize + _renderer.OriginOffset.z;
+                    bool inFrustum = !useFrustum || zoomSnap.IntersectsAabbXZ(chunkMinX, chunkMinZ, chunkMinX + TerrainV6Const.ChunkSize, chunkMinZ + TerrainV6Const.ChunkSize);
+                    // 高速缩放时跳过非视锥新建，降低瞬间卡顿
+                    if (fastZoom && !alreadyLoaded && !inFrustum) continue;
+
+                    _pendingBuild.Add(new ChunkCoord { X = cx, Y = cy, Lod = targetLod, InFrustum = inFrustum ? (byte)1 : (byte)0, DistSq = dx * dx + dy * dy });
                 }
             }
-            _pendingBuild.Sort((a, b) => a.DistSq.CompareTo(b.DistSq));
+            _pendingBuild.Sort((a, b) =>
+            {
+                int fc = b.InFrustum.CompareTo(a.InFrustum);
+                return fc != 0 ? fc : a.DistSq.CompareTo(b.DistSq);
+            });
 
             bool anyUpdated = false;
             if (_pendingBuild.Count > 0)
@@ -726,7 +768,7 @@ namespace GameLogic.Terrain
             Light directionalSun = null,
             bool buildAllImmediate = false)
         {
-            if (_disposed || map == null) return;
+            if (_disposed || !_groundWorldVisible || map == null) return;
             _activePurifyState = state;
 
             _context.Source.PollCompletedPrefetches();
@@ -810,7 +852,17 @@ namespace GameLogic.Terrain
                 _renderer.ReleaseSlot(rk);
             }
 
-            // 2. 收集新建 / LOD 切换 / 逻辑内容或迷雾发生变化的区块
+            // 2. 收集新建 / LOD 切换 / 逻辑内容或迷雾发生变化的区块（视锥梯形优先 + 动态 LOD0）
+            TerrainV6ZoomLodSnapshot zoomSnap = TerrainV6ZoomLodBus.Current;
+            bool useZoomLod = !buildAllImmediate && zoomSnap.IsValid;
+            int lod0Cheb = useZoomLod ? zoomSnap.DynamicLod0Cheb : 3;
+            bool keepCenterLod1 = useZoomLod && zoomSnap.AltitudeAGL < 160f;
+            int lod1Cheb = useZoomLod
+                ? (lod0Cheb <= 0 ? (keepCenterLod1 ? 3 : -1) : Mathf.Max(lod0Cheb + 2, 3))
+                : 5;
+            bool useFrustum = useZoomLod && zoomSnap.HasGroundFrustum;
+            bool fastZoom = useZoomLod && zoomSnap.IsFastZooming;
+
             _pendingBuild.Clear();
             for (int cy = focusCy - radius; cy <= focusCy + radius; cy++)
             {
@@ -820,8 +872,10 @@ namespace GameLogic.Terrain
                     int dx = cx - focusCx;
                     int dy = cy - focusCy;
                     int cheb = Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dy));
-                    byte targetLod = cheb <= 3 ? (byte)TerrainV6LodLevel.Lod0_Full32
-                        : (cheb <= 5 ? (byte)TerrainV6LodLevel.Lod1_Half16 : (byte)TerrainV6LodLevel.Lod2_Coarse8);
+                    byte targetLod = (useZoomLod && lod0Cheb <= 0)
+                        ? (cheb <= lod1Cheb ? (byte)TerrainV6LodLevel.Lod1_Half16 : (byte)TerrainV6LodLevel.Lod2_Coarse8)
+                        : (cheb <= lod0Cheb ? (byte)TerrainV6LodLevel.Lod0_Full32
+                            : (cheb <= lod1Cheb ? (byte)TerrainV6LodLevel.Lod1_Half16 : (byte)TerrainV6LodLevel.Lod2_Coarse8));
 
                     HomeGridMap.Chunk logicChunk = map.TryGetLoaded(cx, cy);
                     int contentRev = logicChunk != null ? logicChunk.ContentRevision : -1;
@@ -830,21 +884,34 @@ namespace GameLogic.Terrain
                     int stamp = ComputeCampaignStamp(targetLod, contentRev, expRev, structFlag, pollutionView, whiteTideRevealed);
 
                     long key = TerrainV6Math.PackChunkKey(cx, cy);
-                    if (!_loadedLods.TryGetValue(key, out byte loadedLod) || loadedLod != targetLod ||
-                        !_loadedStamps.TryGetValue(key, out int loadedStamp) || loadedStamp != stamp)
+                    bool alreadyLoaded = _loadedLods.TryGetValue(key, out byte loadedLod);
+                    if (alreadyLoaded && loadedLod == targetLod &&
+                        _loadedStamps.TryGetValue(key, out int loadedStamp) && loadedStamp == stamp)
                     {
-                        _pendingBuild.Add(new ChunkCoord
-                        {
-                            X = cx,
-                            Y = cy,
-                            Lod = targetLod,
-                            Stamp = stamp,
-                            DistSq = dx * dx + dy * dy
-                        });
+                        continue;
                     }
+
+                    float chunkMinX = cx * TerrainV6Const.ChunkSize + _renderer.OriginOffset.x;
+                    float chunkMinZ = cy * TerrainV6Const.ChunkSize + _renderer.OriginOffset.z;
+                    bool inFrustum = !useFrustum || zoomSnap.IntersectsAabbXZ(chunkMinX, chunkMinZ, chunkMinX + TerrainV6Const.ChunkSize, chunkMinZ + TerrainV6Const.ChunkSize);
+                    if (fastZoom && !alreadyLoaded && !inFrustum) continue;
+
+                    _pendingBuild.Add(new ChunkCoord
+                    {
+                        X = cx,
+                        Y = cy,
+                        Lod = targetLod,
+                        InFrustum = inFrustum ? (byte)1 : (byte)0,
+                        Stamp = stamp,
+                        DistSq = dx * dx + dy * dy
+                    });
                 }
             }
-            _pendingBuild.Sort((a, b) => a.DistSq.CompareTo(b.DistSq));
+            _pendingBuild.Sort((a, b) =>
+            {
+                int fc = b.InFrustum.CompareTo(a.InFrustum);
+                return fc != 0 ? fc : a.DistSq.CompareTo(b.DistSq);
+            });
 
             if (_pendingBuild.Count > 0)
             {

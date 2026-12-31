@@ -151,6 +151,136 @@ namespace BinGames.Sim.TerrainGenV6
             };
             job.Run();
         }
+
+        public static JobHandle ScheduleTile(
+            TerrainV6MacroPlan plan,
+            in TerrainEcologyParamsBlittable eco,
+            UnityEngine.Vector3 originOffset,
+            int tileX,
+            int tileZ,
+            byte ringTier,
+            NativeArray<TerrainPropInstance> outMeadow,
+            NativeArray<TerrainPropInstance> outWildWheat,
+            NativeArray<TerrainPropInstance> outRiparianSedge,
+            NativeArray<TerrainPropInstance> outWildflower,
+            NativeArray<int> outCounts)
+        {
+            if (plan == null || !plan.IsCreated)
+            {
+                for (int i = 0; i < outCounts.Length; i++) outCounts[i] = 0;
+                return default;
+            }
+            TerrainV6ContinuousField.GetOceanZone(plan, out int hasOcean, out MacroZoneV6 oceanZone);
+            var job = new JobBuildCameraGrassTileV6
+            {
+                Planet = plan.Planet,
+                PlanetSeed = plan.PlanetSeed,
+                HasOceanZone = hasOcean,
+                OceanZone = oceanZone,
+                Eco = eco,
+                OriginOffset = new float3(originOffset.x, originOffset.y, originOffset.z),
+                TileX = tileX,
+                TileZ = tileZ,
+                RingTier = ringTier,
+                Zones = plan.Zones,
+                BucketRanges = plan.BucketRanges,
+                BucketZoneIndices = plan.BucketZoneIndices,
+                RuntimeOverrides = plan.RuntimeBiomeOverrides.AsArray(),
+                OutMeadow = outMeadow,
+                OutWildWheat = outWildWheat,
+                OutRiparianSedge = outRiparianSedge,
+                OutWildflower = outWildflower,
+                OutCounts = outCounts,
+            };
+            return job.Schedule();
+        }
+    }
+
+    /// <summary>
+    /// AOT 侧异步单瓦片草海 Burst 任务槽（封装 JobHandle 与原生缓冲，严守 HotFix 零原生容器边界）。
+    /// </summary>
+    public sealed class TerrainV6CameraGrassAsyncSlot : IDisposable
+    {
+        public readonly TerrainV6CameraGrassScratch Scratch = new TerrainV6CameraGrassScratch();
+        public JobHandle Handle;
+        public bool InFlight;
+        public bool IsReady => InFlight && Handle.IsCompleted;
+        public long Key;
+        public int TileX;
+        public int TileZ;
+        public byte RingTier;
+
+        public void BeginSchedule(
+            TerrainV6MacroPlan plan,
+            in TerrainEcologyParamsBlittable eco,
+            UnityEngine.Vector3 originOffset,
+            int tileX,
+            int tileZ,
+            byte ringTier,
+            long key)
+        {
+            if (InFlight)
+            {
+                Handle.Complete();
+                InFlight = false;
+            }
+            Key = key;
+            TileX = tileX;
+            TileZ = tileZ;
+            RingTier = ringTier;
+            if (plan == null || !plan.IsCreated)
+            {
+                for (int i = 0; i < Scratch.Counts.Length; i++) Scratch.Counts[i] = 0;
+                return;
+            }
+            Handle = TerrainV6CameraGrassRunner.ScheduleTile(
+                plan, in eco, originOffset, tileX, tileZ, ringTier,
+                Scratch.Meadow, Scratch.WildWheat, Scratch.RiparianSedge, Scratch.Wildflower, Scratch.Counts);
+            InFlight = true;
+        }
+
+        public bool TryCompleteManaged(
+            TerrainPropInstance[] outMeadow,
+            TerrainPropInstance[] outWildWheat,
+            TerrainPropInstance[] outRiparianSedge,
+            TerrainPropInstance[] outWildflower,
+            int[] outCounts,
+            bool forceComplete = false)
+        {
+            if (!InFlight) return false;
+            if (!forceComplete && !Handle.IsCompleted) return false;
+            Handle.Complete();
+            InFlight = false;
+
+            int c0 = math.min(Scratch.Counts[0], outMeadow.Length);
+            int c1 = math.min(Scratch.Counts[1], outWildWheat.Length);
+            int c2 = math.min(Scratch.Counts[2], outRiparianSedge.Length);
+            int c3 = math.min(Scratch.Counts[3], outWildflower.Length);
+            outCounts[0] = c0;
+            outCounts[1] = c1;
+            outCounts[2] = c2;
+            outCounts[3] = c3;
+            if (c0 > 0) NativeArray<TerrainPropInstance>.Copy(Scratch.Meadow, 0, outMeadow, 0, c0);
+            if (c1 > 0) NativeArray<TerrainPropInstance>.Copy(Scratch.WildWheat, 0, outWildWheat, 0, c1);
+            if (c2 > 0) NativeArray<TerrainPropInstance>.Copy(Scratch.RiparianSedge, 0, outRiparianSedge, 0, c2);
+            if (c3 > 0) NativeArray<TerrainPropInstance>.Copy(Scratch.Wildflower, 0, outWildflower, 0, c3);
+            return true;
+        }
+
+        public void CompleteAndCancel()
+        {
+            if (InFlight)
+            {
+                Handle.Complete();
+                InFlight = false;
+            }
+        }
+
+        public void Dispose()
+        {
+            CompleteAndCancel();
+            Scratch.Dispose();
+        }
     }
 
     [BurstCompile(CompileSynchronously = true)]

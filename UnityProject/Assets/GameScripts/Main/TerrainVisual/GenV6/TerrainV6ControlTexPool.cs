@@ -14,7 +14,8 @@ namespace BinGames.TerrainVisual.GenV6
     public sealed class TerrainV6ControlTexPool : IDisposable
     {
         public const int ControlResolution = 34;
-        public const int DefaultSliceCapacity = 400;
+        // 对齐 21x21 最大视距窗口（radius=10 -> 441 块），杜绝外圈丢 slice
+        public const int DefaultSliceCapacity = 441;
 
         private readonly int _capacity;
         private readonly Stack<int> _freeSlices;

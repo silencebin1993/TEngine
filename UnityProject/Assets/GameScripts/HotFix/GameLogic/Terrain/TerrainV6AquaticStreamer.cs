@@ -256,9 +256,23 @@ namespace GameLogic.Terrain
                 InvalidateAllTiles();
             }
 
-            if (cam.orthographic && cam.orthographicSize > 38f)
+            TerrainV6ZoomLodSnapshot zoom = TerrainV6ZoomLodBus.Current;
+            bool hasZoom = zoom.IsValid;
+            if (hasZoom)
+            {
+                if (zoom.AquaticDisabled)
+                {
+                    for (int i = 0; i < BucketCount; i++) _buckets[i].ActiveCount = 0;
+                    _forceReupload = true;
+                    _lastVisibleHash = 0UL;
+                    return;
+                }
+            }
+            else if (cam.orthographic && cam.orthographicSize > 38f)
             {
                 for (int i = 0; i < BucketCount; i++) _buckets[i].ActiveCount = 0;
+                _forceReupload = true;
+                _lastVisibleHash = 0UL;
                 return;
             }
 
@@ -278,25 +292,49 @@ namespace GameLogic.Terrain
                 GeometryUtility.CalculateFrustumPlanes(cam, _frustumPlanes);
             }
 
-            int minTx = Mathf.FloorToInt((focusWorldPos.x - streamR) / TileSizeM);
-            int maxTx = Mathf.FloorToInt((focusWorldPos.x + streamR) / TileSizeM);
-            int minTz = Mathf.FloorToInt((focusWorldPos.z - streamR) / TileSizeM);
-            int maxTz = Mathf.FloorToInt((focusWorldPos.z + streamR) / TileSizeM);
+            float scanMinX = focusWorldPos.x - streamR;
+            float scanMaxX = focusWorldPos.x + streamR;
+            float scanMinZ = focusWorldPos.z - streamR;
+            float scanMaxZ = focusWorldPos.z + streamR;
+            bool useTrapezoid = hasZoom && zoom.HasGroundFrustum;
+            if (useTrapezoid)
+            {
+                scanMinX = Mathf.Max(scanMinX, zoom.QuadMinXZ.x - _originOffset.x);
+                scanMaxX = Mathf.Min(scanMaxX, zoom.QuadMaxXZ.x - _originOffset.x);
+                scanMinZ = Mathf.Max(scanMinZ, zoom.QuadMinXZ.y - _originOffset.z);
+                scanMaxZ = Mathf.Min(scanMaxZ, zoom.QuadMaxXZ.y - _originOffset.z);
+            }
+            int minTx = Mathf.FloorToInt(scanMinX / TileSizeM);
+            int maxTx = Mathf.FloorToInt(scanMaxX / TileSizeM);
+            int minTz = Mathf.FloorToInt(scanMinZ / TileSizeM);
+            int maxTz = Mathf.FloorToInt(scanMaxZ / TileSizeM);
 
             _visibleTiles.Clear();
             ulong visibleHash = 14695981039346656037UL;
             int rebuilt = 0;
             int maxRebuild = buildAllImmediate ? 128 : MaxRebuildsPerFrame;
+            bool freezeNewTiles = hasZoom && zoom.IsFastZooming && !buildAllImmediate;
 
             for (int tz = minTz; tz <= maxTz; tz++)
             {
-                float tileCz = (tz + 0.5f) * TileSizeM;
+                float tileMinZ = tz * TileSizeM;
+                float tileCz = tileMinZ + TileSizeM * 0.5f;
                 float dz = tileCz - focusWorldPos.z;
                 for (int tx = minTx; tx <= maxTx; tx++)
                 {
-                    float tileCx = (tx + 0.5f) * TileSizeM;
+                    float tileMinX = tx * TileSizeM;
+                    float tileCx = tileMinX + TileSizeM * 0.5f;
                     float dx = tileCx - focusWorldPos.x;
                     if (dx * dx + dz * dz > (streamR + TileSizeM * 0.75f) * (streamR + TileSizeM * 0.75f)) continue;
+
+                    if (useTrapezoid && !zoom.IntersectsAabbXZ(
+                        tileMinX + _originOffset.x,
+                        tileMinZ + _originOffset.z,
+                        tileMinX + TileSizeM + _originOffset.x,
+                        tileMinZ + TileSizeM + _originOffset.z))
+                    {
+                        continue;
+                    }
 
                     Bounds tileBounds = new Bounds(
                         new Vector3(tileCx + _originOffset.x + viewOriginOffset.x, waterLevelY + 0.5f + viewOriginOffset.y, tileCz + _originOffset.z + viewOriginOffset.z),
@@ -313,7 +351,7 @@ namespace GameLogic.Terrain
                     long key = TerrainV6Math.PackChunkKey(tx, tz);
                     if (!_cache.TryGetValue(key, out CachedAquaticTile tile))
                     {
-                        if (rebuilt >= maxRebuild) continue;
+                        if (freezeNewTiles || rebuilt >= maxRebuild) continue;
                         tile = _tilePool.Count > 0 ? _tilePool.Pop() : new CachedAquaticTile();
                         tile.Key = key;
                         tile.TileX = tx;

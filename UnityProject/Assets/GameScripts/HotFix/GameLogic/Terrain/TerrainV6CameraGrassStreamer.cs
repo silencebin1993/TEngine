@@ -19,6 +19,7 @@ namespace GameLogic.Terrain
         private const int BucketCount = 6;
         private const int MaxCachedTiles = 128;
         private const int MaxRebuildsPerFrame = 6;
+        private const int MaxInFlightAsyncJobs = 6;
         private const float TileSizeM = TerrainV6CameraGrassConst.TileSizeM;
 
         private static readonly int PropPropInstances = Shader.PropertyToID("_TerrainPropInstances");
@@ -207,6 +208,8 @@ namespace GameLogic.Terrain
         private readonly PlanetEcoPackV6 _ecoPack;
         private readonly Vector3 _originOffset;
         private readonly TerrainV6CameraGrassScratch _aotScratch = new TerrainV6CameraGrassScratch();
+        private readonly TerrainV6CameraGrassAsyncSlot[] _asyncSlots = new TerrainV6CameraGrassAsyncSlot[MaxInFlightAsyncJobs];
+        private readonly HashSet<long> _inFlightKeys = new HashSet<long>(MaxInFlightAsyncJobs);
         private readonly IndirectGrassBucket[] _buckets = new IndirectGrassBucket[BucketCount];
         private readonly int[] _bucketCounts = new int[BucketCount];
         private readonly Dictionary<long, CachedTile> _cache = new Dictionary<long, CachedTile>(MaxCachedTiles);
@@ -219,6 +222,7 @@ namespace GameLogic.Terrain
         private int _lastEcoVersion = -1;
         private uint _lastSeed;
         private ulong _lastVisibleHash;
+        private int _lastDensityQuantized = 20;
         private Vector3 _lastViewOriginOffset;
         private bool _forceReupload = true;
         private bool _disposed;
@@ -249,6 +253,10 @@ namespace GameLogic.Terrain
             for (int i = 0; i < BucketCount; i++)
             {
                 _buckets[i] = new IndirectGrassBucket();
+            }
+            for (int i = 0; i < MaxInFlightAsyncJobs; i++)
+            {
+                _asyncSlots[i] = new TerrainV6CameraGrassAsyncSlot();
             }
 
             _activeStreamerCount++;
@@ -369,6 +377,7 @@ namespace GameLogic.Terrain
 
         public void InvalidateAllTiles()
         {
+            CancelAllAsync();
             foreach (var kv in _cache)
             {
                 _tilePool.Push(kv.Value);
@@ -376,6 +385,56 @@ namespace GameLogic.Terrain
             _cache.Clear();
             _lastVisibleHash = 0UL;
             _forceReupload = true;
+        }
+
+        private void CancelAllAsync()
+        {
+            for (int i = 0; i < _asyncSlots.Length; i++)
+            {
+                _asyncSlots[i]?.CompleteAndCancel();
+            }
+            _inFlightKeys.Clear();
+        }
+
+        private int HarvestCompletedAsync(bool forceComplete)
+        {
+            int harvested = 0;
+            for (int i = 0; i < _asyncSlots.Length; i++)
+            {
+                TerrainV6CameraGrassAsyncSlot slot = _asyncSlots[i];
+                if (slot == null || !slot.InFlight) continue;
+                if (!forceComplete && !slot.IsReady) continue;
+                CachedTile tile = AcquireTile();
+                if (slot.TryCompleteManaged(tile.Meadow, tile.WildWheat, tile.RiparianSedge, tile.Wildflower, tile.Counts, forceComplete))
+                {
+                    _inFlightKeys.Remove(slot.Key);
+                    tile.Key = slot.Key;
+                    tile.TileX = slot.TileX;
+                    tile.TileZ = slot.TileZ;
+                    tile.RingTier = slot.RingTier;
+                    tile.LastUsedFrame = _frameTick;
+                    if (_cache.TryGetValue(slot.Key, out CachedTile oldTile))
+                    {
+                        _tilePool.Push(oldTile);
+                    }
+                    _cache[slot.Key] = tile;
+                    harvested++;
+                }
+                else
+                {
+                    _tilePool.Push(tile);
+                }
+            }
+            return harvested;
+        }
+
+        private TerrainV6CameraGrassAsyncSlot FindFreeAsyncSlot()
+        {
+            for (int i = 0; i < _asyncSlots.Length; i++)
+            {
+                if (_asyncSlots[i] != null && !_asyncSlots[i].InFlight) return _asyncSlots[i];
+            }
+            return null;
         }
 
         /// <summary>
@@ -413,21 +472,46 @@ namespace GameLogic.Terrain
 
             TerrainEcologyParamsBlittable eco = TerrainEcologySharedParams.Get();
 
-            // 正交相机拉远至宏观战略缩放（orthoSize > 34m）时平滑收拢零浪费
-            if (cam.orthographic && cam.orthographicSize > 38f)
+            // 统一五档高度缩放总线契约（IsValid == false 时回退原正交门禁，保障离线单测 100% 兼容）
+            TerrainV6ZoomLodSnapshot zoom = TerrainV6ZoomLodBus.Current;
+            bool hasZoom = zoom.IsValid;
+            float effDensity = 1.0f;
+            if (hasZoom)
             {
+                effDensity = Mathf.Clamp01(zoom.GrassDensityScale * Mathf.Clamp(zoom.AdaptiveBudgetScale, 0.25f, 1.0f));
+                if (zoom.GrassDisabled || effDensity <= 0.02f)
+                {
+                    CancelAllAsync();
+                    for (int i = 0; i < BucketCount; i++) _buckets[i].ActiveCount = 0;
+                    _forceReupload = true;
+                    _lastVisibleHash = 0UL;
+                    LastVisibleTileCount = 0;
+                    LastCacheRebuiltCount = 0;
+                    LastBuildMs = (Time.realtimeSinceStartupAsDouble - t0) * 1000.0;
+                    return;
+                }
+            }
+            else if (cam.orthographic && cam.orthographicSize > 38f)
+            {
+                // 兼容未启动 ZoomLodController 的旧正交路径
+                CancelAllAsync();
                 for (int i = 0; i < BucketCount; i++) _buckets[i].ActiveCount = 0;
+                _forceReupload = true;
+                _lastVisibleHash = 0UL;
                 LastVisibleTileCount = 0;
                 LastCacheRebuiltCount = 0;
                 LastBuildMs = (Time.realtimeSinceStartupAsDouble - t0) * 1000.0;
                 return;
             }
 
+            // 优先收割已完成的异步 Burst 瓦片（buildAllImmediate 时强制收齐防并发访问）
+            int harvested = HarvestCompletedAsync(forceComplete: buildAllImmediate);
+
             float r0 = eco.GrassRing0RadiusM;
             float r1 = eco.GrassRing1RadiusM;
             float r2 = Mathf.Max(r1 + 36f, 118f);
 
-            // 视锥裁剪参数（兼容透视 6 平面与正交视口 AABB）
+            // 视锥裁剪参数（兼容透视 6 平面、正交视口 AABB 与 ZoomLod 地面梯形投影）
             bool useOrthoBox = cam.orthographic;
             Bounds orthoBounds = default;
             if (useOrthoBox)
@@ -442,29 +526,55 @@ namespace GameLogic.Terrain
                 GeometryUtility.CalculateFrustumPlanes(cam, _frustumPlanes);
             }
 
-            // 扫描覆盖最大草海半径 r2 的世界对齐 16x16m 瓦片
-            int minTx = Mathf.FloorToInt((focusWorldPos.x - r2) / TileSizeM);
-            int maxTx = Mathf.FloorToInt((focusWorldPos.x + r2) / TileSizeM);
-            int minTz = Mathf.FloorToInt((focusWorldPos.z - r2) / TileSizeM);
-            int maxTz = Mathf.FloorToInt((focusWorldPos.z + r2) / TileSizeM);
+            // 扫描覆盖最大草海半径 r2 的世界对齐 16x16m 瓦片（有地面梯形时直接收缩包围盒）
+            float scanMinX = focusWorldPos.x - r2;
+            float scanMaxX = focusWorldPos.x + r2;
+            float scanMinZ = focusWorldPos.z - r2;
+            float scanMaxZ = focusWorldPos.z + r2;
+            bool useTrapezoid = hasZoom && zoom.HasGroundFrustum;
+            if (useTrapezoid)
+            {
+                scanMinX = Mathf.Max(scanMinX, zoom.QuadMinXZ.x - _originOffset.x);
+                scanMaxX = Mathf.Min(scanMaxX, zoom.QuadMaxXZ.x - _originOffset.x);
+                scanMinZ = Mathf.Max(scanMinZ, zoom.QuadMinXZ.y - _originOffset.z);
+                scanMaxZ = Mathf.Min(scanMaxZ, zoom.QuadMaxXZ.y - _originOffset.z);
+            }
+            int minTx = Mathf.FloorToInt(scanMinX / TileSizeM);
+            int maxTx = Mathf.FloorToInt(scanMaxX / TileSizeM);
+            int minTz = Mathf.FloorToInt(scanMinZ / TileSizeM);
+            int maxTz = Mathf.FloorToInt(scanMaxZ / TileSizeM);
 
             _visibleTiles.Clear();
 
             ulong visibleHash = 14695981039346656037UL;
-            int rebuilt = 0;
+            int rebuilt = harvested;
+            int scheduled = 0;
             int maxRebuild = buildAllImmediate ? 128 : MaxRebuildsPerFrame;
+            bool freezeNewTiles = hasZoom && zoom.IsFastZooming && !buildAllImmediate;
             float baseGroundY = focusWorldPos.y;
 
             for (int tz = minTz; tz <= maxTz; tz++)
             {
-                float tileCz = (tz + 0.5f) * TileSizeM;
+                float tileMinZ = tz * TileSizeM;
+                float tileCz = tileMinZ + TileSizeM * 0.5f;
                 float dz = tileCz - focusWorldPos.z;
                 for (int tx = minTx; tx <= maxTx; tx++)
                 {
-                    float tileCx = (tx + 0.5f) * TileSizeM;
+                    float tileMinX = tx * TileSizeM;
+                    float tileCx = tileMinX + TileSizeM * 0.5f;
                     float dx = tileCx - focusWorldPos.x;
                     float distXZ = Mathf.Sqrt(dx * dx + dz * dz);
                     if (distXZ > r2 + TileSizeM * 0.75f) continue;
+
+                    // 地面视锥梯形严格裁剪（砍掉俯视 60%~75% 视野外废草瓦片！）
+                    if (useTrapezoid && !zoom.IntersectsAabbXZ(
+                        tileMinX + _originOffset.x,
+                        tileMinZ + _originOffset.z,
+                        tileMinX + TileSizeM + _originOffset.x,
+                        tileMinZ + TileSizeM + _originOffset.z))
+                    {
+                        continue;
+                    }
 
                     // 瓦片包围盒视锥 6 平面严格裁剪（0 视锥外废草！）
                     Bounds tileBounds = new Bounds(
@@ -485,15 +595,47 @@ namespace GameLogic.Terrain
                     else if (distXZ <= r1) ringTier = 1;
                     else ringTier = 2;
 
-                    // 正交模式中距自动略降档保帧率
-                    if (useOrthoBox && cam.orthographicSize > 24f && ringTier == 0) ringTier = 1;
+                    // 按高度缩放密度提前降档 Ring0 → LOD1 / LOD2；无 ZoomBus 时保留正交中距降档
+                    if (hasZoom)
+                    {
+                        if (effDensity < 0.42f) ringTier = 2;
+                        else if (effDensity < 0.72f && ringTier == 0) ringTier = 1;
+                    }
+                    else if (useOrthoBox && cam.orthographicSize > 24f && ringTier == 0)
+                    {
+                        ringTier = 1;
+                    }
 
                     long key = PackTileKey(tx, tz, ringTier);
                     if (!_cache.TryGetValue(key, out CachedTile tile))
                     {
-                        if (rebuilt >= maxRebuild)
+                        if (buildAllImmediate)
                         {
-                            // 若高一档已缓存则暂借旧档防闪烁，下帧补建
+                            tile = AcquireTile();
+                            tile.Key = key;
+                            tile.TileX = tx;
+                            tile.TileZ = tz;
+                            tile.RingTier = ringTier;
+                            BuildTileBurst(plan, in eco, tile);
+                            _cache[key] = tile;
+                            rebuilt++;
+                        }
+                        else
+                        {
+                            if (!freezeNewTiles && scheduled < maxRebuild && !_inFlightKeys.Contains(key))
+                            {
+                                TerrainV6CameraGrassAsyncSlot slot = FindFreeAsyncSlot();
+                                if (slot != null)
+                                {
+                                    slot.BeginSchedule(plan, in eco, _originOffset, tx, tz, ringTier, key);
+                                    if (slot.InFlight)
+                                    {
+                                        _inFlightKeys.Add(key);
+                                        scheduled++;
+                                    }
+                                }
+                            }
+                            // 异步构建中或快速缩放冻结时暂借已有高一档缓存防闪烁
                             long fallbackKey = PackTileKey(tx, tz, (byte)Mathf.Min(2, ringTier + 1));
                             if (_cache.TryGetValue(fallbackKey, out CachedTile fbTile))
                             {
@@ -503,15 +645,6 @@ namespace GameLogic.Terrain
                             }
                             continue;
                         }
-
-                        tile = AcquireTile();
-                        tile.Key = key;
-                        tile.TileX = tx;
-                        tile.TileZ = tz;
-                        tile.RingTier = ringTier;
-                        BuildTileBurst(plan, in eco, tile);
-                        _cache[key] = tile;
-                        rebuilt++;
                     }
 
                     tile.LastUsedFrame = _frameTick;
@@ -524,12 +657,14 @@ namespace GameLogic.Terrain
             LastVisibleTileCount = _visibleTiles.Count;
             LastCacheRebuiltCount = rebuilt;
 
-            // 仅当可见瓦片集合发生变化或参数更新时重传 GPU 缓冲（静止相机 0 GPU 上传！）
-            if (_forceReupload || rebuilt > 0 || visibleHash != _lastVisibleHash)
+            // 仅当可见瓦片集合、密度档位变化或参数更新时重传 GPU 缓冲（静止相机 0 GPU 上传！）
+            int densityQuantized = Mathf.RoundToInt(effDensity * 20f);
+            if (_forceReupload || harvested > 0 || (buildAllImmediate && rebuilt > 0) || visibleHash != _lastVisibleHash || densityQuantized != _lastDensityQuantized)
             {
                 _lastVisibleHash = visibleHash;
+                _lastDensityQuantized = densityQuantized;
                 _forceReupload = false;
-                UploadVisibleBuckets(focusWorldPos + viewOriginOffset, r2 + 24f);
+                UploadVisibleBuckets(focusWorldPos + viewOriginOffset, r2 + 24f, effDensity);
             }
 
             if (submitImmediate)
@@ -569,22 +704,28 @@ namespace GameLogic.Terrain
                 tile.Counts);
         }
 
-        private void UploadVisibleBuckets(Vector3 worldCenter, float boundsRadius)
+        private void UploadVisibleBuckets(Vector3 worldCenter, float boundsRadius, float effDensity)
         {
             Material grassMat = ResolveGrassMaterial();
             if (grassMat == null) return;
 
             Bounds drawBounds = new Bounds(worldCenter, new Vector3(boundsRadius * 2f, 96f, boundsRadius * 2f));
             for (int i = 0; i < BucketCount; i++) _bucketCounts[i] = 0;
+            bool skipHetero = effDensity < 0.42f;
+            float dScale = Mathf.Clamp01(effDensity);
 
             for (int i = 0; i < _visibleTiles.Count; i++)
             {
                 CachedTile t = _visibleTiles[i];
                 int meadowBucket = t.RingTier == 0 ? 0 : (t.RingTier == 1 ? 1 : 2);
-                _bucketCounts[meadowBucket] += t.Counts[0];
-                _bucketCounts[3] += t.Counts[1];
-                _bucketCounts[4] += t.Counts[2];
-                _bucketCounts[5] += t.Counts[3];
+                int mLen = t.Counts[0];
+                _bucketCounts[meadowBucket] += dScale >= 0.995f ? mLen : Mathf.RoundToInt(mLen * dScale);
+                if (!skipHetero)
+                {
+                    _bucketCounts[3] += dScale >= 0.995f ? t.Counts[1] : Mathf.RoundToInt(t.Counts[1] * dScale);
+                    _bucketCounts[4] += dScale >= 0.995f ? t.Counts[2] : Mathf.RoundToInt(t.Counts[2] * dScale);
+                    _bucketCounts[5] += dScale >= 0.995f ? t.Counts[3] : Mathf.RoundToInt(t.Counts[3] * dScale);
+                }
             }
 
             Mesh fallbackMeadow = ResolveGrassMesh(2);
@@ -592,7 +733,7 @@ namespace GameLogic.Terrain
             {
                 Mesh mesh = ResolveGrassMesh(bi) ?? fallbackMeadow;
                 int total = Mathf.Min(_bucketCounts[bi], BucketHardCaps[bi]);
-                if (mesh == null || total <= 0)
+                if (mesh == null || total <= 0 || (skipHetero && bi >= 3))
                 {
                     _buckets[bi].ActiveCount = 0;
                     continue;
@@ -623,7 +764,10 @@ namespace GameLogic.Terrain
                         src = GetTileArray(tile, slot);
                     }
                     if (len <= 0) continue;
-                    int toCopy = Mathf.Min(len, cap - cursor);
+                    // R2 黄金比例准随机序列支持前缀均匀截断，缩放密度零斑块/零游泳！
+                    int scaledLen = dScale >= 0.995f ? len : Mathf.Clamp(Mathf.RoundToInt(len * dScale), 0, len);
+                    if (scaledLen <= 0) continue;
+                    int toCopy = Mathf.Min(scaledLen, cap - cursor);
                     Array.Copy(src, 0, dst, cursor, toCopy);
                     cursor += toCopy;
                 }
@@ -734,6 +878,11 @@ namespace GameLogic.Terrain
                 ReleaseSharedWindNoiseTexture();
             }
 
+            CancelAllAsync();
+            for (int i = 0; i < _asyncSlots.Length; i++)
+            {
+                _asyncSlots[i]?.Dispose();
+            }
             _cache.Clear();
             _tilePool.Clear();
             _aotScratch.Dispose();

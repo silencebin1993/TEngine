@@ -96,6 +96,7 @@ namespace GameLogic.Campaign.WorldSim
         // GenV6 正式战役 3D URP 独立渲染器挂载（受 TerrainV6CampaignBridge.EnableGenV6VisualInCampaign 控制）
         private static GameObject _genV6Root;
         private static GameLogic.Terrain.TerrainV6WorldPresenter _genV6Presenter;
+        private static GameLogic.Terrain.TerrainV6ZoomLodController _genV6ZoomLod;
         private static GameLogic.Terrain.TerrainV6CameraGrassStreamer _genV6GrassStreamer;
         private static GameLogic.Terrain.TerrainV6EcoPropStreamer _genV6EcoPropStreamer;
         private static BinGames.TerrainVisual.GenV6.PlanetEcoPackV6 _earthEcoPack;
@@ -207,6 +208,8 @@ namespace GameLogic.Campaign.WorldSim
                     _genV6Presenter?.SetFarRingStrategicMapHidden(true);
                     _ambientDust?.SetVisible(false);
                 }
+                BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.ExternalSuspended = true;
+                BinGames.TerrainVisual.GenV6.TerrainGrassTrampleSystem.ExternalSuspended = true;
                 if (_genV6Root != null && _genV6Root.activeSelf)
                 {
                     _genV6Root.SetActive(false);
@@ -220,6 +223,8 @@ namespace GameLogic.Campaign.WorldSim
             if (_suspendedForStrategicMap)
             {
                 _suspendedForStrategicMap = false;
+                BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.ExternalSuspended = false;
+                BinGames.TerrainVisual.GenV6.TerrainGrassTrampleSystem.ExternalSuspended = false;
                 _genV6Presenter?.SetFarRingStrategicMapHidden(false);
                 _ambientDust?.SetVisible(true);
             }
@@ -1569,6 +1574,10 @@ namespace GameLogic.Campaign.WorldSim
                 GameModule.Resource.UnloadAsset(_earthWaterProfile);
                 _earthWaterProfile = null;
             }
+            _genV6ZoomLod?.Dispose();
+            _genV6ZoomLod = null;
+            BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.ExternalSuspended = false;
+            BinGames.TerrainVisual.GenV6.TerrainGrassTrampleSystem.ExternalSuspended = false;
             Shader.SetGlobalVector(PropGrassInteractWS, Vector4.zero);
             BinGames.TerrainVisual.GenV6.TerrainGrassTrampleSystem.ResetSimulation();
             BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.ResetSimulation();
@@ -1728,6 +1737,21 @@ namespace GameLogic.Campaign.WorldSim
             bool pollutionView = GameLogic.View.OverlayService.Active == GameLogic.View.OverlayKind.Pollution;
             bool whiteTideRevealed = Endgame.BeachheadService.Landed(state) || _genV6Presenter.Context.WhiteTideActivated;
 
+            Camera activeCam = WorldView.Camera != null ? WorldView.Camera : Camera.main;
+            Vector3 viewOrigin = _root != null ? _root.transform.position : Vector3.zero;
+            float focusGroundY = _genV6Presenter.SampleContinuousHeight(focus.X, focus.Y);
+            Vector3 focusWorld = new Vector3(focus.X, focusGroundY, focus.Y);
+
+            _genV6ZoomLod ??= new GameLogic.Terrain.TerrainV6ZoomLodController();
+            BinGames.TerrainVisual.GenV6.TerrainV6ZoomLodSnapshot zoomSnap = _genV6ZoomLod.UpdateForCamera(
+                activeCam,
+                focusWorld,
+                focusGroundY,
+                Time.unscaledDeltaTime,
+                viewOrigin,
+                isTeleport: !Application.isPlaying,
+                applyCameraOverrides: false);
+
             _genV6Presenter.SyncCampaignWindow(
                 state,
                 map,
@@ -1741,11 +1765,28 @@ namespace GameLogic.Campaign.WorldSim
                 directionalSun: DayNightLighting.Sun != null ? DayNightLighting.Sun : RenderSettings.sun,
                 buildAllImmediate: !Application.isPlaying);
 
+            if (activeCam != null)
+            {
+                _genV6ZoomLod.ApplyCameraOverrides(activeCam);
+            }
+
+            bool lowAltitudeFx = !zoomSnap.IsValid || zoomSnap.AltitudeAGL < 50f;
             if (_ambientDust != null)
             {
-                _ambientDust.Follow(new Vector3(focus.X, 0f, focus.Y), _genV6Presenter.Atmosphere.CurrentSnapshot.DaylightFactor01);
+                _ambientDust.SetVisible(lowAltitudeFx);
+                if (lowAltitudeFx)
+                {
+                    _ambientDust.Follow(new Vector3(focus.X, 0f, focus.Y), _genV6Presenter.Atmosphere.CurrentSnapshot.DaylightFactor01);
+                }
             }
-            Camera activeCam = Camera.main;
+            if (_genV6Presenter.AmbientWindFx != null)
+            {
+                bool wantWindFx = lowAltitudeFx;
+                if (_genV6Presenter.AmbientWindFx.enabled != wantWindFx)
+                {
+                    _genV6Presenter.AmbientWindFx.enabled = wantWindFx;
+                }
+            }
             if (activeCam != null && _genV6Presenter != null && _earthArtPack != null)
             {
                 if (_genV6GrassStreamer == null)
@@ -1773,16 +1814,15 @@ namespace GameLogic.Campaign.WorldSim
                     _genV6Presenter.ConfigureEcologyExtensions(_earthArtPack, _earthEcoPack, activeCam.transform);
                     _ecologyExtensionsConfigured = true;
                 }
-                Vector3 focusWorld = new Vector3(focus.X, 0f, focus.Y);
-                Vector3 viewOrigin = _root != null ? _root.transform.position : Vector3.zero;
-                _genV6EcoPropStreamer?.UpdateWindow(activeCam, focusWorld, radius, viewOrigin, buildAllImmediate: !Application.isPlaying, submitImmediate: true);
-                _genV6GrassStreamer?.UpdateForCamera(activeCam, focusWorld, viewOrigin, buildAllImmediate: !Application.isPlaying, submitImmediate: true);
-                _genV6Presenter.UpdateAquaticForCamera(activeCam, focusWorld, buildAllImmediate: !Application.isPlaying, submitImmediate: true);
+                Vector3 focusWorldXZ = new Vector3(focus.X, 0f, focus.Y);
+                _genV6EcoPropStreamer?.UpdateWindow(activeCam, focusWorldXZ, radius, viewOrigin, buildAllImmediate: !Application.isPlaying, submitImmediate: true);
+                _genV6GrassStreamer?.UpdateForCamera(activeCam, focusWorldXZ, viewOrigin, buildAllImmediate: !Application.isPlaying, submitImmediate: true);
+                _genV6Presenter.UpdateAquaticForCamera(activeCam, focusWorldXZ, buildAllImmediate: !Application.isPlaying, submitImmediate: true);
 
                 // 零 GC 机甲压草倒伏与涉水尾迹同步（仅 Play 模式驱动 GPU 模拟）
                 if (Application.isPlaying)
                 {
-                    SyncUnitTerrainInteractions(focusWorld);
+                    SyncUnitTerrainInteractions(focusWorldXZ);
                 }
             }
 

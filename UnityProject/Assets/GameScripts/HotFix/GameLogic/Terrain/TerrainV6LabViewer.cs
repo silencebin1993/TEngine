@@ -45,6 +45,7 @@ namespace GameLogic.Terrain
 
         private PlanetRuntimeContext _context;
         private TerrainV6WorldPresenter _presenter;
+        private TerrainV6ZoomLodController _zoomLod;
         private TerrainV6CameraGrassStreamer _grassStreamer;
         private TerrainV6EcoPropStreamer _ecoPropStreamer;
         private TerrainV6AmbientDust _ambientDust;
@@ -167,6 +168,7 @@ namespace GameLogic.Terrain
             TerrainEcologyProfile.OnLiveParamsChanged -= HandleLiveEcoParamsChanged;
             TerrainEcologyProfile.OnTileParamsChanged -= HandleTileEcoParamsChanged;
             TerrainEcologyProfile.OnRegenerateTerrainRequested -= HandleRegenerateEcoTerrain;
+            _zoomLod?.Restore();
         }
 
         private void HandleLiveEcoParamsChanged(TerrainEcologyProfile profile)
@@ -321,12 +323,22 @@ namespace GameLogic.Terrain
 
             if (_presenter != null)
             {
+                _zoomLod ??= new TerrainV6ZoomLodController();
+                TerrainV6ZoomLodSnapshot snap = _zoomLod.UpdateForCamera(
+                    _cam,
+                    _currentFocusPos,
+                    _currentFocusPos.y,
+                    0.016f,
+                    Vector3.zero,
+                    isTeleport: true,
+                    applyCameraOverrides: false);
                 _presenter.SyncWindow(_currentFocusPos, ViewRadiusChunks, _timeOfDay01, 0.016f, buildAllImmediate: true, SunLight);
                 _presenter.UpdateAquaticForCamera(_cam, _currentFocusPos, buildAllImmediate: true, submitImmediate: true, layer: 0);
                 _ecoPropStreamer?.UpdateWindow(_cam, _currentFocusPos, ViewRadiusChunks, Vector3.zero, buildAllImmediate: true, submitImmediate: true);
                 _grassStreamer?.UpdateForCamera(_cam, _currentFocusPos, Vector3.zero, buildAllImmediate: true, submitImmediate: true);
                 ApplyAtmosphereToScene();
-                _ambientDust?.Follow(_currentFocusPos, GetDayFactor());
+                _zoomLod.ApplyCameraOverrides(_cam);
+                ApplyLowAltitudeFxGate(snap);
             }
         }
 
@@ -573,11 +585,21 @@ namespace GameLogic.Terrain
             else
             {
                 _currentFocusPos = ComputeCameraGroundFocus();
+                _zoomLod ??= new TerrainV6ZoomLodController();
+                TerrainV6ZoomLodSnapshot snap = _zoomLod.UpdateForCamera(
+                    _cam,
+                    _currentFocusPos,
+                    _currentFocusPos.y,
+                    0.016f,
+                    Vector3.zero,
+                    isTeleport: true,
+                    applyCameraOverrides: false);
                 _presenter.SyncWindow(_currentFocusPos, ViewRadiusChunks, _timeOfDay01, 0.016f, buildAllImmediate: true, SunLight);
                 _ecoPropStreamer?.UpdateWindow(_cam, _currentFocusPos, ViewRadiusChunks, Vector3.zero, buildAllImmediate: true, submitImmediate: true);
                 _grassStreamer?.UpdateForCamera(_cam, _currentFocusPos, Vector3.zero, buildAllImmediate: true, submitImmediate: true);
                 ApplyAtmosphereToScene();
-                _ambientDust?.Follow(_currentFocusPos, GetDayFactor());
+                _zoomLod.ApplyCameraOverrides(_cam);
+                ApplyLowAltitudeFxGate(snap);
             }
         }
 
@@ -931,17 +953,39 @@ namespace GameLogic.Terrain
             Vector3 pos = transform.position + move * speed + transform.forward * (Input.mouseScrollDelta.y * 6.5f);
             float groundH = SampleGroundHeight(pos.x, pos.z);
             float minCamY = Mathf.Max(groundH, TerrainV6Const.DefaultWaterLevelY) + 2.5f;
-            pos.y = Mathf.Clamp(pos.y, minCamY, 240f);
+            pos.y = Mathf.Clamp(pos.y, minCamY, 750f);
             transform.position = pos;
 
             _currentFocusPos = ComputeCameraGroundFocus();
             bool radiusChanged = ViewRadiusChunks != _lastViewRadius;
             if (radiusChanged) _lastViewRadius = ViewRadiusChunks;
 
+            _zoomLod ??= new TerrainV6ZoomLodController();
+            TerrainV6ZoomLodSnapshot snap = _zoomLod.UpdateForCamera(
+                _cam,
+                _currentFocusPos,
+                _currentFocusPos.y,
+                dt,
+                Vector3.zero,
+                isTeleport: false,
+                applyCameraOverrides: false);
+
             _presenter.SyncWindow(_currentFocusPos, ViewRadiusChunks, _timeOfDay01, dt, buildAllImmediate: radiusChanged, SunLight);
             _ecoPropStreamer?.UpdateWindow(_cam, _currentFocusPos, ViewRadiusChunks, Vector3.zero, buildAllImmediate: radiusChanged, submitImmediate: true);
             _grassStreamer?.UpdateForCamera(_cam, _currentFocusPos, Vector3.zero, buildAllImmediate: radiusChanged, submitImmediate: true);
             ApplyAtmosphereIfDirty();
+            _zoomLod.ApplyCameraOverrides(_cam);
+            ApplyLowAltitudeFxGate(snap);
+        }
+
+        private void ApplyLowAltitudeFxGate(in TerrainV6ZoomLodSnapshot snap)
+        {
+            bool lowAlt = !snap.IsValid || snap.AltitudeAGL < 50f;
+            _ambientDust?.SetVisible(_showDust && lowAlt);
+            if (_presenter?.AmbientWindFx != null && _presenter.AmbientWindFx.enabled != lowAlt)
+            {
+                _presenter.AmbientWindFx.enabled = lowAlt;
+            }
         }
 
         private void ApplyAtmosphereIfDirty()
@@ -1274,6 +1318,8 @@ namespace GameLogic.Terrain
         public void DisposeRuntime()
         {
             _initialized = false;
+            _zoomLod?.Dispose();
+            _zoomLod = null;
             _grassStreamer?.Dispose();
             _grassStreamer = null;
             _ecoPropStreamer?.Dispose();

@@ -22,10 +22,11 @@ namespace GameLogic.Terrain
         private const int MaxRebuildsPerFrame = 4;
         private const float TreeLod0DistM = 58.0f;
         private const float TreeLod1DistM = 115.0f;
-        private const float TreeShadowMaxDistM = 135.0f;
+        private const float TreeShadowMaxDistM = 90.0f;
 
         private static readonly int PropPropInstances = Shader.PropertyToID("_TerrainPropInstances");
         private const string IndirectKeyword = "_TERRAIN_INDIRECT_BUFFER";
+        private const string ImpostorKeyword = "_FOLIAGE_IMPOSTOR";
 
         private sealed class IndirectBucket : IDisposable
         {
@@ -218,6 +219,9 @@ namespace GameLogic.Terrain
         private readonly IndirectBucket[] _storyBuckets = new IndirectBucket[4];
         // 10 专属生态结构套件桶 (槽位 29..38：玄武岩六棱柱/石英晶簇/蓝冰断崖/冰瀑/倾倒通信塔/断桥/荒漠巨管/圆形基座/页岩露头/硫磺喷气锥)
         private readonly IndirectBucket[] _biomeKitBuckets = new IndirectBucket[10];
+        // 远树交叉 3 面片代理统一桶（AGL >= 85m 将全部 32 树桶收敛为 1 次绘制，每树仅 6 三角面！）
+        private readonly IndirectBucket _treeImpostorBucket = new IndirectBucket();
+        private Mesh _treeImpostorMesh;
         private readonly Mesh[] _biomeKitMeshes = new Mesh[10];
         private bool _biomeKitMeshesLoaded;
 
@@ -225,6 +229,7 @@ namespace GameLogic.Terrain
         private readonly Stack<CachedEcoTile> _tilePool = new Stack<CachedEcoTile>(MaxCachedTiles);
         private readonly List<CachedEcoTile> _activeTiles = new List<CachedEcoTile>(96);
         private readonly List<long> _evictKeys = new List<long>(32);
+        private readonly Plane[] _frustumPlanes = new Plane[6];
 
         private int _frameTick;
         private int _lastEcoVersion = -1;
@@ -233,6 +238,9 @@ namespace GameLogic.Terrain
         private int _lastFocusTx = int.MinValue;
         private int _lastFocusTz = int.MinValue;
         private int _lastViewRadius = -1;
+        private ulong _lastVisibleHash;
+        private int _lastZoomFlags = -1;
+        private Vector3 _lastViewOriginOffset;
         private bool _forceReupload = true;
         private bool _disposed;
 
@@ -273,6 +281,79 @@ namespace GameLogic.Terrain
             for (int i = 0; i < 8; i++) _cragBuckets[i] = new IndirectBucket();
             for (int i = 0; i < 4; i++) _storyBuckets[i] = new IndirectBucket();
             for (int i = 0; i < 10; i++) _biomeKitBuckets[i] = new IndirectBucket();
+            _treeImpostorMesh = BuildTreeImpostorMesh();
+        }
+
+        private static Mesh BuildTreeImpostorMesh()
+        {
+            // 3 片交叉代理（双垂直正交片 + 1 顶部水平片），兼顾斜俯视与 75°~85° 顶视，仅 12 顶点 / 6 三角面！
+            // 严格映射至 env_earth_foliage_atlas 的 OAK_LEAF 区域 (u=[0.012,0.242], v=[0.012,0.488])，
+            // 并遵守 @mesh-assets 冠层顶点色契约 (R=1.0, G=暴露度, B=AO, A=1.0)。
+            const float u0 = 0.012f, u1 = 0.242f, v0 = 0.012f, v1 = 0.488f;
+            const float hw = 3.2f, hTop = 6.4f, hBase = 0.3f, hCap = 4.3f, capHw = 3.0f;
+
+            var verts = new Vector3[]
+            {
+                // Quad 0 (XY 垂直片)
+                new Vector3(-hw, hBase, 0f), new Vector3(hw, hBase, 0f), new Vector3(hw, hTop, 0f), new Vector3(-hw, hTop, 0f),
+                // Quad 1 (YZ 垂直片)
+                new Vector3(0f, hBase, -hw), new Vector3(0f, hBase, hw), new Vector3(0f, hTop, hw), new Vector3(0f, hTop, -hw),
+                // Quad 2 (XZ 顶部水平冠盖片，防顶视变细十字线)
+                new Vector3(-capHw, hCap, -capHw), new Vector3(capHw, hCap, -capHw), new Vector3(capHw, hCap, capHw), new Vector3(-capHw, hCap, capHw),
+            };
+            var nrms = new Vector3[]
+            {
+                new Vector3(0f, 0.72f, 0.69f), new Vector3(0f, 0.72f, 0.69f), Vector3.up, Vector3.up,
+                new Vector3(0.69f, 0.72f, 0f), new Vector3(0.69f, 0.72f, 0f), Vector3.up, Vector3.up,
+                Vector3.up, Vector3.up, Vector3.up, Vector3.up,
+            };
+            var uvs = new Vector2[]
+            {
+                new Vector2(u0, v0), new Vector2(u1, v0), new Vector2(u1, v1), new Vector2(u0, v1),
+                new Vector2(u0, v0), new Vector2(u1, v0), new Vector2(u1, v1), new Vector2(u0, v1),
+                new Vector2(u0, v0), new Vector2(u1, v0), new Vector2(u1, v1), new Vector2(u0, v1),
+            };
+            var cols = new Color[]
+            {
+                new Color(1f, 0.35f, 0.72f, 1f), new Color(1f, 0.35f, 0.72f, 1f), new Color(1f, 0.96f, 0.95f, 1f), new Color(1f, 0.96f, 0.95f, 1f),
+                new Color(1f, 0.35f, 0.72f, 1f), new Color(1f, 0.35f, 0.72f, 1f), new Color(1f, 0.96f, 0.95f, 1f), new Color(1f, 0.96f, 0.95f, 1f),
+                new Color(1f, 0.90f, 0.92f, 1f), new Color(1f, 0.90f, 0.92f, 1f), new Color(1f, 0.90f, 0.92f, 1f), new Color(1f, 0.90f, 0.92f, 1f),
+            };
+            var tris = new int[]
+            {
+                0, 2, 1, 0, 3, 2,
+                4, 6, 5, 4, 7, 6,
+                8, 10, 9, 8, 11, 10,
+            };
+            var mesh = new Mesh { name = "TerrainV6_TreeImpostorCrossCard", hideFlags = HideFlags.DontSave };
+            mesh.SetVertices(verts);
+            mesh.SetNormals(nrms);
+            mesh.SetUVs(0, uvs);
+            mesh.SetColors(cols);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        private void ClearAllBuckets()
+        {
+            for (int s = 0; s < 4; s++)
+            {
+                for (int l = 0; l < 4; l++)
+                {
+                    _treeBuckets[s, l].ActiveCount = 0;
+                    _diverseTreeBuckets[s, l].ActiveCount = 0;
+                }
+            }
+            _treeImpostorBucket.ActiveCount = 0;
+            for (int i = 0; i < 2; i++) _shrubBuckets[i].ActiveCount = 0;
+            _vineBucket.ActiveCount = 0;
+            for (int i = 0; i < 3; i++) _deadwoodBuckets[i].ActiveCount = 0;
+            for (int i = 0; i < 4; i++) _cutbankBuckets[i].ActiveCount = 0;
+            for (int i = 0; i < 4; i++) _rockClusterBuckets[i].ActiveCount = 0;
+            for (int i = 0; i < 8; i++) _cragBuckets[i].ActiveCount = 0;
+            for (int i = 0; i < 4; i++) _storyBuckets[i].ActiveCount = 0;
+            for (int i = 0; i < 10; i++) _biomeKitBuckets[i].ActiveCount = 0;
         }
 
         public void InvalidateAllTiles()
@@ -303,24 +384,73 @@ namespace GameLogic.Terrain
                 InvalidateAllTiles();
             }
 
+            TerrainV6ZoomLodSnapshot zoom = TerrainV6ZoomLodBus.Current;
+            bool hasZoom = zoom.IsValid;
+            bool hideAllEcoProps = hasZoom && zoom.HideAllEcoProps;
+            bool hideAllTrees = hasZoom && (zoom.HideAllTrees || hideAllEcoProps);
+            bool useTreeImpostor = hasZoom && zoom.UseTreeImpostor && !hideAllTrees;
+            bool hideMinorProps = hasZoom && (zoom.HideMinorProps || hideAllEcoProps);
+
+            if (hideAllEcoProps)
+            {
+                ClearAllBuckets();
+                _forceReupload = true;
+                _lastZoomFlags = -1;
+                LastTreeCount = 0;
+                LastDiverseTreeCount = 0;
+                LastShrubCount = 0;
+                LastVineCount = 0;
+                LastDeadwoodCount = 0;
+                LastCutbankCount = 0;
+                LastScreeCount = 0;
+                LastCobbleCount = 0;
+                LastCragCount = 0;
+                LastStoryPropCount = 0;
+                return;
+            }
+
             TerrainEcologyParamsBlittable eco = TerrainEcologySharedParams.Get();
             int radius = Mathf.Clamp(viewRadiusChunks, 2, 6);
             int fTx = Mathf.FloorToInt(focusWorldPos.x / TileSizeM);
             int fTz = Mathf.FloorToInt(focusWorldPos.z / TileSizeM);
             Vector3 lodRefPos = cam != null ? (cam.transform.position - viewOriginOffset) : (focusWorldPos + new Vector3(0f, 35f, 0f));
 
-            _activeTiles.Clear();
+            bool useTrapezoid = hasZoom && zoom.HasGroundFrustum;
+            bool freezeNewTiles = hasZoom && zoom.IsFastZooming && !buildAllImmediate;
+            if (cam != null)
+            {
+                GeometryUtility.CalculateFrustumPlanes(cam, _frustumPlanes);
+            }
 
+            _activeTiles.Clear();
+            ulong visibleHash = 14695981039346656037UL;
             int rebuilt = 0;
             int maxRebuild = buildAllImmediate ? 144 : MaxRebuildsPerFrame;
             for (int tz = fTz - radius; tz <= fTz + radius; tz++)
             {
+                float tMinZ = tz * TileSizeM + _originOffset.z;
+                float tMaxZ = tMinZ + TileSizeM;
+                float tCz = (tMinZ + tMaxZ) * 0.5f;
                 for (int tx = fTx - radius; tx <= fTx + radius; tx++)
                 {
+                    float tMinX = tx * TileSizeM + _originOffset.x;
+                    float tMaxX = tMinX + TileSizeM;
+                    float tCx = (tMinX + tMaxX) * 0.5f;
+
+                    // 地面视锥梯形裁剪 + 6 平面视锥严格裁剪（彻底终止 360° 全向盲提交 68 桶！）
+                    if (useTrapezoid && !zoom.IntersectsAabbXZ(tMinX, tMinZ, tMaxX, tMaxZ)) continue;
+                    if (cam != null)
+                    {
+                        Bounds tileBounds = new Bounds(
+                            new Vector3(tCx + viewOriginOffset.x, focusWorldPos.y + 18f + viewOriginOffset.y, tCz + viewOriginOffset.z),
+                            new Vector3(TileSizeM + 10f, 110f, TileSizeM + 10f));
+                        if (!GeometryUtility.TestPlanesAABB(_frustumPlanes, tileBounds)) continue;
+                    }
+
                     long key = TerrainV6Math.PackChunkKey(tx, tz);
                     if (!_cache.TryGetValue(key, out CachedEcoTile tile))
                     {
-                        if (rebuilt >= maxRebuild) continue;
+                        if (freezeNewTiles || rebuilt >= maxRebuild) continue;
                         tile = _tilePool.Count > 0 ? _tilePool.Pop() : new CachedEcoTile();
                         tile.Key = key;
                         tile.TileX = tx;
@@ -331,21 +461,27 @@ namespace GameLogic.Terrain
                     }
                     tile.LastUsedFrame = _frameTick;
                     _activeTiles.Add(tile);
+                    visibleHash = (visibleHash ^ unchecked((ulong)key)) * 1099511628211UL;
                 }
             }
 
             EvictLruIfNeeded();
 
-            bool windowChanged = fTx != _lastFocusTx || fTz != _lastFocusTz || radius != _lastViewRadius;
-            bool lodCamMoved = (lodRefPos - _lastLodCamPos).sqrMagnitude > 36.0f; // 每移动 >6m 重算一次树 LOD0/1/2
+            int zoomFlags = (hideMinorProps ? 1 : 0) | (useTreeImpostor ? 2 : 0) | (hideAllTrees ? 4 : 0);
+            bool originMoved = (viewOriginOffset - _lastViewOriginOffset).sqrMagnitude > 1e-6f;
+            bool windowChanged = originMoved || fTx != _lastFocusTx || fTz != _lastFocusTz || radius != _lastViewRadius || visibleHash != _lastVisibleHash || zoomFlags != _lastZoomFlags;
+            bool lodCamMoved = !useTreeImpostor && (lodRefPos - _lastLodCamPos).sqrMagnitude > 36.0f; // 每移动 >6m 重算一次树 3D 距离 LOD0/1/2
             if (_forceReupload || rebuilt > 0 || windowChanged || lodCamMoved)
             {
                 _forceReupload = false;
+                _lastViewOriginOffset = viewOriginOffset;
                 _lastFocusTx = fTx;
                 _lastFocusTz = fTz;
                 _lastViewRadius = radius;
+                _lastVisibleHash = visibleHash;
+                _lastZoomFlags = zoomFlags;
                 _lastLodCamPos = lodRefPos;
-                UploadAllBuckets(lodRefPos, focusWorldPos + viewOriginOffset, (radius + 2) * TileSizeM);
+                UploadAllBuckets(lodRefPos, focusWorldPos + viewOriginOffset, viewOriginOffset, (radius + 2) * TileSizeM, hideMinorProps, useTreeImpostor, hideAllTrees);
             }
 
             if (submitImmediate)
@@ -365,6 +501,7 @@ namespace GameLogic.Terrain
                     _diverseTreeBuckets[s, l].Submit(targetCamera, layer);
                 }
             }
+            _treeImpostorBucket.Submit(targetCamera, layer);
             for (int i = 0; i < 2; i++) _shrubBuckets[i].Submit(targetCamera, layer);
             _vineBucket.Submit(targetCamera, layer);
             for (int i = 0; i < 3; i++) _deadwoodBuckets[i].Submit(targetCamera, layer);
@@ -391,230 +528,348 @@ namespace GameLogic.Terrain
                 tile.Counts);
         }
 
-        private void UploadAllBuckets(Vector3 lodCamPos, Vector3 worldCenter, float boundsRadius)
+        private void UploadAllBuckets(Vector3 lodCamPos, Vector3 worldCenter, Vector3 viewOriginOffset, float boundsRadius, bool hideMinorProps, bool useTreeImpostor, bool hideAllTrees)
         {
             Bounds drawBounds = new Bounds(worldCenter, new Vector3(boundsRadius * 2f, 110f, boundsRadius * 2f));
             float lod0Sq = TreeLod0DistM * TreeLod0DistM;
             float lod1Sq = TreeLod1DistM * TreeLod1DistM;
             float shSq = TreeShadowMaxDistM * TreeShadowMaxDistM;
 
-            // 1. 4 树种多级 LOD0/1/2 + 专用 ShadowProxy
             Material sharedTreeMat = ResolveTreeMaterial();
             Mesh fallbackTreeMesh = ResolveFallbackTreeMesh();
             int totalTrees = 0;
+            int diverseTotal = 0;
 
-            for (int s = 0; s < 4; s++)
+            if (hideAllTrees)
             {
-                TreeSpeciesVisualSlot slot = _ecoPack != null ? _ecoPack.GetTreeSlot(s) : default;
-                Material mat = slot.FoliageMaterial != null ? slot.FoliageMaterial : sharedTreeMat;
-                Mesh mLod0 = slot.PickRenderMesh(0) ?? fallbackTreeMesh;
-                Mesh mLod1 = slot.PickRenderMesh(1) ?? mLod0;
-                Mesh mLod2 = slot.PickRenderMesh(2) ?? mLod1;
-                Mesh mShadow = slot.PickShadowMesh();
-
-                if (mat == null || mLod0 == null)
+                for (int s = 0; s < 4; s++)
                 {
-                    for (int l = 0; l < 4; l++) _treeBuckets[s, l].ActiveCount = 0;
-                    continue;
+                    for (int l = 0; l < 4; l++)
+                    {
+                        _treeBuckets[s, l].ActiveCount = 0;
+                        _diverseTreeBuckets[s, l].ActiveCount = 0;
+                    }
                 }
-
-                int speciesTotal = 0;
-                for (int ti = 0; ti < _activeTiles.Count; ti++) speciesTotal += _activeTiles[ti].Counts[s];
-                totalTrees += speciesTotal;
-                if (speciesTotal <= 0)
+                _treeImpostorBucket.ActiveCount = 0;
+                LastTreeCount = 0;
+                LastDiverseTreeCount = 0;
+            }
+            else if (useTreeImpostor)
+            {
+                // 高空 85~180m：32 个树桶收敛进 1 个交叉 3 面片 Impostor 桶（6 tris/棵，关阴影）
+                for (int s = 0; s < 4; s++)
                 {
-                    for (int l = 0; l < 4; l++) _treeBuckets[s, l].ActiveCount = 0;
-                    continue;
+                    for (int l = 0; l < 4; l++)
+                    {
+                        _treeBuckets[s, l].ActiveCount = 0;
+                        _diverseTreeBuckets[s, l].ActiveCount = 0;
+                    }
                 }
-
-                bool hasDedicatedShadowProxy = mShadow != null && mShadow != mLod0;
-                ShadowCastingMode renderCast = hasDedicatedShadowProxy ? ShadowCastingMode.Off : ShadowCastingMode.On;
-
-                _treeBuckets[s, 0].EnsureReady(speciesTotal, 2048, mat);
-                _treeBuckets[s, 1].EnsureReady(speciesTotal, 2048, mat);
-                _treeBuckets[s, 2].EnsureReady(speciesTotal, 2048, mat);
-                if (hasDedicatedShadowProxy) _treeBuckets[s, 3].EnsureReady(speciesTotal, 2048, mat);
-
-                int c0 = 0, c1 = 0, c2 = 0, cSh = 0;
+                int impTotal = 0;
                 for (int ti = 0; ti < _activeTiles.Count; ti++)
                 {
                     CachedEcoTile tile = _activeTiles[ti];
-                    int len = tile.Counts[s];
-                    if (len <= 0) continue;
-                    TerrainPropInstance[] src = tile.GetSlotArray(s);
-                    for (int k = 0; k < len; k++)
+                    for (int s = 0; s < 4; s++) impTotal += tile.Counts[s];
+                    for (int d = 0; d < 4; d++) impTotal += tile.Counts[15 + d];
+                }
+                if (impTotal > 0 && sharedTreeMat != null && _treeImpostorMesh != null)
+                {
+                    _treeImpostorBucket.EnsureReady(impTotal, 8192, sharedTreeMat);
+                    if (_treeImpostorBucket.OwnedMaterial != null) _treeImpostorBucket.OwnedMaterial.EnableKeyword(ImpostorKeyword);
+                    int cursor = 0;
+                    int cap = _treeImpostorBucket.Capacity;
+                    for (int ti = 0; ti < _activeTiles.Count && cursor < cap; ti++)
                     {
-                        TerrainPropInstance inst = src[k];
-                        float dx = inst.PositionWS.x - lodCamPos.x;
-                        float dz = inst.PositionWS.z - lodCamPos.z;
-                        float dSq = dx * dx + dz * dz;
-
-                        if (dSq <= lod0Sq)
+                        CachedEcoTile tile = _activeTiles[ti];
+                        for (int s = 0; s < 4 && cursor < cap; s++)
                         {
-                            if (c0 < _treeBuckets[s, 0].Capacity) _treeBuckets[s, 0].Staging[c0++] = inst;
+                            int len = tile.Counts[s];
+                            if (len <= 0) continue;
+                            int toCopy = Mathf.Min(len, cap - cursor);
+                            Array.Copy(tile.GetSlotArray(s), 0, _treeImpostorBucket.Staging, cursor, toCopy);
+                            cursor += toCopy;
+                            totalTrees += toCopy;
                         }
-                        else if (dSq <= lod1Sq)
+                        for (int d = 0; d < 4 && cursor < cap; d++)
                         {
-                            if (c1 < _treeBuckets[s, 1].Capacity) _treeBuckets[s, 1].Staging[c1++] = inst;
-                        }
-                        else
-                        {
-                            if (c2 < _treeBuckets[s, 2].Capacity) _treeBuckets[s, 2].Staging[c2++] = inst;
-                        }
-
-                        if (hasDedicatedShadowProxy && dSq <= shSq && cSh < _treeBuckets[s, 3].Capacity)
-                        {
-                            _treeBuckets[s, 3].Staging[cSh++] = inst;
+                            int slotIdx = 15 + d;
+                            int len = tile.Counts[slotIdx];
+                            if (len <= 0) continue;
+                            int toCopy = Mathf.Min(len, cap - cursor);
+                            Array.Copy(tile.GetSlotArray(slotIdx), 0, _treeImpostorBucket.Staging, cursor, toCopy);
+                            cursor += toCopy;
+                            diverseTotal += toCopy;
                         }
                     }
-                }
-
-                _treeBuckets[s, 0].Upload(c0, mLod0, drawBounds, renderCast, true);
-                _treeBuckets[s, 1].Upload(c1, mLod1, drawBounds, renderCast, true);
-                _treeBuckets[s, 2].Upload(c2, mLod2, drawBounds, ShadowCastingMode.Off, true);
-                if (hasDedicatedShadowProxy)
-                {
-                    _treeBuckets[s, 3].Upload(cSh, mShadow, drawBounds, ShadowCastingMode.ShadowsOnly, false);
+                    Bounds impBounds = ComputeTightBounds(_treeImpostorBucket.Staging, cursor, viewOriginOffset, drawBounds, 10f);
+                    _treeImpostorBucket.Upload(cursor, _treeImpostorMesh, impBounds, ShadowCastingMode.Off, false);
                 }
                 else
                 {
-                    _treeBuckets[s, 3].ActiveCount = 0;
+                    _treeImpostorBucket.ActiveCount = 0;
                 }
+                LastTreeCount = totalTrees;
+                LastDiverseTreeCount = diverseTotal;
             }
-            LastTreeCount = totalTrees;
-
-            // 1.5. 4 种多样树形（宽冠伞树 / 高挑细干 / 花树 / 半枯枝老树，槽位 15..18，缺省自动回退基础 4 树种）
-            int diverseTotal = 0;
-            for (int d = 0; d < 4; d++)
+            else
             {
-                int slotIdx = 15 + d;
-                TreeSpeciesVisualSlot dSlot = _ecoPack != null ? _ecoPack.GetTreeSlot(4 + d) : default;
-                Material dMat = dSlot.FoliageMaterial != null ? dSlot.FoliageMaterial : sharedTreeMat;
-                Mesh dFallback = _ecoPack != null ? _ecoPack.GetTreeSlot(d == 1 ? 1 : 0).PickRenderMesh(0) : fallbackTreeMesh;
-                Mesh dm0 = dSlot.PickRenderMesh(0) ?? dFallback ?? fallbackTreeMesh;
-                Mesh dm1 = dSlot.PickRenderMesh(1) ?? dm0;
-                Mesh dm2 = dSlot.PickRenderMesh(2) ?? dm1;
-                Mesh dmSh = dSlot.PickShadowMesh();
-
-                if (dMat == null || dm0 == null)
+                _treeImpostorBucket.ActiveCount = 0;
+                // 1. 4 树种多级 LOD0/1/2 + 专用 ShadowProxy（真实 3D 距离，修复高空 142m 误判 LOD0！）
+                for (int s = 0; s < 4; s++)
                 {
-                    for (int l = 0; l < 4; l++) _diverseTreeBuckets[d, l].ActiveCount = 0;
-                    continue;
-                }
+                    TreeSpeciesVisualSlot slot = _ecoPack != null ? _ecoPack.GetTreeSlot(s) : default;
+                    Material mat = slot.FoliageMaterial != null ? slot.FoliageMaterial : sharedTreeMat;
+                    Mesh mLod0 = slot.PickRenderMesh(0) ?? fallbackTreeMesh;
+                    Mesh mLod1 = slot.PickRenderMesh(1) ?? mLod0;
+                    Mesh mLod2 = slot.PickRenderMesh(2) ?? mLod1;
+                    Mesh mShadow = slot.PickShadowMesh();
 
-                int dSpeciesTotal = 0;
-                for (int ti = 0; ti < _activeTiles.Count; ti++) dSpeciesTotal += _activeTiles[ti].Counts[slotIdx];
-                diverseTotal += dSpeciesTotal;
-                if (dSpeciesTotal <= 0)
-                {
-                    for (int l = 0; l < 4; l++) _diverseTreeBuckets[d, l].ActiveCount = 0;
-                    continue;
-                }
-
-                bool dHasShProxy = dmSh != null && dmSh != dm0;
-                ShadowCastingMode dCast = dHasShProxy ? ShadowCastingMode.Off : ShadowCastingMode.On;
-                _diverseTreeBuckets[d, 0].EnsureReady(dSpeciesTotal, 2048, dMat);
-                _diverseTreeBuckets[d, 1].EnsureReady(dSpeciesTotal, 2048, dMat);
-                _diverseTreeBuckets[d, 2].EnsureReady(dSpeciesTotal, 2048, dMat);
-                if (dHasShProxy) _diverseTreeBuckets[d, 3].EnsureReady(dSpeciesTotal, 2048, dMat);
-
-                int dc0 = 0, dc1 = 0, dc2 = 0, dcSh = 0;
-                for (int ti = 0; ti < _activeTiles.Count; ti++)
-                {
-                    CachedEcoTile tile = _activeTiles[ti];
-                    int len = tile.Counts[slotIdx];
-                    if (len <= 0) continue;
-                    TerrainPropInstance[] src = tile.GetSlotArray(slotIdx);
-                    for (int k = 0; k < len; k++)
+                    if (mat == null || mLod0 == null)
                     {
-                        TerrainPropInstance inst = src[k];
-                        float dx = inst.PositionWS.x - lodCamPos.x;
-                        float dz = inst.PositionWS.z - lodCamPos.z;
-                        float dSq = dx * dx + dz * dz;
-                        if (dSq <= lod0Sq) { if (dc0 < _diverseTreeBuckets[d, 0].Capacity) _diverseTreeBuckets[d, 0].Staging[dc0++] = inst; }
-                        else if (dSq <= lod1Sq) { if (dc1 < _diverseTreeBuckets[d, 1].Capacity) _diverseTreeBuckets[d, 1].Staging[dc1++] = inst; }
-                        else { if (dc2 < _diverseTreeBuckets[d, 2].Capacity) _diverseTreeBuckets[d, 2].Staging[dc2++] = inst; }
-                        if (dHasShProxy && dSq <= shSq && dcSh < _diverseTreeBuckets[d, 3].Capacity) _diverseTreeBuckets[d, 3].Staging[dcSh++] = inst;
+                        for (int l = 0; l < 4; l++) _treeBuckets[s, l].ActiveCount = 0;
+                        continue;
+                    }
+
+                    int speciesTotal = 0;
+                    for (int ti = 0; ti < _activeTiles.Count; ti++) speciesTotal += _activeTiles[ti].Counts[s];
+                    totalTrees += speciesTotal;
+                    if (speciesTotal <= 0)
+                    {
+                        for (int l = 0; l < 4; l++) _treeBuckets[s, l].ActiveCount = 0;
+                        continue;
+                    }
+
+                    bool hasDedicatedShadowProxy = mShadow != null && mShadow != mLod0;
+                    ShadowCastingMode renderCast = hasDedicatedShadowProxy ? ShadowCastingMode.Off : ShadowCastingMode.On;
+
+                    _treeBuckets[s, 0].EnsureReady(speciesTotal, 2048, mat);
+                    _treeBuckets[s, 1].EnsureReady(speciesTotal, 2048, mat);
+                    _treeBuckets[s, 2].EnsureReady(speciesTotal, 2048, mat);
+                    if (hasDedicatedShadowProxy) _treeBuckets[s, 3].EnsureReady(speciesTotal, 2048, mat);
+
+                    int c0 = 0, c1 = 0, c2 = 0, cSh = 0;
+                    for (int ti = 0; ti < _activeTiles.Count; ti++)
+                    {
+                        CachedEcoTile tile = _activeTiles[ti];
+                        int len = tile.Counts[s];
+                        if (len <= 0) continue;
+                        TerrainPropInstance[] src = tile.GetSlotArray(s);
+                        for (int k = 0; k < len; k++)
+                        {
+                            TerrainPropInstance inst = src[k];
+                            float dx = inst.PositionWS.x - lodCamPos.x;
+                            float dy = inst.PositionWS.y - lodCamPos.y;
+                            float dz = inst.PositionWS.z - lodCamPos.z;
+                            float dSq = dx * dx + dy * dy + dz * dz;
+
+                            if (dSq <= lod0Sq)
+                            {
+                                if (c0 < _treeBuckets[s, 0].Capacity) _treeBuckets[s, 0].Staging[c0++] = inst;
+                            }
+                            else if (dSq <= lod1Sq)
+                            {
+                                if (c1 < _treeBuckets[s, 1].Capacity) _treeBuckets[s, 1].Staging[c1++] = inst;
+                            }
+                            else
+                            {
+                                if (c2 < _treeBuckets[s, 2].Capacity) _treeBuckets[s, 2].Staging[c2++] = inst;
+                            }
+
+                            if (hasDedicatedShadowProxy && dSq <= shSq && cSh < _treeBuckets[s, 3].Capacity)
+                            {
+                                _treeBuckets[s, 3].Staging[cSh++] = inst;
+                            }
+                        }
+                    }
+
+                    _treeBuckets[s, 0].Upload(c0, mLod0, ComputeTightBounds(_treeBuckets[s, 0].Staging, c0, viewOriginOffset, drawBounds, 12f), renderCast, true);
+                    _treeBuckets[s, 1].Upload(c1, mLod1, ComputeTightBounds(_treeBuckets[s, 1].Staging, c1, viewOriginOffset, drawBounds, 12f), renderCast, true);
+                    _treeBuckets[s, 2].Upload(c2, mLod2, ComputeTightBounds(_treeBuckets[s, 2].Staging, c2, viewOriginOffset, drawBounds, 12f), ShadowCastingMode.Off, true);
+                    if (hasDedicatedShadowProxy)
+                    {
+                        _treeBuckets[s, 3].Upload(cSh, mShadow, ComputeTightBounds(_treeBuckets[s, 3].Staging, cSh, viewOriginOffset, drawBounds, 12f), ShadowCastingMode.ShadowsOnly, false);
+                    }
+                    else
+                    {
+                        _treeBuckets[s, 3].ActiveCount = 0;
                     }
                 }
-                _diverseTreeBuckets[d, 0].Upload(dc0, dm0, drawBounds, dCast, true);
-                _diverseTreeBuckets[d, 1].Upload(dc1, dm1, drawBounds, dCast, true);
-                _diverseTreeBuckets[d, 2].Upload(dc2, dm2, drawBounds, ShadowCastingMode.Off, true);
-                if (dHasShProxy) _diverseTreeBuckets[d, 3].Upload(dcSh, dmSh, drawBounds, ShadowCastingMode.ShadowsOnly, false);
-                else _diverseTreeBuckets[d, 3].ActiveCount = 0;
+                LastTreeCount = totalTrees;
+
+                // 1.5. 4 种多样树形（宽冠伞树 / 高挑细干 / 花树 / 半枯枝老树，槽位 15..18）
+                for (int d = 0; d < 4; d++)
+                {
+                    int slotIdx = 15 + d;
+                    TreeSpeciesVisualSlot dSlot = _ecoPack != null ? _ecoPack.GetTreeSlot(4 + d) : default;
+                    Material dMat = dSlot.FoliageMaterial != null ? dSlot.FoliageMaterial : sharedTreeMat;
+                    Mesh dFallback = _ecoPack != null ? _ecoPack.GetTreeSlot(d == 1 ? 1 : 0).PickRenderMesh(0) : fallbackTreeMesh;
+                    Mesh dm0 = dSlot.PickRenderMesh(0) ?? dFallback ?? fallbackTreeMesh;
+                    Mesh dm1 = dSlot.PickRenderMesh(1) ?? dm0;
+                    Mesh dm2 = dSlot.PickRenderMesh(2) ?? dm1;
+                    Mesh dmSh = dSlot.PickShadowMesh();
+
+                    if (dMat == null || dm0 == null)
+                    {
+                        for (int l = 0; l < 4; l++) _diverseTreeBuckets[d, l].ActiveCount = 0;
+                        continue;
+                    }
+
+                    int dSpeciesTotal = 0;
+                    for (int ti = 0; ti < _activeTiles.Count; ti++) dSpeciesTotal += _activeTiles[ti].Counts[slotIdx];
+                    diverseTotal += dSpeciesTotal;
+                    if (dSpeciesTotal <= 0)
+                    {
+                        for (int l = 0; l < 4; l++) _diverseTreeBuckets[d, l].ActiveCount = 0;
+                        continue;
+                    }
+
+                    bool dHasShProxy = dmSh != null && dmSh != dm0;
+                    ShadowCastingMode dCast = dHasShProxy ? ShadowCastingMode.Off : ShadowCastingMode.On;
+                    _diverseTreeBuckets[d, 0].EnsureReady(dSpeciesTotal, 2048, dMat);
+                    _diverseTreeBuckets[d, 1].EnsureReady(dSpeciesTotal, 2048, dMat);
+                    _diverseTreeBuckets[d, 2].EnsureReady(dSpeciesTotal, 2048, dMat);
+                    if (dHasShProxy) _diverseTreeBuckets[d, 3].EnsureReady(dSpeciesTotal, 2048, dMat);
+
+                    int dc0 = 0, dc1 = 0, dc2 = 0, dcSh = 0;
+                    for (int ti = 0; ti < _activeTiles.Count; ti++)
+                    {
+                        CachedEcoTile tile = _activeTiles[ti];
+                        int len = tile.Counts[slotIdx];
+                        if (len <= 0) continue;
+                        TerrainPropInstance[] src = tile.GetSlotArray(slotIdx);
+                        for (int k = 0; k < len; k++)
+                        {
+                            TerrainPropInstance inst = src[k];
+                            float dx = inst.PositionWS.x - lodCamPos.x;
+                            float dy = inst.PositionWS.y - lodCamPos.y;
+                            float dz = inst.PositionWS.z - lodCamPos.z;
+                            float dSq = dx * dx + dy * dy + dz * dz;
+                            if (dSq <= lod0Sq) { if (dc0 < _diverseTreeBuckets[d, 0].Capacity) _diverseTreeBuckets[d, 0].Staging[dc0++] = inst; }
+                            else if (dSq <= lod1Sq) { if (dc1 < _diverseTreeBuckets[d, 1].Capacity) _diverseTreeBuckets[d, 1].Staging[dc1++] = inst; }
+                            else { if (dc2 < _diverseTreeBuckets[d, 2].Capacity) _diverseTreeBuckets[d, 2].Staging[dc2++] = inst; }
+                            if (dHasShProxy && dSq <= shSq && dcSh < _diverseTreeBuckets[d, 3].Capacity) _diverseTreeBuckets[d, 3].Staging[dcSh++] = inst;
+                        }
+                    }
+                    _diverseTreeBuckets[d, 0].Upload(dc0, dm0, ComputeTightBounds(_diverseTreeBuckets[d, 0].Staging, dc0, viewOriginOffset, drawBounds, 12f), dCast, true);
+                    _diverseTreeBuckets[d, 1].Upload(dc1, dm1, ComputeTightBounds(_diverseTreeBuckets[d, 1].Staging, dc1, viewOriginOffset, drawBounds, 12f), dCast, true);
+                    _diverseTreeBuckets[d, 2].Upload(dc2, dm2, ComputeTightBounds(_diverseTreeBuckets[d, 2].Staging, dc2, viewOriginOffset, drawBounds, 12f), ShadowCastingMode.Off, true);
+                    if (dHasShProxy) _diverseTreeBuckets[d, 3].Upload(dcSh, dmSh, ComputeTightBounds(_diverseTreeBuckets[d, 3].Staging, dcSh, viewOriginOffset, drawBounds, 12f), ShadowCastingMode.ShadowsOnly, false);
+                    else _diverseTreeBuckets[d, 3].ActiveCount = 0;
+                }
+                LastDiverseTreeCount = diverseTotal;
             }
-            LastDiverseTreeCount = diverseTotal;
 
-            // 1.6. 多态灌木与悬垂藤蔓（槽位 19..21）
-            int shrubTotal = 0;
-            shrubTotal += UploadSimpleBucket(_shrubBuckets[0], _ecoPack?.ShrubLush, sharedTreeMat, drawBounds, ShadowCastingMode.On, true, 19, 1024);
-            shrubTotal += UploadSimpleBucket(_shrubBuckets[1], _ecoPack?.ShrubDry, sharedTreeMat, drawBounds, ShadowCastingMode.Off, true, 20, 1024);
-            LastShrubCount = shrubTotal;
-            LastVineCount = UploadSimpleBucket(_vineBucket, _ecoPack?.VineHanging, sharedTreeMat, drawBounds, ShadowCastingMode.Off, true, 21, 1024);
-
-            // 2. 老林倒木 / 枯立木 / 残桩（复用 env_earth_foliage_atlas Q2 树皮条，未单独配材质时安全回退 SharedTreeMaterial）
-            Material deadMat = (_ecoPack != null && _ecoPack.DeadwoodMaterial != null)
-                ? _ecoPack.DeadwoodMaterial
-                : ResolveTreeMaterial();
-            int deadTotal = 0;
-            deadTotal += UploadSimpleBucket(_deadwoodBuckets[0], _ecoPack?.DeadSnagMesh, deadMat, drawBounds, ShadowCastingMode.On, true, 4, 512);
-            deadTotal += UploadSimpleBucket(_deadwoodBuckets[1], _ecoPack?.FallenNurseLogMesh, deadMat, drawBounds, ShadowCastingMode.On, true, 5, 512);
-            deadTotal += UploadSimpleBucket(_deadwoodBuckets[2], _ecoPack?.StumpMesh, deadMat, drawBounds, ShadowCastingMode.Off, true, 6, 512);
-            LastDeadwoodCount = deadTotal;
-
-            // 3. 4 件内凹悬挑裸根断层 3D 模块（仅在 EcoPack 挂载真实内凹模块时投放，绝不回退旧绿海绵！）
-            Material cutbankMat = _ecoPack != null ? _ecoPack.CutbankMaterial : null;
-            int cbTotal = 0;
-            cbTotal += UploadSimpleBucket(_cutbankBuckets[0], _ecoPack?.CutbankStraight6mMesh, cutbankMat, drawBounds, ShadowCastingMode.On, true, 7, 1024);
-            cbTotal += UploadSimpleBucket(_cutbankBuckets[1], _ecoPack?.CutbankCurveOut6mMesh, cutbankMat, drawBounds, ShadowCastingMode.On, true, 8, 1024);
-            cbTotal += UploadSimpleBucket(_cutbankBuckets[2], _ecoPack?.CutbankEnd3mMesh, cutbankMat, drawBounds, ShadowCastingMode.On, true, 9, 1024);
-            cbTotal += UploadSimpleBucket(_cutbankBuckets[3], _ecoPack?.CutbankSlumpFanMesh, cutbankMat, drawBounds, ShadowCastingMode.On, true, 10, 1024);
-            LastCutbankCount = cbTotal;
-
-            // 4. 4 件重力碎石与分级鹅卵石簇（严格关闭 CastShadow 保 120+ FPS）
             Material rockMat = ResolveRockPropMaterial();
-            int screeTotal = 0;
-            screeTotal += UploadSimpleBucket(_rockClusterBuckets[0], _ecoPack?.ScreeClusterAMesh, rockMat, drawBounds, ShadowCastingMode.Off, true, 11, 2048);
-            screeTotal += UploadSimpleBucket(_rockClusterBuckets[1], _ecoPack?.ScreeClusterBMesh, rockMat, drawBounds, ShadowCastingMode.Off, true, 12, 2048);
-            LastScreeCount = screeTotal;
+            if (hideMinorProps)
+            {
+                for (int i = 0; i < 2; i++) _shrubBuckets[i].ActiveCount = 0;
+                _vineBucket.ActiveCount = 0;
+                for (int i = 0; i < 3; i++) _deadwoodBuckets[i].ActiveCount = 0;
+                for (int i = 0; i < 4; i++) _cutbankBuckets[i].ActiveCount = 0;
+                for (int i = 0; i < 4; i++) _rockClusterBuckets[i].ActiveCount = 0;
+                for (int i = 0; i < 4; i++) _storyBuckets[i].ActiveCount = 0;
+                LastShrubCount = 0;
+                LastVineCount = 0;
+                LastDeadwoodCount = 0;
+                LastCutbankCount = 0;
+                LastScreeCount = 0;
+                LastCobbleCount = 0;
+                LastStoryPropCount = 0;
+            }
+            else
+            {
+                // 1.6. 多态灌木与悬垂藤蔓（槽位 19..21；关闭小灌木阴影降耗）
+                int shrubTotal = 0;
+                shrubTotal += UploadSimpleBucket(_shrubBuckets[0], _ecoPack?.ShrubLush, sharedTreeMat, viewOriginOffset, drawBounds, ShadowCastingMode.Off, true, 19, 1024);
+                shrubTotal += UploadSimpleBucket(_shrubBuckets[1], _ecoPack?.ShrubDry, sharedTreeMat, viewOriginOffset, drawBounds, ShadowCastingMode.Off, true, 20, 1024);
+                LastShrubCount = shrubTotal;
+                LastVineCount = UploadSimpleBucket(_vineBucket, _ecoPack?.VineHanging, sharedTreeMat, viewOriginOffset, drawBounds, ShadowCastingMode.Off, true, 21, 1024);
 
-            int cobbleTotal = 0;
-            cobbleTotal += UploadSimpleBucket(_rockClusterBuckets[2], _ecoPack?.CobbleClusterCoarseMesh, rockMat, drawBounds, ShadowCastingMode.Off, true, 13, 2048);
-            cobbleTotal += UploadSimpleBucket(_rockClusterBuckets[3], _ecoPack?.CobbleClusterFineMesh, rockMat, drawBounds, ShadowCastingMode.Off, true, 14, 2048);
-            LastCobbleCount = cobbleTotal;
+                // 2. 老林倒木 / 枯立木 / 残桩（关闭阴影投射降耗）
+                Material deadMat = (_ecoPack != null && _ecoPack.DeadwoodMaterial != null)
+                    ? _ecoPack.DeadwoodMaterial
+                    : ResolveTreeMaterial();
+                int deadTotal = 0;
+                deadTotal += UploadSimpleBucket(_deadwoodBuckets[0], _ecoPack?.DeadSnagMesh, deadMat, viewOriginOffset, drawBounds, ShadowCastingMode.Off, true, 4, 512);
+                deadTotal += UploadSimpleBucket(_deadwoodBuckets[1], _ecoPack?.FallenNurseLogMesh, deadMat, viewOriginOffset, drawBounds, ShadowCastingMode.Off, true, 5, 512);
+                deadTotal += UploadSimpleBucket(_deadwoodBuckets[2], _ecoPack?.StumpMesh, deadMat, viewOriginOffset, drawBounds, ShadowCastingMode.Off, true, 6, 512);
+                LastDeadwoodCount = deadTotal;
 
-            // 5. 场景内多态复合山体岩群套件（3 旧槽 22..24 + 5 新增槽 39..43，缺省安全降级到 RidgeSpur/PeakA，开启真实阴影投射）
+                // 3. 4 件内凹悬挑裸根断层 3D 模块（关闭阴影投射降耗）
+                Material cutbankMat = _ecoPack != null ? _ecoPack.CutbankMaterial : null;
+                int cbTotal = 0;
+                cbTotal += UploadSimpleBucket(_cutbankBuckets[0], _ecoPack?.CutbankStraight6mMesh, cutbankMat, viewOriginOffset, drawBounds, ShadowCastingMode.Off, true, 7, 1024);
+                cbTotal += UploadSimpleBucket(_cutbankBuckets[1], _ecoPack?.CutbankCurveOut6mMesh, cutbankMat, viewOriginOffset, drawBounds, ShadowCastingMode.Off, true, 8, 1024);
+                cbTotal += UploadSimpleBucket(_cutbankBuckets[2], _ecoPack?.CutbankEnd3mMesh, cutbankMat, viewOriginOffset, drawBounds, ShadowCastingMode.Off, true, 9, 1024);
+                cbTotal += UploadSimpleBucket(_cutbankBuckets[3], _ecoPack?.CutbankSlumpFanMesh, cutbankMat, viewOriginOffset, drawBounds, ShadowCastingMode.Off, true, 10, 1024);
+                LastCutbankCount = cbTotal;
+
+                // 4. 4 件重力碎石与分级鹅卵石簇（严格关闭 CastShadow 保 120+ FPS）
+                int screeTotal = 0;
+                screeTotal += UploadSimpleBucket(_rockClusterBuckets[0], _ecoPack?.ScreeClusterAMesh, rockMat, viewOriginOffset, drawBounds, ShadowCastingMode.Off, true, 11, 2048);
+                screeTotal += UploadSimpleBucket(_rockClusterBuckets[1], _ecoPack?.ScreeClusterBMesh, rockMat, viewOriginOffset, drawBounds, ShadowCastingMode.Off, true, 12, 2048);
+                LastScreeCount = screeTotal;
+
+                int cobbleTotal = 0;
+                cobbleTotal += UploadSimpleBucket(_rockClusterBuckets[2], _ecoPack?.CobbleClusterCoarseMesh, rockMat, viewOriginOffset, drawBounds, ShadowCastingMode.Off, true, 13, 2048);
+                cobbleTotal += UploadSimpleBucket(_rockClusterBuckets[3], _ecoPack?.CobbleClusterFineMesh, rockMat, viewOriginOffset, drawBounds, ShadowCastingMode.Off, true, 14, 2048);
+                LastCobbleCount = cobbleTotal;
+
+                // 6. ECO-R19 路弯/桥头/坡缘故事引导点缀（槽位 25..28；关闭阴影投射降耗）
+                Material storyMat = (_ecoPack != null && _ecoPack.SharedStoryPropMaterial != null)
+                    ? _ecoPack.SharedStoryPropMaterial
+                    : (_artPack != null ? _artPack.PropIndirectMaterial : rockMat);
+                int storyTotal = 0;
+                storyTotal += UploadSimpleBucket(_storyBuckets[0], _ecoPack?.StoryWoodFenceMesh, storyMat, viewOriginOffset, drawBounds, ShadowCastingMode.Off, true, 25, 256);
+                storyTotal += UploadSimpleBucket(_storyBuckets[1], _ecoPack?.StoryStoneWallMesh, storyMat, viewOriginOffset, drawBounds, ShadowCastingMode.Off, true, 26, 256);
+                storyTotal += UploadSimpleBucket(_storyBuckets[2], _ecoPack?.StorySignpostMesh, storyMat, viewOriginOffset, drawBounds, ShadowCastingMode.Off, true, 27, 256);
+                storyTotal += UploadSimpleBucket(_storyBuckets[3], _ecoPack?.StoryBridgeBollardMesh, storyMat, viewOriginOffset, drawBounds, ShadowCastingMode.Off, true, 28, 256);
+                LastStoryPropCount = storyTotal;
+            }
+
+            // 5. 场景内多态复合山体岩群套件（3 旧槽 22..24 + 5 新增槽 39..43）
             Mesh cragFallback = _ecoPack?.CragRidgeSpur ?? _ecoPack?.CragPeakA;
             int cragTotal = 0;
-            cragTotal += UploadSimpleBucket(_cragBuckets[0], _ecoPack?.CragPeakA ?? cragFallback, rockMat, drawBounds, ShadowCastingMode.On, true, 22, 256);
-            cragTotal += UploadSimpleBucket(_cragBuckets[1], _ecoPack?.CragPeakB ?? cragFallback, rockMat, drawBounds, ShadowCastingMode.On, true, 23, 256);
-            cragTotal += UploadSimpleBucket(_cragBuckets[2], _ecoPack?.CragRidgeSpur ?? cragFallback, rockMat, drawBounds, ShadowCastingMode.On, true, 24, 384);
-            cragTotal += UploadSimpleBucket(_cragBuckets[3], _ecoPack?.CragSteppedTerrace ?? cragFallback, rockMat, drawBounds, ShadowCastingMode.On, true, 39, 384);
-            cragTotal += UploadSimpleBucket(_cragBuckets[4], _ecoPack?.CragTiltedSlab ?? cragFallback, rockMat, drawBounds, ShadowCastingMode.On, true, 40, 384);
-            cragTotal += UploadSimpleBucket(_cragBuckets[5], _ecoPack?.CragTwinSpire ?? cragFallback, rockMat, drawBounds, ShadowCastingMode.On, true, 41, 384);
-            cragTotal += UploadSimpleBucket(_cragBuckets[6], _ecoPack?.CragErodedPillar ?? cragFallback, rockMat, drawBounds, ShadowCastingMode.On, true, 42, 384);
-            cragTotal += UploadSimpleBucket(_cragBuckets[7], _ecoPack?.CragFracturedButtress ?? cragFallback, rockMat, drawBounds, ShadowCastingMode.On, true, 43, 384);
+            cragTotal += UploadSimpleBucket(_cragBuckets[0], _ecoPack?.CragPeakA ?? cragFallback, rockMat, viewOriginOffset, drawBounds, ShadowCastingMode.On, true, 22, 256);
+            cragTotal += UploadSimpleBucket(_cragBuckets[1], _ecoPack?.CragPeakB ?? cragFallback, rockMat, viewOriginOffset, drawBounds, ShadowCastingMode.On, true, 23, 256);
+            cragTotal += UploadSimpleBucket(_cragBuckets[2], _ecoPack?.CragRidgeSpur ?? cragFallback, rockMat, viewOriginOffset, drawBounds, ShadowCastingMode.On, true, 24, 384);
+            cragTotal += UploadSimpleBucket(_cragBuckets[3], _ecoPack?.CragSteppedTerrace ?? cragFallback, rockMat, viewOriginOffset, drawBounds, ShadowCastingMode.On, true, 39, 384);
+            cragTotal += UploadSimpleBucket(_cragBuckets[4], _ecoPack?.CragTiltedSlab ?? cragFallback, rockMat, viewOriginOffset, drawBounds, ShadowCastingMode.On, true, 40, 384);
+            cragTotal += UploadSimpleBucket(_cragBuckets[5], _ecoPack?.CragTwinSpire ?? cragFallback, rockMat, viewOriginOffset, drawBounds, ShadowCastingMode.On, true, 41, 384);
+            cragTotal += UploadSimpleBucket(_cragBuckets[6], _ecoPack?.CragErodedPillar ?? cragFallback, rockMat, viewOriginOffset, drawBounds, ShadowCastingMode.On, true, 42, 384);
+            cragTotal += UploadSimpleBucket(_cragBuckets[7], _ecoPack?.CragFracturedButtress ?? cragFallback, rockMat, viewOriginOffset, drawBounds, ShadowCastingMode.On, true, 43, 384);
             LastCragCount = cragTotal;
-
-            // 6. ECO-R19 路弯/桥头/坡缘故事引导点缀（槽位 25..28）
-            Material storyMat = (_ecoPack != null && _ecoPack.SharedStoryPropMaterial != null)
-                ? _ecoPack.SharedStoryPropMaterial
-                : (_artPack != null ? _artPack.PropIndirectMaterial : rockMat);
-            int storyTotal = 0;
-            storyTotal += UploadSimpleBucket(_storyBuckets[0], _ecoPack?.StoryWoodFenceMesh, storyMat, drawBounds, ShadowCastingMode.On, true, 25, 256);
-            storyTotal += UploadSimpleBucket(_storyBuckets[1], _ecoPack?.StoryStoneWallMesh, storyMat, drawBounds, ShadowCastingMode.On, true, 26, 256);
-            storyTotal += UploadSimpleBucket(_storyBuckets[2], _ecoPack?.StorySignpostMesh, storyMat, drawBounds, ShadowCastingMode.On, true, 27, 256);
-            storyTotal += UploadSimpleBucket(_storyBuckets[3], _ecoPack?.StoryBridgeBollardMesh, storyMat, drawBounds, ShadowCastingMode.On, true, 28, 256);
-            LastStoryPropCount = storyTotal;
 
             // 7. 10 专属生态结构套件（槽位 29..38，走 RenderMeshIndirect + PlanetPropIndirectV6，0 MPB，缺省回退既有岩/高架桥）
             EnsureBiomeKitMeshesLoaded();
             for (int bi = 0; bi < 10; bi++)
             {
-                ShadowCastingMode shMode = (bi == 1 || bi == 3) ? ShadowCastingMode.Off : ShadowCastingMode.On; // 石英/冰棱关阴影防噪点，大结构开真实长阴影
+                ShadowCastingMode shMode = (bi == 1 || bi == 3) ? ShadowCastingMode.Off : ShadowCastingMode.On;
                 int hardCap = (bi == 4 || bi == 7) ? 128 : 1024;
-                UploadSimpleBucket(_biomeKitBuckets[bi], _biomeKitMeshes[bi], rockMat, drawBounds, shMode, true, 29 + bi, hardCap);
+                UploadSimpleBucket(_biomeKitBuckets[bi], _biomeKitMeshes[bi], rockMat, viewOriginOffset, drawBounds, shMode, true, 29 + bi, hardCap);
             }
+        }
+
+        private static Bounds ComputeTightBounds(TerrainPropInstance[] src, int count, Vector3 viewOriginOffset, Bounds fallback, float pad)
+        {
+            if (src == null || count <= 0) return fallback;
+            float minX = float.MaxValue, minY = float.MaxValue, minZ = float.MaxValue;
+            float maxX = float.MinValue, maxY = float.MinValue, maxZ = float.MinValue;
+            for (int i = 0; i < count; i++)
+            {
+                var p = src[i].PositionWS;
+                if (p.x < minX) minX = p.x;
+                if (p.y < minY) minY = p.y;
+                if (p.z < minZ) minZ = p.z;
+                if (p.x > maxX) maxX = p.x;
+                if (p.y > maxY) maxY = p.y;
+                if (p.z > maxZ) maxZ = p.z;
+            }
+            var b = new Bounds();
+            b.SetMinMax(
+                new Vector3(minX + viewOriginOffset.x - pad, minY + viewOriginOffset.y - pad, minZ + viewOriginOffset.z - pad),
+                new Vector3(maxX + viewOriginOffset.x + pad, maxY + viewOriginOffset.y + pad * 2f, maxZ + viewOriginOffset.z + pad));
+            return b;
         }
 
         private void EnsureBiomeKitMeshesLoaded()
@@ -662,6 +917,7 @@ namespace GameLogic.Terrain
             IndirectBucket bucket,
             Mesh mesh,
             Material mat,
+            Vector3 viewOriginOffset,
             Bounds drawBounds,
             ShadowCastingMode shadowMode,
             bool receiveShadows,
@@ -695,7 +951,7 @@ namespace GameLogic.Terrain
                 Array.Copy(src, 0, bucket.Staging, cursor, toCopy);
                 cursor += toCopy;
             }
-            bucket.Upload(cursor, mesh, drawBounds, shadowMode, receiveShadows);
+            bucket.Upload(cursor, mesh, ComputeTightBounds(bucket.Staging, cursor, viewOriginOffset, drawBounds, 10f), shadowMode, receiveShadows);
             return cursor;
         }
 
@@ -765,6 +1021,13 @@ namespace GameLogic.Terrain
             for (int i = 0; i < 8; i++) _cragBuckets[i]?.Dispose();
             for (int i = 0; i < 4; i++) _storyBuckets[i]?.Dispose();
             for (int i = 0; i < 10; i++) _biomeKitBuckets[i]?.Dispose();
+            _treeImpostorBucket?.Dispose();
+            if (_treeImpostorMesh != null)
+            {
+                if (Application.isPlaying) UnityEngine.Object.Destroy(_treeImpostorMesh);
+                else UnityEngine.Object.DestroyImmediate(_treeImpostorMesh);
+                _treeImpostorMesh = null;
+            }
         }
     }
 }
