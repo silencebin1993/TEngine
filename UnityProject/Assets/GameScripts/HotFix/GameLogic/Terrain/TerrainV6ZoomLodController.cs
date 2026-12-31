@@ -34,13 +34,13 @@ namespace GameLogic.Terrain
         private const float RefFovDeg = 40f;
         private static readonly float RefHalfFovTan = Mathf.Tan(RefFovDeg * 0.5f * Mathf.Deg2Rad);
 
-        // 30 帧滑动平均油门阀常量
+        // 30 帧滑动平均油门阀常量（仅在低于 50 FPS 时轻度介入，高于 69 FPS 即恢复，绝不在 80+ FPS 流畅期误杀草海！）
         private const int FrameRingSize = 30;
-        private const float HighLoadMs = 12f;
-        private const float LowLoadMs = 8f;
-        private const float LowLoadRecoverDelaySec = 5f;
-        private const float BudgetMinScale = 0.65f;
-        private const float BudgetTargetThrottle = 0.75f;
+        private const float HighLoadMs = 20.0f;
+        private const float LowLoadMs = 14.5f;
+        private const float LowLoadRecoverDelaySec = 3.0f;
+        private const float BudgetMinScale = 0.72f;
+        private const float BudgetTargetThrottle = 0.85f;
 
         private static readonly int PropZoomPixelFootprint = Shader.PropertyToID("_TerrainZoomPixelFootprint");
         private static readonly int PropZoomAltitudeAgl = Shader.PropertyToID("_TerrainZoomAltitudeAGL");
@@ -260,9 +260,9 @@ namespace GameLogic.Terrain
             // 5. 30 帧滑动平均自适应帧率油门阀
             UpdateAdaptiveBudget(deltaTime);
 
-            // 6. 组装零 GC 快照（与 #26 契约逐字段一致）
-            float grassFadeT = SmoothStep01(42f, 72f, effectiveAgl);
-            float grassDensityScale = effectiveAgl >= 72f ? 0f : (1f - grassFadeT);
+            // 6. 组装零 GC 快照（50~78m 平滑淡出，保证 45m 常规俯视主视角 100% 满密绒毯草海，绝不提前稀疏露地）
+            float grassFadeT = SmoothStep01(50f, 78f, effectiveAgl);
+            float grassDensityScale = effectiveAgl >= 78f ? 0f : (1f - grassFadeT);
             int waterTier = tier == 0 ? 0 : ((tier == 1 && effectiveAgl < 65f) ? 1 : 2);
             float shadowDist = tier == 0 ? 100f : (tier == 1 ? 135f : 0f);
             int lod0Cheb = tier == 0 ? 2 : (tier == 1 ? 1 : 0);
@@ -285,7 +285,7 @@ namespace GameLogic.Terrain
                 QuadC2 = _cachedC2,
                 QuadC3 = _cachedC3,
                 GrassDensityScale = grassDensityScale,
-                GrassDisabled = effectiveAgl >= 72f,
+                GrassDisabled = effectiveAgl >= 78f,
                 AquaticDisabled = effectiveAgl >= 60f,
                 TrampleSuspended = effectiveAgl >= 55f,
                 WaterComputeTier = waterTier,

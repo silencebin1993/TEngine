@@ -297,8 +297,8 @@ namespace GameLogic.Terrain
                     }
                 }
 
-                // A 通道存 (0.68*R + 0.32*B) 的周期平滑脊/缝曲率（峰>0.5、谷<0.5，供顶点风梳流场零有限差分直采）
-                const int step = 4;
+                // A 通道改为低频周期矢量流场真实散度 -(dFx/dx + dFz/dz)，消灭 8px 高频泡状碎斑，还原舒展大片风梳丝带！
+                const int step = 8;
                 for (int y = 0; y < size; y++)
                 {
                     int row = y * size;
@@ -309,13 +309,20 @@ namespace GameLogic.Terrain
                         int xR = (x + step) & (size - 1);
                         int xL = (x - step + size) & (size - 1);
                         int idx = row + x;
-                        float fC = rBuf[idx] * 0.68f + bBuf[idx] * 0.32f;
-                        float fL = rBuf[row + xL] * 0.68f + bBuf[row + xL] * 0.32f;
-                        float fR = rBuf[row + xR] * 0.68f + bBuf[row + xR] * 0.32f;
-                        float fD = rBuf[rowD + x] * 0.68f + bBuf[rowD + x] * 0.32f;
-                        float fU = rBuf[rowU + x] * 0.68f + bBuf[rowU + x] * 0.32f;
-                        float lap = -(fL + fR + fD + fU - 4.0f * fC);
-                        float ridge = Mathf.Clamp(lap * 2.6f, -1.0f, 1.0f) * 0.5f + 0.5f;
+
+                        float fL = EvalLowFreqFlowScalar(rBuf, bBuf, row + xL, xL, y, size, step);
+                        float fR = EvalLowFreqFlowScalar(rBuf, bBuf, row + xR, xR, y, size, step);
+                        float fD = EvalLowFreqFlowScalar(rBuf, bBuf, rowD + x, x, (y - step + size) & (size - 1), size, step);
+                        float fU = EvalLowFreqFlowScalar(rBuf, bBuf, rowU + x, x, (y + step) & (size - 1), size, step);
+
+                        float angL = (fL * 2f - 1f) * 1.0123f;
+                        float angR = (fR * 2f - 1f) * 1.0123f;
+                        float angD = (fD * 2f - 1f) * 1.0123f;
+                        float angU = (fU * 2f - 1f) * 1.0123f;
+
+                        float conv = -((Mathf.Cos(angR) - Mathf.Cos(angL)) + (Mathf.Sin(angU) - Mathf.Sin(angD))) * 3.1f;
+                        float satConv = Mathf.Clamp(conv / (1.0f + Mathf.Abs(conv) * 0.28f), -1.0f, 1.0f);
+                        float ridge = satConv * 0.5f + 0.5f;
                         pixels[idx] = new Color32(
                             (byte)Mathf.Clamp(Mathf.RoundToInt(rBuf[idx] * 255f), 0, 255),
                             (byte)Mathf.Clamp(Mathf.RoundToInt(gBuf[idx] * 255f), 0, 255),
@@ -343,6 +350,18 @@ namespace GameLogic.Terrain
                 else UnityEngine.Object.DestroyImmediate(_sharedWindNoiseTex);
                 _sharedWindNoiseTex = null;
             }
+        }
+
+        private static float EvalLowFreqFlowScalar(float[] rBuf, float[] bBuf, int idx, int x, int y, int size, int step)
+        {
+            int mask = size - 1;
+            int rU = ((y + step) & mask) * size;
+            int rD = ((y - step + size) & mask) * size;
+            int rC = y * size;
+            int xL = (x - step + size) & mask;
+            int xR = (x + step) & mask;
+            float bLow = 0.2f * (bBuf[idx] + bBuf[rU + x] + bBuf[rD + x] + bBuf[rC + xL] + bBuf[rC + xR]);
+            return rBuf[idx] * 0.72f + bLow * 0.28f;
         }
 
         private static float PeriodicCellHash(int x, int y, int period, int seed)
@@ -595,11 +614,11 @@ namespace GameLogic.Terrain
                     else if (distXZ <= r1) ringTier = 1;
                     else ringTier = 2;
 
-                    // 按高度缩放密度提前降档 Ring0 → LOD1 / LOD2；无 ZoomBus 时保留正交中距降档
+                    // 按高度缩放密度平滑降档（避开 0.45..1.0 期间将 Ring0 整片踢成低密 Ring1 造成的断崖秃草）
                     if (hasZoom)
                     {
-                        if (effDensity < 0.42f) ringTier = 2;
-                        else if (effDensity < 0.72f && ringTier == 0) ringTier = 1;
+                        if (effDensity < 0.22f) ringTier = 2;
+                        else if (effDensity < 0.45f && ringTier == 0) ringTier = 1;
                     }
                     else if (useOrthoBox && cam.orthographicSize > 24f && ringTier == 0)
                     {
@@ -711,15 +730,17 @@ namespace GameLogic.Terrain
 
             Bounds drawBounds = new Bounds(worldCenter, new Vector3(boundsRadius * 2f, 96f, boundsRadius * 2f));
             for (int i = 0; i < BucketCount; i++) _bucketCounts[i] = 0;
-            bool skipHetero = effDensity < 0.42f;
+            bool skipHetero = effDensity < 0.32f;
             float dScale = Mathf.Clamp01(effDensity);
+            // 当高度淡出进入 Ring1 替补区间（0.22..0.45）时，按区间内连续比例过渡，防止“降环 + 前缀截断”双重叠乘断崖
+            float meadowTierScale = dScale >= 0.995f ? 1f : (dScale < 0.45f && dScale >= 0.22f ? Mathf.Clamp01(dScale / 0.45f) : dScale);
 
             for (int i = 0; i < _visibleTiles.Count; i++)
             {
                 CachedTile t = _visibleTiles[i];
                 int meadowBucket = t.RingTier == 0 ? 0 : (t.RingTier == 1 ? 1 : 2);
                 int mLen = t.Counts[0];
-                _bucketCounts[meadowBucket] += dScale >= 0.995f ? mLen : Mathf.RoundToInt(mLen * dScale);
+                _bucketCounts[meadowBucket] += meadowTierScale >= 0.995f ? mLen : Mathf.RoundToInt(mLen * meadowTierScale);
                 if (!skipHetero)
                 {
                     _bucketCounts[3] += dScale >= 0.995f ? t.Counts[1] : Mathf.RoundToInt(t.Counts[1] * dScale);
@@ -765,7 +786,8 @@ namespace GameLogic.Terrain
                     }
                     if (len <= 0) continue;
                     // R2 黄金比例准随机序列支持前缀均匀截断，缩放密度零斑块/零游泳！
-                    int scaledLen = dScale >= 0.995f ? len : Mathf.Clamp(Mathf.RoundToInt(len * dScale), 0, len);
+                    float bucketScale = bi <= 2 ? meadowTierScale : dScale;
+                    int scaledLen = bucketScale >= 0.995f ? len : Mathf.Clamp(Mathf.RoundToInt(len * bucketScale), 0, len);
                     if (scaledLen <= 0) continue;
                     int toCopy = Mathf.Min(scaledLen, cap - cursor);
                     Array.Copy(src, 0, dst, cursor, toCopy);

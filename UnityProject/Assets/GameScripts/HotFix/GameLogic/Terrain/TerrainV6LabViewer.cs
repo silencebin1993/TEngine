@@ -580,8 +580,15 @@ namespace GameLogic.Terrain
                     uacd.renderShadows = true;
                     uacd.requiresDepthOption = CameraOverrideOption.On;
                     uacd.requiresColorOption = CameraOverrideOption.On;
-                    uacd.antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
+                    uacd.antialiasing = AntialiasingMode.TemporalAntiAliasing;
                     uacd.antialiasingQuality = AntialiasingQuality.Medium;
+                    var taa = uacd.taaSettings;
+                    taa.quality = TemporalAAQuality.Medium;
+                    taa.baseBlendFactor = 0.80f;
+                    taa.jitterScale = 1.0f;
+                    taa.varianceClampScale = 0.90f;
+                    taa.contrastAdaptiveSharpening = 0.0f;
+                    uacd.taaSettings = taa;
                 }
             }
 
