@@ -95,8 +95,15 @@ namespace GameLogic.Campaign.WorldSim
 
         // GenV6 正式战役 3D URP 独立渲染器挂载（受 TerrainV6CampaignBridge.EnableGenV6VisualInCampaign 控制）
         private static GameObject _genV6Root;
+        private static GameObject _genV6OrbitRoot;
         private static GameLogic.Terrain.TerrainV6WorldPresenter _genV6Presenter;
         private static GameLogic.Terrain.TerrainV6ZoomLodController _genV6ZoomLod;
+        private static BinGames.TerrainVisual.GenV6.PlanetCloudVeilTransition _genV6CloudVeil;
+        private static GameLogic.Terrain.PlanetOrbitalGlobeRenderer _genV6OrbitalGlobe;
+        private static bool _genV6OrbitWhiteTide;
+        private static Camera _genV6OrbitFarClipCam;
+        private static float _genV6OrbitSavedFarClip;
+        private static bool _genV6OrbitHasSavedFarClip;
         private static GameLogic.Terrain.TerrainV6CameraGrassStreamer _genV6GrassStreamer;
         private static GameLogic.Terrain.TerrainV6EcoPropStreamer _genV6EcoPropStreamer;
         private static BinGames.TerrainVisual.GenV6.PlanetEcoPackV6 _earthEcoPack;
@@ -210,6 +217,10 @@ namespace GameLogic.Campaign.WorldSim
                 }
                 BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.ExternalSuspended = true;
                 BinGames.TerrainVisual.GenV6.TerrainGrassTrampleSystem.ExternalSuspended = true;
+                if (_genV6OrbitRoot != null && _genV6OrbitRoot.activeSelf)
+                {
+                    _genV6OrbitRoot.SetActive(false);
+                }
                 if (_genV6Root != null && _genV6Root.activeSelf)
                 {
                     _genV6Root.SetActive(false);
@@ -220,13 +231,21 @@ namespace GameLogic.Campaign.WorldSim
                 }
                 return;
             }
+            bool inOrbitNow = _genV6CloudVeil != null && _genV6CloudVeil.IsInOrbitSpace;
             if (_suspendedForStrategicMap)
             {
                 _suspendedForStrategicMap = false;
-                BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.ExternalSuspended = false;
-                BinGames.TerrainVisual.GenV6.TerrainGrassTrampleSystem.ExternalSuspended = false;
-                _genV6Presenter?.SetFarRingStrategicMapHidden(false);
-                _ambientDust?.SetVisible(true);
+                if (!inOrbitNow)
+                {
+                    BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.ExternalSuspended = false;
+                    BinGames.TerrainVisual.GenV6.TerrainGrassTrampleSystem.ExternalSuspended = false;
+                    _genV6Presenter?.SetFarRingStrategicMapHidden(false);
+                    _ambientDust?.SetVisible(true);
+                }
+                if (_genV6OrbitRoot != null && !_genV6OrbitRoot.activeSelf)
+                {
+                    _genV6OrbitRoot.SetActive(true);
+                }
             }
 
             if (GameLogic.Terrain.TerrainV6CampaignBridge.EnableGenV6VisualInCampaign)
@@ -235,7 +254,7 @@ namespace GameLogic.Campaign.WorldSim
                 {
                     _terrainRoot.SetActive(false);
                 }
-                if (_genV6Root != null && !_genV6Root.activeSelf)
+                if (!inOrbitNow && _genV6Root != null && !_genV6Root.activeSelf)
                 {
                     _genV6Root.SetActive(true);
                 }
@@ -1574,6 +1593,21 @@ namespace GameLogic.Campaign.WorldSim
                 GameModule.Resource.UnloadAsset(_earthWaterProfile);
                 _earthWaterProfile = null;
             }
+            if (_genV6CloudVeil != null)
+            {
+                _genV6CloudVeil.OnOpaqueCloudSwitch -= HandleCampaignCloudSwitch;
+                _genV6CloudVeil.OnDescentPrewarmRequested -= HandleCampaignDescentPrewarm;
+                _genV6CloudVeil.Dispose();
+                _genV6CloudVeil = null;
+            }
+            _genV6OrbitalGlobe?.Dispose();
+            _genV6OrbitalGlobe = null;
+            if (_genV6OrbitRoot != null)
+            {
+                UnityObjects.Release(_genV6OrbitRoot);
+                _genV6OrbitRoot = null;
+            }
+            RestoreCampaignOrbitFarClip();
             _genV6ZoomLod?.Dispose();
             _genV6ZoomLod = null;
             BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.ExternalSuspended = false;
@@ -1714,6 +1748,9 @@ namespace GameLogic.Campaign.WorldSim
                 _genV6EcoPropStreamer = null;
                 _ecologyExtensionsConfigured = false;
                 _genV6Presenter?.Dispose();
+                _genV6CloudVeil?.ResetToGround();
+                _genV6OrbitalGlobe?.SetVisible(false);
+                RestoreCampaignOrbitFarClip();
                 var ctx = GameLogic.Terrain.TerrainV6CampaignBridge.GetOrCreateCampaignContext(state);
                 _genV6Presenter = new GameLogic.Terrain.TerrainV6WorldPresenter(ctx, _genV6Root.transform);
                 _genV6Seed = seed;
@@ -1751,6 +1788,69 @@ namespace GameLogic.Campaign.WorldSim
                 viewOrigin,
                 isTeleport: !Application.isPlaying,
                 applyCameraOverrides: false);
+
+            _genV6OrbitWhiteTide = whiteTideRevealed;
+            if (_root != null && _genV6OrbitRoot == null)
+            {
+                _genV6OrbitRoot = new GameObject("TerrainV6_CampaignOrbitRoot")
+                {
+                    hideFlags = HideFlags.DontSave,
+                };
+                _genV6OrbitRoot.transform.SetParent(_root.transform, false);
+            }
+            if (_genV6OrbitRoot != null && _genV6CloudVeil == null)
+            {
+                _genV6CloudVeil = new BinGames.TerrainVisual.GenV6.PlanetCloudVeilTransition(_genV6OrbitRoot.transform);
+                _genV6CloudVeil.OnOpaqueCloudSwitch += HandleCampaignCloudSwitch;
+                _genV6CloudVeil.OnDescentPrewarmRequested += HandleCampaignDescentPrewarm;
+            }
+            if (_genV6OrbitRoot != null && _genV6OrbitalGlobe == null)
+            {
+                _genV6OrbitalGlobe = new GameLogic.Terrain.PlanetOrbitalGlobeRenderer(_genV6OrbitRoot.transform);
+            }
+            float dayFactor = Mathf.Clamp01(GameLogic.View.DayNightLighting.Brightness);
+            if (_genV6CloudVeil != null && zoomSnap.IsValid)
+            {
+                _genV6CloudVeil.UpdateForAltitude(zoomSnap.AltitudeAGL, focusWorld, activeCam, dayFactor, Time.unscaledDeltaTime);
+            }
+            if (_genV6CloudVeil != null && _genV6CloudVeil.IsInOrbitSpace)
+            {
+                _genV6Presenter.SetGroundWorldVisible(false);
+                if (_genV6Root != null && _genV6Root.activeSelf)
+                {
+                    _genV6Root.SetActive(false);
+                }
+                _ambientDust?.SetVisible(false);
+                BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.ExternalSuspended = true;
+                BinGames.TerrainVisual.GenV6.TerrainGrassTrampleSystem.ExternalSuspended = true;
+                if (activeCam != null)
+                {
+                    float wantFar = Mathf.Max(1250f, zoomSnap.AltitudeAGL + (_genV6OrbitalGlobe != null ? _genV6OrbitalGlobe.GlobeRadius : 420f) * 3f + 500f);
+                    if (!_genV6OrbitHasSavedFarClip || _genV6OrbitFarClipCam != activeCam)
+                    {
+                        RestoreCampaignOrbitFarClip();
+                        _genV6OrbitFarClipCam = activeCam;
+                        _genV6OrbitSavedFarClip = activeCam.farClipPlane;
+                        _genV6OrbitHasSavedFarClip = true;
+                    }
+                    if (activeCam.farClipPlane < wantFar)
+                    {
+                        activeCam.farClipPlane = wantFar;
+                    }
+                }
+                _genV6OrbitalGlobe?.EnsureBaked(_genV6Presenter.Context.Source.Plan, whiteTideRevealed);
+                _genV6OrbitalGlobe?.SetVisible(true);
+                _genV6OrbitalGlobe?.UpdateOrbitalView(activeCam, focusWorld + viewOrigin, dayFactor, Time.unscaledDeltaTime);
+                if (activeCam != null)
+                {
+                    _genV6ZoomLod.ApplyCameraOverrides(activeCam);
+                }
+                return;
+            }
+            if (_genV6OrbitHasSavedFarClip)
+            {
+                RestoreCampaignOrbitFarClip();
+            }
 
             _genV6Presenter.SyncCampaignWindow(
                 state,
@@ -1876,6 +1976,68 @@ namespace GameLogic.Campaign.WorldSim
             {
                 _genV6Logged = true;
                 TEngine.Log.Info($"[GenV6Terrain] Active: seed={seed}, source={sourceId}, groundShader={_genV6Presenter.Renderer.GroundShaderNameLoaded}, waterShader={_genV6Presenter.Renderer.WaterShaderNameLoaded}, activeChunks={_genV6Presenter.ActiveChunkCount}");
+            }
+        }
+
+        private static void RestoreCampaignOrbitFarClip()
+        {
+            if (_genV6OrbitHasSavedFarClip && _genV6OrbitFarClipCam != null)
+            {
+                _genV6OrbitFarClipCam.farClipPlane = _genV6OrbitSavedFarClip;
+            }
+            _genV6OrbitFarClipCam = null;
+            _genV6OrbitHasSavedFarClip = false;
+        }
+
+        private static void HandleCampaignDescentPrewarm(Vector2 landingXZ)
+        {
+            GameLogic.Terrain.TerrainV6GridSource src = _genV6Presenter?.Context?.Source;
+            if (src == null) return;
+            int cx = BinGames.Sim.TerrainGenV6.TerrainV6Math.FloorDiv(Mathf.FloorToInt(landingXZ.x), BinGames.Sim.TerrainGenV6.TerrainV6Const.ChunkSize);
+            int cy = BinGames.Sim.TerrainGenV6.TerrainV6Math.FloorDiv(Mathf.FloorToInt(landingXZ.y), BinGames.Sim.TerrainGenV6.TerrainV6Const.ChunkSize);
+            bool scheduled = false;
+            for (int dy = -1; dy <= 1; dy++)
+            {
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    if (src.TryPrefetchChunk(cx + dx, cy + dy))
+                    {
+                        scheduled = true;
+                    }
+                }
+            }
+            if (scheduled)
+            {
+                src.KickPrefetch();
+            }
+        }
+
+        private static void HandleCampaignCloudSwitch(bool toOrbit)
+        {
+            if (toOrbit)
+            {
+                _genV6Presenter?.SetGroundWorldVisible(false);
+                if (_genV6Root != null && _genV6Root.activeSelf)
+                {
+                    _genV6Root.SetActive(false);
+                }
+                _ambientDust?.SetVisible(false);
+                BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.ExternalSuspended = true;
+                BinGames.TerrainVisual.GenV6.TerrainGrassTrampleSystem.ExternalSuspended = true;
+                if (_genV6Presenter?.Context?.Source?.Plan != null)
+                {
+                    _genV6OrbitalGlobe?.EnsureBaked(_genV6Presenter.Context.Source.Plan, _genV6OrbitWhiteTide);
+                }
+                _genV6OrbitalGlobe?.SetVisible(true);
+            }
+            else
+            {
+                _genV6OrbitalGlobe?.SetVisible(false);
+                if (_genV6Root != null && !_genV6Root.activeSelf)
+                {
+                    _genV6Root.SetActive(true);
+                }
+                _genV6Presenter?.SetGroundWorldVisible(true);
             }
         }
 

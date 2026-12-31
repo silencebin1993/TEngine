@@ -46,9 +46,26 @@ namespace GameLogic.Terrain
         private PlanetRuntimeContext _context;
         private TerrainV6WorldPresenter _presenter;
         private TerrainV6ZoomLodController _zoomLod;
+        private PlanetCloudVeilTransition _cloudVeil;
+        private PlanetOrbitalGlobeRenderer _orbitalGlobe;
         private TerrainV6CameraGrassStreamer _grassStreamer;
         private TerrainV6EcoPropStreamer _ecoPropStreamer;
         private TerrainV6AmbientDust _ambientDust;
+        private bool _orbitDragActive;
+        private Vector3 _orbitMouseDownPos;
+        private Vector3 _orbitLastMousePos;
+        private bool _orbitDiveActive;
+        private float _orbitDiveElapsed;
+        private float _orbitDiveDuration = 1.6f;
+        private Vector3 _orbitDiveStartPos;
+        private Vector3 _orbitDiveEndPos;
+        private Vector3 _orbitDiveTargetFocus;
+        private Quaternion _orbitDiveStartRot = Quaternion.identity;
+        private Quaternion _orbitDiveEndRot = Quaternion.identity;
+        private bool _hasSavedCamOrbitDefaults;
+        private Color _origCamBgColor;
+        private float _origCamFarClip = 1250f;
+        private static readonly Color SpaceBgColor = new Color(0.012f, 0.020f, 0.045f, 1f);
         private GameObject _runtimeRoot;
         private GameObject _terrainRoot;
         private GameObject _baseAnchorRoot;
@@ -169,6 +186,7 @@ namespace GameLogic.Terrain
             TerrainEcologyProfile.OnTileParamsChanged -= HandleTileEcoParamsChanged;
             TerrainEcologyProfile.OnRegenerateTerrainRequested -= HandleRegenerateEcoTerrain;
             _zoomLod?.Restore();
+            RestoreCamOrbitDefaults();
         }
 
         private void HandleLiveEcoParamsChanged(TerrainEcologyProfile profile)
@@ -258,6 +276,15 @@ namespace GameLogic.Terrain
         /// </summary>
         public void FocusPreset(int presetIndex)
         {
+            _orbitDiveActive = false;
+            _orbitDragActive = false;
+            if (_cloudVeil != null && _cloudVeil.IsInOrbitSpace)
+            {
+                _cloudVeil.ResetToGround();
+                HandleOpaqueCloudSwitch(false);
+            }
+            RestoreCamOrbitDefaults();
+
             Vector3 lookAt;
             Vector3 camOffset;
             bool preserveLookAtY = false;
@@ -342,12 +369,206 @@ namespace GameLogic.Terrain
             }
         }
 
+        /// <summary>
+        /// 供自动化实测探针精确停靠指定高度（例如 430m 穿云云海与 1500m 3D 星球轨道），
+        /// 同步触发满遮原子切换并立即渲染对应状态（零需额外 Update 帧）。
+        /// </summary>
+        public void SetCameraAltitudeInstantForProbe(float agl)
+        {
+            if (!_initialized || _presenter == null || _context == null || _cam == null) return;
+            _orbitDiveActive = false;
+            _orbitDragActive = false;
+
+            float targetAgl = Mathf.Clamp(agl, 4f, 2500f);
+            float groundY = SampleGroundHeight(_currentFocusPos.x, _currentFocusPos.z);
+            _currentFocusPos.y = Mathf.Max(groundY, TerrainV6Const.DefaultWaterLevelY);
+
+            float pitchDeg = targetAgl >= 350f ? 88f : (targetAgl >= 100f ? 78f : 55f);
+            float rad = pitchDeg * Mathf.Deg2Rad;
+            float horizDist = targetAgl / Mathf.Max(0.05f, Mathf.Tan(rad));
+            Vector3 camPos = new Vector3(_currentFocusPos.x - horizDist * 0.7071f, _currentFocusPos.y + targetAgl, _currentFocusPos.z - horizDist * 0.7071f);
+            transform.position = camPos;
+            transform.LookAt(_currentFocusPos);
+            Vector3 euler = transform.eulerAngles;
+            _pitch = NormalizePitch(euler.x);
+            _yaw = euler.y;
+
+            EnsureOrbitalRig();
+            float dayFactor = GetDayFactor();
+            // 跨窗瞬移先穿过 430m/400m 满遮窗，保证原子切换事件 100% 触发
+            if (targetAgl > 560f && !_cloudVeil.IsInOrbitSpace)
+            {
+                _cloudVeil.UpdateForAltitude(430f, _currentFocusPos, _cam, dayFactor, 0.016f);
+            }
+            else if (targetAgl < 340f && _cloudVeil.IsInOrbitSpace)
+            {
+                _cloudVeil.UpdateForAltitude(580f, _currentFocusPos, _cam, dayFactor, 0.016f);
+                _cloudVeil.UpdateForAltitude(400f, _currentFocusPos, _cam, dayFactor, 0.016f);
+            }
+
+            UpdateCameraFarClipForAltitude(targetAgl);
+
+            _zoomLod ??= new TerrainV6ZoomLodController();
+            TerrainV6ZoomLodSnapshot snap = _zoomLod.UpdateForCamera(
+                _cam,
+                _currentFocusPos,
+                _currentFocusPos.y,
+                0.016f,
+                Vector3.zero,
+                isTeleport: true,
+                applyCameraOverrides: false);
+
+            _cloudVeil.UpdateForAltitude(targetAgl, _currentFocusPos, _cam, dayFactor, 0.016f);
+
+            if (_cloudVeil.IsInOrbitSpace)
+            {
+                _orbitalGlobe.EnsureBaked(_context.Source.Plan, _context.WhiteTideActivated);
+                _orbitalGlobe.SetVisible(true);
+                _orbitalGlobe.UpdateOrbitalView(_cam, _currentFocusPos, dayFactor, 0.016f);
+                _zoomLod.ApplyCameraOverrides(_cam);
+                ApplyOrbitalSpaceCameraBackdrop();
+            }
+            else
+            {
+                _presenter.SyncWindow(_currentFocusPos, ViewRadiusChunks, _timeOfDay01, 0.016f, buildAllImmediate: true, SunLight);
+                _presenter.UpdateAquaticForCamera(_cam, _currentFocusPos, buildAllImmediate: true, submitImmediate: true, layer: 0);
+                _ecoPropStreamer?.UpdateWindow(_cam, _currentFocusPos, ViewRadiusChunks, Vector3.zero, buildAllImmediate: true, submitImmediate: true);
+                _grassStreamer?.UpdateForCamera(_cam, _currentFocusPos, Vector3.zero, buildAllImmediate: true, submitImmediate: true);
+                ApplyAtmosphereToScene();
+                _zoomLod.ApplyCameraOverrides(_cam);
+                ApplyLowAltitudeFxGate(snap);
+            }
+        }
+
+        private void EnsureOrbitalRig()
+        {
+            if (_runtimeRoot == null) return;
+            if (_cloudVeil == null)
+            {
+                _cloudVeil = new PlanetCloudVeilTransition(_runtimeRoot.transform);
+                _cloudVeil.OnOpaqueCloudSwitch += HandleOpaqueCloudSwitch;
+                _cloudVeil.OnDescentPrewarmRequested += HandleDescentPrewarm;
+            }
+            if (_orbitalGlobe == null)
+            {
+                _orbitalGlobe = new PlanetOrbitalGlobeRenderer(_runtimeRoot.transform);
+            }
+        }
+
+        private void HandleOpaqueCloudSwitch(bool toOrbit)
+        {
+            if (toOrbit)
+            {
+                _presenter?.SetGroundWorldVisible(false);
+                _ambientDust?.SetVisible(false);
+                TerrainWaterInteractSystem.ExternalSuspended = true;
+                TerrainGrassTrampleSystem.ExternalSuspended = true;
+                if (_context?.Source?.Plan != null)
+                {
+                    _orbitalGlobe?.EnsureBaked(_context.Source.Plan, _context.WhiteTideActivated);
+                }
+                _orbitalGlobe?.SetVisible(true);
+            }
+            else
+            {
+                _orbitalGlobe?.SetVisible(false);
+                _presenter?.SetGroundWorldVisible(true);
+                RestoreCamOrbitDefaults();
+                _atmosphereDirty = true;
+            }
+        }
+
+        private void HandleDescentPrewarm(Vector2 landingXZ)
+        {
+            TerrainV6GridSource src = _context?.Source;
+            if (src == null) return;
+            int cx = TerrainV6Math.FloorDiv(Mathf.FloorToInt(landingXZ.x), TerrainV6Const.ChunkSize);
+            int cy = TerrainV6Math.FloorDiv(Mathf.FloorToInt(landingXZ.y), TerrainV6Const.ChunkSize);
+            bool scheduled = false;
+            for (int dy = -1; dy <= 1; dy++)
+            {
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    if (src.TryPrefetchChunk(cx + dx, cy + dy))
+                    {
+                        scheduled = true;
+                    }
+                }
+            }
+            if (scheduled)
+            {
+                src.KickPrefetch();
+            }
+        }
+
+        private void CaptureCamOrbitDefaultsIfNeeded()
+        {
+            if (_cam == null || _hasSavedCamOrbitDefaults) return;
+            _origCamBgColor = _cam.backgroundColor;
+            _origCamFarClip = _cam.farClipPlane;
+            _hasSavedCamOrbitDefaults = true;
+        }
+
+        private void RestoreCamOrbitDefaults()
+        {
+            if (_cam == null || !_hasSavedCamOrbitDefaults) return;
+            _cam.backgroundColor = _origCamBgColor;
+            _cam.farClipPlane = _origCamFarClip;
+        }
+
+        private void UpdateCameraFarClipForAltitude(float agl)
+        {
+            if (_cam == null) return;
+            CaptureCamOrbitDefaultsIfNeeded();
+            bool highOrOrbit = agl > 350f || (_cloudVeil != null && _cloudVeil.IsInOrbitSpace);
+            float radius = _orbitalGlobe != null ? _orbitalGlobe.GlobeRadius : 420f;
+            float baseFar = _origCamFarClip > 10f ? _origCamFarClip : 1250f;
+            float wantFar = highOrOrbit ? Mathf.Max(baseFar, agl + radius * 3f + 500f) : baseFar;
+            if (Mathf.Abs(_cam.farClipPlane - wantFar) > 10f)
+            {
+                _cam.farClipPlane = wantFar;
+            }
+        }
+
+        private void ApplyOrbitalSpaceCameraBackdrop()
+        {
+            if (_cam == null) return;
+            CaptureCamOrbitDefaultsIfNeeded();
+            if (_cam.clearFlags != CameraClearFlags.SolidColor)
+            {
+                _cam.clearFlags = CameraClearFlags.SolidColor;
+            }
+            _cam.backgroundColor = SpaceBgColor;
+        }
+
+        private void StartDiveToLandingXZ(Vector2 landingXZ)
+        {
+            float groundY = SampleGroundHeight(landingXZ.x, landingXZ.y);
+            Vector3 targetFocus = new Vector3(landingXZ.x, Mathf.Max(groundY, TerrainV6Const.DefaultWaterLevelY), landingXZ.y);
+            Vector3 endOffset = new Vector3(-22.5f, 45.4f, -22.5f);
+            Vector3 endPos = targetFocus + endOffset;
+            float endCamGround = SampleGroundHeight(endPos.x, endPos.z);
+            endPos.y = Mathf.Max(endPos.y, Mathf.Max(endCamGround, TerrainV6Const.DefaultWaterLevelY) + 8f);
+
+            _orbitDiveActive = true;
+            _orbitDiveElapsed = 0f;
+            _orbitDiveDuration = 1.6f;
+            _orbitDiveStartPos = transform.position;
+            _orbitDiveEndPos = endPos;
+            _orbitDiveTargetFocus = targetFocus;
+            _orbitDiveStartRot = transform.rotation;
+            _orbitDiveEndRot = Quaternion.LookRotation((targetFocus - endPos).normalized, Vector3.up);
+            _currentFocusPos = targetFocus;
+            HandleDescentPrewarm(landingXZ);
+        }
+
         private void EnsureVisualRig()
         {
             _cam = GetComponent<Camera>();
             if (_cam == null) _cam = Camera.main;
             if (_cam != null)
             {
+                CaptureCamOrbitDefaultsIfNeeded();
                 _cam.clearFlags = CameraClearFlags.Skybox;
                 _cam.fieldOfView = 40f;
                 _cam.nearClipPlane = 0.5f;
@@ -574,6 +795,9 @@ namespace GameLogic.Terrain
                 _grassStreamer = new TerrainV6CameraGrassStreamer(_context, EarthArtPack, EarthEcoPack, _presenter.Renderer.OriginOffset);
                 _ecoPropStreamer = new TerrainV6EcoPropStreamer(_context, EarthArtPack, EarthEcoPack, _presenter.Renderer.OriginOffset);
             }
+            EnsureOrbitalRig();
+            _cloudVeil?.ResetToGround();
+            _orbitalGlobe?.SetVisible(false);
             SyncPostProcessingFromEcology();
             LocateSamplePoints();
             AlignBaseAnchorsToGround();
@@ -928,54 +1152,135 @@ namespace GameLogic.Terrain
             if (Input.GetKeyDown(KeyCode.Alpha6)) FocusPreset(5);
             if (Input.GetKeyDown(KeyCode.Alpha7)) FocusPreset(6);
             if (Input.GetKeyDown(KeyCode.Alpha8)) FocusPreset(7);
-
-            if (Input.GetMouseButton(1))
+            if (Input.GetKeyDown(KeyCode.Alpha9))
             {
-                _yaw += Input.GetAxisRaw("Mouse X") * 2.2f;
-                _pitch = Mathf.Clamp(_pitch - Input.GetAxisRaw("Mouse Y") * 2.2f, 8f, 84f);
-                transform.rotation = Quaternion.Euler(_pitch, _yaw, 0f);
+                if (_cloudVeil != null && _cloudVeil.IsInOrbitSpace) FocusPreset(0);
+                else SetCameraAltitudeInstantForProbe(1500f);
+                return;
             }
 
-            float speed = (Input.GetKey(KeyCode.LeftShift) ? 90f : 34f) * dt;
-            Vector3 forward = Vector3.ProjectOnPlane(transform.forward, Vector3.up);
-            if (forward.sqrMagnitude > 1e-4f) forward.Normalize();
-            Vector3 right = Vector3.ProjectOnPlane(transform.right, Vector3.up);
-            if (right.sqrMagnitude > 1e-4f) right.Normalize();
+            EnsureOrbitalRig();
 
-            Vector3 move = Vector3.zero;
-            if (Input.GetKey(KeyCode.W)) move += forward;
-            if (Input.GetKey(KeyCode.S)) move -= forward;
-            if (Input.GetKey(KeyCode.D)) move += right;
-            if (Input.GetKey(KeyCode.A)) move -= right;
-            if (Input.GetKey(KeyCode.E)) move += Vector3.up;
-            if (Input.GetKey(KeyCode.Q)) move -= Vector3.up;
+            if (_orbitDiveActive)
+            {
+                _orbitDiveElapsed += dt;
+                float t = Mathf.Clamp01(_orbitDiveElapsed / Mathf.Max(0.1f, _orbitDiveDuration));
+                float eased = t * t * (3f - 2f * t);
+                transform.position = Vector3.Lerp(_orbitDiveStartPos, _orbitDiveEndPos, eased);
+                transform.rotation = Quaternion.Slerp(_orbitDiveStartRot, _orbitDiveEndRot, eased);
+                Vector3 diveEuler = transform.eulerAngles;
+                _pitch = NormalizePitch(diveEuler.x);
+                _yaw = diveEuler.y;
+                _currentFocusPos = _orbitDiveTargetFocus;
+                if (t >= 1f)
+                {
+                    _orbitDiveActive = false;
+                }
+            }
+            else
+            {
+                bool inOrbit = _cloudVeil != null && _cloudVeil.IsInOrbitSpace;
+                if (inOrbit && _orbitalGlobe != null)
+                {
+                    if (Input.GetMouseButtonDown(0))
+                    {
+                        _orbitDragActive = true;
+                        _orbitMouseDownPos = Input.mousePosition;
+                        _orbitLastMousePos = Input.mousePosition;
+                    }
+                    else if (_orbitDragActive && Input.GetMouseButton(0))
+                    {
+                        Vector3 delta = Input.mousePosition - _orbitLastMousePos;
+                        _orbitLastMousePos = Input.mousePosition;
+                        _orbitalGlobe.AddOrbitDrag(-delta.x * 0.35f, delta.y * 0.35f);
+                    }
+                    else if (_orbitDragActive && Input.GetMouseButtonUp(0))
+                    {
+                        _orbitDragActive = false;
+                        if ((Input.mousePosition - _orbitMouseDownPos).sqrMagnitude <= 36f && _cam != null)
+                        {
+                            if (_orbitalGlobe.TryPickSurfaceXZ(_cam.ScreenPointToRay(Input.mousePosition), out Vector2 landXZ))
+                            {
+                                StartDiveToLandingXZ(landXZ);
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    _orbitDragActive = false;
+                }
 
-            Vector3 pos = transform.position + move * speed + transform.forward * (Input.mouseScrollDelta.y * 6.5f);
-            float groundH = SampleGroundHeight(pos.x, pos.z);
-            float minCamY = Mathf.Max(groundH, TerrainV6Const.DefaultWaterLevelY) + 2.5f;
-            pos.y = Mathf.Clamp(pos.y, minCamY, 750f);
-            transform.position = pos;
+                if (Input.GetMouseButton(1))
+                {
+                    _yaw += Input.GetAxisRaw("Mouse X") * 2.2f;
+                    _pitch = Mathf.Clamp(_pitch - Input.GetAxisRaw("Mouse Y") * 2.2f, 8f, 89f);
+                    transform.rotation = Quaternion.Euler(_pitch, _yaw, 0f);
+                }
 
-            _currentFocusPos = ComputeCameraGroundFocus();
+                float altBoost = Mathf.Lerp(1f, 8f, Mathf.Clamp01((transform.position.y - 30f) / 1000f));
+                float speed = (Input.GetKey(KeyCode.LeftShift) ? 90f : 34f) * altBoost * dt;
+                Vector3 forward = Vector3.ProjectOnPlane(transform.forward, Vector3.up);
+                if (forward.sqrMagnitude > 1e-4f) forward.Normalize();
+                Vector3 right = Vector3.ProjectOnPlane(transform.right, Vector3.up);
+                if (right.sqrMagnitude > 1e-4f) right.Normalize();
+
+                Vector3 move = Vector3.zero;
+                if (Input.GetKey(KeyCode.W)) move += forward;
+                if (Input.GetKey(KeyCode.S)) move -= forward;
+                if (Input.GetKey(KeyCode.D)) move += right;
+                if (Input.GetKey(KeyCode.A)) move -= right;
+                if (Input.GetKey(KeyCode.E)) move += Vector3.up;
+                if (Input.GetKey(KeyCode.Q)) move -= Vector3.up;
+
+                float scrollScale = Mathf.Lerp(6.5f, 140f, Mathf.Clamp01((transform.position.y - 20f) / 1000f));
+                Vector3 pos = transform.position + move * speed + transform.forward * (Input.mouseScrollDelta.y * scrollScale);
+                float groundH = SampleGroundHeight(pos.x, pos.z);
+                float minCamY = Mathf.Max(groundH, TerrainV6Const.DefaultWaterLevelY) + 2.5f;
+                pos.y = Mathf.Clamp(pos.y, minCamY, 2500f);
+                transform.position = pos;
+
+                if (!inOrbit)
+                {
+                    _currentFocusPos = ComputeCameraGroundFocus();
+                }
+            }
+
             bool radiusChanged = ViewRadiusChunks != _lastViewRadius;
             if (radiusChanged) _lastViewRadius = ViewRadiusChunks;
+
+            float focusGroundY = SampleGroundHeight(_currentFocusPos.x, _currentFocusPos.z);
+            float rawAgl = Mathf.Max(0.5f, transform.position.y - focusGroundY);
+            UpdateCameraFarClipForAltitude(rawAgl);
 
             _zoomLod ??= new TerrainV6ZoomLodController();
             TerrainV6ZoomLodSnapshot snap = _zoomLod.UpdateForCamera(
                 _cam,
                 _currentFocusPos,
-                _currentFocusPos.y,
+                focusGroundY,
                 dt,
                 Vector3.zero,
                 isTeleport: false,
                 applyCameraOverrides: false);
 
-            _presenter.SyncWindow(_currentFocusPos, ViewRadiusChunks, _timeOfDay01, dt, buildAllImmediate: radiusChanged, SunLight);
-            _ecoPropStreamer?.UpdateWindow(_cam, _currentFocusPos, ViewRadiusChunks, Vector3.zero, buildAllImmediate: radiusChanged, submitImmediate: true);
-            _grassStreamer?.UpdateForCamera(_cam, _currentFocusPos, Vector3.zero, buildAllImmediate: radiusChanged, submitImmediate: true);
-            ApplyAtmosphereIfDirty();
-            _zoomLod.ApplyCameraOverrides(_cam);
-            ApplyLowAltitudeFxGate(snap);
+            float dayFactor = GetDayFactor();
+            _cloudVeil?.UpdateForAltitude(snap.IsValid ? snap.AltitudeAGL : rawAgl, _currentFocusPos, _cam, dayFactor, dt);
+
+            if (_cloudVeil != null && _cloudVeil.IsInOrbitSpace)
+            {
+                _orbitalGlobe?.UpdateOrbitalView(_cam, _currentFocusPos, dayFactor, dt);
+                _zoomLod.ApplyCameraOverrides(_cam);
+                ApplyOrbitalSpaceCameraBackdrop();
+            }
+            else
+            {
+                _presenter.SyncWindow(_currentFocusPos, ViewRadiusChunks, _timeOfDay01, dt, buildAllImmediate: radiusChanged, SunLight);
+                _ecoPropStreamer?.UpdateWindow(_cam, _currentFocusPos, ViewRadiusChunks, Vector3.zero, buildAllImmediate: radiusChanged, submitImmediate: true);
+                _grassStreamer?.UpdateForCamera(_cam, _currentFocusPos, Vector3.zero, buildAllImmediate: radiusChanged, submitImmediate: true);
+                ApplyAtmosphereIfDirty();
+                _zoomLod.ApplyCameraOverrides(_cam);
+                ApplyLowAltitudeFxGate(snap);
+            }
         }
 
         private void ApplyLowAltitudeFxGate(in TerrainV6ZoomLodSnapshot snap)
@@ -1318,8 +1623,21 @@ namespace GameLogic.Terrain
         public void DisposeRuntime()
         {
             _initialized = false;
+            _orbitDiveActive = false;
+            _orbitDragActive = false;
+            if (_cloudVeil != null)
+            {
+                _cloudVeil.OnOpaqueCloudSwitch -= HandleOpaqueCloudSwitch;
+                _cloudVeil.OnDescentPrewarmRequested -= HandleDescentPrewarm;
+                _cloudVeil.Dispose();
+                _cloudVeil = null;
+            }
+            _orbitalGlobe?.Dispose();
+            _orbitalGlobe = null;
             _zoomLod?.Dispose();
             _zoomLod = null;
+            RestoreCamOrbitDefaults();
+            _hasSavedCamOrbitDefaults = false;
             _grassStreamer?.Dispose();
             _grassStreamer = null;
             _ecoPropStreamer?.Dispose();
