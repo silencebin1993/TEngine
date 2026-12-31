@@ -8,6 +8,7 @@ using GameLogic.Campaign.Economy;
 using GameLogic.Campaign.Regions;
 using GameLogic.Campaign.WorldSim;
 using GameLogic.View.Presentation.Building;
+using GameLogic.View.Presentation.Combat;
 using GameLogic.View.Presentation.Turret;
 using GameLogic.View.Presentation.Vehicle;
 using UnityEngine;
@@ -43,12 +44,19 @@ namespace GameLogic.View.Presentation.Art
             public BuildingWorkState LastBuildingState;
             public int TurretKey;
             public int LocomotionKey;
+            public int SecondaryJointKey;
             public GameObject VatOverlayGo;
             public MeshRenderer[] HiddenStaticLeggedRenderers;
         }
 
         private static readonly Dictionary<int, BindingRecord> Bindings = new Dictionary<int, BindingRecord>(64);
+        private static readonly Dictionary<int, string> EnemyInstanceByTargetId = new Dictionary<int, string>(32);
         private static readonly List<BindingRecord> BuildingBindings = new List<BindingRecord>(32);
+        private static readonly Dictionary<string, BuildingRecord> CachedBuildingByLocalKey = new Dictionary<string, BuildingRecord>(64, StringComparer.Ordinal);
+        private static readonly HashSet<Transform> ScratchClaimedJoints = new HashSet<Transform>();
+        private static readonly List<Transform> ScratchInspectTransforms = new List<Transform>(64);
+        private static BuildingRecord[] _cachedBuildingRecordsRef;
+        private static int _cachedBuildingRecordsLen = -1;
 
         private static bool _installed;
         private static int _nextToken = 1;
@@ -68,6 +76,7 @@ namespace GameLogic.View.Presentation.Art
                 return;
             }
             _installed = true;
+            ArtSecondaryJointSystem.IsEnabled = PresentationFeatureRegistry.IsOn(PresentationFeatureRegistry.ArtId);
             ArtViewFactory.OnArtDressed += HandleArtDressed;
             ArtViewFactory.OnArtUndressed += HandleArtUndressed;
             PresentationHooks.MachineViewAttached += HandleMachineViewAttached;
@@ -82,6 +91,7 @@ namespace GameLogic.View.Presentation.Art
                 return;
             }
             _installed = false;
+            ArtSecondaryJointSystem.IsEnabled = false;
             ArtViewFactory.OnArtDressed -= HandleArtDressed;
             ArtViewFactory.OnArtUndressed -= HandleArtUndressed;
             PresentationHooks.MachineViewAttached -= HandleMachineViewAttached;
@@ -99,6 +109,10 @@ namespace GameLogic.View.Presentation.Art
 
         public static void ClearAllBindings()
         {
+            RaidEnemyArtPresenter.Clear();
+            EnemyInstanceByTargetId.Clear();
+            PresentationCombatBridge.ClearEnemyViews();
+
             if (Bindings.Count == 0)
             {
                 return;
@@ -110,6 +124,9 @@ namespace GameLogic.View.Presentation.Art
             }
             Bindings.Clear();
             BuildingBindings.Clear();
+            CachedBuildingByLocalKey.Clear();
+            _cachedBuildingRecordsRef = null;
+            _cachedBuildingRecordsLen = -1;
         }
 
         /// <summary>释放已缓存的 5 个六足 VAT 资产（1 网格 + 4 材质），确保 YooAsset / Editor 句柄严格归零。</summary>
@@ -242,6 +259,15 @@ namespace GameLogic.View.Presentation.Art
             }
 
             int targetId = hitbox.GetInstanceID();
+            if ((string.Equals(kind, "enemy", StringComparison.OrdinalIgnoreCase)
+                 || string.Equals(kind, "boss", StringComparison.OrdinalIgnoreCase))
+                && hitbox.name.StartsWith("Enemy_", StringComparison.Ordinal))
+            {
+                string enemyInstanceId = hitbox.name.Substring(6);
+                EnemyInstanceByTargetId[targetId] = enemyInstanceId;
+                PresentationCombatBridge.RegisterEnemyView(enemyInstanceId, contentId, hitbox.transform);
+            }
+
             if (Bindings.TryGetValue(targetId, out BindingRecord existing))
             {
                 ReleaseRecord(existing);
@@ -258,13 +284,15 @@ namespace GameLogic.View.Presentation.Art
             Transform anchor = handle.transform;
             string assetId = handle.AssetId ?? string.Empty;
 
-            if (string.Equals(kind, "building", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(kind, "building", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(kind, "logistics", StringComparison.OrdinalIgnoreCase))
             {
                 if (PresentationFeatureRegistry.IsOn(PresentationFeatureRegistry.BldAnimId))
                 {
                     string bldKey = $"art_bld_{targetId}";
-                    string localKey = ExtractBuildingLocalKey(hitbox.name);
-                    BuildingWorkState initialState = ResolveBuildingWorkState(localKey);
+                    bool isLogistics = string.Equals(kind, "logistics", StringComparison.OrdinalIgnoreCase);
+                    string localKey = isLogistics ? null : ExtractBuildingLocalKey(hitbox.name);
+                    BuildingWorkState initialState = isLogistics ? BuildingWorkState.Running : ResolveBuildingWorkState(localKey);
                     int parts = BuildingWorkAnimSystem.Register(bldKey, anchor, initialState);
                     if (parts > 0 || BuildingWorkAnimSystem.TryGetState(bldKey, out _))
                     {
@@ -278,6 +306,7 @@ namespace GameLogic.View.Presentation.Art
             }
             else if (string.Equals(kind, "turret", StringComparison.OrdinalIgnoreCase))
             {
+                ScratchClaimedJoints.Clear();
                 if (PresentationFeatureRegistry.IsOn(PresentationFeatureRegistry.TurretRigId))
                 {
                     // 若处于正式战役中，由 TurretRigAdapter.SyncAllFromSite 按 record.Serial 统一绑定 head（避免双键竞争同一骨骼）；
@@ -293,19 +322,45 @@ namespace GameLogic.View.Presentation.Art
                         rec.TurretKey = tKey;
                         anyBound = true;
                     }
+                    CollectPrimaryTurretJoints(anchor, ScratchClaimedJoints);
                 }
+
+                int secKey = unchecked((int)(0x60000000u | ((uint)targetId & 0x1FFFFFFFu)));
+                if (ArtSecondaryJointSystem.Register(secKey, anchor, ScratchClaimedJoints, allowLandingLegJoints: false) > 0)
+                {
+                    rec.SecondaryJointKey = secKey;
+                    anyBound = true;
+                }
+                ScratchClaimedJoints.Clear();
             }
             else if (string.Equals(kind, "machine", StringComparison.OrdinalIgnoreCase)
                      || string.Equals(kind, "chassis", StringComparison.OrdinalIgnoreCase)
-                     || string.Equals(kind, "enemy", StringComparison.OrdinalIgnoreCase))
+                     || string.Equals(kind, "enemy", StringComparison.OrdinalIgnoreCase)
+                     || string.Equals(kind, "boss", StringComparison.OrdinalIgnoreCase)
+                     || string.Equals(kind, "weapon", StringComparison.OrdinalIgnoreCase)
+                     || string.Equals(kind, "module", StringComparison.OrdinalIgnoreCase)
+                     || string.Equals(kind, "env", StringComparison.OrdinalIgnoreCase))
             {
                 int logicKey = VehicleRigAdapter.TryGetLogicId(hitbox, out int mappedId) ? mappedId : targetId;
+                string lower = (contentId + "_" + assetId).ToLowerInvariant();
+                bool isDropPod = lower.Contains("drop_pod");
+                ScratchClaimedJoints.Clear();
 
                 if (PresentationFeatureRegistry.IsOn(PresentationFeatureRegistry.VehGroundId)
                     && LocomotionDriverModule.ActiveInstance != null)
                 {
-                    string lower = (contentId + "_" + assetId).ToLowerInvariant();
-                    InspectLocomotionNodes(anchor, out bool hasTrackNodes, out bool hasWheelNodes, out bool hasDrillNodes, out bool hasThrusterOrRotorNodes);
+                    InspectLocomotionNodes(
+                        anchor,
+                        out bool hasTrackNodes,
+                        out bool hasWheelNodes,
+                        out bool hasDrillNodes,
+                        out bool hasThrusterOrRotorNodes,
+                        out bool hasQuadrupedLegNodes);
+
+                    if (isDropPod)
+                    {
+                        hasQuadrupedLegNodes = false;
+                    }
 
                     if (lower.Contains("legged"))
                     {
@@ -323,6 +378,7 @@ namespace GameLogic.View.Presentation.Art
                             anyBound = true;
                             AttachLeggedVatOverlayAsync(rec, hitbox, anchor, logicKey).Forget();
                         }
+                        CollectClaimedLocomotionJoints(anchor, ScratchClaimedJoints, legs: true);
                     }
                     else if (hasTrackNodes || lower.Contains("track") || lower.Contains("colossus"))
                     {
@@ -334,12 +390,24 @@ namespace GameLogic.View.Presentation.Art
                         }
                         rec.LocomotionKey = logicKey;
                         anyBound = true;
+                        CollectClaimedLocomotionJoints(anchor, ScratchClaimedJoints, tracks: true, wheels: true, drillsRotorsThrusters: hasDrillNodes || lower.Contains("burrow"));
                     }
                     else if (hasWheelNodes || lower.Contains("wheel") || lower.Contains("caravan"))
                     {
                         LocomotionDriverModule.ActiveInstance.RegisterWheeled(logicKey, anchor);
                         rec.LocomotionKey = logicKey;
                         anyBound = true;
+                        CollectClaimedLocomotionJoints(anchor, ScratchClaimedJoints, wheels: true);
+                    }
+                    else if (hasQuadrupedLegNodes)
+                    {
+                        QuadrupedLegLocomotionDriver quad = LocomotionDriverModule.ActiveInstance.RegisterQuadruped(logicKey, anchor);
+                        if (quad != null)
+                        {
+                            quad.CollectClaimedTransforms(ScratchClaimedJoints);
+                            rec.LocomotionKey = logicKey;
+                            anyBound = true;
+                        }
                     }
                     else if (hasThrusterOrRotorNodes || hasDrillNodes
                              || lower.Contains("hover") || lower.Contains("burrow")
@@ -353,6 +421,7 @@ namespace GameLogic.View.Presentation.Art
                         LocomotionDriverModule.ActiveInstance.RegisterHoverBurrow(logicKey, anchor, modelChild, enableHover);
                         rec.LocomotionKey = logicKey;
                         anyBound = true;
+                        CollectClaimedLocomotionJoints(anchor, ScratchClaimedJoints, drillsRotorsThrusters: true);
                     }
                 }
 
@@ -364,7 +433,18 @@ namespace GameLogic.View.Presentation.Art
                     TurretRigSystem.Register(tKey, anchor, TurretFireArc.Direct, logicKey, arch, handle);
                     rec.TurretKey = tKey;
                     anyBound = true;
+                    CollectPrimaryTurretJoints(anchor, ScratchClaimedJoints);
                 }
+
+                // 通用次级功能关节驱动（13 Boss / 30 敌军非行走件 / 13 玩家武器与模块附属件），严格避开已认领的主驱动节点
+                // 投送舱着陆支脚在接地待机时保持静止不摆动（allowLandingLegJoints: false）
+                int secKey = unchecked((int)(0x60000000u | ((uint)targetId & 0x1FFFFFFFu)));
+                if (ArtSecondaryJointSystem.Register(secKey, anchor, ScratchClaimedJoints, allowLandingLegJoints: false) > 0)
+                {
+                    rec.SecondaryJointKey = secKey;
+                    anyBound = true;
+                }
+                ScratchClaimedJoints.Clear();
             }
 
             if (anyBound)
@@ -404,6 +484,11 @@ namespace GameLogic.View.Presentation.Art
             }
 
             int targetId = hitbox.GetInstanceID();
+            if (EnemyInstanceByTargetId.TryGetValue(targetId, out string enemyInstanceId))
+            {
+                EnemyInstanceByTargetId.Remove(targetId);
+                PresentationCombatBridge.UnregisterEnemyView(enemyInstanceId);
+            }
             if (Bindings.TryGetValue(targetId, out BindingRecord rec))
             {
                 ReleaseRecord(rec);
@@ -434,6 +519,11 @@ namespace GameLogic.View.Presentation.Art
             {
                 LocomotionDriverModule.ActiveInstance?.Unregister(rec.LocomotionKey);
                 rec.LocomotionKey = 0;
+            }
+            if (rec.SecondaryJointKey != 0)
+            {
+                ArtSecondaryJointSystem.Unregister(rec.SecondaryJointKey);
+                rec.SecondaryJointKey = 0;
             }
             if (rec.VatOverlayGo != null)
             {
@@ -565,15 +655,15 @@ namespace GameLogic.View.Presentation.Art
                 : null;
         }
 
-        private static BuildingWorkState ResolveBuildingWorkState(string localKey, CampaignState state = null)
+        private static void EnsureBuildingLookup(BuildingRecord[] records)
         {
-            state ??= CampaignSession.Current;
-            BuildingRecord[] records = state?.BuildingRecords;
-            if (string.IsNullOrEmpty(localKey) || records == null)
+            if (ReferenceEquals(records, _cachedBuildingRecordsRef) && records.Length == _cachedBuildingRecordsLen)
             {
-                return BuildingWorkState.Running;
+                return;
             }
-
+            _cachedBuildingRecordsRef = records;
+            _cachedBuildingRecordsLen = records.Length;
+            CachedBuildingByLocalKey.Clear();
             for (int i = 0; i < records.Length; i++)
             {
                 BuildingRecord b = records[i];
@@ -581,34 +671,44 @@ namespace GameLogic.View.Presentation.Art
                 {
                     continue;
                 }
-                if (MatchesLocalKey(b.BuildingId, localKey))
+                if (!CachedBuildingByLocalKey.ContainsKey(b.BuildingId))
                 {
-                    bool activelyRunning = b.PowerState == BuildingPowerState.Powered
-                                           && b.ConstructionState == BuildingConstructionState.Operational;
-                    if (activelyRunning && ProductionService.TryGet(b.BuildingId, out ProductionService.Producer p))
-                    {
-                        activelyRunning = p.State == ProdState.Working;
-                    }
-                    return BuildingWorkAnimSystem.MapState(b.ConstructionState, b.PowerState, activelyRunning);
+                    CachedBuildingByLocalKey[b.BuildingId] = b;
                 }
+                int colon = b.BuildingId.LastIndexOf(':');
+                if (colon >= 0 && colon + 1 < b.BuildingId.Length)
+                {
+                    string suffix = b.BuildingId.Substring(colon + 1);
+                    if (!CachedBuildingByLocalKey.ContainsKey(suffix))
+                    {
+                        CachedBuildingByLocalKey[suffix] = b;
+                    }
+                }
+            }
+        }
+
+        private static BuildingWorkState ResolveBuildingWorkState(string localKey, CampaignState state = null)
+        {
+            state ??= CampaignSession.Current;
+            BuildingRecord[] records = state?.BuildingRecords;
+            if (string.IsNullOrEmpty(localKey) || records == null || records.Length == 0)
+            {
+                return BuildingWorkState.Running;
+            }
+
+            EnsureBuildingLookup(records);
+            if (CachedBuildingByLocalKey.TryGetValue(localKey, out BuildingRecord b) && b != null)
+            {
+                bool activelyRunning = b.PowerState == BuildingPowerState.Powered
+                                       && b.ConstructionState == BuildingConstructionState.Operational;
+                if (activelyRunning && ProductionService.TryGet(b.BuildingId, out ProductionService.Producer p))
+                {
+                    activelyRunning = p.State == ProdState.Working;
+                }
+                return BuildingWorkAnimSystem.MapState(b.ConstructionState, b.PowerState, activelyRunning);
             }
 
             return BuildingWorkState.Running;
-        }
-
-        private static bool MatchesLocalKey(string buildingId, string localKey)
-        {
-            if (string.Equals(buildingId, localKey, StringComparison.Ordinal))
-            {
-                return true;
-            }
-            int colon = buildingId.LastIndexOf(':');
-            if (colon >= 0 && colon + 1 < buildingId.Length)
-            {
-                return string.CompareOrdinal(buildingId, colon + 1, localKey, 0, localKey.Length) == 0
-                       && (buildingId.Length - colon - 1) == localKey.Length;
-            }
-            return false;
         }
 
         private static void InspectLocomotionNodes(
@@ -616,21 +716,25 @@ namespace GameLogic.View.Presentation.Art
             out bool hasTrackNodes,
             out bool hasWheelNodes,
             out bool hasDrillNodes,
-            out bool hasThrusterOrRotorNodes)
+            out bool hasThrusterOrRotorNodes,
+            out bool hasQuadrupedLegNodes)
         {
             hasTrackNodes = false;
             hasWheelNodes = false;
             hasDrillNodes = false;
             hasThrusterOrRotorNodes = false;
+            hasQuadrupedLegNodes = false;
             if (root == null)
             {
                 return;
             }
 
-            Transform[] all = root.GetComponentsInChildren<Transform>(true);
-            for (int i = 0; i < all.Length; i++)
+            bool isHexapod = LeggedIkGaitSystem.HasValidHexapodRig(root);
+            ScratchInspectTransforms.Clear();
+            root.GetComponentsInChildren(true, ScratchInspectTransforms);
+            for (int i = 0; i < ScratchInspectTransforms.Count; i++)
             {
-                Transform t = all[i];
+                Transform t = ScratchInspectTransforms[i];
                 if (t == null || t == root)
                 {
                     continue;
@@ -681,7 +785,98 @@ namespace GameLogic.View.Presentation.Art
                 {
                     hasThrusterOrRotorNodes = true;
                 }
+
+                if (!isHexapod && QuadrupedLegLocomotionDriver.IsQuadrupedLegJointName(t.name))
+                {
+                    hasQuadrupedLegNodes = true;
+                }
             }
+            ScratchInspectTransforms.Clear();
+        }
+
+        private static void CollectClaimedLocomotionJoints(
+            Transform root,
+            HashSet<Transform> claimed,
+            bool tracks = false,
+            bool wheels = false,
+            bool drillsRotorsThrusters = false,
+            bool legs = false)
+        {
+            if (root == null || claimed == null)
+            {
+                return;
+            }
+
+            ScratchInspectTransforms.Clear();
+            root.GetComponentsInChildren(true, ScratchInspectTransforms);
+            for (int i = 0; i < ScratchInspectTransforms.Count; i++)
+            {
+                Transform t = ScratchInspectTransforms[i];
+                if (t == null || t == root)
+                {
+                    continue;
+                }
+
+                string n = t.name;
+                if (!n.StartsWith("j_", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (tracks && n.StartsWith("j_track", StringComparison.OrdinalIgnoreCase))
+                {
+                    claimed.Add(t);
+                }
+                else if (wheels && n.IndexOf("wheel", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    claimed.Add(t);
+                }
+                else if (drillsRotorsThrusters
+                         && (n.IndexOf("drill", StringComparison.OrdinalIgnoreCase) >= 0
+                             || n.IndexOf("cutter", StringComparison.OrdinalIgnoreCase) >= 0
+                             || n.IndexOf("auger", StringComparison.OrdinalIgnoreCase) >= 0
+                             || n.IndexOf("rotor", StringComparison.OrdinalIgnoreCase) >= 0
+                             || n.IndexOf("thruster", StringComparison.OrdinalIgnoreCase) >= 0))
+                {
+                    claimed.Add(t);
+                }
+                else if (legs && n.StartsWith("j_leg_", StringComparison.OrdinalIgnoreCase))
+                {
+                    claimed.Add(t);
+                }
+            }
+            ScratchInspectTransforms.Clear();
+        }
+
+        private static void CollectPrimaryTurretJoints(Transform root, HashSet<Transform> claimed)
+        {
+            if (root == null || claimed == null)
+            {
+                return;
+            }
+
+            ScratchInspectTransforms.Clear();
+            root.GetComponentsInChildren(true, ScratchInspectTransforms);
+            for (int i = 0; i < ScratchInspectTransforms.Count; i++)
+            {
+                Transform t = ScratchInspectTransforms[i];
+                if (t == null || t == root)
+                {
+                    continue;
+                }
+
+                string n = t.name;
+                if (string.Equals(n, "j_turret_yaw", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(n, "j_turret_pitch", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(n, "j_gun_pitch", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(n, "p_turret", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(n, "p_gun", StringComparison.OrdinalIgnoreCase)
+                    || n.StartsWith("j_barrel_slide", StringComparison.OrdinalIgnoreCase))
+                {
+                    claimed.Add(t);
+                }
+            }
+            ScratchInspectTransforms.Clear();
         }
 
         private static bool HasTurretYawJoint(Transform root)

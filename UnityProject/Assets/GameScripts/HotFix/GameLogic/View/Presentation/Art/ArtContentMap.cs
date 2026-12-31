@@ -11,6 +11,8 @@ namespace GameLogic.View.Presentation.Art
         public string kind;
         public string catalogKey;
         public string note;
+        public float visualScale;
+        public float visualYawOffsetDeg;
     }
 
     [Serializable]

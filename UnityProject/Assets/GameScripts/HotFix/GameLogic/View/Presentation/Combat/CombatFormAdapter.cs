@@ -6,6 +6,7 @@ using BinGames.Sim;
 using BinGames.Sim.Combat;
 using GameLogic.Campaign.Combat;
 using GameLogic.Campaign.Feedback;
+using GameLogic.View.Presentation.Art;
 using Unity.Mathematics;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -38,6 +39,7 @@ namespace GameLogic.View.Presentation.Combat
         private int _cachedProjCount = -1;
         private readonly Dictionary<int, float> _prevHealth = new Dictionary<int, float>(256);
         private readonly Dictionary<int, FormInstance> _prevAlive = new Dictionary<int, FormInstance>(256);
+        private readonly Dictionary<int, int> _projOwnerMap = new Dictionary<int, int>(256);
         private readonly HashSet<int> _seenAlive = new HashSet<int>(256);
         private readonly List<int> _toRemove = new List<int>(64);
         private readonly Matrix4x4[] _batchMatrices = new Matrix4x4[MaxBatchSize];
@@ -74,9 +76,11 @@ namespace GameLogic.View.Presentation.Combat
         {
             CombatRenderer.PresentationHideUnits = false;
             CombatRenderer.PresentationHideProjectiles = false;
+            RaidEnemyArtPresenter.Clear();
             CombatVfxTracker.Reset();
             _prevHealth.Clear();
             _prevAlive.Clear();
+            _projOwnerMap.Clear();
             _seenAlive.Clear();
             _toRemove.Clear();
             _lastRevision = int.MinValue;
@@ -102,14 +106,19 @@ namespace GameLogic.View.Presentation.Combat
         {
             if (_renderer == null || !frame.InWorld)
             {
+                RaidEnemyArtPresenter.Clear();
                 return;
             }
             if (!PresentationCombatBridge.TryGetObservedCombatView(out ObservedCombatView combat))
             {
+                RaidEnemyArtPresenter.Clear();
                 return;
             }
 
-            if (combat.Revision != _lastRevision)
+            bool revisionChanged = combat.Revision != _lastRevision;
+            RaidEnemyArtPresenter.Sync(in combat, frame.StepAlpha, frame.Paused, revisionChanged);
+
+            if (revisionChanged)
             {
                 _lastRevision = combat.Revision;
                 SyncUnitsFromKernel(in combat, frame.GameDt);
@@ -124,7 +133,7 @@ namespace GameLogic.View.Presentation.Combat
             if (frame.Camera != null && SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null)
             {
                 GeometryUtility.CalculateFrustumPlanes(frame.Camera, _frustumPlanes);
-                DrawUnits(frame.Camera);
+                DrawUnits(in combat, frame.Camera);
                 DrawProjectiles(in combat, frame.Camera, frame.StepAlpha, frame.Paused);
             }
         }
@@ -132,9 +141,11 @@ namespace GameLogic.View.Presentation.Combat
         public void Rebuild(RebuildReason reason)
         {
             _renderer?.Clear();
+            RaidEnemyArtPresenter.Clear();
             CombatVfxTracker.Reset();
             _prevHealth.Clear();
             _prevAlive.Clear();
+            _projOwnerMap.Clear();
             _seenAlive.Clear();
             _toRemove.Clear();
             _lastRevision = int.MinValue;
@@ -179,8 +190,14 @@ namespace GameLogic.View.Presentation.Combat
                     FlashTimer = flash,
                     SpawnRiseTimer = _prevAlive.ContainsKey(v.Id) ? 0f : CombatFormRenderer.RiseDurationSeconds,
                 };
-                _renderer.SetInstance(in inst);
                 _prevAlive[v.Id] = inst;
+
+                // 已装配正式 3D 模型的战斗单位跳过提交低模渲染桶，仅保留生命追踪/死亡事件/弹体 VFX
+                if (IsDressedUnit(in combat, v.Id))
+                {
+                    continue;
+                }
+                _renderer.SetInstance(in inst);
             }
 
             if (_prevAlive.Count != _seenAlive.Count)
@@ -213,12 +230,17 @@ namespace GameLogic.View.Presentation.Combat
         private void SyncProjectilesToVfx(in ObservedCombatView combat, float dt)
         {
             CombatVfxTracker.BeginStep(dt);
+            _projOwnerMap.Clear();
             int pc = combat.ProjectileCount;
             for (int i = 0; i < pc; i++)
             {
                 if (!combat.TryGetProjectile(i, out CombatProjectile p))
                 {
                     continue;
+                }
+                if (p.Owner > 0)
+                {
+                    _projOwnerMap[p.Id] = p.Owner;
                 }
                 CombatVfxTracker.ObserveProjectile(
                     p.Id,
@@ -238,6 +260,10 @@ namespace GameLogic.View.Presentation.Combat
                 var pos = new Vector3(ev.Position.x, ev.Position.y, ev.Position.z);
                 if (ev.Kind == 1)
                 {
+                    if (TryResolveMuzzleWorldPosition(in combat, ev.EntityId, pos, out Vector3 muzzlePos))
+                    {
+                        pos = muzzlePos;
+                    }
                     VfxPool.Spawn(3, VfxPriority.P2_Combat, pos, 0.55f + (int)ev.Tier * 0.2f, 0.16f, flashReduced);
                 }
                 else if (ev.Kind == 2)
@@ -250,6 +276,54 @@ namespace GameLogic.View.Presentation.Combat
                     }
                 }
             }
+        }
+
+        private static bool IsDressedUnit(in ObservedCombatView combat, int unitId)
+        {
+            return combat.TryGetBoundView(unitId, out Transform view)
+                   && view != null
+                   && PresentationArt.HasActiveVisual(view.gameObject);
+        }
+
+        private bool TryResolveMuzzleWorldPosition(in ObservedCombatView combat, int projId, Vector3 fallbackPos, out Vector3 muzzlePos)
+        {
+            if (_projOwnerMap.TryGetValue(projId, out int ownerUnitId)
+                && ownerUnitId > 0
+                && combat.TryGetBoundView(ownerUnitId, out Transform ownerView)
+                && ownerView != null
+                && PresentationArt.HasActiveVisual(ownerView.gameObject)
+                && ArtViewFactory.TryGetMuzzleWorldPosition(ownerView.gameObject, out Vector3 ownerViewMuzzle))
+            {
+                // ArtViewFactory 返回 Unity 场景 View 坐标，VfxPool.Spawn 接收世界模拟坐标（VfxCueBinding 会再做 ViewOrigin.ToView）
+                muzzlePos = ViewOrigin.ToWorld(ownerViewMuzzle);
+                return true;
+            }
+
+            // 兜底：若弹体未记录开火者或该单位无枪口挂点，匹配近距离（<=2.5m）已装配正式 3D 模型的最近单位枪口
+            const float maxDistSq = 2.5f * 2.5f;
+            float bestDistSq = maxDistSq;
+            bool found = false;
+            Vector3 bestViewPos = default;
+            int slots = combat.SlotCount;
+            for (int i = 0; i < slots; i++)
+            {
+                CombatUnitView v = combat.ViewAt(i);
+                if (!v.Alive) continue;
+                float dx = (float)v.Position.x - fallbackPos.x;
+                float dz = (float)v.Position.y - fallbackPos.z;
+                float distSq = dx * dx + dz * dz;
+                if (distSq > bestDistSq) continue;
+                if (!combat.TryGetBoundView(v.Id, out Transform view) || view == null || !PresentationArt.HasActiveVisual(view.gameObject)) continue;
+                if (ArtViewFactory.TryGetMuzzleWorldPosition(view.gameObject, out Vector3 candidate))
+                {
+                    bestDistSq = distSq;
+                    bestViewPos = candidate;
+                    found = true;
+                }
+            }
+
+            muzzlePos = found ? ViewOrigin.ToWorld(bestViewPos) : default;
+            return found;
         }
 
         private void EnsureMaterials()
@@ -349,7 +423,7 @@ namespace GameLogic.View.Presentation.Combat
             }
         }
 
-        private void DrawUnits(Camera cam)
+        private void DrawUnits(in ObservedCombatView combat, Camera cam)
         {
             int total = _renderer.InstanceCount;
             if (total <= 0) return;
@@ -369,6 +443,8 @@ namespace GameLogic.View.Presentation.Combat
             for (int i = 0; i < total; i++)
             {
                 if (!_renderer.TryGetInstance(i, out FormInstance inst)) continue;
+                // 双重守卫：若某单位在两次模拟步之间刚完成异步 3D 装配，当帧立即跳过简模防叠影
+                if (IsDressedUnit(in combat, inst.UnitId)) continue;
                 int f = inst.FormId;
                 if (f < 0 || f >= formCount) continue;
                 if (!IsSphereVisible(new Vector3(inst.Position.x, inst.Position.y, inst.Position.z), 3.0f)) continue;

@@ -14,18 +14,24 @@ namespace GameLogic.View.Presentation.Art
         private int _seenTexVersion = -1;
 
         public string Id => PresentationFeatureRegistry.ArtId;
+        public LogisticsArtOverlay LogisticsOverlay { get; } = new LogisticsArtOverlay();
 
         public void OnEnable()
         {
             _seenScarRevision = -1;
             _seenTexVersion = -1;
+            ArtSecondaryJointSystem.IsEnabled = true;
             FormalArtRuntimeBridge.Install();
+            LogisticsOverlay.OnEnable();
         }
 
         public void OnDisable()
         {
             _seenScarRevision = -1;
             _seenTexVersion = -1;
+            LogisticsOverlay.OnDisable();
+            ArtSecondaryJointSystem.IsEnabled = false;
+            ArtSecondaryJointSystem.Clear();
             FormalArtRuntimeBridge.Uninstall();
             ArtViewFactory.ClearAll();
             GroundScarVisuals.Clear();
@@ -35,10 +41,12 @@ namespace GameLogic.View.Presentation.Art
 
         public void Rebuild(RebuildReason reason)
         {
+            LogisticsOverlay.Rebuild(reason);
             if (reason == RebuildReason.Reload || reason == RebuildReason.SiteSwitch)
             {
                 _seenScarRevision = -1;
                 _seenTexVersion = -1;
+                ArtSecondaryJointSystem.Clear();
                 FormalArtRuntimeBridge.ClearAllBindings();
                 FormalArtRuntimeBridge.ReleaseCachedVatAssets();
                 ArtViewFactory.BumpWorldGeneration();
@@ -51,7 +59,16 @@ namespace GameLogic.View.Presentation.Art
         {
             if (!frame.InWorld)
             {
+                LogisticsOverlay.ResetSkipCells();
                 return;
+            }
+
+            LogisticsOverlay.Tick(in frame);
+
+            if (!frame.Paused && frame.GameDt > 0f && ArtSecondaryJointSystem.RegisteredCount > 0)
+            {
+                ArtSecondaryJointSystem.UpdateFrustum(frame.Camera);
+                ArtSecondaryJointSystem.Tick(frame.GameDt);
             }
 
             int scarRevision = GroundMarkService.Revision;

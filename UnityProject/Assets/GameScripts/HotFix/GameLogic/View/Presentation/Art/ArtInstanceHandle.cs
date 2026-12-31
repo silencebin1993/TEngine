@@ -15,6 +15,7 @@ namespace GameLogic.View.Presentation.Art
         private readonly List<UnityEngine.Object> _trackedAssets = new List<UnityEngine.Object>(4);
         private readonly List<Renderer> _hiddenRenderers = new List<Renderer>(4);
         private readonly List<string> _sockets = new List<string>(8);
+        private readonly Dictionary<MeshRenderer, Material[]> _originalSharedMaterials = new Dictionary<MeshRenderer, Material[]>();
         private Transform _hiddenSilhouette;
         private bool _released;
 
@@ -23,7 +24,11 @@ namespace GameLogic.View.Presentation.Art
         public int EntityToken { get; private set; }
         public int WorldGeneration { get; private set; }
         public string ContentId { get; private set; }
+        public string EffectiveContentId { get; private set; }
         public string AssetId { get; private set; }
+        public ArtAnchorLayout Layout { get; private set; }
+        public float EffectiveVisualScale { get; private set; } = 1f;
+        public Vector3 AnchorLocalOffset { get; private set; }
         public string WeaponContentId { get; private set; }
         public string StructureContentId { get; private set; }
         public string UtilityContentId { get; private set; }
@@ -31,6 +36,7 @@ namespace GameLogic.View.Presentation.Art
         public bool HasActiveArt { get; private set; }
         public ArtPartIndex PartIndex { get; } = new ArtPartIndex();
         public IReadOnlyList<string> SocketNames => _sockets;
+        public IReadOnlyDictionary<MeshRenderer, Material[]> OriginalSharedMaterials => _originalSharedMaterials;
 
         public void Initialize(
             GameObject targetHitbox,
@@ -46,9 +52,73 @@ namespace GameLogic.View.Presentation.Art
             WorldGeneration = worldGeneration;
             _source = source;
             ContentId = contentId ?? string.Empty;
+            EffectiveContentId = ContentId;
             LoadoutSignature = loadoutSignature ?? string.Empty;
+            EffectiveVisualScale = 1f;
+            AnchorLocalOffset = Vector3.zero;
             _released = false;
             ArtViewFactory.RegisterLease(TargetInstanceId, this, source, _trackedAssets);
+        }
+
+        public void SetLayoutMetadata(
+            ArtAnchorLayout layout,
+            float effectiveVisualScale,
+            Vector3 anchorLocalOffset,
+            string effectiveContentId)
+        {
+            Layout = layout;
+            EffectiveVisualScale = effectiveVisualScale > 0.01f ? effectiveVisualScale : 1f;
+            AnchorLocalOffset = anchorLocalOffset;
+            EffectiveContentId = effectiveContentId ?? string.Empty;
+        }
+
+        public void CaptureOriginalMaterials()
+        {
+            MeshRenderer[] renderers = GetComponentsInChildren<MeshRenderer>(true);
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                MeshRenderer r = renderers[i];
+                if (r == null || _originalSharedMaterials.ContainsKey(r))
+                {
+                    continue;
+                }
+
+                Material[] mats = r.sharedMaterials;
+                if (mats == null)
+                {
+                    _originalSharedMaterials.Add(r, System.Array.Empty<Material>());
+                }
+                else
+                {
+                    var snapshot = new Material[mats.Length];
+                    System.Array.Copy(mats, snapshot, mats.Length);
+                    _originalSharedMaterials.Add(r, snapshot);
+                }
+            }
+        }
+
+        public void RestoreOriginalMaterials()
+        {
+            foreach (KeyValuePair<MeshRenderer, Material[]> kv in _originalSharedMaterials)
+            {
+                MeshRenderer r = kv.Key;
+                if (r == null)
+                {
+                    continue;
+                }
+
+                Material[] snapshot = kv.Value;
+                if (snapshot == null)
+                {
+                    r.sharedMaterials = System.Array.Empty<Material>();
+                }
+                else
+                {
+                    var copy = new Material[snapshot.Length];
+                    System.Array.Copy(snapshot, copy, snapshot.Length);
+                    r.sharedMaterials = copy;
+                }
+            }
         }
 
         public void SetLoadoutIds(string weaponContentId, string structureContentId, string utilityContentId)
@@ -147,6 +217,7 @@ namespace GameLogic.View.Presentation.Art
             _trackedAssets.Clear();
             PartIndex.Clear();
             _sockets.Clear();
+            _originalSharedMaterials.Clear();
             ArtViewFactory.UnregisterHandle(this);
         }
 
@@ -162,6 +233,7 @@ namespace GameLogic.View.Presentation.Art
             _trackedAssets.Clear();
             PartIndex.Clear();
             _sockets.Clear();
+            _originalSharedMaterials.Clear();
             return true;
         }
 

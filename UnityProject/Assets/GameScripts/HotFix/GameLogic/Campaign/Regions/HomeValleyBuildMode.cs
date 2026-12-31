@@ -185,6 +185,7 @@ namespace GameLogic.Campaign.Regions
         private readonly List<GameObject> _marks = new List<GameObject>(16);
         private GameObject _root;
         private WorldTerrainOverlay _terrain;
+        private GameLogic.View.Presentation.Indicators.BuildGhostArtPreview _artGhost;
         private int _generatingChunkCount;
 
         /// <summary>FG3-LOG-08：建造叠加层的地形贴图（自检读它的污染视图开关）。</summary>
@@ -1954,6 +1955,7 @@ namespace GameLogic.Campaign.Regions
             _inMaterial = new Material(unlit) { color = new Color(0.2f, 0.85f, 0.95f, 0.95f) };
             _terrain = new WorldTerrainOverlay(_root.transform, localGrid: true);
             _terrainRevision = -1;
+            _artGhost ??= new GameLogic.View.Presentation.Indicators.BuildGhostArtPreview();
             _cross = new GameObject("GhostCross");
             _cross.transform.SetParent(_root.transform, false);
             for (int i = 0; i < 2; i++)
@@ -1986,6 +1988,7 @@ namespace GameLogic.Campaign.Regions
 
         private void DestroyVisuals()
         {
+            _artGhost?.Dispose();
             if (_root != null)
             {
                 GameLogic.View.UnityObjects.Release(_root);
@@ -2020,6 +2023,7 @@ namespace GameLogic.Campaign.Regions
         {
             Close();
             DestroyVisuals();
+            GameLogic.View.Presentation.Indicators.BuildGhostArtPreview.ReleaseSharedMaterials();
             InputRouter.SetBuildMode(false);
             InputRouter.BuildDragActive = false;
         }
@@ -2036,6 +2040,7 @@ namespace GameLogic.Campaign.Regions
             int mark = 0;
             bool showCross = false;
             bool showBox = false;
+            bool showArtGhost = false;
             BeltPathPlan shown = BeltPlan ?? ToolPreview;
             if (shown != null && BeltPlan == null && Preview == null)
             {
@@ -2129,6 +2134,8 @@ namespace GameLogic.Campaign.Regions
             }
             else if (Preview != null)
             {
+                showArtGhost = true;
+                _artGhost?.UpdatePreview(_root.transform, Preview);
                 for (int i = 0; i < Preview.Cells.Count; i++)
                 {
                     PlaceTile(tile++, Preview.Cells[i], Preview.CellOk[i] && Preview.Ok ? _okMaterial : _badMaterial, 0.35f);
@@ -2186,6 +2193,10 @@ namespace GameLogic.Campaign.Regions
                 _marks[i].SetActive(false);
             }
             ActiveMarkCount = mark;
+            if (!showArtGhost)
+            {
+                _artGhost?.Clear();
+            }
             if (!showBox)
             {
                 foreach (GameObject e in _boxEdges)

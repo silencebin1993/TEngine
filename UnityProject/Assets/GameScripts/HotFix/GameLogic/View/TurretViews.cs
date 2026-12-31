@@ -35,6 +35,9 @@ namespace GameLogic.View
         private sealed class Head
         {
             public Transform Root;
+            public int TargetInstanceId;
+            public Renderer DomeRenderer;
+            public Renderer BarrelRenderer;
             public Transform Rig;
             public readonly Transform[] Groups = new Transform[3];
             public string Primary;
@@ -46,7 +49,9 @@ namespace GameLogic.View
         }
 
         private static readonly Dictionary<string, Head> Heads = new Dictionary<string, Head>();
+        private static readonly Dictionary<int, Head> HeadsByTargetId = new Dictionary<int, Head>();
         private static readonly List<string> Scratch = new List<string>(8);
+        private static bool _artHooksInstalled;
         private static LineRenderer _ring;
         private static Vector2 _ringCenter;
         private static float _ringRadius = -1f;
@@ -54,6 +59,7 @@ namespace GameLogic.View
         private static Transform _root;
         private static int _structKey;
         private static bool _structValid;
+        private static bool _lastArtEnabled;
         private static int _stamp;
         private static int _placementKey;
         private static int _placementFrame = int.MinValue;
@@ -176,20 +182,25 @@ namespace GameLogic.View
         private static int StructureKey(CombatSite site, Transform root) =>
             HashCode.Combine(TurretService.Revision, site != null ? site.TurretUnitCount : -1, site != null ? site.ViewBindingCount : -1,
                 SignalCoreService.Revision, FirmwareKinds.Revision, TurretCatalog.Revision,
-                site != null ? RuntimeHelpers.GetHashCode(site) : 0, root != null ? root.GetInstanceID() : 0);
+                site != null ? RuntimeHelpers.GetHashCode(site) : 0,
+                (root != null ? root.GetInstanceID() : 0) ^ (PresentationArt.IsEnabled ? 0x55AA55AA : 0));
 
         private static void SyncHeads(CampaignState state, CombatSite site, Transform root)
         {
+            EnsureArtHooks();
             if (site != null && site.IsDisposed)
             {
                 site = null;
             }
+            bool artEnabled = PresentationArt.IsEnabled;
+            bool artChanged = artEnabled != _lastArtEnabled;
             bool siteChanged = !ReferenceEquals(site, _site) || root != _root;
-            if (_structValid && !siteChanged && StructureKey(site, root) == _structKey)
+            if (_structValid && !siteChanged && !artChanged && StructureKey(site, root) == _structKey)
             {
                 return; // 结构没变：位置 / 朝向由地点的画面同步（Burst）每帧写入，这里不逐炮塔做事
             }
             ResyncCount++;
+            _lastArtEnabled = artEnabled;
             if (siteChanged)
             {
                 ReleaseHeads();
@@ -209,6 +220,7 @@ namespace GameLogic.View
                     {
                         h = CreateHead(root, r.BuildingId);
                         Heads[r.BuildingId] = h;
+                        HeadsByTargetId[h.TargetInstanceId] = h;
                     }
                     h.Stamp = _stamp;
                     if (h.Unit != unit)
@@ -216,6 +228,7 @@ namespace GameLogic.View
                         if (h.Unit > 0)
                         {
                             site.UnbindView(h.Unit);
+                            PresentationCombatBridge.UnregisterTurretView(h.Unit);
                         }
                         // 先摆到当前位置 / 朝向（本帧画面同步之前不在原点闪一下），之后每帧由画面同步写入。
                         h.Root.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(us.Position.x, HeadHeight, us.Position.y));
@@ -224,9 +237,14 @@ namespace GameLogic.View
                             h.Root.rotation = Quaternion.LookRotation(new Vector3(us.Facing.x, 0f, us.Facing.y), Vector3.up);
                         }
                         site.BindOrientedView(unit, h.Root, HeadHeight);
+                        PresentationCombatBridge.RegisterTurretView(unit, h.Root);
                         h.Unit = unit;
                     }
-                    SyncMorph(state, r, h);
+                    SyncMorph(state, r, h, forceRedress: artChanged && artEnabled);
+                    if (artChanged)
+                    {
+                        ApplyPlaceholderVisibility(h, artEnabled || PresentationArt.HasActiveVisual(h.Root.gameObject));
+                    }
                 }
             }
             Scratch.Clear();
@@ -241,9 +259,17 @@ namespace GameLogic.View
             {
                 if (Heads.TryGetValue(gone, out Head h))
                 {
-                    if (h.Unit > 0 && site != null)
+                    if (h.Unit > 0)
                     {
-                        site.UnbindView(h.Unit);
+                        PresentationCombatBridge.UnregisterTurretView(h.Unit);
+                        if (site != null)
+                        {
+                            site.UnbindView(h.Unit);
+                        }
+                    }
+                    if (h.TargetInstanceId != 0)
+                    {
+                        HeadsByTargetId.Remove(h.TargetInstanceId);
                     }
                     if (h.Root != null)
                     {
@@ -266,19 +292,88 @@ namespace GameLogic.View
             UnityObjects.Release(dome.GetComponent<Collider>()); // 编辑模式（自检）下 Destroy 会报错
             dome.transform.SetParent(go.transform, false);
             dome.transform.localScale = new Vector3(0.9f, 0.25f, 0.9f);
-            dome.GetComponent<Renderer>().sharedMaterial = ViewMaterials.Standard(new Color(0.55f, 0.62f, 0.68f));
+            Renderer domeRenderer = dome.GetComponent<Renderer>();
+            domeRenderer.sharedMaterial = ViewMaterials.Standard(new Color(0.55f, 0.62f, 0.68f));
             GameObject barrel = GameObject.CreatePrimitive(PrimitiveType.Cube);
             barrel.name = "Barrel" + MachineMorphView.PlaceholderTag;
             UnityObjects.Release(barrel.GetComponent<Collider>());
             barrel.transform.SetParent(go.transform, false);
             barrel.transform.localPosition = new Vector3(0f, 0.1f, 0.6f);
             barrel.transform.localScale = new Vector3(0.18f, 0.18f, 0.9f);
-            barrel.GetComponent<Renderer>().sharedMaterial = ViewMaterials.Standard(new Color(0.3f, 0.34f, 0.38f));
-            return new Head { Root = go.transform };
+            Renderer barrelRenderer = barrel.GetComponent<Renderer>();
+            barrelRenderer.sharedMaterial = ViewMaterials.Standard(new Color(0.3f, 0.34f, 0.38f));
+            var head = new Head
+            {
+                Root = go.transform,
+                TargetInstanceId = go.GetInstanceID(),
+                DomeRenderer = domeRenderer,
+                BarrelRenderer = barrelRenderer,
+            };
+            if (PresentationArt.IsEnabled)
+            {
+                ApplyPlaceholderVisibility(head, hidePlaceholder: true);
+            }
+            return head;
+        }
+
+        private static void EnsureArtHooks()
+        {
+            if (_artHooksInstalled)
+            {
+                return;
+            }
+            _artHooksInstalled = true;
+            ArtViewFactory.OnArtDressed += OnArtDressed;
+            ArtViewFactory.OnArtUndressed += OnArtUndressed;
+        }
+
+        private static void OnArtDressed(GameObject hitbox, string kind, string contentId, ArtInstanceHandle handle)
+        {
+            if (hitbox == null) return;
+            if (HeadsByTargetId.TryGetValue(hitbox.GetInstanceID(), out Head h))
+            {
+                ApplyPlaceholderVisibility(h, hidePlaceholder: true);
+            }
+        }
+
+        private static void OnArtUndressed(GameObject hitbox)
+        {
+            if (hitbox == null) return;
+            if (HeadsByTargetId.TryGetValue(hitbox.GetInstanceID(), out Head h))
+            {
+                // pl.art 关闭时恢复旧占位 Dome/Barrel 与 h.Rig；若仍开启（如空武器槽卸旧武器），继续保持隐藏避免叠放占位盒
+                ApplyPlaceholderVisibility(h, hidePlaceholder: PresentationArt.IsEnabled);
+            }
+        }
+
+        private static void ApplyPlaceholderVisibility(Head h, bool hidePlaceholder)
+        {
+            if (h == null) return;
+            bool visible = !hidePlaceholder;
+            if (h.DomeRenderer != null && h.DomeRenderer.enabled != visible)
+            {
+                h.DomeRenderer.enabled = visible;
+            }
+            if (h.BarrelRenderer != null && h.BarrelRenderer.enabled != visible)
+            {
+                h.BarrelRenderer.enabled = visible;
+            }
+            if (h.Rig != null)
+            {
+                Renderer[] rigRenderers = h.Rig.GetComponentsInChildren<Renderer>(true);
+                for (int i = 0; i < rigRenderers.Length; i++)
+                {
+                    Renderer r = rigRenderers[i];
+                    if (r != null && r.enabled != visible)
+                    {
+                        r.enabled = visible;
+                    }
+                }
+            }
         }
 
         /// <summary>形变部件：按这座炮塔生效的编译结果（接入时含接入口插入的固件）——主 / 功能组件变了重建部件，生效固件的类别决定展开哪几组（直接到位）。</summary>
-        private static void SyncMorph(CampaignState state, TurretRecord r, Head h)
+        private static void SyncMorph(CampaignState state, TurretRecord r, Head h, bool forceRedress = false)
         {
             if (!TurretService.TryGetMorph(state, r, out string primary, out string utility, out MorphMask mask))
             {
@@ -286,7 +381,8 @@ namespace GameLogic.View
                 utility = null;
                 mask = MorphMask.None;
             }
-            if (h.Rig == null || primary != h.Primary || utility != h.Utility)
+            bool rigRebuilt = h.Rig == null || primary != h.Primary || utility != h.Utility;
+            if (rigRebuilt)
             {
                 if (h.Rig != null)
                 {
@@ -297,8 +393,12 @@ namespace GameLogic.View
                 h.Rig = MachineMorphView.BuildRig(h.Root, primary, utility, out int parts, h.Groups);
                 h.Parts = parts;
                 h.Mask = (MorphMask)255; // 强制下面按新部件重新展开
+            }
+            if (rigRebuilt || forceRedress)
+            {
                 BuildingRecord tb = r != null ? HomeGridService.FindBuilding(state, r.BuildingId) : null;
                 PresentationArt.DressTurret(h.Root.gameObject, r.BuildingId, primary, tb != null && TurretCatalog.SizeOfType(tb.BuildingTypeId) == TurretCatalog.SizeHeavy);
+                ApplyPlaceholderVisibility(h, PresentationArt.IsEnabled || PresentationArt.HasActiveVisual(h.Root.gameObject));
             }
             if (h.Mask == mask)
             {
@@ -314,6 +414,10 @@ namespace GameLogic.View
                     h.Groups[i].localScale = Vector3.one;
                 }
             }
+            if (PresentationArt.IsEnabled || PresentationArt.HasActiveVisual(h.Root.gameObject))
+            {
+                ApplyPlaceholderVisibility(h, hidePlaceholder: true);
+            }
         }
 
         /// <summary>解绑并销毁全部炮塔头（地点 / 根节点换了）。</summary>
@@ -321,9 +425,13 @@ namespace GameLogic.View
         {
             foreach (Head h in Heads.Values)
             {
-                if (h.Unit > 0 && _site != null && !_site.IsDisposed)
+                if (h.Unit > 0)
                 {
-                    _site.UnbindView(h.Unit);
+                    PresentationCombatBridge.UnregisterTurretView(h.Unit);
+                    if (_site != null && !_site.IsDisposed)
+                    {
+                        _site.UnbindView(h.Unit);
+                    }
                 }
                 if (h.Root != null)
                 {
@@ -332,6 +440,7 @@ namespace GameLogic.View
                 }
             }
             Heads.Clear();
+            HeadsByTargetId.Clear();
         }
 
         /// <summary>家园表现销毁（离开观察 / 卸载）时：炮塔头随区域根节点一起销毁，这里解绑画面同步、清登记；射程圈单独释放。</summary>
@@ -340,15 +449,22 @@ namespace GameLogic.View
             foreach (Head h in Heads.Values)
             {
                 if (h.Root != null) PresentationArt.Undress(h.Root.gameObject);
-                if (h.Unit > 0 && _site != null && !_site.IsDisposed)
+                if (h.Unit > 0)
                 {
-                    _site.UnbindView(h.Unit);
+                    PresentationCombatBridge.UnregisterTurretView(h.Unit);
+                    if (_site != null && !_site.IsDisposed)
+                    {
+                        _site.UnbindView(h.Unit);
+                    }
                 }
             }
             Heads.Clear();
+            HeadsByTargetId.Clear();
+            PresentationCombatBridge.ClearTurretViews();
             _site = null;
             _root = null;
             _structValid = false;
+            _lastArtEnabled = false;
             _placementFrame = int.MinValue;
             if (_ring != null)
             {

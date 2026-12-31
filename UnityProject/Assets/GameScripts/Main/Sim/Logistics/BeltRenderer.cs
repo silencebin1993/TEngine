@@ -86,6 +86,10 @@ namespace BinGames.Sim.Logistics
         public string GpuUnavailableReason { get; private set; }
         /// <summary>S-35 PL-LOG-01a：由 PL 近景物品叠层接管时置 true，跳过原物品绘制（默认 false）。</summary>
         public bool SkipItems;
+        /// <summary>由 3D 物流表现层接管时置 true，跳过原 2D 扁平底格绘制，仍保留物品绘制并抬高至 3D 带面（默认 false）。</summary>
+        public bool SkipCells;
+        /// <summary>3D 传送带（T1=0.334m、T2=0.345m、T3=0.260m）上绘制移动物品时传给 _Height 的最小高度（着色器另加 0.03m → 0.365m）。</summary>
+        public const float Min3DItemHeight = 0.335f;
 
         public BeltRenderer()
         {
@@ -155,35 +159,39 @@ namespace BinGames.Sim.Logistics
             var bounds = new Bounds(Vector3.zero, new Vector3(1e7f, 1e3f, 1e7f));
             float a = Mathf.Clamp01(alpha);
 
-            _cellProps.SetBuffer(InstancesId, _cellBuf);
-            _cellProps.SetFloat(KindId, 0f);
-            _cellProps.SetFloat(FarId, far ? 1f : 0f);
-            _cellProps.SetFloat(AlphaId, a);
-            _cellProps.SetFloat(CellSizeId, settings.CellSize);
-            _cellProps.SetFloat(ItemSizeId, settings.ItemSize);
-            _cellProps.SetFloat(HeightId, settings.Height);
-            _cellProps.SetFloat(GameTimeId, AnimationTime);
-            _cellProps.SetFloat(OverlayId, OverlayMode);
-            var rpCells = new RenderParams(_material)
+            if (!SkipCells)
             {
-                worldBounds = bounds,
-                matProps = _cellProps,
-                camera = camera,
-                shadowCastingMode = ShadowCastingMode.Off,
-                receiveShadows = false,
-            };
-            Graphics.RenderMeshPrimitives(rpCells, _quad, 0, cellCount);
-            LastDrawCalls++;
+                _cellProps.SetBuffer(InstancesId, _cellBuf);
+                _cellProps.SetFloat(KindId, 0f);
+                _cellProps.SetFloat(FarId, far ? 1f : 0f);
+                _cellProps.SetFloat(AlphaId, a);
+                _cellProps.SetFloat(CellSizeId, settings.CellSize);
+                _cellProps.SetFloat(ItemSizeId, settings.ItemSize);
+                _cellProps.SetFloat(HeightId, settings.Height);
+                _cellProps.SetFloat(GameTimeId, AnimationTime);
+                _cellProps.SetFloat(OverlayId, OverlayMode);
+                var rpCells = new RenderParams(_material)
+                {
+                    worldBounds = bounds,
+                    matProps = _cellProps,
+                    camera = camera,
+                    shadowCastingMode = ShadowCastingMode.Off,
+                    receiveShadows = false,
+                };
+                Graphics.RenderMeshPrimitives(rpCells, _quad, 0, cellCount);
+                LastDrawCalls++;
+            }
 
             if (!far && !SkipItems && itemCount > 0) // S-35 PL-LOG-01a
             {
+                float itemHeight = SkipCells ? Mathf.Max(settings.Height, Min3DItemHeight) : settings.Height;
                 _itemProps.SetBuffer(InstancesId, _itemBuf);
                 _itemProps.SetFloat(KindId, 1f);
                 _itemProps.SetFloat(FarId, 0f);
                 _itemProps.SetFloat(AlphaId, a);
                 _itemProps.SetFloat(CellSizeId, settings.CellSize);
                 _itemProps.SetFloat(ItemSizeId, settings.ItemSize);
-                _itemProps.SetFloat(HeightId, settings.Height);
+                _itemProps.SetFloat(HeightId, itemHeight);
                 _itemProps.SetFloat(GameTimeId, AnimationTime);
                 _itemProps.SetFloat(OverlayId, OverlayMode);
                 if (ItemPalette != null && ItemPalette.Length == 64)

@@ -1451,6 +1451,16 @@ namespace GameLogic.Campaign.Regions
             {
                 renderer.sharedMaterial = ViewMaterials.Standard(ColorForBuilding(building));
                 PlaceBuildingTransform(go, building, fraction); // FG0-ARCH-04：旋转后占地 / 朝向跟着变（格网是唯一真相）。
+                if (PresentationArt.IsEnabled)
+                {
+                    ArtViewFactory.RefreshAnchorLayout(go.gameObject);
+                    GameLogic.View.Presentation.Building.BuildingArtStateHelper.ApplyBuildingState(
+                        go.gameObject,
+                        building,
+                        ghost,
+                        fraction,
+                        HomeValleyLayout.PowerProfile.ContainsKey(building.BuildingTypeId));
+                }
             }
             if (_buildingBadges.TryGetValue(key, out WorldBadge badge) && badge != null)
             {
@@ -1512,6 +1522,8 @@ namespace GameLogic.Campaign.Regions
             _buildingVisuals.Clear();
             _visualsRecordsRef = null;
             ClearVisualCaches();
+            ArtViewFactory.OnArtDressed -= HandleArtDressed;
+            ArtViewFactory.OnArtDressed += HandleArtDressed;
             GameLogic.View.Presentation.Building.PresentationBuildingHooks.Reset?.Invoke();
 
             foreach (BuildingRecord building in state.BuildingRecords.Where(b => b.RegionId == HomeValleyLayout.RegionId))
@@ -1869,9 +1881,41 @@ namespace GameLogic.Campaign.Regions
             _buildingBadges[key] = badge;
             badge.SetIcon(StateIconFor(building));
             // FG3-LOG-09：建好就按当前状态（虚影进度、施工标记）重画一次并记下外观签名——之后状态不变的轮询一次都不写。
+            _visualRecordById[building.BuildingId] = building;
             RefreshBuildingVisual(building);
             PresentationArt.DressBuilding(go, building);
             GameLogic.View.Presentation.Building.PresentationBuildingHooks.Placed?.Invoke(building, go);
+        }
+
+        private void HandleArtDressed(GameObject hitbox, string kind, string contentId, ArtInstanceHandle handle)
+        {
+            if (hitbox == null || !PresentationArt.IsEnabled || !string.Equals(kind, "building", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+            string key = hitbox.name.StartsWith("Building_", StringComparison.Ordinal)
+                ? hitbox.name.Substring("Building_".Length)
+                : null;
+            if (string.IsNullOrEmpty(key))
+            {
+                return;
+            }
+            string buildingId = HomeValleyLayout.RegionId + ":" + key;
+            if ((!_visualRecordById.TryGetValue(buildingId, out BuildingRecord building) || building == null)
+                && (!_visualRecordById.TryGetValue(key, out building) || building == null))
+            {
+                return;
+            }
+            bool ghost = IsPlannedGhost(building);
+            float fraction = ghost ? _siteView.FractionOf(CampaignSession.Current, building.BuildingId) : 0f;
+            PlaceBuildingTransform(hitbox.transform, building, fraction);
+            ArtViewFactory.RefreshAnchorLayout(hitbox);
+            GameLogic.View.Presentation.Building.BuildingArtStateHelper.ApplyBuildingState(
+                hitbox,
+                building,
+                ghost,
+                fraction,
+                HomeValleyLayout.PowerProfile.ContainsKey(building.BuildingTypeId));
         }
 
         /// <summary>建筑状态 → 悬浮标记（外形区分：损坏✕圆 / 欠电闪电三角 / 出口堵塞横杠八边形 /
@@ -3150,6 +3194,8 @@ namespace GameLogic.Campaign.Regions
 
         private void DestroyVisuals()
         {
+            ArtViewFactory.OnArtDressed -= HandleArtDressed;
+            GameLogic.View.Presentation.Building.BuildingArtStateHelper.Reset();
             if (_root != null)
             {
                 _lootVisuals.Clear();

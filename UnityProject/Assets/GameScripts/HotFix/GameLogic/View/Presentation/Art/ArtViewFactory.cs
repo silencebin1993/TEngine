@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using BinGames.Presentation;
 using Cysharp.Threading.Tasks;
 using GameLogic.Campaign;
@@ -72,6 +73,29 @@ namespace GameLogic.View.Presentation.Art
         private static Material _buildSiteMaterial;
         private static Texture2D _buildSiteTex;
         private static readonly Dictionary<long, Mesh> BuildSiteMeshCache = new Dictionary<long, Mesh>(4);
+        private static Dictionary<string, Vector3> _mountMuzzleLocalPos;
+        private static bool _mountDataLoadAttempted;
+
+        [Serializable]
+        private sealed class MountSocketPose
+        {
+            public string name;
+            public Vector3 localPos;
+        }
+
+        [Serializable]
+        private sealed class MountPoseEntry
+        {
+            public string assetId;
+            public MountSocketPose[] socketPoses;
+        }
+
+        [Serializable]
+        private sealed class MountPoseFile
+        {
+            public int version;
+            public MountPoseEntry[] entries;
+        }
 
         public static int WorldGeneration => _worldGeneration;
         public static ArtContentMap ContentMap => _contentMap;
@@ -115,6 +139,38 @@ namespace GameLogic.View.Presentation.Art
             _activeSource = _defaultSource;
             _contentMap = null;
             _contentMapLoaded = false;
+            _mountMuzzleLocalPos = null;
+            _mountDataLoadAttempted = false;
+        }
+
+        public static void SetMountDataJson(string json)
+        {
+            _mountDataLoadAttempted = true;
+            _mountMuzzleLocalPos = ParseMuzzleLocalPositions(json);
+        }
+
+        public static async UniTask EnsureMountDataAsync()
+        {
+            if (_mountDataLoadAttempted && _mountMuzzleLocalPos != null)
+            {
+                return;
+            }
+
+            _mountDataLoadAttempted = true;
+            try
+            {
+                TextAsset asset = await ActiveSource.LoadTextAsync("art_mount_data");
+                if (asset != null)
+                {
+                    string json = asset.text;
+                    ActiveSource.Release(asset);
+                    _mountMuzzleLocalPos = ParseMuzzleLocalPositions(json);
+                }
+            }
+            catch (Exception)
+            {
+                // 可选挂点表缺失时静默降级为无回退
+            }
         }
 
         public static void BumpWorldGeneration()
@@ -430,7 +486,8 @@ namespace GameLogic.View.Presentation.Art
             string utilityContentId = null,
             string directBaseLocation = null,
             float visualScale = 1f,
-            float visualYawDeg = 0f)
+            float visualYawDeg = 0f,
+            float anchorYOffset = 0f)
         {
             if (hitbox == null)
             {
@@ -440,7 +497,8 @@ namespace GameLogic.View.Presentation.Art
             int targetId = hitbox.GetInstanceID();
             string scaleTag = Mathf.Abs(visualScale - 1f) > 1e-3f ? $"|s{visualScale:F2}" : string.Empty;
             string yawTag = Mathf.Abs(visualYawDeg) > 1e-2f ? $"|y{visualYawDeg:F1}" : string.Empty;
-            string loadoutSig = $"{contentId}|{weaponContentId}|{structureContentId}|{utilityContentId}|{directBaseLocation}{scaleTag}{yawTag}";
+            string yOffTag = Mathf.Abs(anchorYOffset) > 1e-3f ? $"|yo{anchorYOffset:F3}" : string.Empty;
+            string loadoutSig = $"{contentId}|{weaponContentId}|{structureContentId}|{utilityContentId}|{directBaseLocation}{scaleTag}{yawTag}{yOffTag}";
 
             // 若当前实体已完成相同装配，不重复重建。
             if (ActiveHandles.TryGetValue(targetId, out ArtInstanceHandle existingHandle)
@@ -541,14 +599,31 @@ namespace GameLogic.View.Presentation.Art
                 return null;
             }
 
+            // 解析 art_content_map.json 可选尺寸/朝向校准（调用方未指定非默认 visualScale 时自动采用表值）
+            float effectiveVisualScale = visualScale > 0.01f ? visualScale : 1f;
+            float effectiveYawDeg = visualYawDeg;
+            if (map.TryGet(contentId, out ArtContentMapEntry mapEntry) && mapEntry != null)
+            {
+                if (Mathf.Approximately(visualScale, 1f) && mapEntry.visualScale > 0.01f)
+                {
+                    effectiveVisualScale = mapEntry.visualScale;
+                }
+
+                effectiveYawDeg += mapEntry.visualYawOffsetDeg;
+            }
+
             // 建立 ArtAnchor（建筑反缩放 + 接地；单位/炮塔 1:1 接地；环境道具支持可选均匀视觉比例）
             var anchorGo = new GameObject(AnchorName);
             Transform anchor = anchorGo.transform;
             anchor.SetParent(hitbox.transform, false);
-            ApplyAnchorLayout(anchor, hitbox.transform, layout, visualScale);
+            Vector3 anchorOffset = layout == ArtAnchorLayout.TurretHead
+                ? new Vector3(0f, anchorYOffset, 0f)
+                : Vector3.zero;
+            ApplyAnchorLayout(anchor, hitbox.transform, layout, effectiveVisualScale, anchorOffset);
 
             var handle = anchorGo.AddComponent<ArtInstanceHandle>();
             handle.Initialize(hitbox, token, generation, source, contentId, loadoutSig);
+            handle.SetLayoutMetadata(layout, effectiveVisualScale, anchorOffset, contentId);
             handle.SetLoadoutIds(weaponContentId, structureContentId, utilityContentId);
             handle.TrackAsset(basePrefab);
             ActiveHandles[targetId] = handle;
@@ -560,8 +635,8 @@ namespace GameLogic.View.Presentation.Art
             GameObject baseInstance = UnityEngine.Object.Instantiate(basePrefab, anchor, false);
             baseInstance.name = baseLocation;
             baseInstance.transform.localPosition = Vector3.zero;
-            baseInstance.transform.localRotation = Mathf.Abs(visualYawDeg) > 1e-2f
-                ? Quaternion.Euler(0f, visualYawDeg, 0f) * ModelForwardAlignment
+            baseInstance.transform.localRotation = Mathf.Abs(effectiveYawDeg) > 1e-2f
+                ? Quaternion.Euler(0f, effectiveYawDeg, 0f) * ModelForwardAlignment
                 : ModelForwardAlignment;
             baseInstance.transform.localScale = Vector3.one;
             StripColliders(baseInstance);
@@ -622,6 +697,7 @@ namespace GameLogic.View.Presentation.Art
                 meshFilterCount += subMf;
             }
 
+            handle.CaptureOriginalMaterials();
             handle.MarkActive(baseLocation);
 
             var socketArray = new string[handle.SocketNames.Count];
@@ -780,6 +856,7 @@ namespace GameLogic.View.Presentation.Art
 
             var handle = anchorGo.AddComponent<ArtInstanceHandle>();
             handle.Initialize(hitbox, token, _worldGeneration, null, "env_build_site", loadoutSig);
+            handle.SetLayoutMetadata(ArtAnchorLayout.BuildingCube, 1f, Vector3.zero, "env_build_site");
             ActiveHandles[targetId] = handle;
 
             HidePlaceholders(hitbox, ArtAnchorLayout.BuildingCube, handle);
@@ -1012,7 +1089,208 @@ namespace GameLogic.View.Presentation.Art
             BuildSiteMeshCache.Clear();
         }
 
-        private static void ApplyAnchorLayout(Transform anchor, Transform hitboxTransform, ArtAnchorLayout layout, float visualScale)
+        /// <summary>按 handle 记录的布局、有效视觉缩放、锚点偏移与当前 hitbox 缩放重算 ArtAnchor。</summary>
+        public static void RefreshAnchorLayout(GameObject hitbox)
+        {
+            if (hitbox == null || !ActiveHandles.TryGetValue(hitbox.GetInstanceID(), out ArtInstanceHandle handle) || handle == null)
+            {
+                return;
+            }
+
+            ApplyAnchorLayout(handle.transform, hitbox.transform, handle.Layout, handle.EffectiveVisualScale, handle.AnchorLocalOffset);
+        }
+
+        /// <summary>返回实体真实枪口世界坐标（优先取实例下 skt_muzzle* 挂点，找不到时回退查 art_mount_data.json）。</summary>
+        public static bool TryGetMuzzleWorldPosition(GameObject hitbox, out Vector3 worldPos)
+        {
+            worldPos = Vector3.zero;
+            if (hitbox == null || !ActiveHandles.TryGetValue(hitbox.GetInstanceID(), out ArtInstanceHandle handle) || handle == null)
+            {
+                return false;
+            }
+
+            Transform anchor = handle.transform;
+            Transform exactMuzzle = null;
+            Transform firstMuzzle = null;
+            Transform[] all = anchor.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < all.Length; i++)
+            {
+                Transform t = all[i];
+                if (t == null)
+                {
+                    continue;
+                }
+
+                string n = t.name;
+                if (string.Equals(n, "skt_muzzle", StringComparison.OrdinalIgnoreCase))
+                {
+                    exactMuzzle = t;
+                    break;
+                }
+
+                if (firstMuzzle == null && n.StartsWith("skt_muzzle", StringComparison.OrdinalIgnoreCase))
+                {
+                    firstMuzzle = t;
+                }
+            }
+
+            Transform chosen = exactMuzzle ?? firstMuzzle;
+            if (chosen != null)
+            {
+                worldPos = chosen.position;
+                return true;
+            }
+
+            // 回退查询 art_mount_data.json 中的根空间局部坐标
+            Dictionary<string, Vector3> muzzleMap = GetOrLoadMuzzleLocalMap();
+            if (muzzleMap == null || muzzleMap.Count == 0)
+            {
+                return false;
+            }
+
+            if (!string.IsNullOrEmpty(handle.AssetId) && muzzleMap.TryGetValue(handle.AssetId, out Vector3 baseMuzzleLocal))
+            {
+                Transform baseTr = anchor.Find(handle.AssetId);
+                if (baseTr == null && anchor.childCount > 0)
+                {
+                    baseTr = anchor.GetChild(0);
+                }
+
+                worldPos = baseTr != null ? baseTr.TransformPoint(baseMuzzleLocal) : anchor.TransformPoint(baseMuzzleLocal);
+                return true;
+            }
+
+            if (!string.IsNullOrEmpty(handle.WeaponContentId)
+                && _contentMap != null
+                && _contentMap.TryResolveCatalogKey(handle.WeaponContentId, out string weaponAssetId, out _)
+                && muzzleMap.TryGetValue(weaponAssetId, out Vector3 weaponMuzzleLocal))
+            {
+                Transform weaponTr = FindChildByName(anchor, weaponAssetId);
+                if (weaponTr != null)
+                {
+                    worldPos = weaponTr.TransformPoint(weaponMuzzleLocal);
+                    return true;
+                }
+
+                worldPos = anchor.TransformPoint(weaponMuzzleLocal);
+                return true;
+            }
+
+            return false;
+        }
+
+        private static Transform FindChildByName(Transform root, string targetName)
+        {
+            if (root == null || string.IsNullOrEmpty(targetName))
+            {
+                return null;
+            }
+
+            Transform[] all = root.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < all.Length; i++)
+            {
+                Transform t = all[i];
+                if (t != null && string.Equals(t.name, targetName, StringComparison.Ordinal))
+                {
+                    return t;
+                }
+            }
+
+            return null;
+        }
+
+        private static Dictionary<string, Vector3> GetOrLoadMuzzleLocalMap()
+        {
+            if (_mountDataLoadAttempted)
+            {
+                return _mountMuzzleLocalPos;
+            }
+
+            _mountDataLoadAttempted = true;
+#if UNITY_EDITOR
+            string path = Path.Combine(Application.dataPath, "GameRes/Raw/Configs/ArtBinding/art_mount_data.json");
+            if (File.Exists(path))
+            {
+                try
+                {
+                    _mountMuzzleLocalPos = ParseMuzzleLocalPositions(File.ReadAllText(path));
+                }
+                catch (Exception)
+                {
+                    _mountMuzzleLocalPos = null;
+                }
+            }
+#endif
+            return _mountMuzzleLocalPos;
+        }
+
+        private static Dictionary<string, Vector3> ParseMuzzleLocalPositions(string json)
+        {
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                return null;
+            }
+
+            MountPoseFile file;
+            try
+            {
+                file = JsonUtility.FromJson<MountPoseFile>(json);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+
+            if (file?.entries == null || file.entries.Length == 0)
+            {
+                return null;
+            }
+
+            var result = new Dictionary<string, Vector3>(StringComparer.Ordinal);
+            for (int i = 0; i < file.entries.Length; i++)
+            {
+                MountPoseEntry e = file.entries[i];
+                if (e == null || string.IsNullOrEmpty(e.assetId) || e.socketPoses == null || e.socketPoses.Length == 0)
+                {
+                    continue;
+                }
+
+                MountSocketPose chosen = null;
+                for (int j = 0; j < e.socketPoses.Length; j++)
+                {
+                    MountSocketPose sp = e.socketPoses[j];
+                    if (sp == null || string.IsNullOrEmpty(sp.name))
+                    {
+                        continue;
+                    }
+
+                    if (string.Equals(sp.name, "skt_muzzle", StringComparison.OrdinalIgnoreCase))
+                    {
+                        chosen = sp;
+                        break;
+                    }
+
+                    if (chosen == null && sp.name.StartsWith("skt_muzzle", StringComparison.OrdinalIgnoreCase))
+                    {
+                        chosen = sp;
+                    }
+                }
+
+                if (chosen != null)
+                {
+                    result[e.assetId] = chosen.localPos;
+                }
+            }
+
+            return result;
+        }
+
+        private static void ApplyAnchorLayout(
+            Transform anchor,
+            Transform hitboxTransform,
+            ArtAnchorLayout layout,
+            float visualScale,
+            Vector3 anchorLocalOffset = default)
         {
             anchor.localRotation = Quaternion.identity;
             float s = visualScale > 0.01f ? visualScale : 1f;
@@ -1045,7 +1323,7 @@ namespace GameLogic.View.Presentation.Art
                     break;
 
                 default:
-                    anchor.localPosition = Vector3.zero;
+                    anchor.localPosition = anchorLocalOffset;
                     anchor.localScale = Vector3.one * s;
                     break;
             }

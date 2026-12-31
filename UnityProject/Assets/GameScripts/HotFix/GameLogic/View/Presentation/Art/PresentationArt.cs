@@ -79,16 +79,29 @@ namespace GameLogic.View.Presentation.Art
             if (!IsEnabled) return;
             if (headRoot == null) return;
 
-            string baseId = isHeavy ? TurretHeavyAssetId : TurretLightAssetId;
+            if (string.IsNullOrEmpty(weaponContentId))
+            {
+                // 空武器槽：卸载旧武器并隐藏占位炮头，绝不叠加第二个炮塔底座
+                ArtViewFactory.Undress(headRoot);
+                Renderer[] renderers = headRoot.GetComponentsInChildren<Renderer>(true);
+                for (int i = 0; i < renderers.Length; i++)
+                {
+                    if (renderers[i] != null && renderers[i].enabled)
+                    {
+                        renderers[i].enabled = false;
+                    }
+                }
+                return;
+            }
+
+            // 地面建筑已绘制固定底座（轻 0.62m / 重 0.84m），炮塔头直接以武器 Prefab 为主体并下移贴合底座顶面
+            float anchorYOffset = (isHeavy ? 0.82f : 0.60f) - 1.7f;
             ArtViewFactory.DressAsync(
                 headRoot,
                 "turret",
-                baseId,
-                ArtAnchorLayout.TurretHead,
                 weaponContentId,
-                null,
-                null,
-                baseId).Forget();
+                ArtAnchorLayout.TurretHead,
+                anchorYOffset: anchorYOffset).Forget();
         }
 
         public static void DressProp(GameObject hitbox, string propContentId, ArtAnchorLayout layout = ArtAnchorLayout.BuildingCube, float visualScale = 1f, float visualYawDeg = 0f)

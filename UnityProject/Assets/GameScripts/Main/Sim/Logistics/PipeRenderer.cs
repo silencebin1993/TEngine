@@ -47,6 +47,8 @@ namespace BinGames.Sim.Logistics
         public int Uploads { get; private set; }
         /// <summary>最近一次准备的实例（自检核对颜色 / 图标编码用，只读）。</summary>
         public PipeInstance[] LastPrepared { get; private set; }
+        /// <summary>由 3D 物流表现层接管时置 true，跳过原 2D 扁平管线格绘制（默认 false）。</summary>
+        public bool SkipCells;
 
         public PipeRenderer()
         {
@@ -101,7 +103,7 @@ namespace BinGames.Sim.Logistics
             PipeInstance[] data = kernel.PrepareRender(settings.IconEvery, out int count, out _);
             LastPrepared = data;
             LastInstances = count;
-            if (!GpuAvailable || count == 0)
+            if (!GpuAvailable || count == 0 || SkipCells)
             {
                 return;
             }

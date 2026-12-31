@@ -4,6 +4,7 @@ using GameLogic.Campaign.Blueprint;
 using GameLogic.Campaign.Combat;
 using GameLogic.Campaign.Regions;
 using GameLogic.Core;
+using GameLogic.View.Presentation.Art;
 using UnityEngine;
 
 namespace GameLogic.View
@@ -37,6 +38,7 @@ namespace GameLogic.View
         private sealed class Entry
         {
             public int LogicId;
+            public int TargetInstanceId;
             public MachineView View;
             public CombatSite Site;
             public Transform Rig;
@@ -54,6 +56,7 @@ namespace GameLogic.View
         }
 
         private static readonly Dictionary<int, Entry> Entries = new Dictionary<int, Entry>(32);
+        private static readonly Dictionary<int, Entry> EntriesByTargetId = new Dictionary<int, Entry>(32);
         private static readonly List<Entry> Animating = new List<Entry>(8);
         private static bool _hooked;
 
@@ -132,9 +135,15 @@ namespace GameLogic.View
             {
                 Animating.Remove(old);
                 Entries.Remove(marker.LogicId);
+                if (old.TargetInstanceId != 0 && EntriesByTargetId.TryGetValue(old.TargetInstanceId, out Entry byTarget) && byTarget == old)
+                {
+                    EntriesByTargetId.Remove(old.TargetInstanceId);
+                }
             }
-            var e = new Entry { LogicId = marker.LogicId, View = marker.View, Site = marker.Site };
+            int targetId = marker.View.gameObject.GetInstanceID();
+            var e = new Entry { LogicId = marker.LogicId, TargetInstanceId = targetId, View = marker.View, Site = marker.Site };
             Entries[marker.LogicId] = e;
+            EntriesByTargetId[targetId] = e;
             Apply(e, instant: true);
         }
 
@@ -145,6 +154,10 @@ namespace GameLogic.View
             {
                 Animating.Remove(e);
                 Entries.Remove(logicId);
+                if (e.TargetInstanceId != 0 && EntriesByTargetId.TryGetValue(e.TargetInstanceId, out Entry byTarget) && byTarget == e)
+                {
+                    EntriesByTargetId.Remove(e.TargetInstanceId);
+                }
             }
         }
 
@@ -159,6 +172,27 @@ namespace GameLogic.View
             _hooked = true;
             CombatSite.MachineWeaponRefreshed += OnWeaponRefreshed;
             MachineRegistry.MachineDied += OnMachineDied;
+            ArtViewFactory.OnArtDressed += OnArtDressed;
+            ArtViewFactory.OnArtUndressed += OnArtUndressed;
+        }
+
+        private static void OnArtDressed(GameObject hitbox, string kind, string contentId, ArtInstanceHandle handle)
+        {
+            if (hitbox == null) return;
+            if (EntriesByTargetId.TryGetValue(hitbox.GetInstanceID(), out Entry e) && e.View != null)
+            {
+                ApplyPartVisibility(e, hasFormalArt: true);
+            }
+        }
+
+        private static void OnArtUndressed(GameObject hitbox)
+        {
+            if (hitbox == null) return;
+            if (EntriesByTargetId.TryGetValue(hitbox.GetInstanceID(), out Entry e) && e.View != null)
+            {
+                // Undress 在从 ActiveHandles 移除前先触发 OnArtUndressed，此处必须显式传 false 以恢复占位形变件
+                ApplyPartVisibility(e, hasFormalArt: false);
+            }
         }
 
         private static void OnWeaponRefreshed(CombatSite site, int logicId)
@@ -260,6 +294,10 @@ namespace GameLogic.View
             if (Entries.TryGetValue(e.LogicId, out Entry cur) && cur == e)
             {
                 Entries.Remove(e.LogicId);
+            }
+            if (e.TargetInstanceId != 0 && EntriesByTargetId.TryGetValue(e.TargetInstanceId, out Entry byTarget) && byTarget == e)
+            {
+                EntriesByTargetId.Remove(e.TargetInstanceId);
             }
         }
 
@@ -363,9 +401,45 @@ namespace GameLogic.View
             Transform limiterGroup = e.Groups[MachineMorph.IndexOf(MorphMask.Limiter)];
             e.Beam = limiterGroup != null ? limiterGroup.Find(MachineMorphLibrary.SignalBeamName) : null;
             ApplyBeam(e);
+            ApplyPartVisibility(e, e.View != null && PresentationArt.HasActiveVisual(e.View.gameObject));
             for (int i = 0; i < 3; i++)
             {
                 ApplyGroup(e, i);
+            }
+        }
+
+        /// <summary>
+        /// 已装配正式 3D 模型的机器隐藏 [placeholder] 实体方块件（.Solid[placeholder]），仅保留信号光柱 Beam 与电磁光环/发光能量可读性；
+        /// 关闭 pl.art / Undress 时完整恢复原占位形变件。
+        /// </summary>
+        private static void ApplyPartVisibility(Entry e, bool hasFormalArt)
+        {
+            if (e == null || e.Rig == null)
+            {
+                return;
+            }
+            string solidToken = "." + MachineMorphLibrary.PartRole.Solid + PlaceholderTag;
+            for (int i = 0; i < 3; i++)
+            {
+                Transform g = e.Groups[i];
+                if (g == null)
+                {
+                    continue;
+                }
+                int childCount = g.childCount;
+                for (int c = 0; c < childCount; c++)
+                {
+                    Transform part = g.GetChild(c);
+                    if (part == null || part.name.IndexOf(solidToken, System.StringComparison.Ordinal) < 0)
+                    {
+                        continue;
+                    }
+                    Renderer r = part.GetComponent<Renderer>();
+                    if (r != null && r.enabled == hasFormalArt)
+                    {
+                        r.enabled = !hasFormalArt;
+                    }
+                }
             }
         }
 
@@ -446,6 +520,7 @@ namespace GameLogic.View
         public static void Clear()
         {
             Entries.Clear();
+            EntriesByTargetId.Clear();
             Animating.Clear();
             TransitionStarts = 0;
             MachineMorphLibrary.ReleaseAll();
