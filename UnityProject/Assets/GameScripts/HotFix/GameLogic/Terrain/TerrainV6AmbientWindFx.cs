@@ -59,9 +59,23 @@ namespace GameLogic.Terrain
         [Range(0.2f, 2.5f)] public float WindSpeedMultiplier = 1.0f;
         [Range(0.1f, 1.0f)] public float DaylightFactor = 1.0f;
 
+        private struct CachedWindGlobals
+        {
+            public float BaseAngle;
+            public float BaseLean;
+            public float GustStr;
+            public float GustSpeed;
+            public float MaxDeflect;
+            public float DriftSpeed;
+            public float InvTurbScale;
+        }
+
         private struct LeafState
         {
             public Vector3 Pos;
+            public Vector2 WindDir;
+            public float Gust01;
+            public float WindStr;
             public float VelY;
             public float Age;
             public float Life;
@@ -107,6 +121,7 @@ namespace GameLogic.Terrain
         private bool _seeded;
         private float _simTime;
         private float _groundResampleTimer;
+        private int _leafSliceFrame;
         private Vector3 _lastFocusPos;
         private uint _rngState = 0x5F3759DFu;
 
@@ -127,6 +142,7 @@ namespace GameLogic.Terrain
         private Material[] _leafMats;
         private Material _tumbleweedMat;
         private Material[] _fluffMats;
+        private MaterialPropertyBlock _fluffMpb;
 
         private static bool _tumbleweedFieldChecked;
         private static FieldInfo _tumbleweedMeshField;
@@ -168,6 +184,12 @@ namespace GameLogic.Terrain
             out float gust01,
             out float strength)
         {
+            CachedWindGlobals g = ReadWindGlobals();
+            EvaluateWindAtCached(in g, worldXZ, time, out windDir, out gust01, out strength);
+        }
+
+        private static CachedWindGlobals ReadWindGlobals()
+        {
             Vector4 rawDir = Shader.GetGlobalVector(PropEcoWindDir);
             Vector4 rawField = Shader.GetGlobalVector(PropEcoWindFieldParams);
             Vector4 rawPatch = Shader.GetGlobalVector(PropEcoWindPatchParams);
@@ -176,46 +198,58 @@ namespace GameLogic.Terrain
             float rawX = rawDir.w > 0.5f ? rawDir.x : 0.819152f;
             float rawY = rawDir.w > 0.5f ? rawDir.y : 0.573576f;
             float rLen = Mathf.Max(Mathf.Sqrt(rawX * rawX + rawY * rawY), 1e-4f);
-            float baseAngle = Mathf.Atan2(rawY / rLen, rawX / rLen);
-
-            float baseLean = rawField.x > 0.001f ? Mathf.Clamp(rawField.x, 0f, 0.65f) : 0.22f;
-            float gustStr = rawField.y > 0.001f ? Mathf.Clamp(rawField.y, 0f, 1.50f) : 0.78f;
-            float gustSpeed = rawField.z > 0.001f ? Mathf.Clamp(rawField.z, 0.2f, 12.0f) : 3.80f;
             float rawDeflect = rawField.w > 0.001f ? rawField.w : 1.08f;
-            float maxDeflect = Mathf.Min(Mathf.Clamp(rawDeflect, 0.1f, 1.22173f), 1.08f);
-            float driftSpeed = rawPatch.z > 0.0005f ? rawPatch.z : 0.055f;
-            float invTurbScale = rawFlow.w > 0.0005f ? Mathf.Clamp(rawFlow.w, 1f / 100f, 1f / 8f) : (1f / 16.0f);
 
+            return new CachedWindGlobals
+            {
+                BaseAngle = Mathf.Atan2(rawY / rLen, rawX / rLen),
+                BaseLean = rawField.x > 0.001f ? Mathf.Clamp(rawField.x, 0f, 0.65f) : 0.22f,
+                GustStr = rawField.y > 0.001f ? Mathf.Clamp(rawField.y, 0f, 1.50f) : 0.78f,
+                GustSpeed = rawField.z > 0.001f ? Mathf.Clamp(rawField.z, 0.2f, 12.0f) : 3.80f,
+                MaxDeflect = Mathf.Min(Mathf.Clamp(rawDeflect, 0.1f, 1.22173f), 1.08f),
+                DriftSpeed = rawPatch.z > 0.0005f ? rawPatch.z : 0.055f,
+                InvTurbScale = rawFlow.w > 0.0005f ? Mathf.Clamp(rawFlow.w, 1f / 100f, 1f / 8f) : (1f / 16.0f),
+            };
+        }
+
+        private static void EvaluateWindAtCached(
+            in CachedWindGlobals g,
+            Vector2 worldXZ,
+            float time,
+            out Vector2 windDir,
+            out float gust01,
+            out float strength)
+        {
             // 全局缓慢漂移主风向角（±19° 柔和演变，逐系数对齐 PlanetGrassV6.shader）
-            float theta0 = baseAngle
-                           + 0.22f * Mathf.Sin(time * driftSpeed)
-                           + 0.11f * Mathf.Sin(time * (driftSpeed * 0.43f) + 1.7f);
+            float theta0 = g.BaseAngle
+                           + 0.22f * Mathf.Sin(time * g.DriftSpeed)
+                           + 0.11f * Mathf.Sin(time * (g.DriftSpeed * 0.43f) + 1.7f);
             float c0 = Mathf.Cos(theta0);
             float s0 = Mathf.Sin(theta0);
             Vector2 d0 = new Vector2(c0, s0);
             Vector2 p0 = new Vector2(-s0, c0);
 
-            Vector2 advectXZ = worldXZ - d0 * (time * (gustSpeed * 1.15f));
+            Vector2 advectXZ = worldXZ - d0 * (time * (g.GustSpeed * 1.15f));
             float along = advectXZ.x * d0.x + advectXZ.y * d0.y;
             float across = advectXZ.x * p0.x + advectXZ.y * p0.y;
 
             // 层 1 + 层 2 各向异性 3D 湍流平流 + 垂直切向扭曲（与 PlanetGrassV6.shader 逐系数同源）
-            float warpPerp = (GrassDetValueNoise3D(along * (invTurbScale * 0.72f), across * (invTurbScale * 0.48f), time * 0.22f, 941) - 0.5f) * 1.15f;
-            float nGust1 = GrassDetValueNoise3D(along * (invTurbScale * 1.25f) + warpPerp * 0.55f, across * (invTurbScale * 0.62f) + warpPerp, time * 0.28f, 947);
-            float nGust2 = GrassDetValueNoise3D(along * (invTurbScale * 2.45f) - time * 0.16f, across * (invTurbScale * 1.35f) + warpPerp * 0.85f, time * 0.54f, 953);
+            float warpPerp = (GrassDetValueNoise3D(along * (g.InvTurbScale * 0.72f), across * (g.InvTurbScale * 0.48f), time * 0.22f, 941) - 0.5f) * 1.15f;
+            float nGust1 = GrassDetValueNoise3D(along * (g.InvTurbScale * 1.25f) + warpPerp * 0.55f, across * (g.InvTurbScale * 0.62f) + warpPerp, time * 0.28f, 947);
+            float nGust2 = GrassDetValueNoise3D(along * (g.InvTurbScale * 2.45f) - time * 0.16f, across * (g.InvTurbScale * 1.35f) + warpPerp * 0.85f, time * 0.54f, 953);
 
             float rawTurb = nGust1 * 0.64f + nGust2 * 0.36f;
             float gustEnv = Mathf.Pow(SmoothStep(0.25f, 0.68f, rawTurb), 1.15f);
 
             // 连续 3D 湍流风向偏转（严格限幅 ±maxDeflect 绝不 180° 顶牛）
-            float nDir1 = GrassDetValueNoise3D(advectXZ.x * (invTurbScale * 0.58f), advectXZ.y * (invTurbScale * 0.58f), time * 0.18f, 967);
-            float nDir2 = GrassDetValueNoise3D(advectXZ.x * (invTurbScale * 1.35f) + 11.3f, advectXZ.y * (invTurbScale * 1.35f) - 7.9f, time * 0.34f, 971);
+            float nDir1 = GrassDetValueNoise3D(advectXZ.x * (g.InvTurbScale * 0.58f), advectXZ.y * (g.InvTurbScale * 0.58f), time * 0.18f, 967);
+            float nDir2 = GrassDetValueNoise3D(advectXZ.x * (g.InvTurbScale * 1.35f) + 11.3f, advectXZ.y * (g.InvTurbScale * 1.35f) - 7.9f, time * 0.34f, 971);
             float dirNoise = (nDir1 * 0.68f + nDir2 * 0.32f) * 2.0f - 1.0f;
-            float gustAngle = theta0 + dirNoise * maxDeflect;
+            float gustAngle = theta0 + dirNoise * g.MaxDeflect;
 
             windDir = new Vector2(Mathf.Cos(gustAngle), Mathf.Sin(gustAngle));
             gust01 = Mathf.Clamp01(gustEnv);
-            strength = Mathf.Clamp01(baseLean * 0.60f + gustStr * gust01);
+            strength = Mathf.Clamp01(g.BaseLean * 0.60f + g.GustStr * gust01);
         }
 
         private void Awake()
@@ -246,10 +280,13 @@ namespace GameLogic.Terrain
             _lastFocusPos = focusWorldPos;
             _groundResampleTimer += deltaTime;
 
+            // 每帧顶部仅查询 1 次全局风场参数（消除原每帧 700+ 次 Shader.GetGlobalVector）
+            CachedWindGlobals windG = ReadWindGlobals();
+
             bool jumpFar = false;
             if (!_seeded)
             {
-                SeedAllAround(focusWorldPos);
+                SeedAllAround(focusWorldPos, in windG);
                 _seeded = true;
             }
             else if (EnableTumbleweeds && TumbleweedCount > 0 && _tumbleweeds != null && _tumbleweeds.Length > 0 && _tumbleweeds[0].Active &&
@@ -259,7 +296,7 @@ namespace GameLogic.Terrain
             }
             if (jumpFar)
             {
-                SeedAllAround(focusWorldPos);
+                SeedAllAround(focusWorldPos, in windG);
             }
 
             bool resampleGround = _groundResampleTimer >= 0.35f;
@@ -270,15 +307,15 @@ namespace GameLogic.Terrain
 
             if (EnableLeaves && LeafCount > 0)
             {
-                UpdateLeaves(deltaTime, focusWorldPos, resampleGround);
+                UpdateLeaves(deltaTime, focusWorldPos, resampleGround, in windG);
             }
             if (EnableTumbleweeds && TumbleweedCount > 0)
             {
-                UpdateTumbleweeds(deltaTime, focusWorldPos);
+                UpdateTumbleweeds(deltaTime, focusWorldPos, in windG);
             }
             if (EnableFluff && FluffCount > 0)
             {
-                UpdateFluff(deltaTime, focusWorldPos, resampleGround);
+                UpdateFluff(deltaTime, focusWorldPos, resampleGround, in windG);
             }
         }
 
@@ -324,6 +361,7 @@ namespace GameLogic.Terrain
 
             if (EnableFluff && _fluffMesh != null && _fluffMats != null && DaylightFactor > 0.06f)
             {
+                if (_fluffMpb == null) _fluffMpb = new MaterialPropertyBlock();
                 float alphaScale = Mathf.Lerp(0.10f, 1.0f, DaylightFactor);
                 for (int b = 0; b < FluffColorBuckets; b++)
                 {
@@ -331,11 +369,12 @@ namespace GameLogic.Terrain
                     if (n <= 0 || _fluffMats[b] == null) continue;
                     Color c = FluffBucketColors[b];
                     c.a *= alphaScale;
-                    if (_fluffMats[b].HasProperty(PropBaseColor)) _fluffMats[b].SetColor(PropBaseColor, c);
-                    if (_fluffMats[b].HasProperty(PropColor)) _fluffMats[b].SetColor(PropColor, c);
+                    _fluffMpb.Clear();
+                    _fluffMpb.SetColor(PropBaseColor, c);
+                    _fluffMpb.SetColor(PropColor, c);
                     Graphics.DrawMeshInstanced(
                         _fluffMesh, 0, _fluffMats[b], _fluffMatrices[b], n,
-                        null, ShadowCastingMode.Off, false, 0, targetCam);
+                        _fluffMpb, ShadowCastingMode.Off, false, 0, targetCam);
                 }
             }
         }
@@ -398,6 +437,7 @@ namespace GameLogic.Terrain
             }
 
             _fluffMats = new Material[FluffColorBuckets];
+            _fluffMpb = new MaterialPropertyBlock();
             for (int b = 0; b < FluffColorBuckets; b++)
             {
                 if (unlitTransparent == null) break;
@@ -422,29 +462,39 @@ namespace GameLogic.Terrain
             }
         }
 
-        private void SeedAllAround(Vector3 focus)
+        private void SeedAllAround(Vector3 focus, in CachedWindGlobals windG)
         {
-            for (int i = 0; i < MaxLeafCapacity; i++) RespawnLeaf(ref _leaves[i], focus, randomAge: true);
-            for (int i = 0; i < MaxTumbleweedCapacity; i++) RespawnTumbleweed(ref _tumbleweeds[i], focus, randomAge: true);
-            for (int i = 0; i < MaxFluffCapacity; i++) RespawnFluff(ref _fluffs[i], focus, randomAge: true);
+            for (int i = 0; i < MaxLeafCapacity; i++) RespawnLeaf(ref _leaves[i], focus, randomAge: true, in windG);
+            for (int i = 0; i < MaxTumbleweedCapacity; i++) RespawnTumbleweed(ref _tumbleweeds[i], focus, randomAge: true, in windG);
+            for (int i = 0; i < MaxFluffCapacity; i++) RespawnFluff(ref _fluffs[i], focus, randomAge: true, in windG);
         }
 
-        private void UpdateLeaves(float dt, Vector3 focus, bool resampleGround)
+        private void UpdateLeaves(float dt, Vector3 focus, bool resampleGround, in CachedWindGlobals windG)
         {
             for (int b = 0; b < LeafColorBuckets; b++) _leafBucketCounts[b] = 0;
             int count = Mathf.Min(LeafCount, MaxLeafCapacity);
             const float halfSpan = 42f;
+            _leafSliceFrame = (_leafSliceFrame + 1) & 3;
 
             for (int i = 0; i < count; i++)
             {
                 ref LeafState lf = ref _leaves[i];
                 lf.Age += dt;
+                bool respawned = false;
                 if (lf.Age >= lf.Life)
                 {
-                    RespawnLeaf(ref lf, focus, randomAge: false);
+                    RespawnLeaf(ref lf, focus, randomAge: false, in windG);
+                    respawned = true;
                 }
 
-                EvaluateWindAt(new Vector2(lf.Pos.x, lf.Pos.z), _simTime, out Vector2 wDir, out float gust01, out float wStr);
+                // 4 帧轮询分片更新飘叶风向（每帧仅重算 1/4 叶子，其余平滑复用上帧风向/阵风）
+                if (respawned || (i & 3) == _leafSliceFrame)
+                {
+                    EvaluateWindAtCached(in windG, new Vector2(lf.Pos.x, lf.Pos.z), _simTime, out lf.WindDir, out lf.Gust01, out lf.WindStr);
+                }
+                Vector2 wDir = lf.WindDir;
+                float gust01 = lf.Gust01;
+                float wStr = lf.WindStr;
                 float horzSpeed = (1.6f + 4.8f * wStr + 2.5f * gust01) * WindSpeedMultiplier;
                 float flutterX = Mathf.Sin(_simTime * 3.1f + lf.Phase) * 0.9f;
                 float flutterZ = Mathf.Cos(_simTime * 2.6f + lf.Phase * 1.3f) * 0.9f;
@@ -457,7 +507,8 @@ namespace GameLogic.Terrain
                 if (lf.Pos.x < focus.x - halfSpan || lf.Pos.x > focus.x + halfSpan ||
                     lf.Pos.z < focus.z - halfSpan || lf.Pos.z > focus.z + halfSpan)
                 {
-                    RespawnLeaf(ref lf, focus, randomAge: false);
+                    RespawnLeaf(ref lf, focus, randomAge: false, in windG);
+                    wDir = lf.WindDir;
                 }
 
                 if (!lf.HasGround || resampleGround)
@@ -469,7 +520,8 @@ namespace GameLogic.Terrain
                 float heightAbove = lf.Pos.y - lf.GroundY;
                 if (heightAbove <= 0.04f)
                 {
-                    RespawnLeaf(ref lf, focus, randomAge: false);
+                    RespawnLeaf(ref lf, focus, randomAge: false, in windG);
+                    wDir = lf.WindDir;
                     heightAbove = Mathf.Max(0.2f, lf.Pos.y - lf.GroundY);
                 }
 
@@ -494,7 +546,7 @@ namespace GameLogic.Terrain
             }
         }
 
-        private void UpdateTumbleweeds(float dt, Vector3 focus)
+        private void UpdateTumbleweeds(float dt, Vector3 focus, in CachedWindGlobals windG)
         {
             int count = Mathf.Min(TumbleweedCount, MaxTumbleweedCapacity);
             const float cullSpan = 68f;
@@ -504,7 +556,7 @@ namespace GameLogic.Terrain
                 ref TumbleweedState tw = ref _tumbleweeds[i];
                 if (!tw.Active)
                 {
-                    RespawnTumbleweed(ref tw, focus, randomAge: false);
+                    RespawnTumbleweed(ref tw, focus, randomAge: false, in windG);
                     if (!tw.Active) continue;
                 }
 
@@ -513,11 +565,11 @@ namespace GameLogic.Terrain
                     Mathf.Abs(tw.Pos.x - focus.x) > cullSpan ||
                     Mathf.Abs(tw.Pos.z - focus.z) > cullSpan)
                 {
-                    RespawnTumbleweed(ref tw, focus, randomAge: false);
+                    RespawnTumbleweed(ref tw, focus, randomAge: false, in windG);
                     continue;
                 }
 
-                EvaluateWindAt(new Vector2(tw.Pos.x, tw.Pos.z), _simTime, out Vector2 wDir, out float gust01, out float wStr);
+                EvaluateWindAtCached(in windG, new Vector2(tw.Pos.x, tw.Pos.z), _simTime, out Vector2 wDir, out float gust01, out float wStr);
                 float rollSpeed = (0.7f + 3.6f * wStr + 2.4f * gust01) * WindSpeedMultiplier;
                 float moveDist = rollSpeed * dt;
 
@@ -528,7 +580,7 @@ namespace GameLogic.Terrain
                 // 遇水消散，自动重生到上风处干草坪
                 if (waterDepth > 0.04f || slopeGrade > 0.92f)
                 {
-                    RespawnTumbleweed(ref tw, focus, randomAge: false);
+                    RespawnTumbleweed(ref tw, focus, randomAge: false, in windG);
                     continue;
                 }
 
@@ -547,7 +599,7 @@ namespace GameLogic.Terrain
             }
         }
 
-        private void UpdateFluff(float dt, Vector3 focus, bool resampleGround)
+        private void UpdateFluff(float dt, Vector3 focus, bool resampleGround, in CachedWindGlobals windG)
         {
             for (int b = 0; b < FluffColorBuckets; b++) _fluffBucketCounts[b] = 0;
             int count = Mathf.Min(FluffCount, MaxFluffCapacity);
@@ -560,10 +612,10 @@ namespace GameLogic.Terrain
                 fl.Age += dt;
                 if (fl.Age >= fl.Life)
                 {
-                    RespawnFluff(ref fl, focus, randomAge: false);
+                    RespawnFluff(ref fl, focus, randomAge: false, in windG);
                 }
 
-                EvaluateWindAt(new Vector2(fl.Pos.x, fl.Pos.z), _simTime, out Vector2 wDir, out float gust01, out float wStr);
+                EvaluateWindAtCached(in windG, new Vector2(fl.Pos.x, fl.Pos.z), _simTime, out Vector2 wDir, out float gust01, out float wStr);
                 float speed = (0.9f + 2.8f * wStr + 1.6f * gust01) * WindSpeedMultiplier * fl.FloatSpeed;
                 fl.Pos.x += (wDir.x * speed + Mathf.Sin(_simTime * 1.4f + fl.Phase) * 0.28f) * dt;
                 fl.Pos.z += (wDir.y * speed + Mathf.Cos(_simTime * 1.1f + fl.Phase) * 0.28f) * dt;
@@ -572,7 +624,7 @@ namespace GameLogic.Terrain
                 if (fl.Pos.x < focus.x - halfSpan || fl.Pos.x > focus.x + halfSpan ||
                     fl.Pos.z < focus.z - halfSpan || fl.Pos.z > focus.z + halfSpan)
                 {
-                    RespawnFluff(ref fl, focus, randomAge: false);
+                    RespawnFluff(ref fl, focus, randomAge: false, in windG);
                 }
 
                 if (resampleGround)
@@ -597,9 +649,9 @@ namespace GameLogic.Terrain
             }
         }
 
-        private void RespawnLeaf(ref LeafState lf, Vector3 focus, bool randomAge)
+        private void RespawnLeaf(ref LeafState lf, Vector3 focus, bool randomAge, in CachedWindGlobals windG)
         {
-            EvaluateWindAt(new Vector2(focus.x, focus.z), _simTime, out Vector2 wDir, out _, out _);
+            EvaluateWindAtCached(in windG, new Vector2(focus.x, focus.z), _simTime, out Vector2 wDir, out float gust01, out float wStr);
             float spreadX = (NextFloat01() - 0.5f) * 76f;
             float spreadZ = (NextFloat01() - 0.5f) * 76f;
             // 非初始时略偏向迎风侧刷新，形成连绵吹过的视觉流
@@ -609,6 +661,9 @@ namespace GameLogic.Terrain
             float gy = SampleGroundY(x, z);
 
             lf.Pos = new Vector3(x, gy + NextFloatRange(2.4f, 11.5f), z);
+            lf.WindDir = wDir;
+            lf.Gust01 = gust01;
+            lf.WindStr = wStr;
             lf.GroundY = gy;
             lf.HasGround = true;
             lf.VelY = -NextFloatRange(0.45f, 1.05f);
@@ -622,9 +677,9 @@ namespace GameLogic.Terrain
             lf.Bucket = r < 0.36f ? (byte)0 : (r < 0.66f ? (byte)1 : (r < 0.84f ? (byte)2 : (byte)3));
         }
 
-        private void RespawnTumbleweed(ref TumbleweedState tw, Vector3 focus, bool randomAge)
+        private void RespawnTumbleweed(ref TumbleweedState tw, Vector3 focus, bool randomAge, in CachedWindGlobals windG)
         {
-            EvaluateWindAt(new Vector2(focus.x, focus.z), _simTime, out Vector2 wDir, out _, out _);
+            EvaluateWindAtCached(in windG, new Vector2(focus.x, focus.z), _simTime, out Vector2 wDir, out _, out _);
             Vector2 perp = new Vector2(-wDir.y, wDir.x);
 
             for (int attempt = 0; attempt < 8; attempt++)
@@ -650,9 +705,9 @@ namespace GameLogic.Terrain
             tw.Active = false;
         }
 
-        private void RespawnFluff(ref FluffState fl, Vector3 focus, bool randomAge)
+        private void RespawnFluff(ref FluffState fl, Vector3 focus, bool randomAge, in CachedWindGlobals windG)
         {
-            EvaluateWindAt(new Vector2(focus.x, focus.z), _simTime, out Vector2 wDir, out _, out _);
+            EvaluateWindAtCached(in windG, new Vector2(focus.x, focus.z), _simTime, out Vector2 wDir, out _, out _);
             float upwindBias = randomAge ? 0f : -NextFloatRange(8f, 28f);
             float x = focus.x + (NextFloat01() - 0.5f) * 84f + wDir.x * upwindBias;
             float z = focus.z + (NextFloat01() - 0.5f) * 84f + wDir.y * upwindBias;

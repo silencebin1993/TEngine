@@ -191,7 +191,7 @@ namespace BinGames.TerrainVisual.GenV6
                 return;
             }
 
-            if (!GlobalEnabled || !TerrainWaterInteractSystem.GlobalEnabled)
+            if (!GlobalEnabled || !TerrainWaterInteractSystem.GlobalEnabled || TerrainWaterInteractSystem.ExternalSuspended)
             {
                 if (_isFeatureActive)
                 {

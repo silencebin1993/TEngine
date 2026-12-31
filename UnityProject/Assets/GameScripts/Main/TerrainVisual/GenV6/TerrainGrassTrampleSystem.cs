@@ -39,6 +39,8 @@ namespace BinGames.TerrainVisual.GenV6
         private static int _pendingCount;
 
         public static bool GlobalEnabled = true;
+        /// <summary>外部高空/穿云/战略地图挂起开关（true 时跳过 LateUpdate Blit，零 GPU 开销）。</summary>
+        public static bool ExternalSuspended { get; set; }
 
         public float AreaSize { get; set; } = DefaultAreaSize;
         public float RecoverySeconds { get; set; } = DefaultRecoverySeconds;
@@ -213,6 +215,17 @@ namespace BinGames.TerrainVisual.GenV6
         private void LateUpdate()
         {
             if (!Application.isPlaying) return;
+            if (ExternalSuspended)
+            {
+                _pendingCount = 0;
+                _activeRemainSec = 0f;
+                if (_isSimActive)
+                {
+                    _isSimActive = false;
+                    PublishDisabledGlobals();
+                }
+                return;
+            }
 
             if (!GlobalEnabled)
             {
@@ -228,7 +241,7 @@ namespace BinGames.TerrainVisual.GenV6
 
             if (_pendingCount > 0)
             {
-                _activeRemainSec = Mathf.Max(RecoverySeconds, 0.5f) * 3.0f + 0.5f;
+                _activeRemainSec = Mathf.Max(RecoverySeconds, 0.5f) * 1.6f + 0.5f;
             }
 
             // 无残留且无新注入时自动休眠（0 GPU 开销）

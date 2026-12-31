@@ -86,6 +86,22 @@ namespace GameLogic.Terrain
         private float _pitch;
         private float _smoothedFrame = 1f / 60f;
         private int _lastViewRadius = -1;
+        private bool _atmosphereDirty = true;
+        private Vector3 _lastAtmoCamPos;
+        private Quaternion _lastAtmoCamRot = Quaternion.identity;
+        private float _lastAtmoTime = -1f;
+        private const float AtmoMoveThresholdSqr = 0.1f * 0.1f;
+        private const float AtmoRotThresholdDeg = 0.2f;
+        private float _nextHudRefreshTime;
+        private bool _hudDirty = true;
+        private float _cachedHudTimeOfDay = -1f;
+        private int _cachedHudRadius = -1;
+        private string _cachedTimeLabel = "当前时刻：00:00";
+        private string _cachedRadiusLabel = "显示视野范围：4 圈";
+        private string _cachedBiomeLine = string.Empty;
+        private string _cachedTerrainLine = string.Empty;
+        private string _cachedChunkLine = string.Empty;
+        private string _cachedDecalLine = string.Empty;
 
         private Font _font;
         private Texture2D _panelBgTex;
@@ -925,8 +941,16 @@ namespace GameLogic.Terrain
             _presenter.SyncWindow(_currentFocusPos, ViewRadiusChunks, _timeOfDay01, dt, buildAllImmediate: radiusChanged, SunLight);
             _ecoPropStreamer?.UpdateWindow(_cam, _currentFocusPos, ViewRadiusChunks, Vector3.zero, buildAllImmediate: radiusChanged, submitImmediate: true);
             _grassStreamer?.UpdateForCamera(_cam, _currentFocusPos, Vector3.zero, buildAllImmediate: radiusChanged, submitImmediate: true);
+            ApplyAtmosphereIfDirty();
+        }
+
+        private void ApplyAtmosphereIfDirty()
+        {
+            bool moved = (transform.position - _lastAtmoCamPos).sqrMagnitude > AtmoMoveThresholdSqr;
+            bool rotated = Quaternion.Angle(transform.rotation, _lastAtmoCamRot) > AtmoRotThresholdDeg;
+            bool timeChanged = Mathf.Abs(_timeOfDay01 - _lastAtmoTime) > 0.0001f;
+            if (!_atmosphereDirty && !moved && !rotated && !timeChanged) return;
             ApplyAtmosphereToScene();
-            _ambientDust?.Follow(_currentFocusPos, GetDayFactor());
         }
 
         private float GetDayFactor()
@@ -953,6 +977,12 @@ namespace GameLogic.Terrain
             Shader.SetGlobalFloat("_PL_Frost", 0f);
             Shader.SetGlobalFloat("_GlobalSilenceDesaturation", 0f);
             Shader.SetGlobalVector("_TerrainViewOriginOffset", Vector4.zero);
+            _ambientDust?.Follow(_currentFocusPos, GetDayFactor());
+            _lastAtmoCamPos = transform.position;
+            _lastAtmoCamRot = transform.rotation;
+            _lastAtmoTime = _timeOfDay01;
+            _atmosphereDirty = false;
+            _hudDirty = true;
         }
 
         /// <summary>从连续自然高度场实时采样精确渲染地表高度（对齐网格 OriginOffset.y，0 悬空 0 半埋）。</summary>
@@ -1128,8 +1158,13 @@ namespace GameLogic.Terrain
             GUILayout.EndHorizontal();
 
             GUILayout.Space(4);
-            int totalMinutes = Mathf.RoundToInt(Mathf.Repeat(_timeOfDay01, 1f) * 1440f) % 1440;
-            GUILayout.Label($"当前时刻：{totalMinutes / 60:00}:{totalMinutes % 60:00}", _labelStyle);
+            if (Mathf.Abs(_timeOfDay01 - _cachedHudTimeOfDay) > 0.0005f)
+            {
+                _cachedHudTimeOfDay = _timeOfDay01;
+                int totalMinutes = Mathf.RoundToInt(Mathf.Repeat(_timeOfDay01, 1f) * 1440f) % 1440;
+                _cachedTimeLabel = $"当前时刻：{totalMinutes / 60:00}:{totalMinutes % 60:00}";
+            }
+            GUILayout.Label(_cachedTimeLabel, _labelStyle);
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("明快暖金", _buttonStyle)) { _timeOfDay01 = 0.72f; ApplyAtmosphereToScene(); }
             if (GUILayout.Button("晴朗正午", _buttonStyle)) { _timeOfDay01 = 0.50f; ApplyAtmosphereToScene(); }
@@ -1165,24 +1200,38 @@ namespace GameLogic.Terrain
             }
 
             GUILayout.Space(4);
-            GUILayout.Label($"显示视野范围：{ViewRadiusChunks} 圈", _labelStyle);
+            if (_cachedHudRadius != ViewRadiusChunks)
+            {
+                _cachedHudRadius = ViewRadiusChunks;
+                _cachedRadiusLabel = $"显示视野范围：{ViewRadiusChunks} 圈";
+            }
+            GUILayout.Label(_cachedRadiusLabel, _labelStyle);
             ViewRadiusChunks = Mathf.RoundToInt(GUILayout.HorizontalSlider(ViewRadiusChunks, 3f, 6f));
 
             GUILayout.Space(6);
-            float fx = _currentFocusPos.x;
-            float fz = _currentFocusPos.z;
-            ContinuousTerrainSample cs = _context != null
-                ? TerrainV6ContinuousField.Sample(_context.Source.Plan, fx, fz)
-                : default;
-            float slopeDeg = Mathf.Atan(cs.SlopeGrade) * Mathf.Rad2Deg;
-            string extraTag = cs.WaterDepth > 0.05f
-                ? $"水深 {cs.WaterDepth:F2}m"
-                : (cs.RoadMask > 0.35f ? "弯曲公路" : "自然地表");
-            float fps = 1f / Mathf.Max(0.001f, _smoothedFrame);
-            GUILayout.Label($"当前生态：{BiomeDisplayName(cs.DominantBiome)} | 坐标 ({fx:F0}, {fz:F0}) | {fps:F0} 帧/秒", _labelStyle);
-            GUILayout.Label($"连续海拔：{cs.Height:F2}m · 坡度 {slopeDeg:F1}° · {extraTag}", _labelStyle);
-            GUILayout.Label($"已加载 {ActiveChunkCount} 块地形 · 风化巨岩 {TrimCount} 块 · 废墟 {RuinCount} 组", _labelStyle);
-            GUILayout.Label($"贴地印花 {DecalCount} 处 · 植物与散件 {ScatterCount} 处", _labelStyle);
+            if (_hudDirty || Time.unscaledTime >= _nextHudRefreshTime)
+            {
+                _hudDirty = false;
+                _nextHudRefreshTime = Time.unscaledTime + 0.25f;
+                float fx = _currentFocusPos.x;
+                float fz = _currentFocusPos.z;
+                ContinuousTerrainSample cs = _context != null
+                    ? TerrainV6ContinuousField.Sample(_context.Source.Plan, fx, fz)
+                    : default;
+                float slopeDeg = Mathf.Atan(cs.SlopeGrade) * Mathf.Rad2Deg;
+                string extraTag = cs.WaterDepth > 0.05f
+                    ? $"水深 {cs.WaterDepth:F2}m"
+                    : (cs.RoadMask > 0.35f ? "弯曲公路" : "自然地表");
+                float fps = 1f / Mathf.Max(0.001f, _smoothedFrame);
+                _cachedBiomeLine = $"当前生态：{BiomeDisplayName(cs.DominantBiome)} | 坐标 ({fx:F0}, {fz:F0}) | {fps:F0} 帧/秒";
+                _cachedTerrainLine = $"连续海拔：{cs.Height:F2}m · 坡度 {slopeDeg:F1}° · {extraTag}";
+                _cachedChunkLine = $"已加载 {ActiveChunkCount} 块地形 · 风化巨岩 {TrimCount} 块 · 废墟 {RuinCount} 组";
+                _cachedDecalLine = $"贴地印花 {DecalCount} 处 · 植物与散件 {ScatterCount} 处";
+            }
+            GUILayout.Label(_cachedBiomeLine, _labelStyle);
+            GUILayout.Label(_cachedTerrainLine, _labelStyle);
+            GUILayout.Label(_cachedChunkLine, _labelStyle);
+            GUILayout.Label(_cachedDecalLine, _labelStyle);
             if (EarthArtPack == null)
             {
                 GUILayout.Label("提示：未找到正式地形美术包，当前显示简易底色。", _labelStyle);

@@ -24,11 +24,14 @@ namespace GameLogic.Terrain
         private static readonly int PropPropInstances = Shader.PropertyToID("_TerrainPropInstances");
         private static readonly int PropViewOriginOffset = Shader.PropertyToID("_TerrainViewOriginOffset");
         private static readonly int PropAlphaToMaskOn = Shader.PropertyToID("_AlphaToMaskOn");
+        private static readonly int PropGrassWindNoiseTex = Shader.PropertyToID("_TerrainGrassWindNoiseTex");
+        private static readonly int PropGrassWindNoiseReady = Shader.PropertyToID("_TerrainGrassWindNoiseReady");
         private const string IndirectKeyword = "_TERRAIN_INDIRECT_BUFFER";
         private const string SolidBladeKeyword = "_GRASS_SOLID_BLADE";
 
         private static readonly int[] BucketHardCaps = { 14336, 7168, 4096, 4096, 4096, 4096 };
         private static int _activeStreamerCount;
+        private static Texture2D _sharedWindNoiseTex;
 
         private sealed class IndirectGrassBucket : IDisposable
         {
@@ -250,6 +253,118 @@ namespace GameLogic.Terrain
 
             _activeStreamerCount++;
             TerrainEcologySharedParams.IsCameraGrassStreamerActive = true;
+            EnsureSharedWindNoiseTexture();
+        }
+
+        private static void EnsureSharedWindNoiseTexture()
+        {
+            if (_sharedWindNoiseTex == null)
+            {
+                const int size = 256;
+                var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: false, linear: true)
+                {
+                    name = "TerrainV6_SharedGrassWindNoise",
+                    wrapMode = TextureWrapMode.Repeat,
+                    filterMode = FilterMode.Bilinear,
+                    anisoLevel = 0,
+                    hideFlags = HideFlags.DontSave,
+                };
+
+                var rBuf = new float[size * size];
+                var gBuf = new float[size * size];
+                var bBuf = new float[size * size];
+                var pixels = new Color32[size * size];
+
+                for (int y = 0; y < size; y++)
+                {
+                    float v = (y + 0.5f) / size;
+                    int row = y * size;
+                    for (int x = 0; x < size; x++)
+                    {
+                        float u = (x + 0.5f) / size;
+                        int idx = row + x;
+                        rBuf[idx] = PeriodicValueNoise(u, v, 16, 1013);
+                        gBuf[idx] = PeriodicValueNoise(u, v, 16, 1019);
+                        bBuf[idx] = PeriodicValueNoise(u, v, 32, 1031);
+                    }
+                }
+
+                // A 通道存 (0.68*R + 0.32*B) 的周期平滑脊/缝曲率（峰>0.5、谷<0.5，供顶点风梳流场零有限差分直采）
+                const int step = 4;
+                for (int y = 0; y < size; y++)
+                {
+                    int row = y * size;
+                    int rowU = ((y + step) & (size - 1)) * size;
+                    int rowD = ((y - step + size) & (size - 1)) * size;
+                    for (int x = 0; x < size; x++)
+                    {
+                        int xR = (x + step) & (size - 1);
+                        int xL = (x - step + size) & (size - 1);
+                        int idx = row + x;
+                        float fC = rBuf[idx] * 0.68f + bBuf[idx] * 0.32f;
+                        float fL = rBuf[row + xL] * 0.68f + bBuf[row + xL] * 0.32f;
+                        float fR = rBuf[row + xR] * 0.68f + bBuf[row + xR] * 0.32f;
+                        float fD = rBuf[rowD + x] * 0.68f + bBuf[rowD + x] * 0.32f;
+                        float fU = rBuf[rowU + x] * 0.68f + bBuf[rowU + x] * 0.32f;
+                        float lap = -(fL + fR + fD + fU - 4.0f * fC);
+                        float ridge = Mathf.Clamp(lap * 2.6f, -1.0f, 1.0f) * 0.5f + 0.5f;
+                        pixels[idx] = new Color32(
+                            (byte)Mathf.Clamp(Mathf.RoundToInt(rBuf[idx] * 255f), 0, 255),
+                            (byte)Mathf.Clamp(Mathf.RoundToInt(gBuf[idx] * 255f), 0, 255),
+                            (byte)Mathf.Clamp(Mathf.RoundToInt(bBuf[idx] * 255f), 0, 255),
+                            (byte)Mathf.Clamp(Mathf.RoundToInt(ridge * 255f), 0, 255));
+                    }
+                }
+
+                tex.SetPixels32(pixels);
+                tex.Apply(updateMipmaps: false, makeNoLongerReadable: true);
+                _sharedWindNoiseTex = tex;
+            }
+
+            Shader.SetGlobalTexture(PropGrassWindNoiseTex, _sharedWindNoiseTex);
+            Shader.SetGlobalFloat(PropGrassWindNoiseReady, 1.0f);
+        }
+
+        private static void ReleaseSharedWindNoiseTexture()
+        {
+            Shader.SetGlobalFloat(PropGrassWindNoiseReady, 0.0f);
+            Shader.SetGlobalTexture(PropGrassWindNoiseTex, null);
+            if (_sharedWindNoiseTex != null)
+            {
+                if (Application.isPlaying) UnityEngine.Object.Destroy(_sharedWindNoiseTex);
+                else UnityEngine.Object.DestroyImmediate(_sharedWindNoiseTex);
+                _sharedWindNoiseTex = null;
+            }
+        }
+
+        private static float PeriodicCellHash(int x, int y, int period, int seed)
+        {
+            int wx = ((x % period) + period) % period;
+            int wy = ((y % period) + period) % period;
+            unchecked
+            {
+                uint h = (uint)(wx * 374761393 + wy * 668265263 + seed * 1442695041);
+                h = (h ^ (h >> 13)) * 1274126177u;
+                h ^= h >> 16;
+                return (h & 0x00FFFFFFu) * (1.0f / 16777215.0f);
+            }
+        }
+
+        private static float PeriodicValueNoise(float u, float v, int period, int seed)
+        {
+            float px = u * period;
+            float py = v * period;
+            int x0 = Mathf.FloorToInt(px);
+            int y0 = Mathf.FloorToInt(py);
+            float fx = px - x0;
+            float fy = py - y0;
+            float ux = fx * fx * (3f - 2f * fx);
+            float uy = fy * fy * (3f - 2f * fy);
+            float a = PeriodicCellHash(x0, y0, period, seed);
+            float b = PeriodicCellHash(x0 + 1, y0, period, seed);
+            float c = PeriodicCellHash(x0, y0 + 1, period, seed);
+            float d = PeriodicCellHash(x0 + 1, y0 + 1, period, seed);
+            return Mathf.Lerp(Mathf.Lerp(a, b, ux), Mathf.Lerp(c, d, ux), uy);
         }
 
         public void InvalidateAllTiles()
@@ -616,6 +731,7 @@ namespace GameLogic.Terrain
             if (_activeStreamerCount == 0)
             {
                 TerrainEcologySharedParams.IsCameraGrassStreamerActive = false;
+                ReleaseSharedWindNoiseTexture();
             }
 
             _cache.Clear();

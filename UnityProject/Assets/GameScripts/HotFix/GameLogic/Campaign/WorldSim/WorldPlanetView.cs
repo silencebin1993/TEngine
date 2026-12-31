@@ -112,6 +112,7 @@ namespace GameLogic.Campaign.WorldSim
         private static int _genV6CoreY;
         private static string _genV6SourceId;
         private static bool _genV6Logged;
+        private static bool _suspendedForStrategicMap;
         private static readonly Dictionary<Combat.CombatSite, int> SyncedObstacleRevBySite = new Dictionary<Combat.CombatSite, int>();
         private static readonly List<Combat.CombatSite> StaleObstacleSitesScratch = new List<Combat.CombatSite>();
         private static readonly List<Unity.Mathematics.float3> MergedObstacleCirclesScratch = new List<Unity.Mathematics.float3>(512);
@@ -197,6 +198,31 @@ namespace GameLogic.Campaign.WorldSim
             EnsureRoot();
             _root.transform.position = BinGames.Sim.ViewOrigin.ToView(Vector3.zero);
             HomeGridService.Streamer(state).Tick(focus);
+
+            if (GameLogic.UI.Kit.StrategicMapUIToolkit.IsOpen)
+            {
+                if (!_suspendedForStrategicMap)
+                {
+                    _suspendedForStrategicMap = true;
+                    _genV6Presenter?.SetFarRingStrategicMapHidden(true);
+                    _ambientDust?.SetVisible(false);
+                }
+                if (_genV6Root != null && _genV6Root.activeSelf)
+                {
+                    _genV6Root.SetActive(false);
+                }
+                if (_terrainRoot != null && _terrainRoot.activeSelf)
+                {
+                    _terrainRoot.SetActive(false);
+                }
+                return;
+            }
+            if (_suspendedForStrategicMap)
+            {
+                _suspendedForStrategicMap = false;
+                _genV6Presenter?.SetFarRingStrategicMapHidden(false);
+                _ambientDust?.SetVisible(true);
+            }
 
             if (GameLogic.Terrain.TerrainV6CampaignBridge.EnableGenV6VisualInCampaign)
             {
@@ -1554,6 +1580,7 @@ namespace GameLogic.Campaign.WorldSim
             _genV6CoreY = 0;
             _genV6SourceId = null;
             _genV6Logged = false;
+            _suspendedForStrategicMap = false;
             _terrain?.Dispose();
             _terrain = null;
             // 先清除注册表主题引用，再卸载美术包，避免重进同种子战役持有悬空对象。
