@@ -6,7 +6,7 @@
 ## 0. 给 AI 的硬约束（先读）
 
 1. **不要再使用** `Assets/AssetRaw/`、`Assets/AssetArt/` 作为顶层路径（已删除）。
-2. **唯一内容根**：`Assets/GameRes/`（git submodule，本地 bare：`F:/Project/BinGames-Art.git`）。
+2. **唯一内容根**：`Assets/GameRes/`（git submodule，本地 bare：`G:/GitBackup/BinGames-Art.git`）。
 3. **YooAsset 只收集** `Assets/GameRes/Raw/**`；`Art/` 永不进热更包。
 4. **GameRes 不上 GitHub**（与 TEngine 代码仓分离）。往 `Raw` 导出 ≠ 上传 GitHub。
 5. **不要**把 GameRes 装进 ECC / CCGS / hermes / codegraph；AI 工具链目录与内容仓无关。

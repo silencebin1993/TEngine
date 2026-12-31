@@ -190,6 +190,9 @@ namespace BinGames.Presentation
                     : input.FireArc == (byte)TurretFireArc.AntiAir ? p.AntiAirPitchDeg
                     : p.DirectPitchDeg);
 
+            // 限制极端负俯仰/过仰防止炮尾穿入炮塔顶甲（保留直射 3° / 曲射 35° / 对空 60° 完整行程）
+            basePitch = math.clamp(basePitch, -8f, 65f);
+
             float relYaw = math.abs(WrapDeg(currentYawDeg - input.BaseYawDeg));
             if (relYaw >= p.RearYawThresholdDeg && basePitch < p.RearPitchFloorDeg)
             {
@@ -402,6 +405,8 @@ namespace BinGames.Presentation
             public Quaternion BasePitchRot;
             public Vector3 PitchLocalAxis;
             public Vector3 RecoilLocalAxis;
+            public float MinPitchDeg;
+            public float MaxPitchDeg;
             public Transform[] BarrelNodes;
             public Vector3[] BarrelBasePos;
             public float[] BarrelLastOffset;
@@ -552,6 +557,9 @@ namespace BinGames.Presentation
                 }
             }
 
+            string pitchAssetId = ArtJointAnimProfile.ResolveAssetIdForJoint(pitchNode ?? root, root);
+            bool hasPitchLimits = ArtJointAnimProfile.TryGetTurretPitchLimits(pitchAssetId, out ArtTurretPitchLimits pitchLimits);
+
             int i = Count++;
             Entries[i] = new Entry
             {
@@ -569,6 +577,8 @@ namespace BinGames.Presentation
                 BasePitchRot = pitchNode != null ? pitchNode.localRotation : Quaternion.identity,
                 PitchLocalAxis = pitchLocalAxis,
                 RecoilLocalAxis = recoilLocalAxis,
+                MinPitchDeg = hasPitchLimits ? pitchLimits.MinDeg : -8f,
+                MaxPitchDeg = hasPitchLimits ? pitchLimits.MaxDeg : 65f,
                 BarrelNodes = barrelNodes,
                 BarrelBasePos = barrelBasePos,
                 BarrelLastOffset = barrelLastOffset,
@@ -942,7 +952,7 @@ namespace BinGames.Presentation
                     e.LastYawDeg = s.YawDeg;
                     e.YawNode.localRotation = e.BaseYawRot * Quaternion.Euler(0f, s.YawDeg, 0f);
                 }
-                float pitchJitter = s.PitchDeg - s.JitterDeg;
+                float pitchJitter = Mathf.Clamp(s.PitchDeg - s.JitterDeg, e.MinPitchDeg, e.MaxPitchDeg);
                 if (e.PitchNode != null && (float.IsNaN(e.LastPitchJitterDeg) || Mathf.Abs(pitchJitter - e.LastPitchJitterDeg) > 1e-3f))
                 {
                     e.LastPitchJitterDeg = pitchJitter;
@@ -1122,6 +1132,15 @@ namespace BinGames.Presentation
                 string name = c.name;
                 if (name.StartsWith("skt_", StringComparison.Ordinal))
                 {
+                    continue;
+                }
+                // 跳过旋转枪管自旋关节（由 ArtSecondaryJointSystem 绕 +X 自旋）与静止机匣/护套外壳，避免误抓为后坐炮管
+                if (name.EndsWith("_spin", StringComparison.OrdinalIgnoreCase)
+                    || name.IndexOf("receiver", StringComparison.OrdinalIgnoreCase) >= 0
+                    || name.IndexOf("shroud", StringComparison.OrdinalIgnoreCase) >= 0
+                    || name.IndexOf("cowling", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    CollectBarrels(c, results);
                     continue;
                 }
                 if (name.StartsWith("p_barrel", StringComparison.Ordinal)

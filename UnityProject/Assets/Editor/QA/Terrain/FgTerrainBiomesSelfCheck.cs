@@ -81,8 +81,10 @@ namespace BinGames.Editor.QA.Terrain
                 VerifyBiome6WastelandFringe(src, plan, in eco, perfChunkCoords, failures, checks);
                 VerifyBiome7OceanShelf(src, plan, perfChunkCoords, failures, checks);
                 VerifyBiome8OvergrownJungle(src, plan, in eco, perfChunkCoords, failures, checks);
+                VerifyBiome10PolarIcefield(src, plan, in eco, perfChunkCoords, failures, checks);
+                VerifyBiome11RedRockDesert(src, plan, in eco, perfChunkCoords, failures, checks);
 
-                // 3. 跨生态氛围覆盖验证（8 大生态差异化 + >=2.0s 过渡 + Emission>=0.90 + 草原 0/9 保持原值）
+                // 3. 跨生态氛围覆盖验证（10 大非草原生态差异化 + >=2.0s 过渡 + Emission>=0.90 + 草原 0/9 保持原值）
                 VerifyCrossBiomeAtmosphere(failures, checks);
 
                 // 4. 多星球回归校验：vulcan_forge 生成 0 异常
@@ -901,6 +903,185 @@ namespace BinGames.Editor.QA.Terrain
             checks.Add($"2.8 Biome 8 蔓生丛林 @ ({z.Ax},{z.Ay}): biome={biomeCells}, highJungleW={highJungleWCells}, trees={jungleTrees}, shrubs={jungleShrubs}, vines={jungleVines}");
         }
 
+        private static void VerifyBiome10PolarIcefield(
+            TerrainV6GridSource src,
+            TerrainV6MacroPlan plan,
+            in TerrainEcologyParamsBlittable eco,
+            List<int2> perfCoords,
+            List<string> failures,
+            List<string> checks)
+        {
+            if (!TryFindZone(plan, MacroZoneKind.NaturalBiomePatch, BiomeIdV6.PolarIcefield, out MacroZoneV6 z))
+            {
+                failures.Add("Biome 10 (PolarIcefield): MacroPlan 未找到 NaturalBiomePatch(BiomeId=10)");
+                return;
+            }
+
+            int baseCx = TerrainV6Math.FloorDiv(z.Ax, 32);
+            int baseCy = TerrainV6Math.FloorDiv(z.Ay, 32);
+            int biomeCells = 0, cliffCells = 0, waterOrIceCells = 0, frozenCells = 0;
+            float minH = 999f, maxH = -999f;
+
+            for (int dy = -2; dy <= 2; dy++)
+            {
+                for (int dx = -2; dx <= 2; dx++)
+                {
+                    int cx = baseCx + dx;
+                    int cy = baseCy + dy;
+                    if (math.abs(dx) <= 1 && math.abs(dy) <= 1) perfCoords.Add(new int2(cx, cy));
+                    TerrainV6GridSource.ChunkData cd = src.GetOrGenerateChunk(cx, cy);
+                    for (int ly = 0; ly < 32; ly++)
+                    {
+                        for (int lx = 0; lx < 32; lx++)
+                        {
+                            int idx = ly * 32 + lx;
+                            if (cd.Semantic[idx].BiomeId != BiomeIdV6.PolarIcefield) continue;
+                            biomeCells++;
+                            byte c = cd.Terrain[idx];
+                            if (c == TerrainCodeV6.Cliff || c == TerrainCodeV6.LowCliff) cliffCells++;
+                            if (c == TerrainCodeV6.Water || c == TerrainCodeV6.DeepWater) waterOrIceCells++;
+                            if (c == TerrainCodeV6.Frozen || c == TerrainCodeV6.IceBridge) frozenCells++;
+                            if ((lx & 3) == 0 && (ly & 3) == 0)
+                            {
+                                float h = TerrainV6ContinuousField.SampleHeight(plan, cx * 32 + lx, cy * 32 + ly);
+                                if (h < minH) minH = h;
+                                if (h > maxH) maxH = h;
+                            }
+                        }
+                    }
+                }
+            }
+
+            int lushGrass = CountLushCameraGrassInArea(plan, in eco, z.Ax, z.Ay, 2, BiomeIdV6.PolarIcefield);
+            int aquaticFlora = CountAquaticInArea(plan, in eco, z.Ax, z.Ay, 2, BiomeIdV6.PolarIcefield);
+            float relief = maxH > minH ? (maxH - minH) : 0f;
+
+            if (biomeCells < 200) failures.Add($"Biome 10 (PolarIcefield): 命中格数不足 ({biomeCells})");
+            if (relief < 5.0f) failures.Add($"Biome 10 (PolarIcefield): 冰川裂谷高差不足 ({relief:F2}m < 5.0m)");
+            if (cliffCells <= 0) failures.Add("Biome 10 (PolarIcefield): 未命中冰川裂谷 Cliff/LowCliff 峭壁");
+            if (waterOrIceCells + frozenCells <= 0) failures.Add("Biome 10 (PolarIcefield): 未命中地热温泉池 Water 或裂谷冰面 Frozen/IceBridge");
+            if (lushGrass > 0) failures.Add($"Biome 10 (PolarIcefield): 极地冰原误生绿草={lushGrass}");
+            if (aquaticFlora > 0) failures.Add($"Biome 10 (PolarIcefield): 极地冰原误生淡水睡莲/芦苇={aquaticFlora}");
+
+            checks.Add($"2.9 Biome 10 极地冰原 @ ({z.Ax},{z.Ay}): biome={biomeCells}, relief={relief:F1}m, Cliff={cliffCells}, Water={waterOrIceCells}, Frozen={frozenCells}, lushGrass={lushGrass}, aquatic={aquaticFlora}");
+        }
+
+        private static void VerifyBiome11RedRockDesert(
+            TerrainV6GridSource src,
+            TerrainV6MacroPlan plan,
+            in TerrainEcologyParamsBlittable eco,
+            List<int2> perfCoords,
+            List<string> failures,
+            List<string> checks)
+        {
+            if (!TryFindZone(plan, MacroZoneKind.NaturalBiomePatch, BiomeIdV6.RedRockDesert, out MacroZoneV6 z))
+            {
+                failures.Add("Biome 11 (RedRockDesert): MacroPlan 未找到 NaturalBiomePatch(BiomeId=11)");
+                return;
+            }
+
+            int baseCx = TerrainV6Math.FloorDiv(z.Ax, 32);
+            int baseCy = TerrainV6Math.FloorDiv(z.Ay, 32);
+            int biomeCells = 0, cliffCells = 0, dryBedCells = 0, dryBedWaterLeaks = 0;
+            float minH = 999f, maxH = -999f;
+
+            float ang = (z.SubSeed & 0xFFu) * (Mathf.PI / 256f);
+            float sa = Mathf.Sin(ang);
+            float ca = Mathf.Cos(ang);
+
+            for (int dy = -2; dy <= 2; dy++)
+            {
+                for (int dx = -2; dx <= 2; dx++)
+                {
+                    int cx = baseCx + dx;
+                    int cy = baseCy + dy;
+                    if (math.abs(dx) <= 1 && math.abs(dy) <= 1) perfCoords.Add(new int2(cx, cy));
+                    TerrainV6GridSource.ChunkData cd = src.GetOrGenerateChunk(cx, cy);
+                    for (int ly = 0; ly < 32; ly++)
+                    {
+                        for (int lx = 0; lx < 32; lx++)
+                        {
+                            int idx = ly * 32 + lx;
+                            if (cd.Semantic[idx].BiomeId != BiomeIdV6.RedRockDesert) continue;
+                            biomeCells++;
+                            byte c = cd.Terrain[idx];
+                            if (c == TerrainCodeV6.Cliff || c == TerrainCodeV6.LowCliff) cliffCells++;
+
+                            int wx = cx * 32 + lx;
+                            int wz = cy * 32 + ly;
+                            float ddx = wx - z.Ax;
+                            float ddz = wz - z.Ay;
+                            float rx = ddx * ca - ddz * sa;
+                            float rz = ddx * sa + ddz * ca;
+                            if (math.abs(rx) < 48f && math.abs(rz) < 7f)
+                            {
+                                dryBedCells++;
+                                if (c == TerrainCodeV6.Water || c == TerrainCodeV6.DeepWater) dryBedWaterLeaks++;
+                            }
+
+                            if ((lx & 3) == 0 && (ly & 3) == 0)
+                            {
+                                float h = TerrainV6ContinuousField.SampleHeight(plan, wx, wz);
+                                if (h < minH) minH = h;
+                                if (h > maxH) maxH = h;
+                            }
+                        }
+                    }
+                }
+            }
+
+            int lushGrass = CountLushCameraGrassInArea(plan, in eco, z.Ax, z.Ay, 2, BiomeIdV6.RedRockDesert);
+            int aquaticFlora = CountAquaticInArea(plan, in eco, z.Ax, z.Ay, 2, BiomeIdV6.RedRockDesert);
+            float relief = maxH > minH ? (maxH - minH) : 0f;
+
+            if (biomeCells < 200) failures.Add($"Biome 11 (RedRockDesert): 命中格数不足 ({biomeCells})");
+            if (relief < 3.0f) failures.Add($"Biome 11 (RedRockDesert): 雅丹断崖与沙丘高差不足 ({relief:F2}m < 3.0m)");
+            if (cliffCells <= 0) failures.Add("Biome 11 (RedRockDesert): 未命中红砂岩雅丹 Cliff/LowCliff 峭壁");
+            if (dryBedWaterLeaks > 0) failures.Add($"Biome 11 (RedRockDesert): 干涸辫状河床内出现明水格={dryBedWaterLeaks}/{dryBedCells}");
+            if (lushGrass > 0) failures.Add($"Biome 11 (RedRockDesert): 红岩荒漠误生绿草={lushGrass}");
+            if (aquaticFlora > 0) failures.Add($"Biome 11 (RedRockDesert): 红岩荒漠误生淡水植物={aquaticFlora}");
+
+            checks.Add($"2.10 Biome 11 风蚀红岩荒漠 @ ({z.Ax},{z.Ay}): biome={biomeCells}, relief={relief:F1}m, Cliff={cliffCells}, dryBed={dryBedCells}(water={dryBedWaterLeaks}), lushGrass={lushGrass}, aquatic={aquaticFlora}");
+        }
+
+        private static int CountAquaticInArea(
+            TerrainV6MacroPlan plan,
+            in TerrainEcologyParamsBlittable eco,
+            int wxCenter,
+            int wyCenter,
+            int tileRadius,
+            byte targetBiome)
+        {
+            int count = 0;
+            int baseTx = Mathf.FloorToInt(wxCenter / TerrainV6AquaticConst.TileSizeM);
+            int baseTz = Mathf.FloorToInt(wyCenter / TerrainV6AquaticConst.TileSizeM);
+            using var aqScratch = new TerrainV6AquaticScratch();
+            var slots = new TerrainPropInstance[TerrainV6AquaticConst.CountSlots][];
+            slots[0] = new TerrainPropInstance[TerrainV6AquaticConst.CapSubmergedPerTile];
+            slots[1] = new TerrainPropInstance[TerrainV6AquaticConst.CapFloatingPerTile];
+            slots[2] = new TerrainPropInstance[TerrainV6AquaticConst.CapTallReedPerTile];
+            slots[3] = new TerrainPropInstance[TerrainV6AquaticConst.CapCattailPerTile];
+            slots[4] = new TerrainPropInstance[TerrainV6AquaticConst.CapRiparianSedgePerTile];
+            var counts = new int[TerrainV6AquaticConst.CountSlots];
+
+            for (int dz = -tileRadius; dz <= tileRadius; dz++)
+            {
+                for (int dx = -tileRadius; dx <= tileRadius; dx++)
+                {
+                    TerrainV6AquaticRunner.RunTileManaged(plan, in eco, Vector3.zero, baseTx + dx, baseTz + dz, TerrainV6Const.DefaultWaterLevelY, aqScratch, slots, counts);
+                    for (int s = 0; s < TerrainV6AquaticConst.CountSlots; s++)
+                    {
+                        for (int i = 0; i < counts[s]; i++)
+                        {
+                            ContinuousTerrainSample cs = TerrainV6ContinuousField.Sample(plan, slots[s][i].PositionWS.x, slots[s][i].PositionWS.z);
+                            if (cs.DominantBiome == targetBiome) count++;
+                        }
+                    }
+                }
+            }
+            return count;
+        }
+
         private static void VerifyCrossBiomeAtmosphere(List<string> failures, List<string> checks)
         {
             var profile = new PlanetAtmosphereProfile
@@ -913,11 +1094,11 @@ namespace BinGames.Editor.QA.Terrain
                 MinEmissionRatioAtNight = 0.92f,
             };
 
-            var fogByBiome = new Color[10];
-            var sunByBiome = new Color[10];
+            var fogByBiome = new Color[12];
+            var sunByBiome = new Color[12];
             int slowTransitionOk = 0;
 
-            for (byte b = 0; b <= 9; b++)
+            for (byte b = 0; b <= 11; b++)
             {
                 using var driver = new TerrainV6AtmosphereDriver();
                 // 先稳定到对照生态（0，测 0 时先从 8 切入）
@@ -963,13 +1144,16 @@ namespace BinGames.Editor.QA.Terrain
                 failures.Add($"Atmosphere Biome 9 温带河谷雾色偏离原值: got={fogByBiome[9]} expected={expectedDayFog9}");
             }
 
-            // 验证 8 个非草原生态（1..8）两两之间雾色或太阳色温可区分
+            // 验证 10 个非草原生态（1..8, 10, 11）两两之间雾色或太阳色温可区分
+            byte[] nonPrairieIds = { 1, 2, 3, 4, 5, 6, 7, 8, 10, 11 };
             int distinctPairs = 0;
             int totalPairs = 0;
-            for (int a = 1; a <= 8; a++)
+            for (int i = 0; i < nonPrairieIds.Length; i++)
             {
-                for (int b = a + 1; b <= 8; b++)
+                for (int j = i + 1; j < nonPrairieIds.Length; j++)
                 {
+                    byte a = nonPrairieIds[i];
+                    byte b = nonPrairieIds[j];
                     totalPairs++;
                     float dFog = ColorDist(fogByBiome[a], fogByBiome[b]);
                     float dSun = ColorDist(sunByBiome[a], sunByBiome[b]);

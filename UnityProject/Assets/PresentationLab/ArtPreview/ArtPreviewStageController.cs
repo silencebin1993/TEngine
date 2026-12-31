@@ -133,12 +133,18 @@ namespace BinGames.PresentationLab.ArtPreview
         private GameObject _singleHighRoot;
         private readonly List<PartRestPose> _singleParts = new List<PartRestPose>();
         private readonly List<Transform> _singleSockets = new List<Transform>();
-        private Transform _singleTurretYawNode;
-        private Transform _singleBarrelsNode;
-        private Quaternion _singleTurretBaseRot = Quaternion.identity;
-        private Quaternion _singleBarrelsBaseRot = Quaternion.identity;
+        private readonly List<PreviewRotPart> _singleTurretYaws = new List<PreviewRotPart>();
+        private readonly List<PreviewRotPart> _singleTurretPitches = new List<PreviewRotPart>();
         private readonly List<PreviewWheelPart> _singleWheels = new List<PreviewWheelPart>();
         private readonly List<PreviewBeltPart> _singleBelts = new List<PreviewBeltPart>();
+        private readonly List<PreviewTrackShellPart> _singleTrackShells = new List<PreviewTrackShellPart>();
+        private readonly List<Transform> _singleTrackParents = new List<Transform>();
+        private readonly List<PreviewSpinnerPart> _singleSpinners = new List<PreviewSpinnerPart>();
+        private readonly List<PreviewRotPart> _singleThrusters = new List<PreviewRotPart>();
+        private readonly List<PreviewHexapodPart> _singleHexapodJoints = new List<PreviewHexapodPart>();
+        private readonly List<QuadrupedLegLocomotionDriver> _singleQuadrupedDrivers = new List<QuadrupedLegLocomotionDriver>();
+        private readonly ArtSecondaryJointRig _singleSecondaryRig = new ArtSecondaryJointRig();
+        private string _singleAnimatedJointSummary = string.Empty;
         private MaterialPropertyBlock _previewMpb;
         private MaterialPropertyBlock PreviewMpb => _previewMpb ??= new MaterialPropertyBlock();
         private bool _previewAnimWasActive;
@@ -199,6 +205,40 @@ namespace BinGames.PresentationLab.ArtPreview
             public Quaternion BaseLocalRot;
             public float Radius;
             public float RollDeg;
+        }
+
+        private struct PreviewRotPart
+        {
+            public Transform Node;
+            public Quaternion BaseLocalRot;
+            public float MinPitchDeg;
+            public float MaxPitchDeg;
+            public bool HasPitchLimits;
+        }
+
+        private struct PreviewTrackShellPart
+        {
+            public Transform Node;
+            public Vector3 BaseLocalPos;
+            public float Phase;
+        }
+
+        private struct PreviewSpinnerPart
+        {
+            public Transform Node;
+            public Quaternion BaseLocalRot;
+            public Vector3 Axis;
+            public float DegPerSec;
+            public float AngleDeg;
+        }
+
+        private struct PreviewHexapodPart
+        {
+            public Transform Node;
+            public Quaternion BaseLocalRot;
+            public int SegmentKind; // 0 = hip, 1 = knee, 2 = ankle
+            public float PhaseOffsetRad;
+            public float SideSign;
         }
 
         private struct PreviewBeltPart
@@ -1107,11 +1147,26 @@ namespace BinGames.PresentationLab.ArtPreview
 
             _singleParts.Clear();
             _singleSockets.Clear();
+            _singleTurretYaws.Clear();
+            _singleTurretPitches.Clear();
             _singleWheels.Clear();
             _singleBelts.Clear();
+            _singleTrackShells.Clear();
+            _singleTrackParents.Clear();
+            _singleSpinners.Clear();
+            _singleThrusters.Clear();
+            _singleHexapodJoints.Clear();
+            _singleQuadrupedDrivers.Clear();
+            _singleSecondaryRig.Reset();
             _previewAnimWasActive = false;
-            _singleTurretYawNode = null;
-            _singleBarrelsNode = null;
+
+            var curEntry = (_entries.Count > 0 && SelectedAssetIndex >= 0 && SelectedAssetIndex < _entries.Count)
+                ? _entries[SelectedAssetIndex]
+                : null;
+            string rootHint = ((curEntry != null ? curEntry.AssetPath : string.Empty) + "_" + _singleRoot.name).ToLowerInvariant();
+            bool isBuildingRoot = (curEntry != null && (curEntry.Category == ArtAssetCategory.Building || curEntry.Category == ArtAssetCategory.LogisticsItem))
+                                  || rootHint.Contains("bld_") || rootHint.Contains("lgs_");
+            bool isDropPod = rootHint.Contains("drop_pod");
 
             foreach (var mf in _singleRoot.GetComponentsInChildren<MeshFilter>(true))
             {
@@ -1130,7 +1185,36 @@ namespace BinGames.PresentationLab.ArtPreview
                 });
             }
 
+            var claimed = new HashSet<Transform>();
             var wheelCandidates = new List<Transform>();
+            var trackShellCandidates = new List<Transform>();
+
+            // 1. 四足/多足步行敌军（排除投送舱着陆支脚与六足 18 关节 IK）
+            if (!isDropPod)
+            {
+                void TryBindQuadruped(GameObject unitRoot)
+                {
+                    if (unitRoot == null) return;
+                    var qd = new QuadrupedLegLocomotionDriver();
+                    qd.Bind(unitRoot.transform);
+                    if (qd.LegCount > 0)
+                    {
+                        qd.CollectClaimedTransforms(claimed);
+                        _singleQuadrupedDrivers.Add(qd);
+                    }
+                }
+
+                if (_lastBuiltDetailMode == DetailCompareMode.SideBySide && _singleLowRoot != null && _singleHighRoot != null)
+                {
+                    TryBindQuadruped(_singleLowRoot);
+                    TryBindQuadruped(_singleHighRoot);
+                }
+                else
+                {
+                    TryBindQuadruped(_singleRoot);
+                }
+            }
+
             foreach (var t in _singleRoot.GetComponentsInChildren<Transform>(true))
             {
                 if (t == null || t == _singleRoot.transform)
@@ -1144,18 +1228,55 @@ namespace BinGames.PresentationLab.ArtPreview
                     continue;
                 }
 
-                if (_singleTurretYawNode == null && string.Equals(t.name, "p_turret", StringComparison.OrdinalIgnoreCase))
+                string lower = t.name.ToLowerInvariant();
+
+                // 2. 炮塔偏航与俯仰（兼容旧 p_turret/p_barrels 与正式 j_turret_yaw/j_turret_pitch/j_gun_pitch）
+                if (string.Equals(lower, "p_turret", StringComparison.Ordinal)
+                    || string.Equals(lower, "j_turret_yaw", StringComparison.Ordinal))
                 {
-                    _singleTurretYawNode = t;
-                    _singleTurretBaseRot = t.localRotation;
+                    _singleTurretYaws.Add(new PreviewRotPart { Node = t, BaseLocalRot = t.localRotation });
+                    claimed.Add(t);
+                    continue;
                 }
-                else if (_singleBarrelsNode == null && string.Equals(t.name, "p_barrels", StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(lower, "p_barrels", StringComparison.Ordinal)
+                    || string.Equals(lower, "p_gun", StringComparison.Ordinal)
+                    || string.Equals(lower, "j_turret_pitch", StringComparison.Ordinal)
+                    || string.Equals(lower, "j_gun_pitch", StringComparison.Ordinal))
                 {
-                    _singleBarrelsNode = t;
-                    _singleBarrelsBaseRot = t.localRotation;
+                    string pitchAssetId = ArtJointAnimProfile.ResolveAssetIdForJoint(t, _singleRoot.transform);
+                    bool hasLimits = ArtJointAnimProfile.TryGetTurretPitchLimits(pitchAssetId, out ArtTurretPitchLimits limits);
+                    _singleTurretPitches.Add(new PreviewRotPart
+                    {
+                        Node = t,
+                        BaseLocalRot = t.localRotation,
+                        MinPitchDeg = hasLimits ? limits.MinDeg : 0f,
+                        MaxPitchDeg = hasLimits ? limits.MaxDeg : 0f,
+                        HasPitchLimits = hasLimits,
+                    });
+                    claimed.Add(t);
+                    continue;
                 }
 
-                string lower = t.name.ToLowerInvariant();
+                // 3. 六足 18 关节三角步态示范（j_leg_{fl,fr,ml,mr,rl,rr}_{hip,knee,ankle}）
+                if (lower.StartsWith("j_leg_", StringComparison.Ordinal)
+                    && (lower.Contains("_hip") || lower.Contains("_knee") || lower.Contains("_ankle")))
+                {
+                    int segKind = lower.Contains("_hip") ? 0 : (lower.Contains("_knee") ? 1 : 2);
+                    bool groupA = lower.Contains("_fl_") || lower.Contains("_mr_") || lower.Contains("_rl_");
+                    bool isLeft = lower.Contains("_fl_") || lower.Contains("_ml_") || lower.Contains("_rl_");
+                    _singleHexapodJoints.Add(new PreviewHexapodPart
+                    {
+                        Node = t,
+                        BaseLocalRot = t.localRotation,
+                        SegmentKind = segKind,
+                        PhaseOffsetRad = groupA ? 0f : Mathf.PI,
+                        SideSign = isLeft ? 1f : -1f,
+                    });
+                    claimed.Add(t);
+                    continue;
+                }
+
+                // 4. 履带带面 UV 滚动
                 Renderer r = t.GetComponent<Renderer>();
                 if (r != null && (lower.Contains("p_track_belt") || HasTrackScrollProperty(r)))
                 {
@@ -1172,7 +1293,55 @@ namespace BinGames.PresentationLab.ArtPreview
                     continue;
                 }
 
-                if (!lower.Contains("fender") && !lower.Contains("frame") && !lower.Contains("belt")
+                // 5. 履带总成节点（认领防重复驱动；无正式带面/负重轮时退化为微振）
+                if (lower.StartsWith("j_track", StringComparison.Ordinal))
+                {
+                    trackShellCandidates.Add(t);
+                    claimed.Add(t);
+                    continue;
+                }
+
+                // 6. 无人机旋翼 / 掘进钻头 / 蠕虫刀盘 / 悬浮竖直涵道升力扇（外置喷口外壳 j_thruster_l/r 保持静态不摇摆）
+                if (!isBuildingRoot && lower.StartsWith("j_", StringComparison.Ordinal))
+                {
+                    if (lower.Contains("rotor") || lower.Contains("thruster_fan"))
+                    {
+                        _singleSpinners.Add(new PreviewSpinnerPart
+                        {
+                            Node = t,
+                            BaseLocalRot = t.localRotation,
+                            Axis = Vector3.up,
+                            DegPerSec = 540f,
+                            AngleDeg = 0f,
+                        });
+                        claimed.Add(t);
+                        continue;
+                    }
+                    if (lower.Contains("drill") || lower.Contains("cutter") || lower.Contains("auger"))
+                    {
+                        _singleSpinners.Add(new PreviewSpinnerPart
+                        {
+                            Node = t,
+                            BaseLocalRot = t.localRotation,
+                            Axis = Vector3.right,
+                            DegPerSec = 320f,
+                            AngleDeg = 0f,
+                        });
+                        claimed.Add(t);
+                        continue;
+                    }
+                    if (lower.Contains("thruster"))
+                    {
+                        // 旧版外置涵道外壳节点仅声明占位防次级驱动器误摇摆，不再对整个涵道外壳做 Z 轴倾斜
+                        claimed.Add(t);
+                        continue;
+                    }
+                }
+
+                // 7. 载具轮组与履带负重轮（跳过建筑粉碎滚筒 j_roller_*_spin）
+                bool isBuildingRoller = isBuildingRoot && lower.StartsWith("j_roller", StringComparison.Ordinal);
+                if (!isBuildingRoller
+                    && !lower.Contains("fender") && !lower.Contains("frame") && !lower.Contains("belt") && !lower.Contains("bogie")
                     && (lower.Contains("sprocket") || lower.Contains("idler") || lower.Contains("wheel") || lower.Contains("roller")))
                 {
                     wheelCandidates.Add(t);
@@ -1214,12 +1383,68 @@ namespace BinGames.PresentationLab.ArtPreview
                     Radius = radius,
                     RollDeg = 0f,
                 });
+                claimed.Add(wt);
             }
+
+            if (_singleBelts.Count == 0 && _singleWheels.Count == 0)
+            {
+                for (int i = 0; i < trackShellCandidates.Count; i++)
+                {
+                    Transform tt = trackShellCandidates[i];
+                    _singleTrackShells.Add(new PreviewTrackShellPart
+                    {
+                        Node = tt,
+                        BaseLocalPos = tt.localPosition,
+                        Phase = i * 1.1f,
+                    });
+                }
+            }
+            else
+            {
+                _singleTrackParents.AddRange(trackShellCandidates);
+            }
+
+            // 8. 全库剩余 j_* 关节统一接入 ArtSecondaryJointRig（覆盖全部建筑/物流阀门/13 Boss/30 敌军/13 玩家附属件，严防重复写同一 Transform）
+            // 投送舱着陆支脚在接地待机预览保持静止不穿地（allowLandingLegJoints: false）
+            _singleSecondaryRig.Bind(
+                _singleRoot.transform,
+                excludedTransforms: claimed,
+                allowLandingLegJoints: false,
+                includeBuildingJoints: true,
+                isBuildingRoot: isBuildingRoot);
+
+            _singleAnimatedJointSummary = BuildAnimatedJointSummary();
 
             CacheOriginalMaterials();
             ApplyShadingInspectMode(force: true);
             ApplyExplodePose();
             UpdateShadowSettings();
+        }
+
+        private string BuildAnimatedJointSummary()
+        {
+            var parts = new List<string>(6);
+            int total = 0;
+
+            int turretCnt = _singleTurretYaws.Count + _singleTurretPitches.Count;
+            if (turretCnt > 0) { parts.Add($"炮塔 {turretCnt}"); total += turretCnt; }
+            if (_singleHexapodJoints.Count > 0) { parts.Add($"六足示范 {_singleHexapodJoints.Count}"); total += _singleHexapodJoints.Count; }
+
+            int quadLegs = 0;
+            for (int i = 0; i < _singleQuadrupedDrivers.Count; i++) quadLegs += _singleQuadrupedDrivers[i].LegCount;
+            if (quadLegs > 0) { parts.Add($"四足步态 {quadLegs}"); total += quadLegs; }
+
+            int trackWheelCnt = _singleBelts.Count + _singleWheels.Count + _singleTrackShells.Count;
+            if (trackWheelCnt > 0) { parts.Add($"履带/轮 {trackWheelCnt}"); total += trackWheelCnt; }
+
+            int hoverCnt = _singleSpinners.Count + _singleThrusters.Count;
+            if (hoverCnt > 0) { parts.Add($"旋翼/钻头/喷口 {hoverCnt}"); total += hoverCnt; }
+
+            if (_singleSecondaryRig.JointCount > 0) { parts.Add($"功能关节 {_singleSecondaryRig.JointCount}"); total += _singleSecondaryRig.JointCount; }
+
+            return total > 0
+                ? $"活动件 {total}（{string.Join(" / ", parts)}）"
+                : "无活动关节（静态资产）";
         }
 
         private void CacheOriginalMaterials()
@@ -1569,6 +1794,294 @@ namespace BinGames.PresentationLab.ArtPreview
             }
         }
 
+        /// <summary>
+        /// 供无头动画审查拍图器调用：按显式 (t, dt) 推进单机预览动画并立即更新全部关节。
+        /// </summary>
+        public void StepSingleInspectAnimationForAudit(float t, float dt)
+        {
+            if (Mode != PreviewMode.SingleInspect || _singleRoot == null)
+            {
+                return;
+            }
+            TickSingleInspectAnimations(t, dt, forceActive: AnimateParts);
+        }
+
+        /// <summary>
+        /// 供无头动画审查拍图器调用：将单机全部动画关节归零复位至初始静止姿势。
+        /// </summary>
+        public void ResetSingleInspectAnimationsForAudit()
+        {
+            ResetSingleInspectAnimations();
+        }
+
+        /// <summary>
+        /// 供无头动画审查拍图器调用：获取当前单机根节点的只读引用。
+        /// </summary>
+        public GameObject SingleRootForAudit => _singleRoot;
+
+        /// <summary>
+        /// 供无头动画审查拍图器调用：查询单个 Transform 在预览台实际被哪个驱动器认领及运动类型/轴向。
+        /// </summary>
+        public void DescribeAnimatedJointForAudit(Transform t, out string driverName, out string motionKind, out string axisSummary, out int driverHitCount)
+        {
+            driverName = "UNDRIVEN";
+            motionKind = "None";
+            axisSummary = "-";
+            driverHitCount = 0;
+            if (t == null)
+            {
+                return;
+            }
+
+            var hits = new List<string>(2);
+            string firstMotion = "None";
+            string firstAxis = "-";
+
+            for (int i = 0; i < _singleTurretYaws.Count; i++)
+            {
+                if (ReferenceEquals(_singleTurretYaws[i].Node, t))
+                {
+                    hits.Add("PreviewTurretYaw");
+                    if (firstMotion == "None") { firstMotion = "SwingYaw"; firstAxis = "Y(local)"; }
+                }
+            }
+            for (int i = 0; i < _singleTurretPitches.Count; i++)
+            {
+                if (ReferenceEquals(_singleTurretPitches[i].Node, t))
+                {
+                    hits.Add("PreviewTurretPitch");
+                    if (firstMotion == "None") { firstMotion = "SwingPitch"; firstAxis = "Z(local)"; }
+                }
+            }
+            for (int i = 0; i < _singleWheels.Count; i++)
+            {
+                if (ReferenceEquals(_singleWheels[i].Node, t))
+                {
+                    hits.Add("PreviewWheel");
+                    if (firstMotion == "None") { firstMotion = "WheelRoll"; firstAxis = "Z(local)"; }
+                }
+            }
+            for (int i = 0; i < _singleTrackShells.Count; i++)
+            {
+                if (ReferenceEquals(_singleTrackShells[i].Node, t))
+                {
+                    hits.Add("PreviewTrackShell");
+                    if (firstMotion == "None") { firstMotion = "TrackVib"; firstAxis = "Y(pos)"; }
+                }
+            }
+            for (int i = 0; i < _singleTrackParents.Count; i++)
+            {
+                if (ReferenceEquals(_singleTrackParents[i], t))
+                {
+                    hits.Add("PreviewTrackParent(BeltUV+Rollers)");
+                    if (firstMotion == "None") { firstMotion = "TrackCarrier"; firstAxis = "UV+Rollers"; }
+                }
+            }
+            for (int i = 0; i < _singleSpinners.Count; i++)
+            {
+                if (ReferenceEquals(_singleSpinners[i].Node, t))
+                {
+                    hits.Add("PreviewSpinner");
+                    if (firstMotion == "None")
+                    {
+                        firstMotion = "Spin";
+                        firstAxis = FormatAxisVec(_singleSpinners[i].Axis);
+                    }
+                }
+            }
+            for (int i = 0; i < _singleThrusters.Count; i++)
+            {
+                if (ReferenceEquals(_singleThrusters[i].Node, t))
+                {
+                    hits.Add("PreviewThruster");
+                    if (firstMotion == "None") { firstMotion = "TiltZ"; firstAxis = "Z(local)"; }
+                }
+            }
+            for (int i = 0; i < _singleHexapodJoints.Count; i++)
+            {
+                if (ReferenceEquals(_singleHexapodJoints[i].Node, t))
+                {
+                    hits.Add("PreviewHexapod");
+                    if (firstMotion == "None")
+                    {
+                        int k = _singleHexapodJoints[i].SegmentKind;
+                        firstMotion = k == 0 ? "HipYaw" : (k == 1 ? "KneeLift" : "AnkleLevel");
+                        firstAxis = k == 0 ? "Y(local)" : "Z(local)";
+                    }
+                }
+            }
+            for (int i = 0; i < _singleQuadrupedDrivers.Count; i++)
+            {
+                var claimed = new HashSet<Transform>();
+                _singleQuadrupedDrivers[i].CollectClaimedTransforms(claimed);
+                if (claimed.Contains(t))
+                {
+                    hits.Add("QuadrupedLegLocomotionDriver");
+                    if (firstMotion == "None") { firstMotion = "QuadrupedTrot"; firstAxis = "Z+X(local)"; }
+                }
+            }
+            for (int i = 0; i < _singleSecondaryRig.JointCount; i++)
+            {
+                if (ReferenceEquals(_singleSecondaryRig.GetJointTransform(i), t))
+                {
+                    hits.Add("ArtSecondaryJointRig");
+                    if (firstMotion == "None")
+                    {
+                        SecondaryJointMotionKind sk = _singleSecondaryRig.GetJointKind(i);
+                        firstMotion = sk.ToString();
+                        firstAxis = DescribeSecondaryAxis(sk, _singleSecondaryRig.GetJointAxis(i), _singleSecondaryRig.GetJointWritesPosition(i));
+                    }
+                }
+            }
+
+            driverHitCount = hits.Count;
+            if (hits.Count > 0)
+            {
+                driverName = string.Join("+", hits);
+                motionKind = firstMotion;
+                axisSummary = firstAxis;
+            }
+            else if (_singleRoot != null && ArtJointAnimProfile.IsIntentionalStatic(t, _singleRoot.transform))
+            {
+                driverName = "STATIC_INTENTIONAL";
+                motionKind = "StaticIntentional";
+                axisSummary = "Static";
+            }
+        }
+
+        /// <summary>
+        /// 供无头动画审查拍图器调用：按指定相机参数刷新预览舞台并返回相机引用。
+        /// </summary>
+        public Camera ConfigureCameraForAudit(Vector3 target, float yawDeg, float pitchDeg, float distance, float fovDeg = 38f)
+        {
+            BuildStageIfNeeded();
+            if (_stageCamera != null)
+            {
+                _stageCamera.fieldOfView = fovDeg;
+            }
+            _orbitTarget = target;
+            _orbitYaw = yawDeg;
+            _orbitPitch = pitchDeg;
+            _orbitDistance = distance;
+            UpdateCameraTransform();
+            return _stageCamera;
+        }
+
+        /// <summary>
+        /// 供无头动画审查拍图器调用：直接加载指定资产进入单机舞台（支持强制关闭或挂载指定炮塔 Prefab）。
+        /// </summary>
+        public GameObject LoadEntryForAudit(ArtPreviewEntry entry, GameObject explicitTurretPrefab = null)
+        {
+            BuildStageIfNeeded();
+            Mode = PreviewMode.SingleInspect;
+            DetailMode = DetailCompareMode.LowPolyOnly;
+            AutoTurntable = false;
+            _turntableAngle = 0f;
+            ShowSockets = false;
+            MountDefaultTurret = false;
+            SelectedTurretIndex = 0;
+            _dirtyLighting = true;
+            _dirtyGrid = true;
+
+            ApplyLightingPreset();
+            _dirtyLighting = false;
+            RebuildGroundAndGrid();
+            _dirtyGrid = false;
+
+            ClearDisplayedModels();
+            if (entry == null || entry.Prefab == null)
+            {
+                return null;
+            }
+
+            int foundIdx = _entries.FindIndex(e => string.Equals(e.AssetPath, entry.AssetPath, StringComparison.OrdinalIgnoreCase));
+            if (foundIdx >= 0)
+            {
+                SelectedAssetIndex = foundIdx;
+            }
+
+            var root = Instantiate(entry.Prefab, _stageContent, false);
+            root.name = $"Audit_{entry.Prefab.name}";
+            root.transform.localPosition = Vector3.zero;
+            root.transform.localRotation = Quaternion.identity;
+            root.transform.localScale = Vector3.one;
+            SetHideFlagsRecursive(root, HideFlags.DontSave);
+
+            if (explicitTurretPrefab != null)
+            {
+                Transform socket = FindChildRecursive(root.transform, "skt_weapon");
+                if (socket != null)
+                {
+                    var turretGo = Instantiate(explicitTurretPrefab, socket, false);
+                    turretGo.name = explicitTurretPrefab.name;
+                    turretGo.transform.localPosition = Vector3.zero;
+                    turretGo.transform.localRotation = Quaternion.identity;
+                    turretGo.transform.localScale = Vector3.one;
+                    SetHideFlagsRecursive(turretGo, HideFlags.DontSave);
+                }
+            }
+
+            _singleRoot = root;
+            _singleLowRoot = root;
+            _singleHighRoot = null;
+            FinalizeSingleRootSetup();
+            _lowPolyStats = _currentStats;
+            _dirtyModel = false;
+            return root;
+        }
+
+        private static string FormatAxisVec(Vector3 axis)
+        {
+            if (Mathf.Abs(axis.x) > 0.9f) return "X(local)";
+            if (Mathf.Abs(axis.y) > 0.9f) return "Y(local)";
+            if (Mathf.Abs(axis.z) > 0.9f) return "Z(local)";
+            return $"({axis.x:F2},{axis.y:F2},{axis.z:F2})";
+        }
+
+        private static string DescribeSecondaryAxis(SecondaryJointMotionKind kind, Vector3 axis, bool writesPos)
+        {
+            if (kind == SecondaryJointMotionKind.PunchDownY)
+            {
+                return "-Y(down-punch)";
+            }
+
+            if (axis.sqrMagnitude > 1e-4f)
+            {
+                string suffix = writesPos ? "(pos)" : "(local)";
+                if (Mathf.Abs(axis.x) > 0.9f) return (axis.x < 0f ? "-X" : "X") + suffix;
+                if (Mathf.Abs(axis.y) > 0.9f) return (axis.y < 0f ? "-Y" : "Y") + suffix;
+                if (Mathf.Abs(axis.z) > 0.9f) return (axis.z < 0f ? "-Z" : "Z") + suffix;
+                return kind == SecondaryJointMotionKind.HingeRadial
+                    ? $"Radial({axis.x:F2},{axis.z:F2})"
+                    : $"({axis.x:F2},{axis.y:F2},{axis.z:F2}){suffix}";
+            }
+
+            switch (kind)
+            {
+                case SecondaryJointMotionKind.SpinY:
+                case SecondaryJointMotionKind.SwingYaw:
+                    return "Y(local)";
+                case SecondaryJointMotionKind.SpinX:
+                    return "X(local)";
+                case SecondaryJointMotionKind.SpinZ:
+                case SecondaryJointMotionKind.HingePitch:
+                case SecondaryJointMotionKind.SwingPitch:
+                    return "Z(local)";
+                case SecondaryJointMotionKind.HingeRadial:
+                    return "RadialTangent(local)";
+                case SecondaryJointMotionKind.ReciprocateX:
+                    return "X(pos)";
+                case SecondaryJointMotionKind.ReciprocateY:
+                    return "Y(pos)";
+                case SecondaryJointMotionKind.ReciprocateZ:
+                    return "Z(pos)";
+                case SecondaryJointMotionKind.SlideOutward:
+                    return "Outward(pos)";
+                default:
+                    return "-";
+            }
+        }
+
         private void TickAnimations()
         {
             if (!Application.isPlaying)
@@ -1594,82 +2107,7 @@ namespace BinGames.PresentationLab.ArtPreview
                     }
                 }
 
-                if (AnimateParts)
-                {
-                    if (_singleTurretYawNode != null)
-                    {
-                        float yaw = Mathf.Sin(t * 1.15f) * 35f;
-                        _singleTurretYawNode.localRotation = _singleTurretBaseRot * Quaternion.Euler(0f, yaw, 0f);
-                    }
-                    if (_singleBarrelsNode != null)
-                    {
-                        float pitch = Mathf.Sin(t * 2.1f) * 3.5f;
-                        _singleBarrelsNode.localRotation = _singleBarrelsBaseRot * Quaternion.Euler(0f, 0f, pitch);
-                    }
-
-                    const float previewCruiseSpeed = 1.8f;
-                    float dt = Time.unscaledDeltaTime;
-                    for (int i = 0; i < _singleBelts.Count; i++)
-                    {
-                        PreviewBeltPart belt = _singleBelts[i];
-                        if (belt.Renderer == null)
-                        {
-                            continue;
-                        }
-                        belt.Scroll = Mathf.Repeat(belt.Scroll + (previewCruiseSpeed * dt) / belt.TileLength, 1f);
-                        _singleBelts[i] = belt;
-                        MaterialPropertyBlock mpb = PreviewMpb;
-                        belt.Renderer.GetPropertyBlock(mpb);
-                        mpb.SetFloat(PresentationMaterials.TrackScrollPropId, belt.Scroll);
-                        belt.Renderer.SetPropertyBlock(mpb);
-                    }
-
-                    for (int i = 0; i < _singleWheels.Count; i++)
-                    {
-                        PreviewWheelPart wheel = _singleWheels[i];
-                        if (wheel.Node == null)
-                        {
-                            continue;
-                        }
-                        wheel.RollDeg = Mathf.Repeat(wheel.RollDeg - (previewCruiseSpeed * dt / wheel.Radius) * Mathf.Rad2Deg, 360f);
-                        _singleWheels[i] = wheel;
-                        wheel.Node.localRotation = Quaternion.AngleAxis(wheel.RollDeg, Vector3.forward) * wheel.BaseLocalRot;
-                    }
-
-                    _previewAnimWasActive = true;
-                }
-                else
-                {
-                    if (_singleTurretYawNode != null) _singleTurretYawNode.localRotation = _singleTurretBaseRot;
-                    if (_singleBarrelsNode != null) _singleBarrelsNode.localRotation = _singleBarrelsBaseRot;
-                    if (_previewAnimWasActive)
-                    {
-                        for (int i = 0; i < _singleBelts.Count; i++)
-                        {
-                            PreviewBeltPart belt = _singleBelts[i];
-                            belt.Scroll = 0f;
-                            _singleBelts[i] = belt;
-                            if (belt.Renderer != null)
-                            {
-                                MaterialPropertyBlock mpb = PreviewMpb;
-                                belt.Renderer.GetPropertyBlock(mpb);
-                                mpb.SetFloat(PresentationMaterials.TrackScrollPropId, 0f);
-                                belt.Renderer.SetPropertyBlock(mpb);
-                            }
-                        }
-                        for (int i = 0; i < _singleWheels.Count; i++)
-                        {
-                            PreviewWheelPart wheel = _singleWheels[i];
-                            wheel.RollDeg = 0f;
-                            _singleWheels[i] = wheel;
-                            if (wheel.Node != null)
-                            {
-                                wheel.Node.localRotation = wheel.BaseLocalRot;
-                            }
-                        }
-                        _previewAnimWasActive = false;
-                    }
-                }
+                TickSingleInspectAnimations(t, Time.unscaledDeltaTime, forceActive: AnimateParts);
             }
             else if (Mode == PreviewMode.SwarmBenchmark && RenderPath == SwarmRenderPath.PrefabInstances)
             {
@@ -1701,6 +2139,203 @@ namespace BinGames.PresentationLab.ArtPreview
                     }
                 }
             }
+        }
+
+        private void TickSingleInspectAnimations(float t, float dt, bool forceActive)
+        {
+            if (forceActive)
+            {
+                const float previewCruiseSpeed = 1.8f;
+
+                float turretYaw = Mathf.Sin(t * 1.15f) * 35f;
+                for (int i = 0; i < _singleTurretYaws.Count; i++)
+                {
+                    PreviewRotPart part = _singleTurretYaws[i];
+                    if (part.Node != null)
+                    {
+                        part.Node.localRotation = part.BaseLocalRot * Quaternion.Euler(0f, turretYaw, 0f);
+                    }
+                }
+
+                float defaultTurretPitch = Mathf.Clamp(4f + Mathf.Sin(t * 2.1f) * 8f, -6f, 25f);
+                float pitchWave01 = 0.5f - 0.5f * Mathf.Cos(t * 2.2f);
+                for (int i = 0; i < _singleTurretPitches.Count; i++)
+                {
+                    PreviewRotPart part = _singleTurretPitches[i];
+                    if (part.Node != null)
+                    {
+                        float pDeg = part.HasPitchLimits
+                            ? Mathf.Lerp(part.MinPitchDeg, part.MaxPitchDeg, pitchWave01)
+                            : defaultTurretPitch;
+                        part.Node.localRotation = part.BaseLocalRot * Quaternion.Euler(0f, 0f, pDeg);
+                    }
+                }
+
+                for (int i = 0; i < _singleBelts.Count; i++)
+                {
+                    PreviewBeltPart belt = _singleBelts[i];
+                    if (belt.Renderer == null)
+                    {
+                        continue;
+                    }
+                    belt.Scroll = Mathf.Repeat(belt.Scroll + (previewCruiseSpeed * dt) / belt.TileLength, 1f);
+                    _singleBelts[i] = belt;
+                    MaterialPropertyBlock mpb = PreviewMpb;
+                    belt.Renderer.GetPropertyBlock(mpb);
+                    mpb.SetFloat(PresentationMaterials.TrackScrollPropId, belt.Scroll);
+                    belt.Renderer.SetPropertyBlock(mpb);
+                }
+
+                for (int i = 0; i < _singleWheels.Count; i++)
+                {
+                    PreviewWheelPart wheel = _singleWheels[i];
+                    if (wheel.Node == null)
+                    {
+                        continue;
+                    }
+                    wheel.RollDeg = Mathf.Repeat(wheel.RollDeg - (previewCruiseSpeed * dt / wheel.Radius) * Mathf.Rad2Deg, 360f);
+                    _singleWheels[i] = wheel;
+                    wheel.Node.localRotation = Quaternion.AngleAxis(wheel.RollDeg, Vector3.forward) * wheel.BaseLocalRot;
+                }
+
+                for (int i = 0; i < _singleTrackShells.Count; i++)
+                {
+                    PreviewTrackShellPart shell = _singleTrackShells[i];
+                    if (shell.Node == null)
+                    {
+                        continue;
+                    }
+                    float vib = Mathf.Sin(t * 18f + shell.Phase) * 0.004f;
+                    shell.Node.localPosition = shell.BaseLocalPos + new Vector3(0f, vib, 0f);
+                }
+
+                for (int i = 0; i < _singleSpinners.Count; i++)
+                {
+                    PreviewSpinnerPart spin = _singleSpinners[i];
+                    if (spin.Node == null)
+                    {
+                        continue;
+                    }
+                    spin.AngleDeg = Mathf.Repeat(spin.AngleDeg + spin.DegPerSec * dt, 360f);
+                    _singleSpinners[i] = spin;
+                    spin.Node.localRotation = Quaternion.AngleAxis(spin.AngleDeg, spin.Axis) * spin.BaseLocalRot;
+                }
+
+                float thrusterTilt = Mathf.Sin(t * 2.2f) * 12f;
+                for (int i = 0; i < _singleThrusters.Count; i++)
+                {
+                    PreviewRotPart thr = _singleThrusters[i];
+                    if (thr.Node != null)
+                    {
+                        thr.Node.localRotation = Quaternion.AngleAxis(thrusterTilt, Vector3.forward) * thr.BaseLocalRot;
+                    }
+                }
+
+                // 六足 18 关节三角步态演示（髋摆 + 膝抬 + 踝平）
+                if (_singleHexapodJoints.Count > 0)
+                {
+                    float gaitPhase = t * 4.2f;
+                    for (int i = 0; i < _singleHexapodJoints.Count; i++)
+                    {
+                        PreviewHexapodPart hp = _singleHexapodJoints[i];
+                        if (hp.Node == null)
+                        {
+                            continue;
+                        }
+                        float lp = gaitPhase + hp.PhaseOffsetRad;
+                        if (hp.SegmentKind == 0)
+                        {
+                            float hipYaw = Mathf.Sin(lp) * 14f * hp.SideSign;
+                            hp.Node.localRotation = Quaternion.AngleAxis(hipYaw, Vector3.up) * hp.BaseLocalRot;
+                        }
+                        else if (hp.SegmentKind == 1)
+                        {
+                            float kneeLift = Mathf.Max(0f, Mathf.Cos(lp)) * 18f;
+                            hp.Node.localRotation = hp.BaseLocalRot * Quaternion.AngleAxis(kneeLift, Vector3.forward);
+                        }
+                        else
+                        {
+                            float ankleLevel = -Mathf.Max(0f, Mathf.Cos(lp)) * 13f;
+                            hp.Node.localRotation = hp.BaseLocalRot * Quaternion.AngleAxis(ankleLevel, Vector3.forward);
+                        }
+                    }
+                }
+
+                // 四足敌军对角交替步态
+                for (int i = 0; i < _singleQuadrupedDrivers.Count; i++)
+                {
+                    _singleQuadrupedDrivers[i].Update(dt, previewCruiseSpeed, 0f, applyTransforms: true);
+                }
+
+                // 全部建筑/物流/Boss/敌军/玩家附属功能关节
+                _singleSecondaryRig.Update(dt, applyTransforms: true);
+
+                _previewAnimWasActive = true;
+            }
+            else if (_previewAnimWasActive)
+            {
+                ResetSingleInspectAnimations();
+            }
+        }
+
+        private void ResetSingleInspectAnimations()
+        {
+            for (int i = 0; i < _singleTurretYaws.Count; i++)
+            {
+                if (_singleTurretYaws[i].Node != null) _singleTurretYaws[i].Node.localRotation = _singleTurretYaws[i].BaseLocalRot;
+            }
+            for (int i = 0; i < _singleTurretPitches.Count; i++)
+            {
+                if (_singleTurretPitches[i].Node != null) _singleTurretPitches[i].Node.localRotation = _singleTurretPitches[i].BaseLocalRot;
+            }
+            for (int i = 0; i < _singleBelts.Count; i++)
+            {
+                PreviewBeltPart belt = _singleBelts[i];
+                belt.Scroll = 0f;
+                _singleBelts[i] = belt;
+                if (belt.Renderer != null)
+                {
+                    MaterialPropertyBlock mpb = PreviewMpb;
+                    belt.Renderer.GetPropertyBlock(mpb);
+                    mpb.SetFloat(PresentationMaterials.TrackScrollPropId, 0f);
+                    belt.Renderer.SetPropertyBlock(mpb);
+                }
+            }
+            for (int i = 0; i < _singleWheels.Count; i++)
+            {
+                PreviewWheelPart wheel = _singleWheels[i];
+                wheel.RollDeg = 0f;
+                _singleWheels[i] = wheel;
+                if (wheel.Node != null)
+                {
+                    wheel.Node.localRotation = wheel.BaseLocalRot;
+                }
+            }
+            for (int i = 0; i < _singleTrackShells.Count; i++)
+            {
+                if (_singleTrackShells[i].Node != null) _singleTrackShells[i].Node.localPosition = _singleTrackShells[i].BaseLocalPos;
+            }
+            for (int i = 0; i < _singleSpinners.Count; i++)
+            {
+                PreviewSpinnerPart spin = _singleSpinners[i];
+                spin.AngleDeg = 0f;
+                _singleSpinners[i] = spin;
+                if (spin.Node != null) spin.Node.localRotation = spin.BaseLocalRot;
+            }
+            for (int i = 0; i < _singleThrusters.Count; i++)
+            {
+                if (_singleThrusters[i].Node != null) _singleThrusters[i].Node.localRotation = _singleThrusters[i].BaseLocalRot;
+            }
+            for (int i = 0; i < _singleHexapodJoints.Count; i++)
+            {
+                if (_singleHexapodJoints[i].Node != null) _singleHexapodJoints[i].Node.localRotation = _singleHexapodJoints[i].BaseLocalRot;
+            }
+            for (int i = 0; i < _singleQuadrupedDrivers.Count; i++)
+            {
+                _singleQuadrupedDrivers[i].Reset();
+            }
+            _singleSecondaryRig.Reset();
+            _previewAnimWasActive = false;
         }
 
         private void ApplyExplodePose()
@@ -1808,8 +2443,18 @@ namespace BinGames.PresentationLab.ArtPreview
             }
             _singleParts.Clear();
             _singleSockets.Clear();
+            _singleTurretYaws.Clear();
+            _singleTurretPitches.Clear();
             _singleWheels.Clear();
             _singleBelts.Clear();
+            _singleTrackShells.Clear();
+            _singleTrackParents.Clear();
+            _singleSpinners.Clear();
+            _singleThrusters.Clear();
+            _singleHexapodJoints.Clear();
+            _singleQuadrupedDrivers.Clear();
+            _singleSecondaryRig.Reset();
+            _singleAnimatedJointSummary = string.Empty;
             _previewAnimWasActive = false;
             _swarmPrefabUnits.Clear();
             _instancedParts.Clear();
@@ -2377,6 +3022,10 @@ namespace BinGames.PresentationLab.ArtPreview
             GUILayout.Label($"Shader: {_currentStats.ShadersSummary}   最大贴图: {_currentStats.MaxTextureSize}px");
             GUILayout.Label($"尺寸(m): {_currentStats.BoundsSize.x:F3} × {_currentStats.BoundsSize.y:F3} × {_currentStats.BoundsSize.z:F3}   接地 minY: {_currentStats.GroundMinY:F4}");
             GUILayout.Label($"挂点数: {(_currentStats.SocketNames != null ? _currentStats.SocketNames.Count : 0)}");
+            if (Mode == PreviewMode.SingleInspect && !string.IsNullOrEmpty(_singleAnimatedJointSummary))
+            {
+                GUILayout.Label($"预览动画: {_singleAnimatedJointSummary}");
+            }
 
             if (!string.IsNullOrEmpty(_lastSnapshotText))
             {

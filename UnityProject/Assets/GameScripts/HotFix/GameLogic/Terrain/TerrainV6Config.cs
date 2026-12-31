@@ -231,6 +231,10 @@ namespace GameLogic.Terrain
                     new BiomeRuleBlittable { BiomeId = 5, TerraceStepQ8 = 512, MacroFreqQ = 16, MesoFreqQ = 40, CliffRatioPermille = 80, LowCliffRatioPermille = 40, WaterRatioPermille = 120, RuinMeltablePermille = 150, RuntimeActivationOnly = 1 },
                     new BiomeRuleBlittable { BiomeId = 6, TerraceStepQ8 = 512, MacroFreqQ = 16, MesoFreqQ = 42, CliffRatioPermille = 110, LowCliffRatioPermille = 50, WaterRatioPermille = 95, RuinMeltablePermille = 110 },
                     new BiomeRuleBlittable { BiomeId = 7, TerraceStepQ8 = 512, MacroFreqQ = 12, MesoFreqQ = 32, CliffRatioPermille = 20, LowCliffRatioPermille = 10, WaterRatioPermille = 820, RuinMeltablePermille = 20 },
+                    new BiomeRuleBlittable { BiomeId = 8, TerraceStepQ8 = 512, MacroFreqQ = 14, MesoFreqQ = 38, CliffRatioPermille = 140, LowCliffRatioPermille = 60, WaterRatioPermille = 240, RuinMeltablePermille = 120 },
+                    new BiomeRuleBlittable { BiomeId = 9, TerraceStepQ8 = 512, MacroFreqQ = 14, MesoFreqQ = 36, CliffRatioPermille = 65, LowCliffRatioPermille = 25, WaterRatioPermille = 110, RuinMeltablePermille = 75 },
+                    new BiomeRuleBlittable { BiomeId = 10, TerraceStepQ8 = 512, MacroFreqQ = 18, MesoFreqQ = 46, CliffRatioPermille = 210, LowCliffRatioPermille = 90, WaterRatioPermille = 120, RuinMeltablePermille = 40 },
+                    new BiomeRuleBlittable { BiomeId = 11, TerraceStepQ8 = 512, MacroFreqQ = 18, MesoFreqQ = 44, CliffRatioPermille = 195, LowCliffRatioPermille = 85, WaterRatioPermille = 0, RuinMeltablePermille = 50 },
                 };
 
             return new CompiledPlanetGenData

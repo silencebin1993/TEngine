@@ -28,6 +28,7 @@ namespace GameLogic.Terrain
         private readonly TerrainV6MacroPlan _plan;
         private readonly TerrainV6Kernel _kernel;
         private readonly Dictionary<long, ChunkData> _cache = new Dictionary<long, ChunkData>();
+        private readonly Stack<ChunkData> _chunkDataPool = new Stack<ChunkData>(64);
         private readonly Dictionary<long, int> _inflightSlots = new Dictionary<long, int>(TerrainV6Const.JobRingSlots);
         private readonly List<long> _completedKeysScratch = new List<long>(TerrainV6Const.JobRingSlots);
         private bool _hasLastScan;
@@ -204,15 +205,20 @@ namespace GameLogic.Terrain
                 ScheduleSpeculativeRowLookahead(chunkX, chunkY);
             }
 
-            var data = new ChunkData();
+            var data = RentChunkData();
             _kernel.GenerateChunkImmediate(_plan, chunkX, chunkY, data.Terrain, data.Hazard, data.Semantic, data.ControlPixels34, data.BlendPixels34);
             _cache[key] = data;
             return data;
         }
 
+        private ChunkData RentChunkData()
+        {
+            return _chunkDataPool.Count > 0 ? _chunkDataPool.Pop() : new ChunkData();
+        }
+
         private ChunkData AdoptSlotIntoCache(long key, int slot)
         {
-            var data = new ChunkData();
+            var data = RentChunkData();
             _kernel.CompleteSlot(slot, data.Terrain, data.Hazard, data.Semantic, data.ControlPixels34, data.BlendPixels34);
             _cache[key] = data;
             return data;
@@ -339,6 +345,10 @@ namespace GameLogic.Terrain
                 _kernel.CancelAllInFlight();
             }
             _inflightSlots.Clear();
+            foreach (var kv in _cache)
+            {
+                if (_chunkDataPool.Count < 128) _chunkDataPool.Push(kv.Value);
+            }
             _cache.Clear();
             _hasLastScan = false;
             _seqRowStreak = 0;
@@ -364,6 +374,7 @@ namespace GameLogic.Terrain
             _disposed = true;
             _inflightSlots.Clear();
             _cache.Clear();
+            _chunkDataPool.Clear();
             _kernel.Dispose();
             _plan.Dispose();
         }

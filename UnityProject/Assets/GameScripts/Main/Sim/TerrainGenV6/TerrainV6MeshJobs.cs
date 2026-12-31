@@ -706,8 +706,15 @@ namespace BinGames.Sim.TerrainGenV6
                         int row = hy * Halo;
                         for (int hx = minX; hx <= maxX; hx++)
                         {
-                            if (IsLiquidCell(TerrainCode34[row + hx]))
+                            int hIdx = row + hx;
+                            if (IsLiquidCell(TerrainCode34[hIdx]))
                             {
+                                // 风蚀红岩荒漠干涸辫状河床严格 0 明水
+                                if (UseSemantic34 != 0 && Semantic34.IsCreated && hIdx < Semantic34.Length &&
+                                    Semantic34[hIdx].BiomeId == BiomeIdV6.RedRockDesert)
+                                {
+                                    continue;
+                                }
                                 active = true;
                                 break;
                             }
@@ -885,6 +892,7 @@ namespace BinGames.Sim.TerrainGenV6
             bool hasAcid = false;
             bool hasSedimentLake = false;
             bool hasHeatDeath = false;
+            bool hasPolarIce = false;
 
             for (int dy = -1; dy <= 0; dy++)
             {
@@ -905,6 +913,7 @@ namespace BinGames.Sim.TerrainGenV6
                             byte bId = Semantic34[hIdx].BiomeId;
                             if (bId == BiomeIdV6.SedimentLake) hasSedimentLake = true;
                             else if (bId == BiomeIdV6.HeatDeathDatacity) hasHeatDeath = true;
+                            else if (bId == BiomeIdV6.PolarIcefield) hasPolarIce = true;
                         }
                     }
                     else if (code == TerrainCodeV6.Coast)
@@ -915,7 +924,8 @@ namespace BinGames.Sim.TerrainGenV6
             }
 
             if (hasAcid || hasSedimentLake) modeB = 2;
-            else if (hasHeatDeath) modeB = 6;
+            else if (hasPolarIce) modeB = 4;
+            else if (hasHeatDeath) modeB = 3;
 
             // 线性柔和过渡顶点岸线权重（0/64/128/192/255）与均值水深，消灭跨 Chunk 水面亮线突跳
             byte shoreR = liquidNeighbors == 4 ? (byte)255 : (byte)(liquidNeighbors * 64);
@@ -2172,12 +2182,20 @@ namespace BinGames.Sim.TerrainGenV6
             // (b2) 8 大非草原生态专属贴花分流（严格不触碰 Biome 0 ReturnValley 与 Biome 9 TemperateValley！）
             if (biomeId == BiomeIdV6.WhiteTideBeachhead)
             {
-                // 白潮滩头（仅运行时激活命中）：高密焦土贴花
-                if (slopeGrade <= 0.45f && roll <= 176u)
+                // 白潮滩头（对齐 ref_09 银白喀斯特灰岩）：严禁深色焦黑贴花/锈污/泥垢
+                return;
+            }
+            if (biomeId == BiomeIdV6.PolarIcefield)
+            {
+                // 极地冰原：洁净风蚀积雪与幽蓝冰川（地热矿壳由 Shader 驱动）
+                return;
+            }
+            if (biomeId == BiomeIdV6.RedRockDesert)
+            {
+                if (slopeGrade <= 0.48f && (code == TerrainCodeV6.Buildable || code == TerrainCodeV6.Coast) && roll <= 78u)
                 {
-                    float yaw = ((h >> 8) & 0xFFu) * (6.2831853f / 256.0f);
-                    float sz = 3.2f + ((h >> 20) & 0x0Fu) * 0.10f;
-                    AddInstanceAligned(ref OutDecals, new float3(x, y, z), yaw, normalWS, sz, 1f, sz, TerrainDecalArchetypeV6.ScorchSoot, biomeId, 0, wear, decalFlag);
+                    float contourYaw = math.atan2(normalWS.x, normalWS.z);
+                    AddInstanceAligned(ref OutDecals, new float3(x, y, z), contourYaw, normalWS, 3.6f, 1f, 2.8f, TerrainDecalArchetypeV6.CliffSandDrift, biomeId, 0, wear, decalFlag);
                 }
                 return;
             }
@@ -2361,8 +2379,13 @@ namespace BinGames.Sim.TerrainGenV6
             if (roadMask > 0.14f || code == TerrainCodeV6.Road || code == TerrainCodeV6.Ramp || code == TerrainCodeV6.CoverWall || code == TerrainCodeV6.AcidMarsh) return;
             if (distCoreSq < 25f * 25f) return;
 
-            // 白潮滩头：严格 0 植被、0 人类杂物
-            if (biomeId == BiomeIdV6.WhiteTideBeachhead) return;
+            // 白潮滩头 / 极地冰原 / 风蚀红岩荒漠：严格 0 植被、0 人类碎杂物（专属巨构与晶簇走 EcoProp 扩展桶）
+            if (biomeId == BiomeIdV6.WhiteTideBeachhead ||
+                biomeId == BiomeIdV6.PolarIcefield ||
+                biomeId == BiomeIdV6.RedRockDesert)
+            {
+                return;
+            }
 
             // ECO-R16 高山雪线绝生区与陡岩禁生硬门禁（100% 禁生灌木、藤蔓、树木与杂物）
             TerrainEcologyParamsBlittable ecoSc = TerrainEcologySharedParams.Get();
@@ -2645,13 +2668,15 @@ namespace BinGames.Sim.TerrainGenV6
             bool isReturn = biomeId == BiomeIdV6.ReturnValley;
             bool isPrairie = isTemp || isReturn;
 
-            // 未净化/战区/危害/白潮生态严格禁绿草与水际芦苇（0 影响 ReturnValley/TemperateValley/OvergrownJungle）
+            // 未净化/战区/危害/白潮/极地冰原/红岩荒漠严格禁绿草与水际芦苇（0 影响 ReturnValley/TemperateValley/OvergrownJungle）
             if (biomeId == BiomeIdV6.ShatteredCity ||
                 biomeId == BiomeIdV6.FoundryOutpost ||
                 biomeId == BiomeIdV6.SedimentLake ||
                 biomeId == BiomeIdV6.HeatDeathDatacity ||
                 biomeId == BiomeIdV6.WhiteTideBeachhead ||
-                biomeId == BiomeIdV6.WastelandFringe)
+                biomeId == BiomeIdV6.WastelandFringe ||
+                biomeId == BiomeIdV6.PolarIcefield ||
+                biomeId == BiomeIdV6.RedRockDesert)
             {
                 return;
             }
@@ -2809,7 +2834,9 @@ namespace BinGames.Sim.TerrainGenV6
             if (distCoreSq < 25f * 25f || isOcean != 0 || waterDepth > -0.25f) return;
             if ((flags & (TacticalFlagBits.NoPropScatter | TacticalFlagBits.MainCorridor | TacticalFlagBits.LandmarkFootprint | TacticalFlagBits.ArenaFloor)) != 0) return;
             if (code == TerrainCodeV6.Road || code == TerrainCodeV6.Cliff || code == TerrainCodeV6.Ramp || code == TerrainCodeV6.AcidMarsh) return;
-            if (biomeId == BiomeIdV6.WhiteTideBeachhead) return; // 白潮滩头：严格 0 人类杂物
+            if (biomeId == BiomeIdV6.WhiteTideBeachhead ||
+                biomeId == BiomeIdV6.PolarIcefield ||
+                biomeId == BiomeIdV6.RedRockDesert) return; // 白潮/冰原/红岩荒漠：严格 0 零散街边杂物
 
             // ECO-R16 高山雪线绝生区硬门禁（禁止任何木栅栏/矮石墙/沙袋/残骸跑上雪山或极陡岩壁）
             TerrainEcologyParamsBlittable ecoLin = TerrainEcologySharedParams.Get();

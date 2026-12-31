@@ -311,9 +311,12 @@ namespace GameLogic.UI.Kit
                 if (camera != null && _labelLayer.panel != null)
                 {
                     Vector3 screen = camera.WorldToScreenPoint(BinGames.Sim.ViewOrigin.ToView(o.World));
-                    if (screen.z <= 0f)
+                    if (screen.z <= 0f || screen.x < -64f || screen.x > Screen.width + 64f || screen.y < -64f || screen.y > Screen.height + 64f)
                     {
-                        l.AddToClassList("uk-hidden");
+                        if (!l.ClassListContains("uk-hidden"))
+                        {
+                            l.AddToClassList("uk-hidden");
+                        }
                         continue;
                     }
                     Vector2 p = RuntimePanelUtils.ScreenToPanel(_labelLayer.panel, new Vector2(screen.x, Screen.height - screen.y));
@@ -321,7 +324,10 @@ namespace GameLogic.UI.Kit
                     l.style.left = p.x;
                     l.style.top = p.y;
                 }
-                l.RemoveFromClassList("uk-hidden");
+                if (l.ClassListContains("uk-hidden"))
+                {
+                    l.RemoveFromClassList("uk-hidden");
+                }
                 shown++;
             }
             HideLabels(labels.Count);

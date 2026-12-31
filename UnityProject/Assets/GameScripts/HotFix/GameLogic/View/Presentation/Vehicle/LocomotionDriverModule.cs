@@ -12,6 +12,7 @@ namespace GameLogic.View.Presentation.Vehicle
         LeggedVat = 2,
         HoverBurrow = 3,
         LeggedIk = 4,
+        Quadruped = 5,
     }
 
     /// <summary>
@@ -37,6 +38,7 @@ namespace GameLogic.View.Presentation.Vehicle
             public TrackedLocomotionDriver Tracked;
             public LeggedVatDriver Legged;
             public HoverBurrowLocomotionDriver HoverBurrow;
+            public QuadrupedLegLocomotionDriver Quadruped;
             public ChassisDeformationRig DeformRig;
             public bool HasSyntheticSignals;
             public VehicleRigSignals SyntheticSignals;
@@ -49,6 +51,8 @@ namespace GameLogic.View.Presentation.Vehicle
 
         private readonly List<VehicleEntry> _entries = new List<VehicleEntry>(32);
         private readonly Dictionary<int, int> _indexOfKey = new Dictionary<int, int>(32);
+        private readonly Plane[] _frustumPlanes = new Plane[6];
+        private bool _hasFrustum;
         private double _lastTime = double.NaN;
 
         public static LocomotionDriverModule ActiveInstance { get; private set; }
@@ -87,6 +91,18 @@ namespace GameLogic.View.Presentation.Vehicle
             if (_indexOfKey.TryGetValue(key, out int idx) && _entries[idx].HoverBurrow != null)
             {
                 driver = _entries[idx].HoverBurrow;
+                return true;
+            }
+
+            driver = null;
+            return false;
+        }
+
+        public bool TryGetQuadrupedDriver(int key, out QuadrupedLegLocomotionDriver driver)
+        {
+            if (_indexOfKey.TryGetValue(key, out int idx) && _entries[idx].Quadruped != null)
+            {
+                driver = _entries[idx].Quadruped;
                 return true;
             }
 
@@ -191,6 +207,32 @@ namespace GameLogic.View.Presentation.Vehicle
             var deform = new ChassisDeformationRig();
             deform.Bind(ResolveModelTransform(root), ChassisDeformKind.Hover, createWheeledAxleLinks: true);
             AddEntry(CreateEntry(key, root, LocomotionKind.HoverBurrow, hoverBurrow: driver, deform: deform));
+        }
+
+        /// <summary>
+        /// 登记四足/多足步行敌军（对角交替步态，按移速相位摆腿，停步平滑归位，零 GC）。
+        /// </summary>
+        public QuadrupedLegLocomotionDriver RegisterQuadruped(
+            int key,
+            Transform root,
+            float strideRadPerMeter = QuadrupedLegLocomotionDriver.DefaultStrideRadPerMeter,
+            float maxSwingDeg = QuadrupedLegLocomotionDriver.DefaultMaxSwingDeg)
+        {
+            Unregister(key);
+            if (root == null)
+            {
+                return null;
+            }
+
+            var driver = new QuadrupedLegLocomotionDriver();
+            driver.Bind(root, strideRadPerMeter, maxSwingDeg);
+            if (driver.LegCount == 0)
+            {
+                return null;
+            }
+
+            AddEntry(CreateEntry(key, root, LocomotionKind.Quadruped, quadruped: driver, deform: null));
+            return driver;
         }
 
         /// <summary>
@@ -379,7 +421,33 @@ namespace GameLogic.View.Presentation.Vehicle
                 return;
             }
 
+            if (frame.Camera != null)
+            {
+                GeometryUtility.CalculateFrustumPlanes(frame.Camera, _frustumPlanes);
+                _hasFrustum = true;
+            }
+            else
+            {
+                _hasFrustum = false;
+            }
             UpdateAll(dt);
+            _hasFrustum = false;
+        }
+
+        private bool IsVisible(Vector3 worldPos, float radius)
+        {
+            if (!_hasFrustum)
+            {
+                return true;
+            }
+            for (int p = 0; p < 6; p++)
+            {
+                if (_frustumPlanes[p].GetDistanceToPoint(worldPos) < -radius)
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         public void UpdateAll(float dt)
@@ -430,12 +498,14 @@ namespace GameLogic.View.Presentation.Vehicle
                     signals = EstimateSignalsFromTransform(entry, dt);
                 }
 
-                entry.Wheeled?.Update(dt, in signals);
-                entry.Tracked?.Update(dt, in signals);
+                bool visible = !_hasFrustum || IsVisible((entry.PoseTransform != null ? entry.PoseTransform : entry.Root).position, 4.5f);
+                entry.Wheeled?.Update(dt, in signals, visible);
+                entry.Tracked?.Update(dt, in signals, visible);
                 entry.Legged?.Update(dt, in signals);
-                entry.HoverBurrow?.Update(dt, in signals);
+                entry.HoverBurrow?.Update(dt, in signals, visible);
+                entry.Quadruped?.Update(dt, in signals, visible);
 
-                if (hasNonFlatGround && entry.DeformRig != null)
+                if (visible && hasNonFlatGround && entry.DeformRig != null)
                 {
                     entry.DeformRig.Update(dt, in sampler);
                 }
@@ -527,6 +597,7 @@ namespace GameLogic.View.Presentation.Vehicle
             TrackedLocomotionDriver tracked = null,
             LeggedVatDriver legged = null,
             HoverBurrowLocomotionDriver hoverBurrow = null,
+            QuadrupedLegLocomotionDriver quadruped = null,
             ChassisDeformationRig deform = null)
         {
             Transform poseTf = root.parent != null ? root.parent : root;
@@ -542,6 +613,7 @@ namespace GameLogic.View.Presentation.Vehicle
                 Tracked = tracked,
                 Legged = legged,
                 HoverBurrow = hoverBurrow,
+                Quadruped = quadruped,
                 DeformRig = deform,
             };
         }
@@ -582,6 +654,7 @@ namespace GameLogic.View.Presentation.Vehicle
             entry.Tracked?.Reset();
             entry.Legged?.Reset();
             entry.HoverBurrow?.Reset();
+            entry.Quadruped?.Reset();
             entry.DeformRig?.Reset();
             if (entry.Kind == LocomotionKind.LeggedIk)
             {

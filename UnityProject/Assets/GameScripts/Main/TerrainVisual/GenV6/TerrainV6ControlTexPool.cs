@@ -20,6 +20,13 @@ namespace BinGames.TerrainVisual.GenV6
         private readonly Stack<int> _freeSlices;
         private readonly Dictionary<long, int> _chunkToSlice;
         private readonly Color32[] _fallbackBlendScratch = new Color32[ControlResolution * ControlResolution];
+        private readonly Color32[][] _sliceControlCopies;
+        private readonly Color32[][] _sliceBlendCopies;
+        private readonly bool[] _sliceDirtyFlags;
+        private readonly List<int> _dirtySlices = new List<int>(32);
+        private readonly bool _useCopyTexture;
+        private Texture2D _stagingControl;
+        private Texture2D _stagingBlend;
         private Texture2DArray _array;
         private Texture2DArray _blendArray;
         private int _batchDepth;
@@ -42,6 +49,14 @@ namespace BinGames.TerrainVisual.GenV6
                 _freeSlices.Push(i);
             }
             _chunkToSlice = new Dictionary<long, int>(_capacity);
+            _sliceControlCopies = new Color32[_capacity][];
+            _sliceBlendCopies = new Color32[_capacity][];
+            _sliceDirtyFlags = new bool[_capacity];
+            const UnityEngine.Rendering.CopyTextureSupport reqCopyFlags =
+                UnityEngine.Rendering.CopyTextureSupport.Basic | UnityEngine.Rendering.CopyTextureSupport.DifferentTypes;
+            _useCopyTexture = SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null &&
+                              (SystemInfo.copyTextureSupport & reqCopyFlags) == reqCopyFlags;
+
             _array = new Texture2DArray(
                 ControlResolution,
                 ControlResolution,
@@ -68,16 +83,36 @@ namespace BinGames.TerrainVisual.GenV6
                 wrapMode = TextureWrapMode.Clamp,
                 anisoLevel = 0,
             };
+
+            if (_useCopyTexture)
+            {
+                // 立即创建 GPU 端 Texture2DArray 对象并释放 3.7MB CPU 副本（CopyTexture 路径不再调 _array.SetPixels32）
+                _array.Apply(false, true);
+                _blendArray.Apply(false, true);
+
+                _stagingControl = new Texture2D(ControlResolution, ControlResolution, GraphicsFormat.R8G8B8A8_UNorm, TextureCreationFlags.None)
+                {
+                    name = "TerrainV6_ControlStaging",
+                    filterMode = FilterMode.Point,
+                    wrapMode = TextureWrapMode.Clamp,
+                };
+                _stagingBlend = new Texture2D(ControlResolution, ControlResolution, GraphicsFormat.R8G8B8A8_UNorm, TextureCreationFlags.None)
+                {
+                    name = "TerrainV6_BlendStaging",
+                    filterMode = FilterMode.Bilinear,
+                    wrapMode = TextureWrapMode.Clamp,
+                };
+            }
         }
 
-        /// <summary>开启控制图/权重图批处理模式：期间只执行 SetPixels32 并置脏位，结束时调用 FlushDirty 合并为最多 1 次 GPU 上传。</summary>
+        /// <summary>开启控制图/权重图批处理模式：期间只记录脏切片，结束时调用 FlushDirty 增量拷贝至 GPU。</summary>
         public void BeginBatch()
         {
             if (_disposed) return;
             _batchDepth++;
         }
 
-        /// <summary>结束批处理（或强制刷盘）并将脏 Texture2DArray 一次性上传至 GPU（每组最多 1 次 Apply）。</summary>
+        /// <summary>结束批处理（或强制刷盘）并将脏切片增量拷贝至 GPU（避免整组 400 片 3.7MB Texture2DArray.Apply 尖刺）。</summary>
         public void FlushDirty()
         {
             if (_disposed) return;
@@ -86,6 +121,33 @@ namespace BinGames.TerrainVisual.GenV6
                 _batchDepth--;
                 if (_batchDepth > 0) return;
             }
+            if (_useCopyTexture && _stagingControl != null && _stagingBlend != null && _dirtySlices.Count > 0)
+            {
+                for (int i = 0; i < _dirtySlices.Count; i++)
+                {
+                    int slice = _dirtySlices[i];
+                    _sliceDirtyFlags[slice] = false;
+                    Color32[] cPx = _sliceControlCopies[slice];
+                    Color32[] bPx = _sliceBlendCopies[slice];
+                    if (cPx != null && _array != null)
+                    {
+                        _stagingControl.SetPixels32(cPx);
+                        _stagingControl.Apply(false, false);
+                        Graphics.CopyTexture(_stagingControl, 0, 0, _array, slice, 0);
+                    }
+                    if (bPx != null && _blendArray != null)
+                    {
+                        _stagingBlend.SetPixels32(bPx);
+                        _stagingBlend.Apply(false, false);
+                        Graphics.CopyTexture(_stagingBlend, 0, 0, _blendArray, slice, 0);
+                    }
+                }
+                _dirtySlices.Clear();
+                _controlDirty = false;
+                _blendDirty = false;
+                return;
+            }
+
             if (_controlDirty && _array != null)
             {
                 _array.Apply(false, false);
@@ -120,14 +182,43 @@ namespace BinGames.TerrainVisual.GenV6
                 _chunkToSlice[chunkKey] = sliceIndex;
             }
 
-            _array.SetPixels32(pixels34, sliceIndex, 0);
-
             Color32[] blendSrc = blendPixels34;
             if (blendSrc == null || blendSrc.Length != expectedLen)
             {
                 BuildFallbackBlendFromControl(pixels34, _fallbackBlendScratch);
                 blendSrc = _fallbackBlendScratch;
             }
+
+            if (_useCopyTexture && _stagingControl != null && _stagingBlend != null)
+            {
+                if (_batchDepth > 0)
+                {
+                    if (_sliceControlCopies[sliceIndex] == null) _sliceControlCopies[sliceIndex] = new Color32[expectedLen];
+                    if (_sliceBlendCopies[sliceIndex] == null) _sliceBlendCopies[sliceIndex] = new Color32[expectedLen];
+                    Array.Copy(pixels34, _sliceControlCopies[sliceIndex], expectedLen);
+                    Array.Copy(blendSrc, _sliceBlendCopies[sliceIndex], expectedLen);
+                    if (!_sliceDirtyFlags[sliceIndex])
+                    {
+                        _sliceDirtyFlags[sliceIndex] = true;
+                        _dirtySlices.Add(sliceIndex);
+                    }
+                    _controlDirty = true;
+                    _blendDirty = true;
+                }
+                else
+                {
+                    _stagingControl.SetPixels32(pixels34);
+                    _stagingControl.Apply(false, false);
+                    Graphics.CopyTexture(_stagingControl, 0, 0, _array, sliceIndex, 0);
+
+                    _stagingBlend.SetPixels32(blendSrc);
+                    _stagingBlend.Apply(false, false);
+                    Graphics.CopyTexture(_stagingBlend, 0, 0, _blendArray, sliceIndex, 0);
+                }
+                return true;
+            }
+
+            _array.SetPixels32(pixels34, sliceIndex, 0);
             _blendArray.SetPixels32(blendSrc, sliceIndex, 0);
 
             if (_batchDepth > 0)
@@ -175,8 +266,21 @@ namespace BinGames.TerrainVisual.GenV6
             _batchDepth = 0;
             _controlDirty = false;
             _blendDirty = false;
+            _dirtySlices.Clear();
             _chunkToSlice.Clear();
             _freeSlices.Clear();
+            if (_stagingControl != null)
+            {
+                if (Application.isPlaying) UnityEngine.Object.Destroy(_stagingControl);
+                else UnityEngine.Object.DestroyImmediate(_stagingControl);
+                _stagingControl = null;
+            }
+            if (_stagingBlend != null)
+            {
+                if (Application.isPlaying) UnityEngine.Object.Destroy(_stagingBlend);
+                else UnityEngine.Object.DestroyImmediate(_stagingBlend);
+                _stagingBlend = null;
+            }
             if (_array != null)
             {
                 if (Application.isPlaying) UnityEngine.Object.Destroy(_array);

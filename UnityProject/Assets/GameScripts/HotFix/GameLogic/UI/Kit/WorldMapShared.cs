@@ -978,6 +978,9 @@ namespace GameLogic.UI.Kit
         private int4[] _overrides = Array.Empty<int4>();
         private int _overrideRevision = int.MinValue;
         private HomeGridMap _overrideMap;
+        private int3[] _exploredCache = Array.Empty<int3>();
+        private int _exploredCacheRevision = int.MinValue;
+        private HomeGridMap _exploredCacheMap;
 
         /// <summary>自检：最近一次重画用了多少个覆盖格。</summary>
         public int LastOverrideCount { get; private set; }
@@ -1041,19 +1044,32 @@ namespace GameLogic.UI.Kit
                 CellsPerPixelQ = (int)Math.Max(1, Math.Round(cpt * 65536.0)),
                 BlockLevel = GridContent.TuningInt("grid.pollution_block_level"),
             };
-            ExploredAreaRecord[] ex = map.ExploredAreas ?? Array.Empty<ExploredAreaRecord>();
-            var explored = new int3[ex.Length];
-            int n = 0;
-            foreach (ExploredAreaRecord e in ex)
+            if (!ReferenceEquals(map, _exploredCacheMap) || map.ExploredRevision != _exploredCacheRevision)
             {
-                if (e != null && e.Radius >= 0)
+                ExploredAreaRecord[] ex = map.ExploredAreas ?? Array.Empty<ExploredAreaRecord>();
+                int n = 0;
+                for (int i = 0; i < ex.Length; i++)
                 {
-                    explored[n++] = new int3(e.CenterX, e.CenterY, e.Radius);
+                    if (ex[i] != null && ex[i].Radius >= 0)
+                    {
+                        n++;
+                    }
                 }
-            }
-            if (n != explored.Length)
-            {
-                Array.Resize(ref explored, n);
+                if (_exploredCache.Length != n)
+                {
+                    _exploredCache = n == 0 ? Array.Empty<int3>() : new int3[n];
+                }
+                int wIdx = 0;
+                for (int i = 0; i < ex.Length; i++)
+                {
+                    ExploredAreaRecord e = ex[i];
+                    if (e != null && e.Radius >= 0)
+                    {
+                        _exploredCache[wIdx++] = new int3(e.CenterX, e.CenterY, e.Radius);
+                    }
+                }
+                _exploredCacheRevision = map.ExploredRevision;
+                _exploredCacheMap = map;
             }
             if (!ReferenceEquals(map, _overrideMap) || map.TerrainEditRevision != _overrideRevision)
             {
@@ -1063,7 +1079,7 @@ namespace GameLogic.UI.Kit
                 _overrideMap = map;
             }
             LastOverrideCount = _overrides.Length;
-            _job = WorldGenKernel.ScheduleMapPaint(in m2, in ctx.Source.Params, ctx.Source.Rects, ctx.Source.Zones, explored, _palette, 0, _overrides);
+            _job = WorldGenKernel.ScheduleMapPaint(in m2, in ctx.Source.Params, ctx.Source.Rects, ctx.Source.Zones, _exploredCache, _palette, 0, _overrides);
             _job.ScheduledAtMs = Time.realtimeSinceStartupAsDouble * 1000.0;
             WorldGenKernel.Kick();
             _pendingStamp = stamp;
@@ -1314,7 +1330,15 @@ namespace GameLogic.UI.Kit
             p.Stroke();
         }
 
-        /// <summary>FG7-ENV-05：外圈危害带外缘的刻度（24 道朝外的短线），半径太小时不画。</summary>
+        private static readonly Vector2[] ViewportCorners =
+        {
+            new Vector2(0f, 0f),
+            new Vector2(1f, 0f),
+            new Vector2(1f, 1f),
+            new Vector2(0f, 1f),
+        };
+
+        /// <summary>FG7-ENV-05：外圈危害带外缘的刻度（24 道朝外的短线），半径太小时不画；合批为单次 Stroke。</summary>
         private static void Ticks(Painter2D p, Vector2 c, float r, Color color)
         {
             if (r < 12f)
@@ -1324,15 +1348,15 @@ namespace GameLogic.UI.Kit
             p.lineWidth = 1.5f;
             p.strokeColor = color;
             float len = Mathf.Clamp(r * 0.06f, 3f, 8f);
+            p.BeginPath();
             for (int i = 0; i < 24; i++)
             {
                 float a = i * (Mathf.PI * 2f / 24f);
                 var d = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
-                p.BeginPath();
                 p.MoveTo(c + d * r);
                 p.LineTo(c + d * (r + len));
-                p.Stroke();
             }
+            p.Stroke();
         }
 
         /// <summary>镜头视野在地面上的四角（格网 XZ）：视口四角的射线与 0 高度平面相交；取不到时返回 false。</summary>
@@ -1345,10 +1369,10 @@ namespace GameLogic.UI.Kit
             var plane = new Plane(Vector3.up, Vector3.zero);
             float scale = viewSize > 0f ? viewSize / Mathf.Max(0.01f, cam.orthographicSize) : 1f;
             Ray center = cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
-            Vector2[] vp = { new Vector2(0, 0), new Vector2(1, 0), new Vector2(1, 1), new Vector2(0, 1) };
             for (int i = 0; i < 4; i++)
             {
-                Ray ray = cam.ViewportPointToRay(new Vector3(vp[i].x, vp[i].y, 0f));
+                Vector2 corner = ViewportCorners[i];
+                Ray ray = cam.ViewportPointToRay(new Vector3(corner.x, corner.y, 0f));
                 if (cam.orthographic)
                 {
                     ray.origin = center.origin + (ray.origin - center.origin) * scale;
@@ -1357,8 +1381,8 @@ namespace GameLogic.UI.Kit
                 {
                     // 透视缩放改变 tan(FOV/2)。直接构造目标视口射线，避免反投影当前射线再放大其浮点误差。
                     float halfHeight = Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) * scale;
-                    Vector3 direction = new Vector3((vp[i].x * 2f - 1f) * halfHeight * cam.aspect,
-                        (vp[i].y * 2f - 1f) * halfHeight, 1f);
+                    Vector3 direction = new Vector3((corner.x * 2f - 1f) * halfHeight * cam.aspect,
+                        (corner.y * 2f - 1f) * halfHeight, 1f);
                     ray = new Ray(cam.transform.position, cam.transform.TransformDirection(direction));
                 }
                 if (!plane.Raycast(ray, out float enter))
@@ -1375,10 +1399,25 @@ namespace GameLogic.UI.Kit
     /// <summary>地图图标池（战略地图与小地图共用写法）：按模型重排图标，只增不删地复用 VisualElement。</summary>
     public sealed class WorldMapIconPool
     {
+        private struct IconCache
+        {
+            public bool Valid;
+            public string Id;
+            public WorldMapItemKind Kind;
+            public bool Done;
+            public bool Selected;
+            public Color Tint;
+            public float X;
+            public float Y;
+            public bool ShowLabel;
+            public string Label;
+        }
+
         private readonly VisualElement _parent;
         private readonly bool _labels;
         private readonly List<VisualElement> _icons = new List<VisualElement>();
         private readonly List<Label> _texts = new List<Label>();
+        private readonly List<IconCache> _cache = new List<IconCache>();
 
         public int VisibleCount { get; private set; }
 
@@ -1410,44 +1449,65 @@ namespace GameLogic.UI.Kit
                     text.AddToClassList("wg-icon-label");
                     _parent.Add(text);
                     _texts.Add(text);
+                    _cache.Add(default);
                 }
                 VisualElement e = _icons[n];
-                e.name = "MapIcon_" + item.Id;
-                e.userData = item.Id;
-                e.EnableInClassList("wg-icon-home", item.Kind == WorldMapItemKind.Home);
-                e.EnableInClassList("wg-icon-own", item.Kind == WorldMapItemKind.OwnCluster);
-                e.EnableInClassList("wg-icon-outpost", item.Kind == WorldMapItemKind.Outpost);
-                e.EnableInClassList("wg-icon-patrol", item.Kind == WorldMapItemKind.Patrol);
-                e.EnableInClassList("wg-icon-contact", item.Kind == WorldMapItemKind.SignalContact);
-                e.EnableInClassList("wg-icon-contact-decoy", item.Kind == WorldMapItemKind.SignalContact && item.Done);
-                e.EnableInClassList("wg-icon-relic", item.Kind == WorldMapItemKind.Relic);
-                e.EnableInClassList("wg-icon-relic-done", (item.Kind == WorldMapItemKind.Relic || item.Kind == WorldMapItemKind.Cache || item.Kind == WorldMapItemKind.Terminal) && item.Done);
-                e.EnableInClassList("wg-icon-cache", item.Kind == WorldMapItemKind.Cache);
-                e.EnableInClassList("wg-icon-terminal", item.Kind == WorldMapItemKind.Terminal);
-                e.EnableInClassList("wg-icon-anchor", item.Kind == WorldMapItemKind.Anchor);
-                e.EnableInClassList("wg-icon-resource", item.Kind == WorldMapItemKind.Resource);
-                e.EnableInClassList("wg-icon-group", item.Kind == WorldMapItemKind.Group);
-                e.EnableInClassList("wg-icon-marker", item.Kind == WorldMapItemKind.Marker);
-                e.EnableInClassList("wg-icon-marker-selected", item.Kind == WorldMapItemKind.Marker && item.Id == selectedMarkerId);
-                e.EnableInClassList("wg-icon-territory", item.Kind == WorldMapItemKind.Territory);
-                e.EnableInClassList("wg-icon-forecast", item.Kind == WorldMapItemKind.RaidForecast || item.Kind == WorldMapItemKind.RaidWarning);
-                e.EnableInClassList("wg-icon-expedition", item.Kind == WorldMapItemKind.Expedition);
-                e.EnableInClassList("wg-icon-expedition-goal", item.Kind == WorldMapItemKind.ExpeditionGoal);
-                e.EnableInClassList("wg-icon-drop-pod", item.Kind == WorldMapItemKind.DropPod);
-                e.EnableInClassList("wg-icon-drop-target", item.Kind == WorldMapItemKind.DropTarget);
-                e.EnableInClassList("wg-icon-loot", item.Kind == WorldMapItemKind.Loot); // FG8-LOOT-03
-                e.EnableInClassList("wg-icon-loot-blackbox", item.Kind == WorldMapItemKind.LootBlackBox);
-                e.EnableInClassList("wg-icon-quest", item.Kind == WorldMapItemKind.Quest); // FG8-QST-01
-                e.EnableInClassList("wg-icon-quest-tracked", item.Kind == WorldMapItemKind.QuestTracked);
-                e.EnableInClassList("wg-icon-neutral", item.Kind == WorldMapItemKind.Neutral); // FG-GAP-247：中立商队
-                e.EnableInClassList("wg-icon-clash", item.Kind == WorldMapItemKind.FactionClash); // FG-GAP-272：阵营交战
-                e.EnableInClassList("wg-icon-relic-awakened", item.Kind == WorldMapItemKind.RelicAwakened); // FG-GAP-272：遗迹苏醒
-                // FG8-EXP-02：远征队图标的底色 = 队伍颜色（数据驱动的运行时颜色，UI Toolkit 红线 2 允许）；其余图标清掉，按样式类。
-                e.style.backgroundColor = item.Tint.a > 0f ? new StyleColor(item.Tint) : new StyleColor(StyleKeyword.Null);
-                e.EnableInClassList("uk-hidden", false);
-                e.style.left = at.x;
-                e.style.top = at.y;
                 Label t = _texts[n];
+                IconCache prev = _cache[n];
+                bool selected = item.Kind == WorldMapItemKind.Marker && item.Id == selectedMarkerId;
+                bool idChanged = !prev.Valid || !string.Equals(prev.Id, item.Id, StringComparison.Ordinal);
+                if (idChanged)
+                {
+                    e.name = "MapIcon_" + item.Id;
+                    e.userData = item.Id;
+                }
+                bool kindChanged = !prev.Valid || prev.Kind != item.Kind || prev.Done != item.Done || prev.Selected != selected;
+                if (kindChanged)
+                {
+                    e.EnableInClassList("wg-icon-home", item.Kind == WorldMapItemKind.Home);
+                    e.EnableInClassList("wg-icon-own", item.Kind == WorldMapItemKind.OwnCluster);
+                    e.EnableInClassList("wg-icon-outpost", item.Kind == WorldMapItemKind.Outpost);
+                    e.EnableInClassList("wg-icon-patrol", item.Kind == WorldMapItemKind.Patrol);
+                    e.EnableInClassList("wg-icon-contact", item.Kind == WorldMapItemKind.SignalContact);
+                    e.EnableInClassList("wg-icon-contact-decoy", item.Kind == WorldMapItemKind.SignalContact && item.Done);
+                    e.EnableInClassList("wg-icon-relic", item.Kind == WorldMapItemKind.Relic);
+                    e.EnableInClassList("wg-icon-relic-done", (item.Kind == WorldMapItemKind.Relic || item.Kind == WorldMapItemKind.Cache || item.Kind == WorldMapItemKind.Terminal) && item.Done);
+                    e.EnableInClassList("wg-icon-cache", item.Kind == WorldMapItemKind.Cache);
+                    e.EnableInClassList("wg-icon-terminal", item.Kind == WorldMapItemKind.Terminal);
+                    e.EnableInClassList("wg-icon-anchor", item.Kind == WorldMapItemKind.Anchor);
+                    e.EnableInClassList("wg-icon-resource", item.Kind == WorldMapItemKind.Resource);
+                    e.EnableInClassList("wg-icon-group", item.Kind == WorldMapItemKind.Group);
+                    e.EnableInClassList("wg-icon-marker", item.Kind == WorldMapItemKind.Marker);
+                    e.EnableInClassList("wg-icon-marker-selected", selected);
+                    e.EnableInClassList("wg-icon-territory", item.Kind == WorldMapItemKind.Territory);
+                    e.EnableInClassList("wg-icon-forecast", item.Kind == WorldMapItemKind.RaidForecast || item.Kind == WorldMapItemKind.RaidWarning);
+                    e.EnableInClassList("wg-icon-expedition", item.Kind == WorldMapItemKind.Expedition);
+                    e.EnableInClassList("wg-icon-expedition-goal", item.Kind == WorldMapItemKind.ExpeditionGoal);
+                    e.EnableInClassList("wg-icon-drop-pod", item.Kind == WorldMapItemKind.DropPod);
+                    e.EnableInClassList("wg-icon-drop-target", item.Kind == WorldMapItemKind.DropTarget);
+                    e.EnableInClassList("wg-icon-loot", item.Kind == WorldMapItemKind.Loot); // FG8-LOOT-03
+                    e.EnableInClassList("wg-icon-loot-blackbox", item.Kind == WorldMapItemKind.LootBlackBox);
+                    e.EnableInClassList("wg-icon-quest", item.Kind == WorldMapItemKind.Quest); // FG8-QST-01
+                    e.EnableInClassList("wg-icon-quest-tracked", item.Kind == WorldMapItemKind.QuestTracked);
+                    e.EnableInClassList("wg-icon-neutral", item.Kind == WorldMapItemKind.Neutral); // FG-GAP-247：中立商队
+                    e.EnableInClassList("wg-icon-clash", item.Kind == WorldMapItemKind.FactionClash); // FG-GAP-272：阵营交战
+                    e.EnableInClassList("wg-icon-relic-awakened", item.Kind == WorldMapItemKind.RelicAwakened); // FG-GAP-272：遗迹苏醒
+                }
+                if (!prev.Valid || prev.Tint != item.Tint)
+                {
+                    // FG8-EXP-02：远征队图标的底色 = 队伍颜色（数据驱动的运行时颜色，UI Toolkit 红线 2 允许）；其余图标清掉，按样式类。
+                    e.style.backgroundColor = item.Tint.a > 0f ? new StyleColor(item.Tint) : new StyleColor(StyleKeyword.Null);
+                }
+                if (e.ClassListContains("uk-hidden"))
+                {
+                    e.EnableInClassList("uk-hidden", false);
+                }
+                bool posChanged = !prev.Valid || Mathf.Abs(at.x - prev.X) > 0.05f || Mathf.Abs(at.y - prev.Y) > 0.05f;
+                if (posChanged)
+                {
+                    e.style.left = at.x;
+                    e.style.top = at.y;
+                }
                 bool showLabel = _labels && (item.Kind == WorldMapItemKind.Home || item.Kind == WorldMapItemKind.OwnCluster || item.Kind == WorldMapItemKind.Marker || item.Kind == WorldMapItemKind.Outpost
                                             || item.Kind == WorldMapItemKind.Resource || item.Kind == WorldMapItemKind.Relic || item.Kind == WorldMapItemKind.Territory
                                             || item.Kind == WorldMapItemKind.RaidForecast || item.Kind == WorldMapItemKind.RaidWarning
@@ -1457,19 +1517,48 @@ namespace GameLogic.UI.Kit
                                             || item.Kind == WorldMapItemKind.Quest || item.Kind == WorldMapItemKind.QuestTracked
                                             || item.Kind == WorldMapItemKind.Neutral || item.Kind == WorldMapItemKind.FactionClash
                                             || item.Kind == WorldMapItemKind.RelicAwakened);
-                t.EnableInClassList("uk-hidden", !showLabel);
+                if (!prev.Valid || prev.ShowLabel != showLabel)
+                {
+                    t.EnableInClassList("uk-hidden", !showLabel);
+                }
                 if (showLabel)
                 {
-                    t.text = item.Label;
-                    t.style.left = at.x + 9f;
-                    t.style.top = at.y - 8f;
+                    if (!prev.Valid || !string.Equals(prev.Label, item.Label, StringComparison.Ordinal))
+                    {
+                        t.text = item.Label;
+                    }
+                    if (posChanged || !prev.ShowLabel)
+                    {
+                        t.style.left = at.x + 9f;
+                        t.style.top = at.y - 8f;
+                    }
                 }
+                _cache[n] = new IconCache
+                {
+                    Valid = true,
+                    Id = item.Id,
+                    Kind = item.Kind,
+                    Done = item.Done,
+                    Selected = selected,
+                    Tint = item.Tint,
+                    X = at.x,
+                    Y = at.y,
+                    ShowLabel = showLabel,
+                    Label = item.Label,
+                };
                 n++;
             }
             for (int i = n; i < _icons.Count; i++)
             {
-                _icons[i].EnableInClassList("uk-hidden", true);
-                _texts[i].EnableInClassList("uk-hidden", true);
+                if (!_icons[i].ClassListContains("uk-hidden"))
+                {
+                    _icons[i].EnableInClassList("uk-hidden", true);
+                }
+                if (!_texts[i].ClassListContains("uk-hidden"))
+                {
+                    _texts[i].EnableInClassList("uk-hidden", true);
+                }
+                _cache[i] = default;
             }
             VisibleCount = n;
         }

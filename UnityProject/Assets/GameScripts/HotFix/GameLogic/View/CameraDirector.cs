@@ -120,6 +120,7 @@ namespace GameLogic.View
         /// <summary>FG13-END-02：演出镜头（<see cref="Narrative.CutsceneCamera"/>）叠上去之前的旋转；<see cref="_tilted"/> = 本帧叠过。</summary>
         private Quaternion _baseRotation;
         private bool _tilted;
+        private float _lastStepDt;
 
         public ViewMode Mode => _mode;
         public bool InTransition => _mode == ViewMode.Transition;
@@ -297,6 +298,7 @@ namespace GameLogic.View
             // （这条不是假想：Editor 非 Play 下 unscaledDeltaTime 实测就远大于 TransitionSeconds，
             // 回归断言里的过渡一次 Tick 就收敛，正是同一个现象。）
             float dt = math.min(RealDeltaTime(), MaxStepSeconds);
+            _lastStepDt = dt;
             PublishInputScope();
             ReadModeRequests();
 
@@ -736,7 +738,11 @@ namespace GameLogic.View
 
         private void ApplyViewSize(float halfView)
         {
-            if (PlZoomSmoothHook != null) halfView = PlZoomSmoothHook(halfView, Time.unscaledDeltaTime); // S-38 PL-CAM-01
+            if (PlZoomSmoothHook != null)
+            {
+                float stepDt = _lastStepDt > 0f ? _lastStepDt : math.min(RealDeltaTime(), MaxStepSeconds);
+                halfView = PlZoomSmoothHook(halfView, stepDt); // S-38 PL-CAM-01：统一复用钳制步长
+            }
             // 半高继续作为缩放、地点记忆与震屏的统一尺度；透视相机同步换算实际视角。
             _camera.orthographicSize = halfView;
             if (!_camera.orthographic && _perspectiveDistance > 0f)

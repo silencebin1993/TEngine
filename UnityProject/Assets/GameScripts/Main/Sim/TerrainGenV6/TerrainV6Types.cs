@@ -69,6 +69,8 @@ namespace BinGames.Sim.TerrainGenV6
         public const byte OceanShelf = 7;
         public const byte OvergrownJungle = 8;    // 蔓生丛林（潮湿腐殖土 + 苔草 + 攀藤废墟）
         public const byte TemperateValley = 9;    // 温带草甸河谷（近水草甸 + 湿润河岸）
+        public const byte PolarIcefield = 10;     // 极地冰原（风蚀雪脊 + 蓝冰裂谷 + 地热硫磺彩池 + 冰封断桥铁塔）
+        public const byte RedRockDesert = 11;     // 风蚀红岩荒漠（红砂岩雅丹断崖 + 新月沙丘 + 干涸辫状河床 + 断裂巨型管线）
     }
 
     /// <summary>地标锚点类别常量（对应 PlannedLandmarkSlot.Category）。</summary>

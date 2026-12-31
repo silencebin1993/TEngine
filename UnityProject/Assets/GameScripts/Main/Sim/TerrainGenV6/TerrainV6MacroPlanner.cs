@@ -554,6 +554,113 @@ namespace BinGames.Sim.TerrainGenV6
                         break;
                     }
                 }
+
+                // 新增 2 片大型极地冰原 (PolarIcefield=10) + 2 片大型风蚀红岩荒漠 (RedRockDesert=11)
+                // 严格避开 R0..R260 核心草原、外海扇区、4 阵营含危害带与白潮预留区，保障 50 种子 0 L3 回退、0 重叠
+                int specialCount = 4;
+                int[] specialPx = new int[specialCount];
+                int[] specialPy = new int[specialCount];
+                int[] specialRad = new int[specialCount];
+                int specialPlaced = 0;
+                for (int si = 0; si < specialCount; si++)
+                {
+                    byte sBiome = si < 2 ? BiomeIdV6.PolarIcefield : BiomeIdV6.RedRockDesert;
+                    bool placedSpecial = false;
+                    for (int attempt = 0; attempt < 36; attempt++)
+                    {
+                        uint sh = TerrainV6Math.Hash(s25, (uint)(200 + si), (uint)attempt, 0x53504543u);
+                        int deg = (availStart + (si * availSpan) / specialCount + TerrainV6Math.RangeInt(sh, 10, math.max(12, availSpan / specialCount - 10)) + attempt * 17) % 360;
+                        if (TerrainV6Math.AbsAngleDiffDeg(deg, oceanMidDeg) < (oceanSpan / 2) + 22) continue;
+
+                        int rad = TerrainV6Math.RangeInt(sh >> 18, 130, 172);
+                        int outerR = rad + 28;
+                        int dist = TerrainV6Math.RangeInt(sh >> 8, math.max(540, 320 + outerR), 1520);
+                        TerrainV6Math.SinCosDegQ16(deg, out int sSin, out int sCos);
+                        int px = planet.CoreX + (int)(((long)sCos * dist) >> 16);
+                        int py = planet.CoreY + (int)(((long)sSin * dist) >> 16);
+
+                        bool blocked = false;
+                        for (int fi = 0; fi < factionCount; fi++)
+                        {
+                            long fdx = px - factions[fi].Cx;
+                            long fdy = py - factions[fi].Cy;
+                            long lim = factions[fi].Radius + factions[fi].HazardWidth + outerR + 36;
+                            if (fdx * fdx + fdy * fdy < lim * lim) { blocked = true; break; }
+                        }
+                        if (!blocked && hasWt)
+                        {
+                            long wdx = px - wtX;
+                            long wdy = py - wtY;
+                            long wLim = 220 + outerR + 30;
+                            if (wdx * wdx + wdy * wdy < wLim * wLim) blocked = true;
+                        }
+                        if (!blocked)
+                        {
+                            for (int oi = 0; oi < specialPlaced; oi++)
+                            {
+                                long odx = px - specialPx[oi];
+                                long ody = py - specialPy[oi];
+                                long oLim = outerR + specialRad[oi] + 60;
+                                if (odx * odx + ody * ody < oLim * oLim) { blocked = true; break; }
+                            }
+                        }
+                        if (blocked) continue;
+
+                        specialPx[specialPlaced] = px;
+                        specialPy[specialPlaced] = py;
+                        specialRad[specialPlaced] = outerR;
+                        specialPlaced++;
+                        AddZone(ref zoneList, new MacroZoneV6
+                        {
+                            Kind = MacroZoneKind.NaturalBiomePatch,
+                            BiomeId = sBiome,
+                            Priority = 26,
+                            Ax = px,
+                            Ay = py,
+                            Radius = rad,
+                            OuterRadius = outerR,
+                            MinX = px - outerR - 64,
+                            MinY = py - outerR - 64,
+                            MaxX = px + outerR + 64,
+                            MaxY = py + outerR + 64,
+                            SubSeed = sh,
+                        });
+                        placedSpecial = true;
+                        break;
+                    }
+
+                    // 确定性远圈保底（确保 100% 种子至少生成 2 雪原 + 2 红岩荒漠且永不触碰 4 阵营/外海/R260）
+                    if (!placedSpecial)
+                    {
+                        uint sh = TerrainV6Math.Hash(s25, (uint)(300 + si), 0u, 0x53504642u);
+                        int deg = (availStart + 24 + si * math.max(40, (availSpan - 48) / specialCount)) % 360;
+                        int rad = 135;
+                        int outerR = rad + 28;
+                        int dist = 1980 + si * 80;
+                        TerrainV6Math.SinCosDegQ16(deg, out int sSin, out int sCos);
+                        int px = planet.CoreX + (int)(((long)sCos * dist) >> 16);
+                        int py = planet.CoreY + (int)(((long)sSin * dist) >> 16);
+                        specialPx[specialPlaced] = px;
+                        specialPy[specialPlaced] = py;
+                        specialRad[specialPlaced] = outerR;
+                        specialPlaced++;
+                        AddZone(ref zoneList, new MacroZoneV6
+                        {
+                            Kind = MacroZoneKind.NaturalBiomePatch,
+                            BiomeId = sBiome,
+                            Priority = 26,
+                            Ax = px,
+                            Ay = py,
+                            Radius = rad,
+                            OuterRadius = outerR,
+                            MinX = px - outerR - 64,
+                            MinY = py - outerR - 64,
+                            MaxX = px + outerR + 64,
+                            MaxY = py + outerR + 64,
+                            SubSeed = sh,
+                        });
+                    }
+                }
             }
 
             // M3: 流域水系与 R200 船坞水路直通外海（FG18）

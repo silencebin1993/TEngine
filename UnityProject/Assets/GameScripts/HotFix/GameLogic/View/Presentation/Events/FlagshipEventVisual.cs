@@ -76,6 +76,7 @@ namespace GameLogic.View.Presentation.Events
 
         private GameObject _hullGo;
         private Renderer _hullRenderer;
+        private ArtSecondaryJointRig _formalJointRig;
         private bool _usingFormalFlagship;
         private GameObject _leftWingGo;
         private Renderer _leftWingRenderer;
@@ -298,6 +299,10 @@ namespace GameLogic.View.Presentation.Events
             {
                 float step = Mathf.Max(0.001f, dt > 0f ? dt * 4.5f : 0.25f);
                 SilhouetteAltitude = Mathf.Lerp(SilhouetteAltitude, _targetAltitude, Mathf.Clamp01(step));
+                if (_formalJointRig != null && dt > 0f)
+                {
+                    _formalJointRig.Update(dt, applyTransforms: true);
+                }
                 UpdateSilhouetteTransforms(nowSeconds, flashReduced);
             }
 
@@ -465,6 +470,11 @@ namespace GameLogic.View.Presentation.Events
                 _usingFormalFlagship = true;
                 _hullGo = formalHull;
                 _hullRenderer = null;
+                var rig = new ArtSecondaryJointRig();
+                if (rig.Bind(formalHull.transform) > 0)
+                {
+                    _formalJointRig = rig;
+                }
 
                 _shadowGo = WorldEventVisualBase.CreateVisualObject(
                     "FlagshipGroundShadow",
@@ -671,6 +681,8 @@ namespace GameLogic.View.Presentation.Events
 
         private void DestroySilhouetteObjects()
         {
+            _formalJointRig?.Reset();
+            _formalJointRig = null;
             DestroyTracked(ref _hullGo);
             DestroyTracked(ref _leftWingGo);
             DestroyTracked(ref _rightWingGo);

@@ -21,14 +21,16 @@ namespace GameLogic.View.Presentation.Building
         Rotate = 1,
         Reciprocate = 2,
         Aperture = 3,
+        SwingYaw = 4,
     }
 
     /// <summary>
     /// M4 building &amp; logistics work animation driver.
     /// Automatically classifies child joints/parts by generic naming rules:
-    /// - Rotate: fan, rotor, radar, mixer, turbine, spinner
-    /// - Reciprocate: piston, stamp, pump, hammer, pile, press
-    /// - Aperture: door, hatch, gate, petal, mast, shutter
+    /// - Rotate: fan, rotor, radar, mixer, turbine, spinner, _spin, roller, valve, dish, crown, etc.
+    /// - Reciprocate: piston, stamp, pump, hammer, pile, press, gantry, crane, carriage, bridge, _slide, _lift
+    /// - Aperture: door, hatch, gate, petal, mast, shutter, _fold, clamp, pylon, tower, panel, _pitch
+    /// - SwingYaw: gentle reciprocating yaw arms/claws (_yaw, claw) that smoothly return to rest when unpowered/damaged
     /// Drives emissive cores exclusively via a single shared static <see cref="MaterialPropertyBlock"/>
     /// (zero cloned materials).
     /// </summary>
@@ -40,21 +42,33 @@ namespace GameLogic.View.Presentation.Building
         public const float DefaultApertureOffsetY = 0.35f;
         public const float DefaultApertureHingeDeg = 55f;
         public const float DefaultApertureLerpSpeed = 5.0f;
+        public const float DefaultSwingYawAmplitudeDeg = 28f;
+        public const float DefaultSwingYawSpeedRad = 1.8f;
+        public const float DefaultSwingReturnSpeedDeg = 90f;
 
+        private static readonly string[] ExcludedRootPrefixes =
+        {
+            "skt_", "bld_", "lgs_", "enm_", "bos_", "mch_", "tur_", "env_", "itm_", "vfx_",
+        };
         private static readonly string[] RotateTokens =
         {
             "fan", "rotor", "radar", "mixer", "turbine", "spinner",
-            "_spin", "crown", "emitter", "agitator", "carousel", "purifier", "dish", "gimbal", "harmonic",
+            "_spin", "spin_", "crown", "emitter", "agitator", "carousel", "purifier",
+            "dish", "gimbal", "harmonic", "roller", "valve", "sprinkler",
         };
         private static readonly string[] ReciprocateTokens =
         {
             "piston", "stamp", "pump", "hammer", "pile", "press",
-            "gantry", "crane", "carriage", "bridge", "_slide",
+            "gantry", "crane", "carriage", "bridge", "_slide", "_lift",
         };
         private static readonly string[] ApertureTokens =
         {
             "door", "hatch", "gate", "petal", "mast", "shutter",
-            "_fold", "clamp", "pylon", "tower",
+            "_fold", "clamp", "pylon", "tower", "panel", "cowl", "vane", "wing", "fin",
+        };
+        private static readonly string[] SwingYawTokens =
+        {
+            "_yaw", "claw",
         };
         private static readonly string[] EmissiveTokens = { "glow", "core", "emiss", "lamp", "light", "beacon", "coil", "indicator" };
 
@@ -63,7 +77,13 @@ namespace GameLogic.View.Presentation.Building
         private static readonly int BaseMapId = Shader.PropertyToID("_BaseMap");
         private static readonly int EmissionMapId = Shader.PropertyToID("_EmissionMap");
 
+        private const float EmissiveUpdateInterval = 1f / 15f;
+        private const float BuildingCullRadius = 8f;
+
         private static MaterialPropertyBlock _sharedMpb;
+        private static readonly Plane[] FrustumPlanes = new Plane[6];
+        private static bool _hasFrustum;
+        private static Camera _cachedCamera;
 
         private struct AnimatedPart
         {
@@ -73,6 +93,7 @@ namespace GameLogic.View.Presentation.Building
             public Quaternion BaseLocalRot;
             public Vector3 Axis;
             public bool UseHingeRotation;
+            public bool Unidirectional;
             public float Speed;
             public float Amplitude;
             public float Phase;
@@ -86,9 +107,11 @@ namespace GameLogic.View.Presentation.Building
             public BuildingWorkState State;
             public float ApertureOpen;
             public float EmissivePhase;
+            public float EmissiveTimer;
             public Color LastEmissionColor;
             public AnimatedPart[] Parts;
             public Renderer[] EmissiveRenderers;
+            public bool[] HasAlbedoMap;
         }
 
         private static readonly List<BuildingEntry> Entries = new List<BuildingEntry>(32);
@@ -102,12 +125,25 @@ namespace GameLogic.View.Presentation.Building
         public static int RegisteredCount => Entries.Count;
         public static int TotalWriteCount { get; private set; }
 
-        /// <summary>Classifies a transform name into Rotate, Reciprocate, Aperture, or None.</summary>
+        /// <summary>Classifies a transform name into Rotate, Reciprocate, Aperture, SwingYaw, or None.</summary>
         public static BuildingAnimPartKind ClassifyPartName(string partName)
         {
-            if (string.IsNullOrEmpty(partName) || partName.StartsWith("skt_", StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrEmpty(partName)
+                || StartsWithAnyIgnoreCase(partName, ExcludedRootPrefixes)
+                || string.Equals(partName, "p_hull", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(partName, "p_base", StringComparison.OrdinalIgnoreCase))
             {
                 return BuildingAnimPartKind.None;
+            }
+            // 显式 _spin / spin_ 旋转后缀优先（覆盖 j_roller_*_spin、j_valve_spin、j_mast_spin 等）
+            if (ContainsIgnoreCase(partName, "_spin") || ContainsIgnoreCase(partName, "spin_"))
+            {
+                return BuildingAnimPartKind.Rotate;
+            }
+            // 显式 _lift 升降优先归入往复
+            if (ContainsIgnoreCase(partName, "_lift"))
+            {
+                return BuildingAnimPartKind.Reciprocate;
             }
             // Aperture 关键词优先（如 j_door_l_slide、j_petal_00_fold 归入开合件而非滑动/旋转件）
             if (ContainsAnyIgnoreCase(partName, ApertureTokens))
@@ -117,6 +153,10 @@ namespace GameLogic.View.Presentation.Building
             if (ContainsAnyIgnoreCase(partName, RotateTokens))
             {
                 return BuildingAnimPartKind.Rotate;
+            }
+            if (ContainsAnyIgnoreCase(partName, SwingYawTokens))
+            {
+                return BuildingAnimPartKind.SwingYaw;
             }
             if (ContainsAnyIgnoreCase(partName, ReciprocateTokens))
             {
@@ -167,11 +207,27 @@ namespace GameLogic.View.Presentation.Building
             ScratchTransforms.Clear();
             root.GetComponentsInChildren(true, ScratchTransforms);
 
+            bool hasExplicitJoints = false;
+            for (int i = 0; i < ScratchTransforms.Count; i++)
+            {
+                Transform t = ScratchTransforms[i];
+                if (t != null && t != root && t.name.StartsWith("j_", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasExplicitJoints = true;
+                    break;
+                }
+            }
+
             var matchedSet = new HashSet<Transform>();
             for (int i = 0; i < ScratchTransforms.Count; i++)
             {
                 Transform t = ScratchTransforms[i];
                 if (t == null || t == root)
+                {
+                    continue;
+                }
+                // 正式多件 Prefab 具备标准 j_* 关节时，仅认领 j_* 关节节点，避免误驱静态 p_* 壳件
+                if (hasExplicitJoints && !t.name.StartsWith("j_", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
@@ -212,18 +268,26 @@ namespace GameLogic.View.Presentation.Building
 
                 Vector3 axis = Vector3.up;
                 bool useHinge = false;
+                bool unidirectional = false;
                 float speed = DefaultRotateDegPerSec;
                 float amplitude = DefaultReciprocateAmplitude;
+                float phase = partIdx * 0.85f;
                 if (kind == BuildingAnimPartKind.Rotate)
                 {
-                    axis = (ContainsIgnoreCase(t.name, "fan") || ContainsIgnoreCase(t.name, "turbine"))
-                        ? Vector3.up
-                        : Vector3.up;
+                    axis = Vector3.up;
                     if (ContainsIgnoreCase(t.name, "j_fan_rotor"))
                     {
                         axis = Vector3.forward;
                     }
-                    speed = DefaultRotateDegPerSec;
+                    else if (ContainsIgnoreCase(t.name, "roller"))
+                    {
+                        // 回收机双破碎滚筒沿局部 ±X 对向旋转
+                        bool isRight = t.name.EndsWith("_r", StringComparison.OrdinalIgnoreCase)
+                                       || ContainsIgnoreCase(t.name, "_r_")
+                                       || t.localPosition.z < -0.01f;
+                        axis = isRight ? Vector3.left : Vector3.right;
+                    }
+                    speed = ContainsIgnoreCase(t.name, "dish") ? 55f : DefaultRotateDegPerSec;
                 }
                 else if (kind == BuildingAnimPartKind.Reciprocate)
                 {
@@ -235,11 +299,112 @@ namespace GameLogic.View.Presentation.Building
                 {
                     useHinge = ContainsIgnoreCase(t.name, "petal")
                                || ContainsIgnoreCase(t.name, "mast")
+                               || ContainsIgnoreCase(t.name, "pylon")
+                               || ContainsIgnoreCase(t.name, "tower")
+                               || ContainsIgnoreCase(t.name, "clamp")
+                               || ContainsIgnoreCase(t.name, "panel")
+                               || ContainsIgnoreCase(t.name, "cowl")
+                               || ContainsIgnoreCase(t.name, "vane")
+                               || ContainsIgnoreCase(t.name, "wing")
+                               || ContainsIgnoreCase(t.name, "fin")
                                || ContainsIgnoreCase(t.name, "_fold")
                                || ContainsIgnoreCase(t.name, "_pitch");
-                    axis = useHinge ? Vector3.right : Vector3.up;
-                    amplitude = useHinge ? DefaultApertureHingeDeg : DefaultApertureOffsetY;
+                    if (useHinge)
+                    {
+                        Vector3 radial = new Vector3(t.localPosition.x, 0f, t.localPosition.z);
+                        axis = radial.sqrMagnitude > 1e-4f
+                            ? Vector3.Cross(Vector3.up, radial.normalized).normalized
+                            : Vector3.right;
+                    }
+                    else
+                    {
+                        axis = Vector3.up;
+                    }
+                    amplitude = useHinge
+                        ? (hasExplicitJoints ? 22f : DefaultApertureHingeDeg)
+                        : DefaultApertureOffsetY;
                     speed = DefaultApertureLerpSpeed;
+                }
+                else if (kind == BuildingAnimPartKind.SwingYaw)
+                {
+                    axis = Vector3.up;
+                    speed = DefaultSwingYawSpeedRad;
+                    amplitude = DefaultSwingYawAmplitudeDeg;
+                    phase = partIdx * 1.35f;
+                }
+
+                // 同步应用 AOT ArtJointAnimProfile 经实机审图校验的逐资产轴向/行程覆写（保证实战与 ArtPreview 一致）
+                string assetId = ArtJointAnimProfile.ResolveAssetIdForJoint(t, root);
+                if (ArtJointAnimProfile.TryResolve(assetId, t.name, t.localPosition, t.localPosition, partIdx, out ArtJointMotionRule rule))
+                {
+                    if (rule.Kind == SecondaryJointMotionKind.StaticIntentional)
+                    {
+                        continue;
+                    }
+
+                    switch (rule.Kind)
+                    {
+                        case SecondaryJointMotionKind.SpinX:
+                        case SecondaryJointMotionKind.SpinY:
+                        case SecondaryJointMotionKind.SpinZ:
+                            kind = BuildingAnimPartKind.Rotate;
+                            useHinge = false;
+                            unidirectional = false;
+                            if (rule.UseExplicitAxis) axis = rule.Axis.normalized;
+                            if (rule.Speed > 0f) speed = rule.Speed;
+                            break;
+
+                        case SecondaryJointMotionKind.ReciprocateX:
+                        case SecondaryJointMotionKind.ReciprocateY:
+                        case SecondaryJointMotionKind.ReciprocateZ:
+                            kind = BuildingAnimPartKind.Reciprocate;
+                            useHinge = false;
+                            unidirectional = false;
+                            if (rule.UseExplicitAxis) axis = rule.Axis.normalized;
+                            if (rule.Speed > 0f) speed = rule.Speed;
+                            if (rule.Amplitude > 0f) amplitude = rule.Amplitude;
+                            if (rule.UseExplicitPhase) phase = rule.Phase;
+                            break;
+
+                        case SecondaryJointMotionKind.PunchDownY:
+                            kind = BuildingAnimPartKind.Reciprocate;
+                            useHinge = false;
+                            unidirectional = true;
+                            axis = rule.UseExplicitAxis ? -rule.Axis.normalized : Vector3.down;
+                            if (rule.Speed > 0f) speed = rule.Speed;
+                            if (rule.Amplitude > 0f) amplitude = rule.Amplitude;
+                            if (rule.UseExplicitPhase) phase = rule.Phase;
+                            break;
+
+                        case SecondaryJointMotionKind.SlideOutward:
+                            kind = BuildingAnimPartKind.Aperture;
+                            useHinge = false;
+                            unidirectional = true;
+                            if (rule.UseExplicitAxis) axis = rule.Axis.normalized;
+                            if (rule.Amplitude > 0f) amplitude = rule.Amplitude;
+                            speed = DefaultApertureLerpSpeed;
+                            break;
+
+                        case SecondaryJointMotionKind.HingeRadial:
+                        case SecondaryJointMotionKind.HingePitch:
+                            kind = BuildingAnimPartKind.Aperture;
+                            useHinge = true;
+                            unidirectional = true;
+                            if (rule.UseExplicitAxis) axis = rule.Axis.normalized;
+                            if (rule.Amplitude > 0f) amplitude = rule.Amplitude;
+                            speed = DefaultApertureLerpSpeed;
+                            break;
+
+                        case SecondaryJointMotionKind.SwingYaw:
+                            kind = BuildingAnimPartKind.SwingYaw;
+                            useHinge = false;
+                            unidirectional = false;
+                            if (rule.UseExplicitAxis) axis = rule.Axis.normalized;
+                            if (rule.Speed > 0f) speed = rule.Speed;
+                            if (rule.Amplitude > 0f) amplitude = rule.Amplitude;
+                            if (rule.UseExplicitPhase) phase = rule.Phase;
+                            break;
+                    }
                 }
 
                 ScratchParts.Add(new AnimatedPart
@@ -250,9 +415,10 @@ namespace GameLogic.View.Presentation.Building
                     BaseLocalRot = t.localRotation,
                     Axis = axis,
                     UseHingeRotation = useHinge,
+                    Unidirectional = unidirectional,
                     Speed = speed,
                     Amplitude = amplitude,
-                    Phase = partIdx * 0.85f,
+                    Phase = phase,
                     AngleDeg = 0f,
                 });
                 partIdx++;
@@ -293,6 +459,14 @@ namespace GameLogic.View.Presentation.Building
                 emissiveRenderers = ScratchRenderers.Count > 0 ? ScratchRenderers.ToArray() : Array.Empty<Renderer>();
             }
 
+            var hasAlbedo = emissiveRenderers.Length > 0 ? new bool[emissiveRenderers.Length] : Array.Empty<bool>();
+            for (int i = 0; i < emissiveRenderers.Length; i++)
+            {
+                Renderer r = emissiveRenderers[i];
+                Material sm = r != null ? r.sharedMaterial : null;
+                hasAlbedo[i] = sm != null && sm.HasProperty(BaseMapId) && sm.GetTexture(BaseMapId) != null;
+            }
+
             var entry = new BuildingEntry
             {
                 Key = key,
@@ -300,9 +474,11 @@ namespace GameLogic.View.Presentation.Building
                 State = initialState,
                 ApertureOpen = TargetApertureFor(initialState),
                 EmissivePhase = 0f,
+                EmissiveTimer = EmissiveUpdateInterval,
                 LastEmissionColor = EvaluateBaseEmission(initialState),
                 Parts = ScratchParts.Count > 0 ? ScratchParts.ToArray() : Array.Empty<AnimatedPart>(),
                 EmissiveRenderers = emissiveRenderers,
+                HasAlbedoMap = hasAlbedo,
             };
 
             int slot = Entries.Count;
@@ -345,6 +521,7 @@ namespace GameLogic.View.Presentation.Building
             }
             BuildingEntry entry = Entries[idx];
             entry.State = state;
+            entry.EmissiveTimer = 0f;
             if (IsEnabled)
             {
                 Color c = EvaluateEmissionColor(state, entry.EmissivePhase);
@@ -398,6 +575,35 @@ namespace GameLogic.View.Presentation.Building
             return n;
         }
 
+        internal static void UpdateFrustum(Camera cam)
+        {
+            if (cam == null)
+            {
+                _hasFrustum = false;
+                _cachedCamera = null;
+                return;
+            }
+            _cachedCamera = cam;
+            GeometryUtility.CalculateFrustumPlanes(cam, FrustumPlanes);
+            _hasFrustum = true;
+        }
+
+        private static bool IsVisible(Vector3 worldPos, float radius)
+        {
+            if (!_hasFrustum || _cachedCamera == null)
+            {
+                return true;
+            }
+            for (int p = 0; p < 6; p++)
+            {
+                if (FrustumPlanes[p].GetDistanceToPoint(worldPos) < -radius)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         /// <summary>Advances all registered building animations (zero GC, zero write when disabled or empty).</summary>
         public static void Tick(float dt)
         {
@@ -419,7 +625,9 @@ namespace GameLogic.View.Presentation.Building
                 float targetOpen = TargetApertureFor(entry.State);
                 entry.ApertureOpen = Mathf.MoveTowards(entry.ApertureOpen, targetOpen, DefaultApertureLerpSpeed * dt);
                 entry.EmissivePhase += dt;
+                entry.EmissiveTimer += dt;
 
+                bool visible = IsVisible(entry.Root.position, BuildingCullRadius);
                 AnimatedPart[] parts = entry.Parts;
                 for (int p = 0; p < parts.Length; p++)
                 {
@@ -433,40 +641,73 @@ namespace GameLogic.View.Presentation.Building
                     {
                         case BuildingAnimPartKind.Rotate:
                             part.AngleDeg = Mathf.Repeat(part.AngleDeg + part.Speed * speedMul * dt, 360f);
-                            part.Target.localRotation = part.BaseLocalRot * Quaternion.AngleAxis(part.AngleDeg, part.Axis);
-                            TotalWriteCount++;
+                            if (visible)
+                            {
+                                part.Target.localRotation = part.BaseLocalRot * Quaternion.AngleAxis(part.AngleDeg, part.Axis);
+                                TotalWriteCount++;
+                            }
                             break;
 
                         case BuildingAnimPartKind.Reciprocate:
-                            part.Phase += part.Speed * speedMul * dt;
-                            float offset = Mathf.Sin(part.Phase) * part.Amplitude;
-                            part.Target.localPosition = part.BaseLocalPos + part.Axis * offset;
-                            TotalWriteCount++;
+                            part.Phase = Mathf.Repeat(part.Phase + part.Speed * speedMul * dt, Mathf.PI * 2f);
+                            if (visible)
+                            {
+                                float offset = part.Unidirectional
+                                    ? (0.5f - 0.5f * Mathf.Cos(part.Phase)) * part.Amplitude
+                                    : Mathf.Sin(part.Phase) * part.Amplitude;
+                                part.Target.localPosition = part.BaseLocalPos + part.Axis * offset;
+                                TotalWriteCount++;
+                            }
                             break;
 
                         case BuildingAnimPartKind.Aperture:
-                            if (part.UseHingeRotation)
+                            if (visible)
                             {
-                                part.Target.localRotation = part.BaseLocalRot * Quaternion.AngleAxis(entry.ApertureOpen * part.Amplitude, part.Axis);
+                                if (part.UseHingeRotation)
+                                {
+                                    part.Target.localRotation = part.BaseLocalRot * Quaternion.AngleAxis(entry.ApertureOpen * part.Amplitude, part.Axis);
+                                }
+                                else
+                                {
+                                    part.Target.localPosition = part.BaseLocalPos + part.Axis * (entry.ApertureOpen * part.Amplitude);
+                                }
+                                TotalWriteCount++;
+                            }
+                            break;
+
+                        case BuildingAnimPartKind.SwingYaw:
+                            float swingTargetDeg;
+                            if (entry.State == BuildingWorkState.Unpowered || entry.State == BuildingWorkState.Damaged)
+                            {
+                                swingTargetDeg = 0f;
                             }
                             else
                             {
-                                part.Target.localPosition = part.BaseLocalPos + part.Axis * (entry.ApertureOpen * part.Amplitude);
+                                part.Phase = Mathf.Repeat(part.Phase + part.Speed * speedMul * dt, Mathf.PI * 2f);
+                                float ampMul = entry.State == BuildingWorkState.Running
+                                    ? 1.0f
+                                    : (entry.State == BuildingWorkState.Powered ? 0.55f : 0.35f);
+                                swingTargetDeg = Mathf.Sin(part.Phase) * part.Amplitude * ampMul;
                             }
-                            TotalWriteCount++;
+                            part.AngleDeg = Mathf.MoveTowards(part.AngleDeg, swingTargetDeg, DefaultSwingReturnSpeedDeg * dt);
+                            if (visible)
+                            {
+                                part.Target.localRotation = part.BaseLocalRot * Quaternion.AngleAxis(part.AngleDeg, part.Axis);
+                                TotalWriteCount++;
+                            }
                             break;
                     }
                 }
 
-                Color emission = EvaluateEmissionColor(entry.State, entry.EmissivePhase);
-                if (entry.EmissiveRenderers.Length > 0 && emission != entry.LastEmissionColor)
+                if (visible && entry.EmissiveRenderers.Length > 0 && entry.EmissiveTimer >= EmissiveUpdateInterval)
                 {
-                    entry.LastEmissionColor = emission;
-                    ApplyEmissive(entry, emission);
-                }
-                else
-                {
-                    entry.LastEmissionColor = emission;
+                    entry.EmissiveTimer = 0f;
+                    Color emission = EvaluateEmissionColor(entry.State, entry.EmissivePhase);
+                    if (emission != entry.LastEmissionColor)
+                    {
+                        entry.LastEmissionColor = emission;
+                        ApplyEmissive(entry, emission);
+                    }
                 }
             }
         }
@@ -570,6 +811,7 @@ namespace GameLogic.View.Presentation.Building
                 Mathf.Clamp01(0.18f + emission.b * 0.55f),
                 1f);
 
+            bool[] hasAlbedoArr = entry.HasAlbedoMap;
             for (int i = 0; i < renderers.Length; i++)
             {
                 Renderer r = renderers[i];
@@ -577,9 +819,8 @@ namespace GameLogic.View.Presentation.Building
                 {
                     continue;
                 }
-                Material sm = r.sharedMaterial;
-                bool hasAlbedoMap = sm != null && sm.HasProperty(BaseMapId) && sm.GetTexture(BaseMapId) != null;
-                r.GetPropertyBlock(_sharedMpb);
+                bool hasAlbedoMap = hasAlbedoArr != null && i < hasAlbedoArr.Length && hasAlbedoArr[i];
+                _sharedMpb.Clear();
                 _sharedMpb.SetColor(EmissionColorId, emission);
                 // 仅对无贴图纯色指示球改 _BaseColor，绝不覆写正式 2K PBR 建筑材质的 _BaseColor（保持装甲原色）
                 if (!hasAlbedoMap)
@@ -621,6 +862,18 @@ namespace GameLogic.View.Presentation.Building
                     }
                 }
             }
+        }
+
+        private static bool StartsWithAnyIgnoreCase(string text, string[] prefixes)
+        {
+            for (int i = 0; i < prefixes.Length; i++)
+            {
+                if (text.StartsWith(prefixes[i], StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private static bool ContainsAnyIgnoreCase(string text, string[] tokens)
@@ -680,7 +933,7 @@ namespace GameLogic.View.Presentation.Building
 
         public void Tick(in PresentationFrame frame)
         {
-            if (!BuildingWorkAnimSystem.IsEnabled)
+            if (!BuildingWorkAnimSystem.IsEnabled || !frame.InWorld)
             {
                 return;
             }
@@ -690,9 +943,10 @@ namespace GameLogic.View.Presentation.Building
             {
                 return;
             }
-            if (frame.InWorld && BuildingWorkAnimSystem.RegisteredCount > 0)
+            if (BuildingWorkAnimSystem.RegisteredCount > 0)
             {
                 OnBeforeTick?.Invoke();
+                BuildingWorkAnimSystem.UpdateFrustum(frame.Camera);
             }
             BuildingWorkAnimSystem.Tick(frame.GameDt);
         }

@@ -198,7 +198,10 @@ namespace GameLogic.UI.Kit
                 l.style.left = panelPos.x;
                 l.style.top = panelPos.y;
                 l.style.opacity = alpha;
-                l.RemoveFromClassList("uk-hidden");
+                if (l.ClassListContains("uk-hidden"))
+                {
+                    l.RemoveFromClassList("uk-hidden");
+                }
                 shown++;
             }
             for (int i = shown; i < _pool.Count; i++)
@@ -246,7 +249,7 @@ namespace GameLogic.UI.Kit
                 if (camera != null && _layer.panel != null)
                 {
                     Vector3 screen = camera.WorldToScreenPoint(BinGames.Sim.ViewOrigin.ToView(d.Position + Vector3.up * Mathf.Min(1f, age * 0.8f)));
-                    if (screen.z <= 0f)
+                    if (screen.z <= 0f || screen.x < -64f || screen.x > Screen.width + 64f || screen.y < -64f || screen.y > Screen.height + 64f)
                     {
                         continue;
                     }
@@ -266,7 +269,10 @@ namespace GameLogic.UI.Kit
                 l.style.left = panelPos.x;
                 l.style.top = panelPos.y;
                 l.style.opacity = alpha;
-                l.RemoveFromClassList("uk-hidden");
+                if (l.ClassListContains("uk-hidden"))
+                {
+                    l.RemoveFromClassList("uk-hidden");
+                }
                 shown++;
             }
             for (int i = shown; i < _damagePool.Count; i++)
@@ -296,7 +302,7 @@ namespace GameLogic.UI.Kit
             }
             Vector3 world = p.Position + Vector3.up * Mathf.Min(1.2f, age * 0.6f);
             Vector3 screen = camera.WorldToScreenPoint(BinGames.Sim.ViewOrigin.ToView(world));
-            if (screen.z <= 0f)
+            if (screen.z <= 0f || screen.x < -64f || screen.x > Screen.width + 64f || screen.y < -64f || screen.y > Screen.height + 64f)
             {
                 return false;
             }

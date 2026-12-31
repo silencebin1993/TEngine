@@ -114,14 +114,7 @@ namespace GameLogic.View.Presentation.Vehicle
                 {
                     candidates.Add(t);
                 }
-                else if (lower.Contains("j_thruster"))
-                {
-                    _thrusters.Add(new ThrusterSlot
-                    {
-                        Node = t,
-                        BaseLocalRotation = t.localRotation,
-                    });
-                }
+                // 外置涵道喷口外壳（j_thruster_l/r）保持静态贴合机身，仅旋转内部风扇叶片（j_thruster_fan_*）
             }
 
             // 若存在 j_drill_spin -> p_drill 等父子嵌套，只旋父关节，避免双倍自旋
@@ -146,12 +139,13 @@ namespace GameLogic.View.Presentation.Vehicle
                     continue;
                 }
 
+                string lowerName = t.name.ToLowerInvariant();
                 _spinners.Add(new SpinnerSlot
                 {
                     Node = t,
                     BaseLocalRotation = t.localRotation,
-                    // 钻头/刀盘绕前向轴 +X 自旋；旋翼 j_rotor_* 绕竖轴 +Y 自旋
-                    LocalSpinAxis = t.name.ToLowerInvariant().Contains("rotor") ? Vector3.up : Vector3.right,
+                    // 钻头/刀盘绕前向轴 +X 自旋；旋翼 j_rotor_* 与竖直涵道升力扇 j_thruster_fan_* 绕竖轴 +Y 自旋
+                    LocalSpinAxis = (lowerName.Contains("rotor") || lowerName.Contains("thruster_fan")) ? Vector3.up : Vector3.right,
                 });
             }
         }
@@ -274,7 +268,8 @@ namespace GameLogic.View.Presentation.Vehicle
                    || lowerName.Contains("drill")
                    || lowerName.Contains("auger")
                    || lowerName.Contains("rotary_cutter_head")
-                   || lowerName.Contains("j_rotor");
+                   || lowerName.Contains("j_rotor")
+                   || lowerName.Contains("thruster_fan");
         }
     }
 }

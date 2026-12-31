@@ -305,37 +305,50 @@ namespace BinGames.Sim.TerrainGenV6
                             cellHazard = 1;
                         }
                     }
-                    // 2. 连续水域与自然缓坡岸带（WaterLevelY = -0.45f）
+                    // 2. 连续水域与自然缓坡岸带（WaterLevelY = -0.45f；RedRockDesert 严禁任何明水！）
                     else if (h <= waterY - 0.85f)
                     {
-                        if (inLakeBasinCore)
+                        if (anyNonPrairieBiome && cellBiome == BiomeIdV6.RedRockDesert)
+                        {
+                            cCode = TerrainCodeV6.Buildable;
+                            cTier = TerrainV6Height.TierBase0;
+                        }
+                        else if (inLakeBasinCore)
                         {
                             cCode = TerrainCodeV6.Water;
                             cTier = TerrainV6Height.TierShallowWater;
+                            pMask |= 8;
                         }
                         else
                         {
                             cCode = TerrainCodeV6.DeepWater;
                             cTier = TerrainV6Height.TierDeepWater;
+                            pMask |= 8;
                         }
-                        pMask |= 8;
                     }
                     else if (h <= waterY)
                     {
-                        if (inLakeBasinCore)
+                        if (anyNonPrairieBiome && cellBiome == BiomeIdV6.RedRockDesert)
+                        {
+                            cCode = TerrainCodeV6.Buildable;
+                            cTier = TerrainV6Height.TierBase0;
+                        }
+                        else if (inLakeBasinCore)
                         {
                             cCode = TerrainCodeV6.Water;
+                            cTier = TerrainV6Height.TierShallowWater;
+                            pMask |= 8;
                         }
                         else
                         {
                             cCode = (cellBiome == BiomeIdV6.SedimentLake && cellHazard >= 2) ? TerrainCodeV6.AcidMarsh : TerrainCodeV6.Water;
+                            cTier = TerrainV6Height.TierShallowWater;
+                            pMask |= 8;
                         }
-                        cTier = TerrainV6Height.TierShallowWater;
-                        pMask |= 8;
                     }
                     else if (h <= waterY + 0.36f)
                     {
-                        cCode = TerrainCodeV6.Coast;
+                        cCode = (anyNonPrairieBiome && cellBiome == BiomeIdV6.RedRockDesert) ? TerrainCodeV6.Buildable : TerrainCodeV6.Coast;
                         cTier = TerrainV6Height.TierBase0;
                     }
                     // 3. 自然小山包与高海拔缓坡保持可通行 Buildable；仅真实陡坡才判定为 LowCliff/Cliff（避免封死 mem_letters 等遗迹通路）
@@ -345,6 +358,12 @@ namespace BinGames.Sim.TerrainGenV6
                         {
                             cCode = TerrainCodeV6.LowCliff;
                             cTier = TerrainV6Height.TierPlateau1;
+                            cFlags |= TacticalFlagBits.HighGround;
+                        }
+                        else if (anyNonPrairieBiome && (cellBiome == BiomeIdV6.PolarIcefield || cellBiome == BiomeIdV6.RedRockDesert) && slopeGrade >= 0.48f)
+                        {
+                            cCode = TerrainCodeV6.Cliff;
+                            cTier = (byte)(h >= 5.0f ? TerrainV6Height.TierHighCliff : TerrainV6Height.TierPlateau1);
                             cFlags |= TacticalFlagBits.HighGround;
                         }
                         else if (slopeGrade >= 0.68f || (h >= 12.0f && slopeGrade >= 0.48f))

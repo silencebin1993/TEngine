@@ -59,6 +59,7 @@ namespace GameLogic.View.Presentation.Events
             public float TotalDuration;
             public bool ImpactFired;
             public GameObject BossModelGo;
+            public ArtSecondaryJointRig BossJointRig;
             public GameObject RingGo;
             public Renderer RingRenderer;
             public DetachedChunk[] Chunks;
@@ -67,7 +68,7 @@ namespace GameLogic.View.Presentation.Events
         private readonly List<BossShiftEntry> _shifts = new List<BossShiftEntry>(4);
 
         private GameObject _megaFormalGo;
-        private Transform _megaEmitterSpin;
+        private ArtSecondaryJointRig _megaJointRig;
         private int _megaFormalBuiltStage;
         private GameObject _megaPlinthGo;
         private readonly GameObject[] _megaPylons = new GameObject[MaxMegastructureStages];
@@ -193,9 +194,15 @@ namespace GameLogic.View.Presentation.Events
                     WorldEventVisualBase.BossPrefabPathForFaction(faction),
                     $"BossFormal_{faction}")
                 : null;
+            ArtSecondaryJointRig bossJointRig = null;
             if (bossModelGo != null)
             {
                 bossModelGo.transform.position = ViewOrigin.ToView(pos);
+                bossJointRig = new ArtSecondaryJointRig();
+                if (bossJointRig.Bind(bossModelGo.transform) == 0)
+                {
+                    bossJointRig = null;
+                }
                 ActiveObjectCount++;
             }
 
@@ -211,6 +218,7 @@ namespace GameLogic.View.Presentation.Events
                 TotalDuration = safeTelegraph + PhaseShockwaveSeconds,
                 ImpactFired = false,
                 BossModelGo = bossModelGo,
+                BossJointRig = bossJointRig,
                 RingGo = ringGo,
                 RingRenderer = ringGo.GetComponent<Renderer>(),
                 Chunks = chunks,
@@ -262,6 +270,11 @@ namespace GameLogic.View.Presentation.Events
                     _shifts.RemoveAt(i);
                     anyRemoved = true;
                     continue;
+                }
+
+                if (entry.BossJointRig != null && dt > 0f)
+                {
+                    entry.BossJointRig.Update(dt, applyTransforms: true);
                 }
 
                 if (elapsed < entry.TelegraphSeconds)
@@ -344,6 +357,10 @@ namespace GameLogic.View.Presentation.Events
 
             if (_megaStage > 0 && (_megaFormalGo != null || _megaPlinthGo != null))
             {
+                if (_megaJointRig != null && dt > 0f)
+                {
+                    _megaJointRig.Update(dt, applyTransforms: true);
+                }
                 UpdateMegastructureTransforms(nowSeconds, flashReduced);
             }
 
@@ -377,9 +394,10 @@ namespace GameLogic.View.Presentation.Events
             {
                 if (_megaFormalGo != null)
                 {
+                    _megaJointRig?.Reset();
+                    _megaJointRig = null;
                     WorldEventVisualBase.DestroyObjectSafe(_megaFormalGo);
                     _megaFormalGo = null;
-                    _megaEmitterSpin = null;
                     ActiveObjectCount = Mathf.Max(0, ActiveObjectCount - 1);
                 }
 
@@ -389,7 +407,11 @@ namespace GameLogic.View.Presentation.Events
                 if (formal != null)
                 {
                     _megaFormalGo = formal;
-                    _megaEmitterSpin = WorldEventVisualBase.FindDeepChild(formal.transform, "j_emitter_spin");
+                    var megaRig = new ArtSecondaryJointRig();
+                    if (megaRig.Bind(formal.transform, includeBuildingJoints: true, isBuildingRoot: true) > 0)
+                    {
+                        _megaJointRig = megaRig;
+                    }
                     _megaFormalBuiltStage = _megaStage;
                     ActiveObjectCount++;
                 }
@@ -470,10 +492,6 @@ namespace GameLogic.View.Presentation.Events
             if (_megaFormalGo != null)
             {
                 _megaFormalGo.transform.position = ViewOrigin.ToView(_megaWorldPos);
-                if (_megaEmitterSpin != null)
-                {
-                    _megaEmitterSpin.localRotation = Quaternion.Euler(0f, (float)(nowSeconds * 45.0), 0f);
-                }
             }
 
             if (_megaPlinthGo != null)
@@ -560,6 +578,7 @@ namespace GameLogic.View.Presentation.Events
 
         private void DestroyShiftObjects(in BossShiftEntry entry)
         {
+            entry.BossJointRig?.Reset();
             if (entry.BossModelGo != null)
             {
                 WorldEventVisualBase.DestroyObjectSafe(entry.BossModelGo);
@@ -587,9 +606,10 @@ namespace GameLogic.View.Presentation.Events
         {
             if (_megaFormalGo != null)
             {
+                _megaJointRig?.Reset();
+                _megaJointRig = null;
                 WorldEventVisualBase.DestroyObjectSafe(_megaFormalGo);
                 _megaFormalGo = null;
-                _megaEmitterSpin = null;
                 _megaFormalBuiltStage = 0;
                 ActiveObjectCount = Mathf.Max(0, ActiveObjectCount - 1);
             }

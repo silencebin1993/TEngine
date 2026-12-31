@@ -390,6 +390,20 @@ namespace BinGames.TerrainVisual.GenV6
                         SunTempShift = 0.0f,
                         BlendDurationSeconds = 2.2f,
                     };
+                case 10: // PolarIcefield：冷冽清澄蓝白极地光与薄雪雾（ref_06）
+                    return new BiomeAtmosphereOverride
+                    {
+                        FogTint = new Color(0.84f, 0.91f, 0.99f, 1f),
+                        SunTempShift = -0.34f,
+                        BlendDurationSeconds = 2.4f,
+                    };
+                case 11: // RedRockDesert：低角度暖金落日斜阳与极淡暖赭尘沙雾（ref_05）
+                    return new BiomeAtmosphereOverride
+                    {
+                        FogTint = new Color(0.98f, 0.87f, 0.74f, 1f),
+                        SunTempShift = 0.30f,
+                        BlendDurationSeconds = 2.4f,
+                    };
                 default: // ReturnValley(0) 等默认返回（保持原值不变）
                     return new BiomeAtmosphereOverride
                     {

@@ -29,10 +29,20 @@ namespace BinGames.TerrainVisual.GenV6
         private static readonly int PropDetailCliffTex = Shader.PropertyToID("_DetailCliffTex");
         private static readonly int PropUseLegacyDetailTex = Shader.PropertyToID("_UseLegacyDetailTex");
         private static readonly int PropWaterLevelY = Shader.PropertyToID("_WaterLevelY");
+        private static readonly int PropLiquidShallowColors = Shader.PropertyToID("_LiquidShallowColors");
+        private static readonly int PropLiquidDeepColors = Shader.PropertyToID("_LiquidDeepColors");
+        private static readonly int PropLiquidFoamColors = Shader.PropertyToID("_LiquidFoamColors");
+        private static readonly int PropLiquidEmissionColors = Shader.PropertyToID("_LiquidEmissionColors");
+        private static readonly int PropLiquidModeParams = Shader.PropertyToID("_LiquidModeParams");
 
         private readonly Vector4[] _whiteboxPalette = new Vector4[32];
         private readonly Vector4[] _biomeTints = new Vector4[16];
         private readonly Vector4[] _hazardTints = new Vector4[16];
+        private readonly Vector4[] _liquidShallow = new Vector4[8];
+        private readonly Vector4[] _liquidDeep = new Vector4[8];
+        private readonly Vector4[] _liquidFoam = new Vector4[8];
+        private readonly Vector4[] _liquidEmission = new Vector4[8];
+        private readonly Vector4[] _liquidParams = new Vector4[8];
         private Texture2D _defaultLut;
         private bool _disposed;
 
@@ -87,6 +97,11 @@ namespace BinGames.TerrainVisual.GenV6
             Shader.SetGlobalVectorArray(PropWhiteboxPalette, _whiteboxPalette);
             Shader.SetGlobalVectorArray(PropBiomeTints, _biomeTints);
             Shader.SetGlobalVectorArray(PropBiomeHazardTints, _hazardTints);
+            Shader.SetGlobalVectorArray(PropLiquidShallowColors, _liquidShallow);
+            Shader.SetGlobalVectorArray(PropLiquidDeepColors, _liquidDeep);
+            Shader.SetGlobalVectorArray(PropLiquidFoamColors, _liquidFoam);
+            Shader.SetGlobalVectorArray(PropLiquidEmissionColors, _liquidEmission);
+            Shader.SetGlobalVectorArray(PropLiquidModeParams, _liquidParams);
             Shader.SetGlobalFloat(PropWhiteTideRevealed, whiteTideRevealed ? 1.0f : 0.0f);
             Shader.SetGlobalFloat(PropFogSoftGlobal, 1.0f);
             Shader.SetGlobalFloat(PropGlobalWetness, Mathf.Clamp01(wetness));
@@ -167,6 +182,8 @@ namespace BinGames.TerrainVisual.GenV6
                 bool isOcean = biome == 7;
                 bool isJungle = biome == 8;
                 bool isTemperate = biome == 9;
+                bool isPolar = biome == 10;
+                bool isRedRock = biome == 11;
 
                 for (int code = 0; code < 256; code++)
                 {
@@ -179,6 +196,8 @@ namespace BinGames.TerrainVisual.GenV6
                         case 0: // buildable
                             if (isJungle)         { pri = 12; sec = 13; blend = 135; } // 丛林腐殖土 + 深绿苔草
                             else if (isTemperate) { pri = 14; sec = 13; blend = 100; } // 温带野草泥土 + 苔草
+                            else if (isPolar)     { pri = 15; sec = 1;  blend = 90;  } // 极地冰原
+                            else if (isRedRock)   { pri = 1;  sec = 5;  blend = 110; } // 风蚀红岩荒漠
                             else if (isWetland)   { pri = 11; sec = 17; blend = 120; } // 沉淀湖暗湿泥底 + 淤泥砂砾
                             else if (isCity)      { pri = 3;  sec = 2;  blend = 110; } // 破碎都市风化混凝土板 + 龟裂旧沥青
                             else if (isFoundry)   { pri = 7;  sec = 5;  blend = 125; } // 铸造前哨焦黑灰土 + 铁锈红褐碎砾
@@ -302,6 +321,27 @@ namespace BinGames.TerrainVisual.GenV6
             SetBiomeTint(7, 0.33f, 0.46f, 0.55f, 0.24f); // OceanShelf 外海陆架（冷湿青灰海岩）
             SetBiomeTint(8, 0.35f, 0.43f, 0.30f, 0.28f); // OvergrownJungle 蔓生丛林（低饱和深湿腐殖绿）
             SetBiomeTint(9, 0.51f, 0.54f, 0.40f, 0.22f); // TemperateValley 温带大草原（明快自然草绿，保持原样）
+            SetBiomeTint(10, 0.56f, 0.62f, 0.70f, 0.24f); // PolarIcefield 极地冰原（冷冽蓝白雪原，禁过曝）
+            SetBiomeTint(11, 0.60f, 0.42f, 0.28f, 0.26f); // RedRockDesert 风蚀红岩荒漠（暖赭红砂岩）
+
+            // 仅覆盖 mode 2/3/4/6；mode 0 (草原清水) 严守全零不介入材质自身属性
+            SetLiquid(2, new Color(0.56f, 0.72f, 0.64f), new Color(0.16f, 0.40f, 0.28f), new Color(0.86f, 0.90f, 0.88f), new Color(0.03f, 0.08f, 0.04f), new Vector4(1.35f, 0.45f, 0.35f, 0.25f));
+            SetLiquid(3, new Color(0.82f, 0.26f, 0.06f), new Color(0.16f, 0.05f, 0.04f), new Color(0.95f, 0.52f, 0.12f), new Color(0.92f, 0.24f, 0.04f), new Vector4(2.60f, 0.28f, 0.20f, 0.85f));
+            SetLiquid(4, new Color(0.38f, 0.66f, 0.76f), new Color(0.10f, 0.28f, 0.44f), new Color(0.82f, 0.88f, 0.92f), new Color(0.06f, 0.16f, 0.24f), new Vector4(1.25f, 0.65f, 0.12f, 0.70f));
+            SetLiquid(6, new Color(0.20f, 0.58f, 0.68f), new Color(0.06f, 0.22f, 0.32f), new Color(0.68f, 0.86f, 0.90f), new Color(0.06f, 0.24f, 0.32f), new Vector4(1.10f, 1.05f, 0.35f, 0.20f));
+        }
+
+        private void SetLiquid(int mode, Color shallow, Color deep, Color foam, Color emission, Vector4 param)
+        {
+            Color s = shallow.linear;
+            Color d = deep.linear;
+            Color f = foam.linear;
+            Color e = emission.linear;
+            _liquidShallow[mode] = new Vector4(s.r, s.g, s.b, 1f);
+            _liquidDeep[mode] = new Vector4(d.r, d.g, d.b, 1f);
+            _liquidFoam[mode] = new Vector4(f.r, f.g, f.b, 1f);
+            _liquidEmission[mode] = new Vector4(e.r, e.g, e.b, 1f);
+            _liquidParams[mode] = param;
         }
 
         private void PopulateVulcanPalette()

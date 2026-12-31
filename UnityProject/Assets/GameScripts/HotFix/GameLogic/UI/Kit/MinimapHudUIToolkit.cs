@@ -38,6 +38,15 @@ namespace GameLogic.UI.Kit
         private float _nextModel;
         private readonly Vector2[] _cameraQuad = new Vector2[4];
         private bool _hasQuad;
+        private readonly UiTextVersion _texts = new UiTextVersion();
+        private bool _titleInitialized;
+        private Texture2D _lastTexRef;
+        private int _lastPaintCount = -1;
+        private float _lastTexLeft = float.NaN;
+        private float _lastTexTop = float.NaN;
+        private float _lastTexWidth = float.NaN;
+        private float _lastTexHeight = float.NaN;
+        private bool _texCleared = true;
 
         protected override string UxmlLocation => "Minimap";
         protected override int SortingOrder => Order;
@@ -79,6 +88,11 @@ namespace GameLogic.UI.Kit
             _canvas = root.Q<VisualElement>("MinimapCanvas");
             _textureLayer = root.Q<VisualElement>("MinimapTexture");
             _vector = root.Q<VisualElement>("MinimapVector");
+            _titleInitialized = false;
+            _lastTexRef = null;
+            _lastPaintCount = -1;
+            _lastTexLeft = _lastTexTop = _lastTexWidth = _lastTexHeight = float.NaN;
+            _texCleared = true;
             _icons = new WorldMapIconPool(root.Q<VisualElement>("MinimapIcons"), labels: false);
             _texture ??= new WorldMapTexture(Mathf.Max(32, (int)GridContent.Tuning("minimap.texture_size")));
             _vector.generateVisualContent += ctx => WorldMapVectorLayer.Draw(ctx, _model, _view, _hasQuad ? _cameraQuad : null);
@@ -133,7 +147,11 @@ namespace GameLogic.UI.Kit
             {
                 return;
             }
-            _title.text = GameText.Get("ui.minimap.title");
+            if (!_titleInitialized || _texts.Changed())
+            {
+                _title.text = GameText.Get("ui.minimap.title");
+                _titleInitialized = true;
+            }
             GridCell focus = WorldView.PlanetFocusCell;
             Rect r = _canvas.contentRect;
             _view.CanvasWidth = r.width > 1f ? r.width : 172f;
@@ -165,17 +183,54 @@ namespace GameLogic.UI.Kit
         {
             if (_texture.Texture == null || !_texture.Painted)
             {
-                _textureLayer.style.backgroundImage = StyleKeyword.None;
+                if (!_texCleared)
+                {
+                    _textureLayer.style.backgroundImage = StyleKeyword.None;
+                    _lastTexRef = null;
+                    _lastPaintCount = -1;
+                    _lastTexLeft = _lastTexTop = _lastTexWidth = _lastTexHeight = float.NaN;
+                    _texCleared = true;
+                }
                 return;
             }
             WorldMapView p = _texture.PaintedView;
             Vector2 a = _view.ToCanvas(p.MinX, p.MaxY);
             Vector2 b = _view.ToCanvas(p.MaxX, p.MinY);
-            _textureLayer.style.left = a.x;
-            _textureLayer.style.top = a.y;
-            _textureLayer.style.width = Mathf.Max(1f, b.x - a.x);
-            _textureLayer.style.height = Mathf.Max(1f, b.y - a.y);
-            _textureLayer.style.backgroundImage = new StyleBackground(_texture.Texture);
+            float w = Mathf.Max(1f, b.x - a.x);
+            float h = Mathf.Max(1f, b.y - a.y);
+            if (_texCleared || !ReferenceEquals(_lastTexRef, _texture.Texture))
+            {
+                _textureLayer.style.backgroundImage = new StyleBackground(_texture.Texture);
+                _lastTexRef = _texture.Texture;
+                _lastPaintCount = _texture.PaintCount;
+            }
+            else if (_lastPaintCount != _texture.PaintCount)
+            {
+                // WorldMapTexture 原地复用同一 Texture2D 对象，内容重绘后需手动标脏以刷新 UI Toolkit 动态图集。
+                _textureLayer.MarkDirtyRepaint();
+                _lastPaintCount = _texture.PaintCount;
+            }
+            if (_texCleared || Mathf.Abs(a.x - _lastTexLeft) > 0.05f)
+            {
+                _textureLayer.style.left = a.x;
+                _lastTexLeft = a.x;
+            }
+            if (_texCleared || Mathf.Abs(a.y - _lastTexTop) > 0.05f)
+            {
+                _textureLayer.style.top = a.y;
+                _lastTexTop = a.y;
+            }
+            if (_texCleared || Mathf.Abs(w - _lastTexWidth) > 0.05f)
+            {
+                _textureLayer.style.width = w;
+                _lastTexWidth = w;
+            }
+            if (_texCleared || Mathf.Abs(h - _lastTexHeight) > 0.05f)
+            {
+                _textureLayer.style.height = h;
+                _lastTexHeight = h;
+            }
+            _texCleared = false;
         }
 
         /// <summary>左键：镜头飞到小地图上这一点（与战略地图同一入口 WorldView.FlyTo，0.5 秒过渡）。</summary>
