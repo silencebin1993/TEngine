@@ -44,6 +44,9 @@ namespace GameLogic.Terrain
 
         private static readonly int PropZoomPixelFootprint = Shader.PropertyToID("_TerrainZoomPixelFootprint");
         private static readonly int PropZoomAltitudeAgl = Shader.PropertyToID("_TerrainZoomAltitudeAGL");
+        private static readonly int PropEcoTransitionFadeA = Shader.PropertyToID("_EcoTransitionFadeA");
+        private static readonly int PropEcoTransitionFadeB = Shader.PropertyToID("_EcoTransitionFadeB");
+        private static readonly int PropTerrainCurvatureParams = Shader.PropertyToID("_TerrainCurvatureParams");
 
         private static readonly List<TerrainV6ZoomLodController> ActiveControllers = new List<TerrainV6ZoomLodController>(4);
 
@@ -138,6 +141,7 @@ namespace GameLogic.Terrain
             TerrainV6ZoomLodBus.Reset();
             Shader.SetGlobalFloat(PropZoomPixelFootprint, 0f);
             Shader.SetGlobalFloat(PropZoomAltitudeAgl, 0f);
+            ResetTransitionShaderGlobals();
         }
 
         /// <summary>
@@ -260,9 +264,44 @@ namespace GameLogic.Terrain
             // 5. 30 帧滑动平均自适应帧率油门阀
             UpdateAdaptiveBudget(deltaTime);
 
-            // 6. 组装零 GC 快照（50~78m 平滑淡出，保证 45m 常规俯视主视角 100% 满密原味细草海）
-            float grassFadeT = SmoothStep01(50f, 78f, effectiveAgl);
-            float grassDensityScale = effectiveAgl >= 78f ? 0f : (1f - grassFadeT);
+            // 6. 组装零 GC 连续平滑快照（全元素起止高度均从运行期配置读取并做安全防除零夹紧）
+            TerrainSeamlessRuntimeConfig rawCfg = TerrainSeamlessRuntimeConfig.Current;
+            if (!rawCfg.IsInitialized)
+            {
+                rawCfg = TerrainSeamlessRuntimeConfig.Default;
+            }
+            SanitizeRange(rawCfg.GrassFadeStartAglM, rawCfg.GrassFadeEndAglM, 42f, 110f, out float grassStartM, out float grassEndM);
+            SanitizeRange(rawCfg.AquaticFadeStartAglM, rawCfg.AquaticFadeEndAglM, 40f, 85f, out float aquaticStartM, out float aquaticEndM);
+            SanitizeRange(rawCfg.MinorPropFadeStartAglM, rawCfg.MinorPropFadeEndAglM, 55f, 125f, out float minorStartM, out float minorEndM);
+            SanitizeRange(rawCfg.TreeImpostorStartAglM, rawCfg.TreeImpostorEndAglM, 80f, 130f, out float treeImpStartM, out float treeImpEndM);
+            SanitizeRange(rawCfg.TreeFadeStartAglM, rawCfg.TreeFadeEndAglM, 160f, 320f, out float treeFadeStartM, out float treeFadeEndM);
+            SanitizeRange(rawCfg.MajorPropFadeStartAglM, rawCfg.MajorPropFadeEndAglM, 200f, 380f, out float majorStartM, out float majorEndM);
+            SanitizeRange(rawCfg.WaterFarBlendStartAglM, rawCfg.WaterFarBlendEndAglM, 65f, 150f, out float waterStartM, out float waterEndM);
+            SanitizeRange(rawCfg.PlanetCurvatureStartAglM, rawCfg.PlanetCurvatureFullAglM, 95f, 460f, out float curvStartM, out float curvFullM);
+            SanitizeRange(rawCfg.GroundToGlobeBlendStartAglM, rawCfg.GroundToGlobeBlendEndAglM, 280f, 540f, out float g2gStartM, out float g2gEndM);
+            float curvRadiusM = (!float.IsNaN(rawCfg.PlanetCurvatureRadiusM) && !float.IsInfinity(rawCfg.PlanetCurvatureRadiusM) && rawCfg.PlanetCurvatureRadiusM > 1f)
+                ? Mathf.Max(120f, rawCfg.PlanetCurvatureRadiusM)
+                : 420f;
+
+            float grassDensityScale = 1f - SmoothStep01(grassStartM, grassEndM, effectiveAgl);
+            bool grassDisabled = effectiveAgl >= (grassEndM + 8f) || grassDensityScale <= 0.002f;
+            float aquaticFade01 = 1f - SmoothStep01(aquaticStartM, aquaticEndM, effectiveAgl);
+            bool aquaticDisabled = aquaticFade01 <= 0.005f;
+            float minorPropFade01 = 1f - SmoothStep01(minorStartM, minorEndM, effectiveAgl);
+            bool hideMinorProps = minorPropFade01 <= 0.005f;
+            float treeImpostorBlend01 = SmoothStep01(treeImpStartM, treeImpEndM, effectiveAgl);
+            bool useTreeImpostor = treeImpostorBlend01 > 0.01f;
+            float treeFinalFade01 = 1f - SmoothStep01(treeFadeStartM, treeFadeEndM, effectiveAgl);
+            bool hideAllTrees = treeFinalFade01 <= 0.005f;
+            float majorPropFade01 = 1f - SmoothStep01(majorStartM, majorEndM, effectiveAgl);
+            bool hideAllEcoProps = majorPropFade01 <= 0.005f && hideAllTrees && hideMinorProps;
+            float waterFarBlend01 = SmoothStep01(waterStartM, waterEndM, effectiveAgl);
+            // 未完全过渡到远景柔和水面前绝不关闭 OpaqueCopy，防黑屏断档
+            bool waterOpaqueCopyEnabled = waterFarBlend01 < 0.995f;
+            float ambientFxFade01 = 1f - SmoothStep01(35f, 75f, effectiveAgl);
+            float curvatureWeight01 = SmoothStep01(curvStartM, curvFullM, effectiveAgl);
+            float groundToGlobeBlend01 = SmoothStep01(g2gStartM, g2gEndM, effectiveAgl);
+
             int waterTier = tier == 0 ? 0 : ((tier == 1 && effectiveAgl < 65f) ? 1 : 2);
             float shadowDist = tier == 0 ? 100f : (tier == 1 ? 135f : 0f);
             int lod0Cheb = tier == 0 ? 2 : (tier == 1 ? 1 : 0);
@@ -285,34 +324,45 @@ namespace GameLogic.Terrain
                 QuadC2 = _cachedC2,
                 QuadC3 = _cachedC3,
                 GrassDensityScale = grassDensityScale,
-                GrassDisabled = effectiveAgl >= 78f,
-                AquaticDisabled = effectiveAgl >= 60f,
+                GrassDisabled = grassDisabled,
+                AquaticDisabled = aquaticDisabled,
                 TrampleSuspended = effectiveAgl >= 55f,
                 WaterComputeTier = waterTier,
-                // 与 PlanetWaterV6.shader(EvalWaterFarLite: AGL >= 85m) 严格对齐：无论升降滞回，AGL < 85m 必开 OpaqueCopy，绝无 55~85m 黑屏断档
-                WaterOpaqueCopyEnabled = tier < 2 || effectiveAgl < 85f,
-                HideMinorProps = effectiveAgl >= 65f,
-                // 严格跟随 ±8% 滞回档位，避免 85m/260m 边界抖动反复重传 GPU Buffer
-                UseTreeImpostor = tier >= 2,
-                HideAllTrees = effectiveAgl >= 180f,
-                HideAllEcoProps = tier >= 3,
+                WaterOpaqueCopyEnabled = waterOpaqueCopyEnabled,
+                HideMinorProps = hideMinorProps,
+                UseTreeImpostor = useTreeImpostor,
+                HideAllTrees = hideAllTrees,
+                HideAllEcoProps = hideAllEcoProps,
                 ShadowDistanceOverride = shadowDist,
                 DynamicLod0Cheb = lod0Cheb,
                 DisableSkybox = _cachedDisableSkybox,
                 HideFarRing = pitchDeg >= 68f && effectiveAgl < 95f && tier < 2,
                 AdaptiveBudgetScale = _adaptiveBudgetScale,
+                AquaticFade01 = aquaticFade01,
+                MinorPropFade01 = minorPropFade01,
+                TreeImpostorBlend01 = treeImpostorBlend01,
+                TreeFinalFade01 = treeFinalFade01,
+                MajorPropFade01 = majorPropFade01,
+                WaterFarBlend01 = waterFarBlend01,
+                AmbientFxFade01 = ambientFxFade01,
+                CurvatureWeight01 = curvatureWeight01,
+                GroundToGlobeBlend01 = groundToGlobeBlend01,
+                CurvatureAnchorWS = focusWorldPos,
             };
 
             _lastSnapshot = snap;
             TerrainV6ZoomLodBus.Current = snap;
             TerrainV6ZoomLodBus.LastUpdatedFrame = Time.frameCount;
 
-            // 7. 同步全局 Shader 参数与底层模拟挂起开关
+            // 7. 同步全局 Shader 参数与底层模拟挂起开关（只改 ZoomLod 原因位，避免与战略图/轨道视角互踩）
             Shader.SetGlobalFloat(PropZoomPixelFootprint, snap.PixelFootprint);
             Shader.SetGlobalFloat(PropZoomAltitudeAgl, snap.AltitudeAGL);
+            Shader.SetGlobalVector(PropEcoTransitionFadeA, new Vector4(snap.AquaticFade01, snap.MinorPropFade01, snap.TreeImpostorBlend01, snap.TreeFinalFade01));
+            Shader.SetGlobalVector(PropEcoTransitionFadeB, new Vector4(snap.MajorPropFade01, snap.WaterFarBlend01, snap.GroundToGlobeBlend01, 1.0f));
+            Shader.SetGlobalVector(PropTerrainCurvatureParams, new Vector4(snap.CurvatureAnchorWS.x, snap.CurvatureAnchorWS.z, snap.CurvatureWeight01, curvRadiusM));
 
-            TerrainGrassTrampleSystem.ExternalSuspended = snap.TrampleSuspended;
-            TerrainWaterInteractSystem.ExternalSuspended = snap.WaterComputeTier >= 2;
+            TerrainGrassTrampleSystem.SetExternalSuspended(TerrainSuspendReason.ZoomLod, snap.TrampleSuspended);
+            TerrainWaterInteractSystem.SetExternalSuspended(TerrainSuspendReason.ZoomLod, snap.WaterComputeTier >= 2);
 
             if (applyCameraOverrides)
             {
@@ -404,11 +454,12 @@ namespace GameLogic.Terrain
 
             ReleaseUrpShadowOverride();
 
-            TerrainGrassTrampleSystem.ExternalSuspended = false;
-            TerrainWaterInteractSystem.ExternalSuspended = false;
+            TerrainGrassTrampleSystem.SetExternalSuspended(TerrainSuspendReason.ZoomLod, false);
+            TerrainWaterInteractSystem.SetExternalSuspended(TerrainSuspendReason.ZoomLod, false);
 
             Shader.SetGlobalFloat(PropZoomPixelFootprint, 0f);
             Shader.SetGlobalFloat(PropZoomAltitudeAgl, 0f);
+            ResetTransitionShaderGlobals();
 
             TerrainV6ZoomLodBus.Reset();
             _lastSnapshot = default;
@@ -708,6 +759,27 @@ namespace GameLogic.Terrain
             _frameDtSum = 0f;
             _lowLoadAccumSec = 0f;
             _adaptiveBudgetScale = 1f;
+        }
+
+        private static void ResetTransitionShaderGlobals()
+        {
+            Shader.SetGlobalVector(PropEcoTransitionFadeA, new Vector4(1f, 1f, 0f, 1f));
+            Shader.SetGlobalVector(PropEcoTransitionFadeB, new Vector4(1f, 0f, 0f, 1f));
+            Shader.SetGlobalVector(PropTerrainCurvatureParams, new Vector4(0f, 0f, 0f, 420f));
+        }
+
+        private static void SanitizeRange(float rawStart, float rawEnd, float defStart, float defEnd, out float start, out float end)
+        {
+            bool badStart = float.IsNaN(rawStart) || float.IsInfinity(rawStart);
+            bool badEnd = float.IsNaN(rawEnd) || float.IsInfinity(rawEnd);
+            if (badStart || badEnd || rawEnd <= 0.001f)
+            {
+                start = defStart;
+                end = defEnd;
+                return;
+            }
+            start = Mathf.Max(0f, rawStart);
+            end = Mathf.Max(start + 1.5f, rawEnd);
         }
 
         private static float SmoothStep01(float edge0, float edge1, float x)

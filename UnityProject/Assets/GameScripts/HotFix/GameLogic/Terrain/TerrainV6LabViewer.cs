@@ -63,8 +63,15 @@ namespace GameLogic.Terrain
         private Quaternion _orbitDiveStartRot = Quaternion.identity;
         private Quaternion _orbitDiveEndRot = Quaternion.identity;
         private bool _hasSavedCamOrbitDefaults;
+        private CameraClearFlags _origCamClearFlags = CameraClearFlags.Skybox;
         private Color _origCamBgColor;
         private float _origCamFarClip = 1250f;
+        private bool _hasSavedFogBaseline;
+        private bool _savedFogEnabled;
+        private float _savedFogDensity;
+        private float _savedFogStart;
+        private float _savedFogEnd;
+        private Color _savedFogColor;
         private static readonly Color SpaceBgColor = new Color(0.012f, 0.020f, 0.045f, 1f);
         private GameObject _runtimeRoot;
         private GameObject _terrainRoot;
@@ -278,11 +285,10 @@ namespace GameLogic.Terrain
         {
             _orbitDiveActive = false;
             _orbitDragActive = false;
-            if (_cloudVeil != null && _cloudVeil.IsInOrbitSpace)
-            {
-                _cloudVeil.ResetToGround();
-                HandleOpaqueCloudSwitch(false);
-            }
+            _cloudVeil?.ResetToGround();
+            _orbitalGlobe?.ResetOrbitRotation();
+            _orbitalGlobe?.SetVisible(false);
+            _presenter?.SetGroundRenderingSuspended(false);
             RestoreCamOrbitDefaults();
 
             Vector3 lookAt;
@@ -365,13 +371,13 @@ namespace GameLogic.Terrain
                 _grassStreamer?.UpdateForCamera(_cam, _currentFocusPos, Vector3.zero, buildAllImmediate: true, submitImmediate: true);
                 ApplyAtmosphereToScene();
                 _zoomLod.ApplyCameraOverrides(_cam);
-                ApplyLowAltitudeFxGate(snap);
+                ApplyContinuousBackdropAndFx(snap, snap.IsValid ? snap.GroundToGlobeBlend01 : 0f);
             }
         }
 
         /// <summary>
-        /// 供自动化实测探针精确停靠指定高度（例如 430m 穿云云海与 1500m 3D 星球轨道），
-        /// 同步触发满遮原子切换并立即渲染对应状态（零需额外 Update 帧）。
+        /// 供自动化实测探针精确停靠指定高度（例如 350m 稀疏穿云过渡与 1500m 3D 星球轨道），
+        /// 同步更新连续曲率/星球融合与后台异步贴图就绪状态（零需额外 Update 帧）。
         /// </summary>
         public void SetCameraAltitudeInstantForProbe(float agl)
         {
@@ -395,17 +401,6 @@ namespace GameLogic.Terrain
 
             EnsureOrbitalRig();
             float dayFactor = GetDayFactor();
-            // 跨窗瞬移先穿过 430m/400m 满遮窗，保证原子切换事件 100% 触发
-            if (targetAgl > 560f && !_cloudVeil.IsInOrbitSpace)
-            {
-                _cloudVeil.UpdateForAltitude(430f, _currentFocusPos, _cam, dayFactor, 0.016f);
-            }
-            else if (targetAgl < 340f && _cloudVeil.IsInOrbitSpace)
-            {
-                _cloudVeil.UpdateForAltitude(580f, _currentFocusPos, _cam, dayFactor, 0.016f);
-                _cloudVeil.UpdateForAltitude(400f, _currentFocusPos, _cam, dayFactor, 0.016f);
-            }
-
             UpdateCameraFarClipForAltitude(targetAgl);
 
             _zoomLod ??= new TerrainV6ZoomLodController();
@@ -418,26 +413,40 @@ namespace GameLogic.Terrain
                 isTeleport: true,
                 applyCameraOverrides: false);
 
-            _cloudVeil.UpdateForAltitude(targetAgl, _currentFocusPos, _cam, dayFactor, 0.016f);
+            float effectiveAgl = snap.IsValid ? snap.AltitudeAGL : targetAgl;
+            _cloudVeil?.UpdateForAltitude(effectiveAgl, _currentFocusPos, _cam, dayFactor, 0.016f);
 
-            if (_cloudVeil.IsInOrbitSpace)
+            float globeBlend = snap.IsValid ? snap.GroundToGlobeBlend01 : (_cloudVeil != null ? _cloudVeil.GroundToGlobeBlend01 : 0f);
+            if (globeBlend > 0.005f)
             {
-                _orbitalGlobe.EnsureBaked(_context.Source.Plan, _context.WhiteTideActivated);
-                _orbitalGlobe.SetVisible(true);
-                _orbitalGlobe.UpdateOrbitalView(_cam, _currentFocusPos, dayFactor, 0.016f);
-                _zoomLod.ApplyCameraOverrides(_cam);
-                ApplyOrbitalSpaceCameraBackdrop();
+                if (_context.Source?.Plan != null)
+                {
+                    _orbitalGlobe?.EnsureBaked(_context.Source.Plan, _context.WhiteTideActivated);
+                }
+                _orbitalGlobe?.SetVisible(true);
+                _orbitalGlobe?.UpdateOrbitalView(_cam, _currentFocusPos, dayFactor, 0.016f, globeBlend);
             }
             else
             {
+                _orbitalGlobe?.SetVisible(false);
+            }
+
+            if (globeBlend < 0.998f)
+            {
+                _presenter.SetGroundRenderingSuspended(false);
                 _presenter.SyncWindow(_currentFocusPos, ViewRadiusChunks, _timeOfDay01, 0.016f, buildAllImmediate: true, SunLight);
                 _presenter.UpdateAquaticForCamera(_cam, _currentFocusPos, buildAllImmediate: true, submitImmediate: true, layer: 0);
                 _ecoPropStreamer?.UpdateWindow(_cam, _currentFocusPos, ViewRadiusChunks, Vector3.zero, buildAllImmediate: true, submitImmediate: true);
                 _grassStreamer?.UpdateForCamera(_cam, _currentFocusPos, Vector3.zero, buildAllImmediate: true, submitImmediate: true);
                 ApplyAtmosphereToScene();
-                _zoomLod.ApplyCameraOverrides(_cam);
-                ApplyLowAltitudeFxGate(snap);
             }
+            else
+            {
+                _presenter.SetGroundRenderingSuspended(true);
+            }
+
+            _zoomLod.ApplyCameraOverrides(_cam);
+            ApplyContinuousBackdropAndFx(snap, globeBlend);
         }
 
         private void EnsureOrbitalRig()
@@ -457,25 +466,7 @@ namespace GameLogic.Terrain
 
         private void HandleOpaqueCloudSwitch(bool toOrbit)
         {
-            if (toOrbit)
-            {
-                _presenter?.SetGroundWorldVisible(false);
-                _ambientDust?.SetVisible(false);
-                TerrainWaterInteractSystem.ExternalSuspended = true;
-                TerrainGrassTrampleSystem.ExternalSuspended = true;
-                if (_context?.Source?.Plan != null)
-                {
-                    _orbitalGlobe?.EnsureBaked(_context.Source.Plan, _context.WhiteTideActivated);
-                }
-                _orbitalGlobe?.SetVisible(true);
-            }
-            else
-            {
-                _orbitalGlobe?.SetVisible(false);
-                _presenter?.SetGroundWorldVisible(true);
-                RestoreCamOrbitDefaults();
-                _atmosphereDirty = true;
-            }
+            // 已切换至连续曲率与互补 Bayer 无缝叠合，此处不再硬切隐藏地面或同步烘焙以免打断过渡
         }
 
         private void HandleDescentPrewarm(Vector2 landingXZ)
@@ -504,6 +495,7 @@ namespace GameLogic.Terrain
         private void CaptureCamOrbitDefaultsIfNeeded()
         {
             if (_cam == null || _hasSavedCamOrbitDefaults) return;
+            _origCamClearFlags = _cam.clearFlags;
             _origCamBgColor = _cam.backgroundColor;
             _origCamFarClip = _cam.farClipPlane;
             _hasSavedCamOrbitDefaults = true;
@@ -511,16 +503,40 @@ namespace GameLogic.Terrain
 
         private void RestoreCamOrbitDefaults()
         {
+            RestoreFogDefaults();
             if (_cam == null || !_hasSavedCamOrbitDefaults) return;
+            _cam.clearFlags = _origCamClearFlags;
             _cam.backgroundColor = _origCamBgColor;
             _cam.farClipPlane = _origCamFarClip;
+        }
+
+        private void CaptureFogBaseline()
+        {
+            _savedFogEnabled = RenderSettings.fog;
+            _savedFogDensity = RenderSettings.fogDensity;
+            _savedFogStart = RenderSettings.fogStartDistance;
+            _savedFogEnd = RenderSettings.fogEndDistance;
+            _savedFogColor = RenderSettings.fogColor;
+            _hasSavedFogBaseline = true;
+        }
+
+        private void RestoreFogDefaults()
+        {
+            if (!_hasSavedFogBaseline) return;
+            RenderSettings.fog = _savedFogEnabled;
+            RenderSettings.fogDensity = _savedFogDensity;
+            RenderSettings.fogStartDistance = _savedFogStart;
+            RenderSettings.fogEndDistance = _savedFogEnd;
+            RenderSettings.fogColor = _savedFogColor;
+            _hasSavedFogBaseline = false;
         }
 
         private void UpdateCameraFarClipForAltitude(float agl)
         {
             if (_cam == null) return;
             CaptureCamOrbitDefaultsIfNeeded();
-            bool highOrOrbit = agl > 350f || (_cloudVeil != null && _cloudVeil.IsInOrbitSpace);
+            float curBlend = (_zoomLod != null && _zoomLod.CurrentSnapshot.IsValid) ? _zoomLod.CurrentSnapshot.GroundToGlobeBlend01 : 0f;
+            bool highOrOrbit = agl > 240f || curBlend > 0.005f;
             float radius = _orbitalGlobe != null ? _orbitalGlobe.GlobeRadius : 420f;
             float baseFar = _origCamFarClip > 10f ? _origCamFarClip : 1250f;
             float wantFar = highOrOrbit ? Mathf.Max(baseFar, agl + radius * 3f + 500f) : baseFar;
@@ -528,17 +544,6 @@ namespace GameLogic.Terrain
             {
                 _cam.farClipPlane = wantFar;
             }
-        }
-
-        private void ApplyOrbitalSpaceCameraBackdrop()
-        {
-            if (_cam == null) return;
-            CaptureCamOrbitDefaultsIfNeeded();
-            if (_cam.clearFlags != CameraClearFlags.SolidColor)
-            {
-                _cam.clearFlags = CameraClearFlags.SolidColor;
-            }
-            _cam.backgroundColor = SpaceBgColor;
         }
 
         private void StartDiveToLandingXZ(Vector2 landingXZ)
@@ -797,7 +802,13 @@ namespace GameLogic.Terrain
             }
             EnsureOrbitalRig();
             _cloudVeil?.ResetToGround();
+            _orbitalGlobe?.ResetOrbitRotation();
             _orbitalGlobe?.SetVisible(false);
+            _presenter.SetGroundRenderingSuspended(false);
+            if (_context?.Source?.Plan != null)
+            {
+                _orbitalGlobe?.StartAsyncBake(_context.Source.Plan, _context.WhiteTideActivated);
+            }
             SyncPostProcessingFromEcology();
             LocateSamplePoints();
             AlignBaseAnchorsToGround();
@@ -818,12 +829,21 @@ namespace GameLogic.Terrain
                     Vector3.zero,
                     isTeleport: true,
                     applyCameraOverrides: false);
-                _presenter.SyncWindow(_currentFocusPos, ViewRadiusChunks, _timeOfDay01, 0.016f, buildAllImmediate: true, SunLight);
-                _ecoPropStreamer?.UpdateWindow(_cam, _currentFocusPos, ViewRadiusChunks, Vector3.zero, buildAllImmediate: true, submitImmediate: true);
-                _grassStreamer?.UpdateForCamera(_cam, _currentFocusPos, Vector3.zero, buildAllImmediate: true, submitImmediate: true);
-                ApplyAtmosphereToScene();
+                float globeBlend = snap.IsValid ? snap.GroundToGlobeBlend01 : 0f;
+                if (globeBlend < 0.998f)
+                {
+                    _presenter.SetGroundRenderingSuspended(false);
+                    _presenter.SyncWindow(_currentFocusPos, ViewRadiusChunks, _timeOfDay01, 0.016f, buildAllImmediate: true, SunLight);
+                    _ecoPropStreamer?.UpdateWindow(_cam, _currentFocusPos, ViewRadiusChunks, Vector3.zero, buildAllImmediate: true, submitImmediate: true);
+                    _grassStreamer?.UpdateForCamera(_cam, _currentFocusPos, Vector3.zero, buildAllImmediate: true, submitImmediate: true);
+                    ApplyAtmosphereToScene();
+                }
+                else
+                {
+                    _presenter.SetGroundRenderingSuspended(true);
+                }
                 _zoomLod.ApplyCameraOverrides(_cam);
-                ApplyLowAltitudeFxGate(snap);
+                ApplyContinuousBackdropAndFx(snap, globeBlend);
             }
         }
 
@@ -1154,12 +1174,18 @@ namespace GameLogic.Terrain
             if (Input.GetKeyDown(KeyCode.Alpha8)) FocusPreset(7);
             if (Input.GetKeyDown(KeyCode.Alpha9))
             {
-                if (_cloudVeil != null && _cloudVeil.IsInOrbitSpace) FocusPreset(0);
+                float curBlend = (_zoomLod != null && _zoomLod.CurrentSnapshot.IsValid) ? _zoomLod.CurrentSnapshot.GroundToGlobeBlend01 : 0f;
+                if (curBlend >= 0.55f || (_cloudVeil != null && _cloudVeil.IsInOrbitSpace)) FocusPreset(0);
                 else SetCameraAltitudeInstantForProbe(1500f);
                 return;
             }
 
             EnsureOrbitalRig();
+            _orbitalGlobe?.PollAsyncBakeComplete();
+
+            float prevGlobeBlend = (_zoomLod != null && _zoomLod.CurrentSnapshot.IsValid)
+                ? _zoomLod.CurrentSnapshot.GroundToGlobeBlend01
+                : 0f;
 
             if (_orbitDiveActive)
             {
@@ -1179,8 +1205,8 @@ namespace GameLogic.Terrain
             }
             else
             {
-                bool inOrbit = _cloudVeil != null && _cloudVeil.IsInOrbitSpace;
-                if (inOrbit && _orbitalGlobe != null)
+                bool allowOrbitDrag = prevGlobeBlend >= 0.55f && _orbitalGlobe != null;
+                if (allowOrbitDrag)
                 {
                     if (Input.GetMouseButtonDown(0))
                     {
@@ -1192,7 +1218,7 @@ namespace GameLogic.Terrain
                     {
                         Vector3 delta = Input.mousePosition - _orbitLastMousePos;
                         _orbitLastMousePos = Input.mousePosition;
-                        _orbitalGlobe.AddOrbitDrag(-delta.x * 0.35f, delta.y * 0.35f);
+                        _orbitalGlobe.AddScreenSpaceOrbitDrag(new Vector2(delta.x, delta.y), _cam, 0.28f);
                     }
                     else if (_orbitDragActive && Input.GetMouseButtonUp(0))
                     {
@@ -1240,7 +1266,7 @@ namespace GameLogic.Terrain
                 pos.y = Mathf.Clamp(pos.y, minCamY, 2500f);
                 transform.position = pos;
 
-                if (!inOrbit)
+                if (prevGlobeBlend < 0.998f)
                 {
                     _currentFocusPos = ComputeCameraGroundFocus();
                 }
@@ -1263,33 +1289,94 @@ namespace GameLogic.Terrain
                 isTeleport: false,
                 applyCameraOverrides: false);
 
+            float globeBlend = snap.IsValid ? snap.GroundToGlobeBlend01 : 0f;
             float dayFactor = GetDayFactor();
             _cloudVeil?.UpdateForAltitude(snap.IsValid ? snap.AltitudeAGL : rawAgl, _currentFocusPos, _cam, dayFactor, dt);
 
-            if (_cloudVeil != null && _cloudVeil.IsInOrbitSpace)
+            if (globeBlend > 0.005f)
             {
-                _orbitalGlobe?.UpdateOrbitalView(_cam, _currentFocusPos, dayFactor, dt);
-                _zoomLod.ApplyCameraOverrides(_cam);
-                ApplyOrbitalSpaceCameraBackdrop();
+                _orbitalGlobe?.SetVisible(true);
+                _orbitalGlobe?.UpdateOrbitalView(_cam, _currentFocusPos, dayFactor, dt, globeBlend);
             }
             else
             {
+                _orbitalGlobe?.SetVisible(false);
+            }
+
+            if (globeBlend < 0.998f)
+            {
+                _presenter.SetGroundRenderingSuspended(false);
                 _presenter.SyncWindow(_currentFocusPos, ViewRadiusChunks, _timeOfDay01, dt, buildAllImmediate: radiusChanged, SunLight);
                 _ecoPropStreamer?.UpdateWindow(_cam, _currentFocusPos, ViewRadiusChunks, Vector3.zero, buildAllImmediate: radiusChanged, submitImmediate: true);
                 _grassStreamer?.UpdateForCamera(_cam, _currentFocusPos, Vector3.zero, buildAllImmediate: radiusChanged, submitImmediate: true);
                 ApplyAtmosphereIfDirty();
-                _zoomLod.ApplyCameraOverrides(_cam);
-                ApplyLowAltitudeFxGate(snap);
             }
+            else
+            {
+                _presenter.SetGroundRenderingSuspended(true);
+            }
+
+            _zoomLod.ApplyCameraOverrides(_cam);
+            ApplyContinuousBackdropAndFx(snap, globeBlend);
         }
 
-        private void ApplyLowAltitudeFxGate(in TerrainV6ZoomLodSnapshot snap)
+        private void ApplyContinuousBackdropAndFx(in TerrainV6ZoomLodSnapshot snap, float globeBlend)
         {
-            bool lowAlt = !snap.IsValid || snap.AltitudeAGL < 50f;
-            _ambientDust?.SetVisible(_showDust && lowAlt);
-            if (_presenter?.AmbientWindFx != null && _presenter.AmbientWindFx.enabled != lowAlt)
+            float clampedBlend = Mathf.Clamp01(globeBlend);
+            float bgT = clampedBlend;
+            if (snap.IsValid && snap.Tier >= 3)
             {
-                _presenter.AmbientWindFx.enabled = lowAlt;
+                bgT = Mathf.Max(bgT, Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((snap.AltitudeAGL - 260f) / 280f)));
+            }
+
+            if (_cam != null)
+            {
+                CaptureCamOrbitDefaultsIfNeeded();
+                bool useSolidBackdrop = clampedBlend >= 0.005f || (snap.IsValid && (snap.DisableSkybox || snap.Tier >= 3));
+                if (useSolidBackdrop)
+                {
+                    if (_cam.clearFlags != CameraClearFlags.SolidColor)
+                    {
+                        _cam.clearFlags = CameraClearFlags.SolidColor;
+                    }
+                    _cam.backgroundColor = Color.Lerp(_origCamBgColor, SpaceBgColor, bgT);
+                }
+                else
+                {
+                    _cam.backgroundColor = _origCamBgColor;
+                }
+            }
+
+            // 进入高空（globeBlend > 0.05）后柔和收敛距离雾，避免 360m~440m 过渡期画面被灰雾洗白
+            if (clampedBlend > 0.05f)
+            {
+                if (!_hasSavedFogBaseline)
+                {
+                    CaptureFogBaseline();
+                }
+                float fadeT = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((clampedBlend - 0.05f) / 0.85f));
+                float fogKeep = 1f - fadeT;
+                RenderSettings.fog = _savedFogEnabled && fogKeep > 0.01f;
+                RenderSettings.fogDensity = _savedFogDensity * fogKeep;
+                RenderSettings.fogStartDistance = Mathf.Lerp(_savedFogStart, _savedFogStart + 900f, fadeT);
+                RenderSettings.fogEndDistance = Mathf.Lerp(_savedFogEnd, _savedFogEnd + 1800f, fadeT);
+                RenderSettings.fogColor = Color.Lerp(_savedFogColor, SpaceBgColor, fadeT);
+            }
+            else if (_hasSavedFogBaseline)
+            {
+                RestoreFogDefaults();
+            }
+
+            float ambientFade = snap.IsValid ? snap.AmbientFxFade01 : 1f;
+            float dustFade = _showDust ? ambientFade : 0f;
+            _ambientDust?.SetFade01(dustFade);
+            if (_presenter?.AmbientWindFx != null)
+            {
+                bool windActive = dustFade > 0.01f;
+                if (_presenter.AmbientWindFx.enabled != windActive)
+                {
+                    _presenter.AmbientWindFx.enabled = windActive;
+                }
             }
         }
 
@@ -1319,6 +1406,7 @@ namespace GameLogic.Terrain
                 }
                 _presenter.Atmosphere.Update(_context.VisualTheme.Atmosphere, _context.VisualTheme, focusBiome, _timeOfDay01, 0f, SunLight);
                 _presenter.Atmosphere.ApplyToScene(SunLight, _cam, overrideFog: true, overrideSun: true, ambientScale: 1.0f);
+                CaptureFogBaseline();
             }
 
             Shader.SetGlobalFloat("_GlobalWetness", 0f);
@@ -1466,12 +1554,28 @@ namespace GameLogic.Terrain
 
         private void OnGUI()
         {
-            if (!_showUi || !_initialized || _presenter == null) return;
+            if (!_initialized || _presenter == null) return;
             EnsureGuiStyles();
 
+            if (!_showUi)
+            {
+                if (GUI.Button(new Rect(14, 14, 138, 30), "展开调试栏 (Tab)", _buttonStyle))
+                {
+                    _showUi = true;
+                }
+                return;
+            }
+
             GUILayout.BeginArea(new Rect(18, 18, 404, 576), _panelStyle);
+            GUILayout.BeginHorizontal();
             GUILayout.Label("地球新地形 · 自由飞图验收场", _titleStyle);
-            GUILayout.Label("WASD 移动 · 右键转动视角 · 滚轮推拉 · Q/E 升降\nShift 加速 · 1~7 快速切机位 · 空格回起点 · Tab 隐藏面板", _labelStyle);
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button("收起 (Tab)", _buttonStyle, GUILayout.Width(86), GUILayout.Height(24)))
+            {
+                _showUi = false;
+            }
+            GUILayout.EndHorizontal();
+            GUILayout.Label("WASD 移动 · 右键转动视角 · 滚轮推拉 · Q/E 升降\nShift 加速 · 1~7 快速切机位 · 空格回起点 · Tab 收起面板", _labelStyle);
             GUILayout.Space(6);
 
             GUILayout.BeginHorizontal();
@@ -1538,7 +1642,10 @@ namespace GameLogic.Terrain
             if (nextDust != _showDust)
             {
                 _showDust = nextDust;
-                _ambientDust?.SetVisible(_showDust);
+                float fade = (_zoomLod != null && _zoomLod.CurrentSnapshot.IsValid)
+                    ? _zoomLod.CurrentSnapshot.AmbientFxFade01
+                    : 1f;
+                _ambientDust?.SetFade01(_showDust ? fade : 0f);
             }
 
             bool nextAnchors = GUILayout.Toggle(_showBaseAnchors, " 显示起点基地发光参照建筑", _toggleStyle);

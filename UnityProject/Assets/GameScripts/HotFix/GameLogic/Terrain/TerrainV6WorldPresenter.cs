@@ -228,9 +228,12 @@ namespace GameLogic.Terrain
 
         private int _lastRevision = -1;
         private bool _lastWhiteTide;
+        private readonly List<MeshRenderer> _rendererScanScratch = new List<MeshRenderer>(160);
+        private readonly List<MeshRenderer> _suspendedRenderers = new List<MeshRenderer>(160);
         private Vector3 _lastParentPos;
         private bool _hasParentPos;
         private bool _groundWorldVisible = true;
+        private bool _groundRenderingSuspended;
         private int _disposedCount;
         private bool _disposed;
 
@@ -263,7 +266,57 @@ namespace GameLogic.Terrain
         public void SetFarRingStrategicMapHidden(bool strategicMapOpen)
         {
             _farRingStrategicHidden = strategicMapOpen;
-            _farRingRenderer?.SetVisible(_groundWorldVisible && !strategicMapOpen);
+            _farRingRenderer?.SetVisible(_groundWorldVisible && !_groundRenderingSuspended && !strategicMapOpen);
+        }
+
+        /// <summary>
+        /// 高空完全融进星球时挂起每帧区块/远景环/水生同步提交与低空特效更新，
+        /// 仅轻量化关闭既有地面/水体 MeshRenderer.enabled（记录精确原态防误开无水块）与远景环可见性，
+        /// 绝不调用 SetActive(false) 整棵 _parentTransform 或清空任何缓存，确保太空视角地面 DrawCall=0 且回落秒恢复。
+        /// </summary>
+        public void SetGroundRenderingSuspended(bool suspended)
+        {
+            if (_disposed || _groundRenderingSuspended == suspended) return;
+            _groundRenderingSuspended = suspended;
+
+            if (suspended)
+            {
+                _suspendedRenderers.Clear();
+                if (_parentTransform != null)
+                {
+                    _rendererScanScratch.Clear();
+                    _parentTransform.GetComponentsInChildren(includeInactive: true, _rendererScanScratch);
+                    for (int i = 0; i < _rendererScanScratch.Count; i++)
+                    {
+                        MeshRenderer mr = _rendererScanScratch[i];
+                        if (mr != null && mr.enabled)
+                        {
+                            mr.enabled = false;
+                            _suspendedRenderers.Add(mr);
+                        }
+                    }
+                    _rendererScanScratch.Clear();
+                }
+                _farRingRenderer?.SetVisible(false);
+            }
+            else
+            {
+                for (int i = 0; i < _suspendedRenderers.Count; i++)
+                {
+                    MeshRenderer mr = _suspendedRenderers[i];
+                    if (mr != null)
+                    {
+                        mr.enabled = true;
+                    }
+                }
+                _suspendedRenderers.Clear();
+                _farRingRenderer?.SetVisible(_groundWorldVisible && !_farRingStrategicHidden);
+            }
+
+            if (_ambientWindFx != null)
+            {
+                _ambientWindFx.enabled = !suspended && _groundWorldVisible;
+            }
         }
 
         /// <summary>一键开关整棵地面/远景/水草渲染树（供穿云换景与全屏战略图零空跑挂起）。</summary>
@@ -275,10 +328,14 @@ namespace GameLogic.Terrain
             {
                 _parentTransform.gameObject.SetActive(visible);
             }
-            _farRingRenderer?.SetVisible(visible && !_farRingStrategicHidden);
+            _farRingRenderer?.SetVisible(visible && !_groundRenderingSuspended && !_farRingStrategicHidden);
             if (_ambientWindFxGo != null && _ambientWindFxGo.activeSelf != visible)
             {
                 _ambientWindFxGo.SetActive(visible);
+            }
+            if (_ambientWindFx != null)
+            {
+                _ambientWindFx.enabled = visible && !_groundRenderingSuspended;
             }
         }
 
@@ -297,6 +354,27 @@ namespace GameLogic.Terrain
                 return new ContinuousTerrainSample { Normal = new float3(0f, 1f, 0f), RoadTangent = new float2(0f, 1f) };
             }
             return TerrainV6ContinuousField.Sample(_context.Source.Plan, wx, wz);
+        }
+
+        /// <summary>
+        /// 在渲染世界坐标系下执行零 MeshCollider 连续地形射线求交（内部自动扣除与回补 Renderer.OriginOffset，
+        /// 确保命中点与渲染三角形顶点严格零相位差）。
+        /// </summary>
+        public bool TryRaycastContinuousWorld(Ray worldRay, float maxDistance, out Vector3 hitWorld)
+        {
+            hitWorld = Vector3.zero;
+            if (_disposed || _context?.Source?.Plan == null || !_context.Source.Plan.IsCreated || maxDistance <= 0f)
+            {
+                return false;
+            }
+            Vector3 off = _renderer != null ? _renderer.OriginOffset : Vector3.zero;
+            Vector3 localOrigin = worldRay.origin - off;
+            if (!TerrainV6Raycast.RaycastContinuous(localOrigin, worldRay.direction, maxDistance, _context.Source.Plan, out _, out _, out Vector3 hitLocal))
+            {
+                return false;
+            }
+            hitWorld = hitLocal + off;
+            return true;
         }
 
         /// <summary>设置高楼/高架桥/跨街管/垂藤透视防遮挡焦点（写入全局 _TerrainOcclusionFocusWS）。</summary>
@@ -515,7 +593,7 @@ namespace GameLogic.Terrain
             bool buildAllImmediate = false,
             Light directionalSun = null)
         {
-            if (_disposed || !_groundWorldVisible) return;
+            if (_disposed || !_groundWorldVisible || _groundRenderingSuspended) return;
 
             _context.Source.PollCompletedPrefetches();
 
@@ -768,7 +846,7 @@ namespace GameLogic.Terrain
             Light directionalSun = null,
             bool buildAllImmediate = false)
         {
-            if (_disposed || !_groundWorldVisible || map == null) return;
+            if (_disposed || !_groundWorldVisible || _groundRenderingSuspended || map == null) return;
             _activePurifyState = state;
 
             _context.Source.PollCompletedPrefetches();
@@ -825,12 +903,19 @@ namespace GameLogic.Terrain
             Camera campaignCam = GameLogic.Campaign.WorldSim.WorldView.Camera != null
                 ? GameLogic.Campaign.WorldSim.WorldView.Camera
                 : Camera.main;
+            if (directionalSun != null)
+            {
+                // 与 TerrainV6LabViewer 对齐软阴影偏差，避免近景草海/陡坎阴影痤疮或悬浮漏光
+                directionalSun.shadows = LightShadows.Soft;
+                directionalSun.shadowBias = 0.025f;
+                directionalSun.shadowNormalBias = 0.30f;
+            }
             _atmosphere.ApplyToScene(
                 directionalSun,
                 campaignCam,
                 overrideFog: clearWeatherFog,
                 overrideSun: false,
-                ambientScale: GameLogic.View.DayNightLighting.Brightness);
+                ambientScale: Mathf.Max(0.25f, GameLogic.View.DayNightLighting.Brightness));
 
             // 1. 卸载超出视窗的区块
             _toRemove.Clear();
@@ -2518,6 +2603,8 @@ namespace GameLogic.Terrain
             Shader.SetGlobalVector(PropOcclusionFocusWS, Vector4.zero);
             _loadedLods.Clear();
             _loadedStamps.Clear();
+            _rendererScanScratch.Clear();
+            _suspendedRenderers.Clear();
             ReleaseAllDetailCaches();
             _detailEmitter.Dispose();
             _propAccumulator.Dispose();

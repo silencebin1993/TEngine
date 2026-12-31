@@ -554,8 +554,9 @@ namespace GameLogic.Terrain
             float effDensity = 1.0f;
             if (hasZoom)
             {
-                effDensity = Mathf.Clamp01(zoom.GrassDensityScale * Mathf.Clamp(zoom.AdaptiveBudgetScale, 0.25f, 1.0f));
-                if (zoom.GrassDisabled || effDensity <= 0.02f)
+                // 视觉渐稀压低融地由 Shader 按确定性哈希逐根平滑完成；CPU 仅在视觉完全隐没后静默停发（保留 _cache LRU 缓存，回落 0 重建）
+                effDensity = Mathf.Clamp(zoom.AdaptiveBudgetScale, 0.25f, 1.0f);
+                if (zoom.GrassDisabled)
                 {
                     CancelAllAsync();
                     for (int i = 0; i < BucketCount; i++) _buckets[i].ActiveCount = 0;
@@ -676,13 +677,8 @@ namespace GameLogic.Terrain
                     else if (distXZ <= r1) ringTier = 1;
                     else ringTier = 2;
 
-                    // 按高度缩放密度平滑降档（避开 0.45..1.0 期间误将 Ring0 整片踢成低密 Ring1）
-                    if (hasZoom)
-                    {
-                        if (effDensity < 0.22f) ringTier = 2;
-                        else if (effDensity < 0.45f && ringTier == 0) ringTier = 1;
-                    }
-                    else if (useOrthoBox && cam.orthographicSize > 24f && ringTier == 0)
+                    // 平滑保持原环层级（淡出期间由 Shader 按确定性哈希逐根渐稀压低融地，消除硬阶梯跳环突变）
+                    if (!hasZoom && useOrthoBox && cam.orthographicSize > 24f && ringTier == 0)
                     {
                         ringTier = 1;
                     }
@@ -792,23 +788,17 @@ namespace GameLogic.Terrain
 
             Bounds drawBounds = new Bounds(worldCenter, new Vector3(boundsRadius * 2f, 96f, boundsRadius * 2f));
             for (int i = 0; i < BucketCount; i++) _bucketCounts[i] = 0;
-            bool skipHetero = effDensity < 0.32f;
             float dScale = Mathf.Clamp01(effDensity);
-            // 当高度淡出进入 Ring1 替补区间（0.22..0.45）时，按区间内连续比例过渡，防止“降环 + 前缀截断”双重叠乘断崖
-            float meadowTierScale = dScale >= 0.995f ? 1f : (dScale < 0.45f && dScale >= 0.22f ? Mathf.Clamp01(dScale / 0.45f) : dScale);
 
             for (int i = 0; i < _visibleTiles.Count; i++)
             {
                 CachedTile t = _visibleTiles[i];
                 int meadowBucket = t.RingTier == 0 ? 0 : (t.RingTier == 1 ? 1 : 2);
                 int mLen = t.Counts[0];
-                _bucketCounts[meadowBucket] += meadowTierScale >= 0.995f ? mLen : Mathf.RoundToInt(mLen * meadowTierScale);
-                if (!skipHetero)
-                {
-                    _bucketCounts[3] += dScale >= 0.995f ? t.Counts[1] : Mathf.RoundToInt(t.Counts[1] * dScale);
-                    _bucketCounts[4] += dScale >= 0.995f ? t.Counts[2] : Mathf.RoundToInt(t.Counts[2] * dScale);
-                    _bucketCounts[5] += dScale >= 0.995f ? t.Counts[3] : Mathf.RoundToInt(t.Counts[3] * dScale);
-                }
+                _bucketCounts[meadowBucket] += dScale >= 0.995f ? mLen : Mathf.RoundToInt(mLen * dScale);
+                _bucketCounts[3] += dScale >= 0.995f ? t.Counts[1] : Mathf.RoundToInt(t.Counts[1] * dScale);
+                _bucketCounts[4] += dScale >= 0.995f ? t.Counts[2] : Mathf.RoundToInt(t.Counts[2] * dScale);
+                _bucketCounts[5] += dScale >= 0.995f ? t.Counts[3] : Mathf.RoundToInt(t.Counts[3] * dScale);
             }
 
             Mesh fallbackMeadow = ResolveGrassMesh(2);
@@ -816,7 +806,7 @@ namespace GameLogic.Terrain
             {
                 Mesh mesh = ResolveGrassMesh(bi) ?? fallbackMeadow;
                 int total = Mathf.Min(_bucketCounts[bi], BucketHardCaps[bi]);
-                if (mesh == null || total <= 0 || (skipHetero && bi >= 3))
+                if (mesh == null || total <= 0)
                 {
                     _buckets[bi].ActiveCount = 0;
                     continue;
@@ -848,8 +838,7 @@ namespace GameLogic.Terrain
                     }
                     if (len <= 0) continue;
                     // R2 黄金比例准随机序列支持前缀均匀截断，缩放密度零斑块/零游泳！
-                    float bucketScale = bi <= 2 ? meadowTierScale : dScale;
-                    int scaledLen = bucketScale >= 0.995f ? len : Mathf.Clamp(Mathf.RoundToInt(len * bucketScale), 0, len);
+                    int scaledLen = dScale >= 0.995f ? len : Mathf.Clamp(Mathf.RoundToInt(len * dScale), 0, len);
                     if (scaledLen <= 0) continue;
                     int toCopy = Mathf.Min(scaledLen, cap - cursor);
                     Array.Copy(src, 0, dst, cursor, toCopy);

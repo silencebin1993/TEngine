@@ -41,6 +41,18 @@ namespace BinGames.TerrainVisual.GenV6
         public bool HideFarRing;             // pitch>=68 && AGL<95 满屏被 Chunk 填满
         public float AdaptiveBudgetScale;    // 30 帧滑动平均帧率油门阀 [0.65, 1.0]
 
+        // 平滑过渡权重与连续曲率参数（零瞬切）
+        public float AquaticFade01;        // 1=显示 -> 0=淡出
+        public float MinorPropFade01;      // 1=显示 -> 0=淡出
+        public float TreeImpostorBlend01;  // 0=纯3D树, (0..1)=3D与远树互补交叉溶解, 1=纯远树
+        public float TreeFinalFade01;      // 1=显示 -> 0=终隐融地
+        public float MajorPropFade01;      // 1=显示 -> 0=淡出（巨岩/陡坎/山岩）
+        public float WaterFarBlend01;      // 0=全精水面 -> 1=远景柔和水面
+        public float AmbientFxFade01;      // 1=满量 -> 0=隐没（低空光尘/飘叶）
+        public float CurvatureWeight01;    // 0=平面 -> 1=贴合星球球面曲率
+        public float GroundToGlobeBlend01; // 0=纯地面 -> 1=纯3D星球
+        public Vector3 CurvatureAnchorWS;  // 球面切点锚点（焦点位置）
+
         /// <summary>
         /// 2D 凸梯形与世界 XZ 轴对齐包围盒（Chunk/瓦片）精确相交判定（零 GC，AABB 快速拒接 + SAT 分离轴）。
         /// 未构建有效地面视锥时安全返回 true。

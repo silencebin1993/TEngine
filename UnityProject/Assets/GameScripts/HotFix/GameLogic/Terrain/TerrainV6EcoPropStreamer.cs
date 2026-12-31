@@ -386,13 +386,18 @@ namespace GameLogic.Terrain
 
             TerrainV6ZoomLodSnapshot zoom = TerrainV6ZoomLodBus.Current;
             bool hasZoom = zoom.IsValid;
+            float treeImpostorBlend = hasZoom ? Mathf.Clamp01(zoom.TreeImpostorBlend01) : 0f;
             bool hideAllEcoProps = hasZoom && zoom.HideAllEcoProps;
             bool hideAllTrees = hasZoom && (zoom.HideAllTrees || hideAllEcoProps);
-            bool useTreeImpostor = hasZoom && zoom.UseTreeImpostor && !hideAllTrees;
             bool hideMinorProps = hasZoom && (zoom.HideMinorProps || hideAllEcoProps);
+            bool hideMajorProps = hasZoom && (zoom.MajorPropFade01 <= 0.005f || hideAllEcoProps);
+            // 3D 树与远景 Impostor 在 (0.01, 0.99) 区间同时提交，由 PlanetFoliageV6 执行互补 4×4 Bayer 交叉溶解
+            bool use3DTrees = !hideAllTrees && (!hasZoom || treeImpostorBlend < 0.99f);
+            bool useImpostor = !hideAllTrees && hasZoom && treeImpostorBlend > 0.01f;
 
             if (hideAllEcoProps)
             {
+                // 仅静默清空绘制计数，绝不销毁 _cache LRU 瓦片缓存（上下拉镜头零重建卡顿）
                 ClearAllBuckets();
                 _forceReupload = true;
                 _lastZoomFlags = -1;
@@ -467,10 +472,10 @@ namespace GameLogic.Terrain
 
             EvictLruIfNeeded();
 
-            int zoomFlags = (hideMinorProps ? 1 : 0) | (useTreeImpostor ? 2 : 0) | (hideAllTrees ? 4 : 0);
+            int zoomFlags = (hideMinorProps ? 1 : 0) | (hideMajorProps ? 2 : 0) | (use3DTrees ? 4 : 0) | (useImpostor ? 8 : 0);
             bool originMoved = (viewOriginOffset - _lastViewOriginOffset).sqrMagnitude > 1e-6f;
             bool windowChanged = originMoved || fTx != _lastFocusTx || fTz != _lastFocusTz || radius != _lastViewRadius || visibleHash != _lastVisibleHash || zoomFlags != _lastZoomFlags;
-            bool lodCamMoved = !useTreeImpostor && (lodRefPos - _lastLodCamPos).sqrMagnitude > 36.0f; // 每移动 >6m 重算一次树 3D 距离 LOD0/1/2
+            bool lodCamMoved = use3DTrees && (lodRefPos - _lastLodCamPos).sqrMagnitude > 36.0f; // 每移动 >6m 重算一次树 3D 距离 LOD0/1/2
             if (_forceReupload || rebuilt > 0 || windowChanged || lodCamMoved)
             {
                 _forceReupload = false;
@@ -481,7 +486,7 @@ namespace GameLogic.Terrain
                 _lastVisibleHash = visibleHash;
                 _lastZoomFlags = zoomFlags;
                 _lastLodCamPos = lodRefPos;
-                UploadAllBuckets(lodRefPos, focusWorldPos + viewOriginOffset, viewOriginOffset, (radius + 2) * TileSizeM, hideMinorProps, useTreeImpostor, hideAllTrees);
+                UploadAllBuckets(lodRefPos, focusWorldPos + viewOriginOffset, viewOriginOffset, (radius + 2) * TileSizeM, hideMinorProps, hideMajorProps, use3DTrees, useImpostor);
             }
 
             if (submitImmediate)
@@ -528,7 +533,7 @@ namespace GameLogic.Terrain
                 tile.Counts);
         }
 
-        private void UploadAllBuckets(Vector3 lodCamPos, Vector3 worldCenter, Vector3 viewOriginOffset, float boundsRadius, bool hideMinorProps, bool useTreeImpostor, bool hideAllTrees)
+        private void UploadAllBuckets(Vector3 lodCamPos, Vector3 worldCenter, Vector3 viewOriginOffset, float boundsRadius, bool hideMinorProps, bool hideMajorProps, bool use3DTrees, bool useImpostor)
         {
             Bounds drawBounds = new Bounds(worldCenter, new Vector3(boundsRadius * 2f, 110f, boundsRadius * 2f));
             float lod0Sq = TreeLod0DistM * TreeLod0DistM;
@@ -539,32 +544,16 @@ namespace GameLogic.Terrain
             Mesh fallbackTreeMesh = ResolveFallbackTreeMesh();
             int totalTrees = 0;
             int diverseTotal = 0;
+            int impTotalTrees = 0;
+            int impDiverseTotal = 0;
 
-            if (hideAllTrees)
+            if (!useImpostor)
             {
-                for (int s = 0; s < 4; s++)
-                {
-                    for (int l = 0; l < 4; l++)
-                    {
-                        _treeBuckets[s, l].ActiveCount = 0;
-                        _diverseTreeBuckets[s, l].ActiveCount = 0;
-                    }
-                }
                 _treeImpostorBucket.ActiveCount = 0;
-                LastTreeCount = 0;
-                LastDiverseTreeCount = 0;
             }
-            else if (useTreeImpostor)
+            else
             {
-                // 高空 85~180m：32 个树桶收敛进 1 个交叉 3 面片 Impostor 桶（6 tris/棵，关阴影）
-                for (int s = 0; s < 4; s++)
-                {
-                    for (int l = 0; l < 4; l++)
-                    {
-                        _treeBuckets[s, l].ActiveCount = 0;
-                        _diverseTreeBuckets[s, l].ActiveCount = 0;
-                    }
-                }
+                // 远景树交叉 3 面片 Impostor 桶（交叉溶解区间与 3D 树并存提交；纯远树区间独占 1 次绘制，每树 6 tris）
                 int impTotal = 0;
                 for (int ti = 0; ti < _activeTiles.Count; ti++)
                 {
@@ -588,7 +577,7 @@ namespace GameLogic.Terrain
                             int toCopy = Mathf.Min(len, cap - cursor);
                             Array.Copy(tile.GetSlotArray(s), 0, _treeImpostorBucket.Staging, cursor, toCopy);
                             cursor += toCopy;
-                            totalTrees += toCopy;
+                            impTotalTrees += toCopy;
                         }
                         for (int d = 0; d < 4 && cursor < cap; d++)
                         {
@@ -598,7 +587,7 @@ namespace GameLogic.Terrain
                             int toCopy = Mathf.Min(len, cap - cursor);
                             Array.Copy(tile.GetSlotArray(slotIdx), 0, _treeImpostorBucket.Staging, cursor, toCopy);
                             cursor += toCopy;
-                            diverseTotal += toCopy;
+                            impDiverseTotal += toCopy;
                         }
                     }
                     Bounds impBounds = ComputeTightBounds(_treeImpostorBucket.Staging, cursor, viewOriginOffset, drawBounds, 10f);
@@ -608,12 +597,23 @@ namespace GameLogic.Terrain
                 {
                     _treeImpostorBucket.ActiveCount = 0;
                 }
-                LastTreeCount = totalTrees;
-                LastDiverseTreeCount = diverseTotal;
+            }
+
+            if (!use3DTrees)
+            {
+                for (int s = 0; s < 4; s++)
+                {
+                    for (int l = 0; l < 4; l++)
+                    {
+                        _treeBuckets[s, l].ActiveCount = 0;
+                        _diverseTreeBuckets[s, l].ActiveCount = 0;
+                    }
+                }
+                LastTreeCount = impTotalTrees;
+                LastDiverseTreeCount = impDiverseTotal;
             }
             else
             {
-                _treeImpostorBucket.ActiveCount = 0;
                 // 1. 4 树种多级 LOD0/1/2 + 专用 ShadowProxy（真实 3D 距离，修复高空 142m 误判 LOD0！）
                 for (int s = 0; s < 4; s++)
                 {
@@ -827,26 +827,35 @@ namespace GameLogic.Terrain
                 LastStoryPropCount = storyTotal;
             }
 
-            // 5. 场景内多态复合山体岩群套件（3 旧槽 22..24 + 5 新增槽 39..43）
-            Mesh cragFallback = _ecoPack?.CragRidgeSpur ?? _ecoPack?.CragPeakA;
-            int cragTotal = 0;
-            cragTotal += UploadSimpleBucket(_cragBuckets[0], _ecoPack?.CragPeakA ?? cragFallback, rockMat, viewOriginOffset, drawBounds, ShadowCastingMode.On, true, 22, 256);
-            cragTotal += UploadSimpleBucket(_cragBuckets[1], _ecoPack?.CragPeakB ?? cragFallback, rockMat, viewOriginOffset, drawBounds, ShadowCastingMode.On, true, 23, 256);
-            cragTotal += UploadSimpleBucket(_cragBuckets[2], _ecoPack?.CragRidgeSpur ?? cragFallback, rockMat, viewOriginOffset, drawBounds, ShadowCastingMode.On, true, 24, 384);
-            cragTotal += UploadSimpleBucket(_cragBuckets[3], _ecoPack?.CragSteppedTerrace ?? cragFallback, rockMat, viewOriginOffset, drawBounds, ShadowCastingMode.On, true, 39, 384);
-            cragTotal += UploadSimpleBucket(_cragBuckets[4], _ecoPack?.CragTiltedSlab ?? cragFallback, rockMat, viewOriginOffset, drawBounds, ShadowCastingMode.On, true, 40, 384);
-            cragTotal += UploadSimpleBucket(_cragBuckets[5], _ecoPack?.CragTwinSpire ?? cragFallback, rockMat, viewOriginOffset, drawBounds, ShadowCastingMode.On, true, 41, 384);
-            cragTotal += UploadSimpleBucket(_cragBuckets[6], _ecoPack?.CragErodedPillar ?? cragFallback, rockMat, viewOriginOffset, drawBounds, ShadowCastingMode.On, true, 42, 384);
-            cragTotal += UploadSimpleBucket(_cragBuckets[7], _ecoPack?.CragFracturedButtress ?? cragFallback, rockMat, viewOriginOffset, drawBounds, ShadowCastingMode.On, true, 43, 384);
-            LastCragCount = cragTotal;
-
-            // 7. 10 专属生态结构套件（槽位 29..38，走 RenderMeshIndirect + PlanetPropIndirectV6，0 MPB，缺省回退既有岩/高架桥）
-            EnsureBiomeKitMeshesLoaded();
-            for (int bi = 0; bi < 10; bi++)
+            // 5. 场景内多态复合山体岩群套件（3 旧槽 22..24 + 5 新增槽 39..43）与 10 专属生态结构套件（槽位 29..38）
+            if (hideMajorProps)
             {
-                ShadowCastingMode shMode = (bi == 1 || bi == 3) ? ShadowCastingMode.Off : ShadowCastingMode.On;
-                int hardCap = (bi == 4 || bi == 7) ? 128 : 1024;
-                UploadSimpleBucket(_biomeKitBuckets[bi], _biomeKitMeshes[bi], rockMat, viewOriginOffset, drawBounds, shMode, true, 29 + bi, hardCap);
+                for (int i = 0; i < 8; i++) _cragBuckets[i].ActiveCount = 0;
+                for (int i = 0; i < 10; i++) _biomeKitBuckets[i].ActiveCount = 0;
+                LastCragCount = 0;
+            }
+            else
+            {
+                Mesh cragFallback = _ecoPack?.CragRidgeSpur ?? _ecoPack?.CragPeakA;
+                int cragTotal = 0;
+                cragTotal += UploadSimpleBucket(_cragBuckets[0], _ecoPack?.CragPeakA ?? cragFallback, rockMat, viewOriginOffset, drawBounds, ShadowCastingMode.On, true, 22, 256);
+                cragTotal += UploadSimpleBucket(_cragBuckets[1], _ecoPack?.CragPeakB ?? cragFallback, rockMat, viewOriginOffset, drawBounds, ShadowCastingMode.On, true, 23, 256);
+                cragTotal += UploadSimpleBucket(_cragBuckets[2], _ecoPack?.CragRidgeSpur ?? cragFallback, rockMat, viewOriginOffset, drawBounds, ShadowCastingMode.On, true, 24, 384);
+                cragTotal += UploadSimpleBucket(_cragBuckets[3], _ecoPack?.CragSteppedTerrace ?? cragFallback, rockMat, viewOriginOffset, drawBounds, ShadowCastingMode.On, true, 39, 384);
+                cragTotal += UploadSimpleBucket(_cragBuckets[4], _ecoPack?.CragTiltedSlab ?? cragFallback, rockMat, viewOriginOffset, drawBounds, ShadowCastingMode.On, true, 40, 384);
+                cragTotal += UploadSimpleBucket(_cragBuckets[5], _ecoPack?.CragTwinSpire ?? cragFallback, rockMat, viewOriginOffset, drawBounds, ShadowCastingMode.On, true, 41, 384);
+                cragTotal += UploadSimpleBucket(_cragBuckets[6], _ecoPack?.CragErodedPillar ?? cragFallback, rockMat, viewOriginOffset, drawBounds, ShadowCastingMode.On, true, 42, 384);
+                cragTotal += UploadSimpleBucket(_cragBuckets[7], _ecoPack?.CragFracturedButtress ?? cragFallback, rockMat, viewOriginOffset, drawBounds, ShadowCastingMode.On, true, 43, 384);
+                LastCragCount = cragTotal;
+
+                // 7. 10 专属生态结构套件（槽位 29..38，走 RenderMeshIndirect + PlanetPropIndirectV6，0 MPB，缺省回退既有岩/高架桥）
+                EnsureBiomeKitMeshesLoaded();
+                for (int bi = 0; bi < 10; bi++)
+                {
+                    ShadowCastingMode shMode = (bi == 1 || bi == 3) ? ShadowCastingMode.Off : ShadowCastingMode.On;
+                    int hardCap = (bi == 4 || bi == 7) ? 128 : 1024;
+                    UploadSimpleBucket(_biomeKitBuckets[bi], _biomeKitMeshes[bi], rockMat, viewOriginOffset, drawBounds, shMode, true, 29 + bi, hardCap);
+                }
             }
         }
 

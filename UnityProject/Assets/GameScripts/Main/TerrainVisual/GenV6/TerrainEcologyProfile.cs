@@ -24,7 +24,140 @@ namespace BinGames.TerrainVisual.GenV6
     }
 
     /// <summary>
-    /// 独立可移植的后人类自然生态规则与实时调参配置资产（60 项全开放参数，按 8 大主题中文分组）。
+    /// 零耦合运行时无缝缩放、曲率、云层与星球外观只读快照（供 CloudVeil / OrbitalGlobe / ZoomLod O(1) 读取）。
+    /// 由 <see cref="TerrainEcologyProfile.ApplyLiveShaderGlobals"/> 与 <see cref="TerrainEcologyProfile.PushLiveShaderGlobals"/> 同步更新。
+    /// </summary>
+    public struct TerrainSeamlessRuntimeConfig
+    {
+        public bool IsInitialized;
+
+        // 草地距离防噪点缩放（9项）
+        public float GrassDistRefM;
+        public float GrassWidthBaseScale;
+        public float GrassWidthDistRate;
+        public float GrassWidthMinScale;
+        public float GrassWidthMaxScale;
+        public float GrassHeightBaseScale;
+        public float GrassHeightDistRate;
+        public float GrassHeightMinScale;
+        public float GrassHeightMaxScale;
+
+        // 全元素缓动起止高度与地表/模型缩放（21项）
+        public float GrassFadeStartAglM;
+        public float GrassFadeEndAglM;
+        public float AquaticFadeStartAglM;
+        public float AquaticFadeEndAglM;
+        public float MinorPropFadeStartAglM;
+        public float MinorPropFadeEndAglM;
+        public float TreeImpostorStartAglM;
+        public float TreeImpostorEndAglM;
+        public float TreeFadeStartAglM;
+        public float TreeFadeEndAglM;
+        public float MajorPropFadeStartAglM;
+        public float MajorPropFadeEndAglM;
+        public float WaterFarBlendStartAglM;
+        public float WaterFarBlendEndAglM;
+        public float GroundWorldTileScale;
+        public float GroundDetailFadeScale;
+        public float GroundMacroBlendStrength;
+        public float GroundMicroGrainScale;
+        public float TreeGlobalScaleMult;
+        public float RockGlobalScaleMult;
+        public float MountainReliefBoost;
+
+        // 连续曲率与无缝星球融接（5项）
+        public float PlanetCurvatureStartAglM;
+        public float PlanetCurvatureFullAglM;
+        public float PlanetCurvatureRadiusM;
+        public float GroundToGlobeBlendStartAglM;
+        public float GroundToGlobeBlendEndAglM;
+
+        // 稀疏飘浮云层与太空星球外观（18项）
+        public float SparseCloudMinAglM;
+        public float SparseCloudMaxAglM;
+        public float SparseCloudDensity;
+        public float SparseCloudCoverage;
+        public float SparseCloudSoftness;
+        public float SparseCloudDriftSpeed;
+        public float OrbitalCloudAltitudeRatio;
+        public float OrbitalCloudCoverage;
+        public float OrbitalCloudSwirlStrength;
+        public float OrbitalCloudShadowStrength;
+        public float OrbitalDetailStrength;
+        public float OrbitalMountainRelief;
+        public float OrbitalOceanShallowBoost;
+        public float OrbitalOceanSpecStrength;
+        public float OrbitalAtmoIntensity;
+        public float OrbitalAtmoThickness;
+        public float OrbitalAtmoFresnelPower;
+        public float OrbitalLandSaturation;
+
+        public static TerrainSeamlessRuntimeConfig Default => new TerrainSeamlessRuntimeConfig
+        {
+            IsInitialized = true,
+            GrassDistRefM = 18f,
+            GrassWidthBaseScale = 1.0f,
+            GrassWidthDistRate = 0.18f,
+            GrassWidthMinScale = 0.75f,
+            GrassWidthMaxScale = 2.40f,
+            GrassHeightBaseScale = 1.0f,
+            GrassHeightDistRate = -0.04f,
+            GrassHeightMinScale = 0.35f,
+            GrassHeightMaxScale = 1.80f,
+
+            GrassFadeStartAglM = 42f,
+            GrassFadeEndAglM = 110f,
+            AquaticFadeStartAglM = 40f,
+            AquaticFadeEndAglM = 85f,
+            MinorPropFadeStartAglM = 55f,
+            MinorPropFadeEndAglM = 125f,
+            TreeImpostorStartAglM = 80f,
+            TreeImpostorEndAglM = 130f,
+            TreeFadeStartAglM = 160f,
+            TreeFadeEndAglM = 320f,
+            MajorPropFadeStartAglM = 200f,
+            MajorPropFadeEndAglM = 380f,
+            WaterFarBlendStartAglM = 65f,
+            WaterFarBlendEndAglM = 150f,
+            GroundWorldTileScale = 0.24f,
+            GroundDetailFadeScale = 1.0f,
+            GroundMacroBlendStrength = 0.30f,
+            GroundMicroGrainScale = 1.0f,
+            TreeGlobalScaleMult = 1.0f,
+            RockGlobalScaleMult = 1.0f,
+            MountainReliefBoost = 1.0f,
+
+            PlanetCurvatureStartAglM = 95f,
+            PlanetCurvatureFullAglM = 460f,
+            PlanetCurvatureRadiusM = 420f,
+            GroundToGlobeBlendStartAglM = 280f,
+            GroundToGlobeBlendEndAglM = 540f,
+
+            SparseCloudMinAglM = 180f,
+            SparseCloudMaxAglM = 560f,
+            SparseCloudDensity = 0.34f,
+            SparseCloudCoverage = 0.38f,
+            SparseCloudSoftness = 0.55f,
+            SparseCloudDriftSpeed = 0.012f,
+            OrbitalCloudAltitudeRatio = 0.036f,
+            OrbitalCloudCoverage = 0.42f,
+            OrbitalCloudSwirlStrength = 0.65f,
+            OrbitalCloudShadowStrength = 0.32f,
+            OrbitalDetailStrength = 0.62f,
+            OrbitalMountainRelief = 0.78f,
+            OrbitalOceanShallowBoost = 0.68f,
+            OrbitalOceanSpecStrength = 0.75f,
+            OrbitalAtmoIntensity = 1.18f,
+            OrbitalAtmoThickness = 0.068f,
+            OrbitalAtmoFresnelPower = 3.6f,
+            OrbitalLandSaturation = 1.12f,
+        };
+
+        public static TerrainSeamlessRuntimeConfig Current = Default;
+    }
+
+    /// <summary>
+    /// 独立可移植的后人类自然生态规则与实时调参配置资产（153 项全开放参数，含草原生态、水陆缓动、连续曲率、云层与太空星球）。
     /// - 零业务/Sim 程序集依赖：纯 UnityEngine 层，编译顺序最先，可随时独立拷给其他游戏；
     /// - 画面/材质参数通过 ApplyLiveShaderGlobals() 推送全部 _Eco* 全局 Uniform（0ms 即时生效）；
     /// - 规则参数通过 OnLiveParamsChanged / OnTileParamsChanged / OnRegenerateTerrainRequested 事件低耦合通知 Burst 侧同步。
@@ -33,6 +166,7 @@ namespace BinGames.TerrainVisual.GenV6
     public sealed class TerrainEcologyProfile : ScriptableObject
     {
         public const string DefaultAssetPath = "Assets/GameRes/Raw/Terrain/Planets/earth/planet_earth_ecology_profile.asset";
+        public const int CurrentSeamlessSchemaVersion = 1;
 
         // ── 全部 _Eco* 全局 Shader Uniform 静态 PropertyID 契约（供 @shader-lookdev 直接消费） ──
         public static readonly int PropEcoEnabled = Shader.PropertyToID("_EcoEnabled");
@@ -80,6 +214,15 @@ namespace BinGames.TerrainVisual.GenV6
         public static readonly int PropEcoReedPlumeMaxSat = Shader.PropertyToID("_EcoReedPlumeMaxSat");
         public static readonly int PropEcoBareBreakup = Shader.PropertyToID("_EcoBareBreakup");
         public static readonly int PropEcoSilhouetteSimplify = Shader.PropertyToID("_EcoSilhouetteSimplify");
+        public static readonly int PropEcoGrassDistScaleW = Shader.PropertyToID("_EcoGrassDistScaleW");
+        public static readonly int PropEcoGrassDistScaleH = Shader.PropertyToID("_EcoGrassDistScaleH");
+        public static readonly int PropEcoGrassDistScaleEx = Shader.PropertyToID("_EcoGrassDistScaleEx");
+        public static readonly int PropEcoGroundTuneParams = Shader.PropertyToID("_EcoGroundTuneParams");
+        public static readonly int PropEcoElementScaleParams = Shader.PropertyToID("_EcoElementScaleParams");
+        public static readonly int PropEcoSparseCloudParams = Shader.PropertyToID("_EcoSparseCloudParams");
+        public static readonly int PropEcoOrbitalCloudParams = Shader.PropertyToID("_EcoOrbitalCloudParams");
+        public static readonly int PropEcoOrbitalSurfaceParamsA = Shader.PropertyToID("_EcoOrbitalSurfaceParamsA");
+        public static readonly int PropEcoOrbitalSurfaceParamsB = Shader.PropertyToID("_EcoOrbitalSurfaceParamsB");
 
         public static Vector2 ActiveWindDir { get; private set; } = new Vector2(0.819152f, 0.573576f); // 35°
         public static TerrainEcologyProfile ActiveProfile { get; private set; }
@@ -317,6 +460,122 @@ namespace BinGames.TerrainVisual.GenV6
         [Tooltip("场景整体轮廓概括度开关（0=写实细腻, 1=清爽大块面）[LiveShader + LiveTile]")]
         [Range(0.00f, 1.00f)] public float StylizedSilhouetteSimplify = 0.35f;
 
+        [HideInInspector] public int _seamlessSchemaVersion;
+
+        [Header("13. 草地距离防噪点缩放（9 项）")]
+        [Tooltip("距离缩放参考基准距离(m)，在此距离内保持基础粗细与高度 [LiveShader]")]
+        [Range(5f, 60f)] public float GrassDistRefM = 18f;
+        [Tooltip("草叶基础宽度倍率 [LiveShader]")]
+        [Range(0.3f, 2.5f)] public float GrassWidthBaseScale = 1.0f;
+        [Tooltip("草叶宽度每增加 10 米的变化率（略微变宽防远景闪碎点）[LiveShader]")]
+        [Range(-0.5f, 1.0f)] public float GrassWidthDistRate = 0.18f;
+        [Tooltip("草叶宽度缩放最小下限 [LiveShader]")]
+        [Range(0.2f, 2.0f)] public float GrassWidthMinScale = 0.75f;
+        [Tooltip("草叶宽度缩放最大上限 [LiveShader]")]
+        [Range(0.5f, 5.0f)] public float GrassWidthMaxScale = 2.40f;
+        [Tooltip("草叶基础高度倍率 [LiveShader]")]
+        [Range(0.3f, 2.5f)] public float GrassHeightBaseScale = 1.0f;
+        [Tooltip("草叶高度每增加 10 米的变化率 [LiveShader]")]
+        [Range(-0.5f, 1.0f)] public float GrassHeightDistRate = -0.04f;
+        [Tooltip("草叶高度缩放最小下限 [LiveShader]")]
+        [Range(0.1f, 2.0f)] public float GrassHeightMinScale = 0.35f;
+        [Tooltip("草叶高度缩放最大上限 [LiveShader]")]
+        [Range(0.5f, 4.0f)] public float GrassHeightMaxScale = 1.80f;
+
+        [Header("14. 全元素缓动起止高度与地表/模型缩放（21 项）")]
+        [Tooltip("草海开始平滑变稀压低的离地高度(m) [LiveShader]")]
+        [Range(15f, 120f)] public float GrassFadeStartAglM = 42f;
+        [Tooltip("草海完全融进地表的离地高度(m) [LiveShader]")]
+        [Range(40f, 240f)] public float GrassFadeEndAglM = 110f;
+        [Tooltip("水生植物开始平滑淡出的离地高度(m) [LiveShader]")]
+        [Range(15f, 120f)] public float AquaticFadeStartAglM = 40f;
+        [Tooltip("水生植物完全淡出的离地高度(m) [LiveShader]")]
+        [Range(35f, 200f)] public float AquaticFadeEndAglM = 85f;
+        [Tooltip("小摆件/灌木/碎石开始平滑淡出的离地高度(m) [LiveShader]")]
+        [Range(20f, 160f)] public float MinorPropFadeStartAglM = 55f;
+        [Tooltip("小摆件/灌木/碎石完全淡出的离地高度(m) [LiveShader]")]
+        [Range(50f, 260f)] public float MinorPropFadeEndAglM = 125f;
+        [Tooltip("立体树木开始向远景树交叉过渡的离地高度(m) [LiveShader]")]
+        [Range(30f, 200f)] public float TreeImpostorStartAglM = 80f;
+        [Tooltip("完全切换为远景树的离地高度(m) [LiveShader]")]
+        [Range(60f, 300f)] public float TreeImpostorEndAglM = 130f;
+        [Tooltip("远景树开始最终融地的离地高度(m) [LiveShader]")]
+        [Range(80f, 360f)] public float TreeFadeStartAglM = 160f;
+        [Tooltip("远景树完全融进地表的离地高度(m) [LiveShader]")]
+        [Range(140f, 560f)] public float TreeFadeEndAglM = 320f;
+        [Tooltip("巨岩/陡坎/山岩开始平滑淡出的离地高度(m) [LiveShader]")]
+        [Range(100f, 400f)] public float MajorPropFadeStartAglM = 200f;
+        [Tooltip("巨岩/陡坎/山岩完全淡出的离地高度(m) [LiveShader]")]
+        [Range(180f, 620f)] public float MajorPropFadeEndAglM = 380f;
+        [Tooltip("水面开始向远景柔和水面过渡的离地高度(m) [LiveShader]")]
+        [Range(25f, 180f)] public float WaterFarBlendStartAglM = 65f;
+        [Tooltip("水面完全变为远景柔和水面的离地高度(m) [LiveShader]")]
+        [Range(60f, 320f)] public float WaterFarBlendEndAglM = 150f;
+        [Tooltip("地表贴图世界平铺缩放（越小纹理越舒展）[LiveShader]")]
+        [Range(0.05f, 1.0f)] public float GroundWorldTileScale = 0.24f;
+        [Tooltip("地表近景微细节淡出距离倍率 [LiveShader]")]
+        [Range(0.3f, 2.5f)] public float GroundDetailFadeScale = 1.0f;
+        [Tooltip("地表远景大尺度脉络混合强度 [LiveShader]")]
+        [Range(0.0f, 1.0f)] public float GroundMacroBlendStrength = 0.30f;
+        [Tooltip("地表近景微观颗粒细节强度倍率 [LiveShader]")]
+        [Range(0.2f, 2.5f)] public float GroundMicroGrainScale = 1.0f;
+        [Tooltip("树木整体缩放倍率 [LiveShader]")]
+        [Range(0.4f, 2.2f)] public float TreeGlobalScaleMult = 1.0f;
+        [Tooltip("岩石整体缩放倍率（不影响建筑遗迹）[LiveShader]")]
+        [Range(0.4f, 2.2f)] public float RockGlobalScaleMult = 1.0f;
+        [Tooltip("山体起伏浮雕增强倍率 [LiveShader]")]
+        [Range(0.3f, 2.5f)] public float MountainReliefBoost = 1.0f;
+
+        [Header("15. 地面连续曲率与无缝星球融接（5 项）")]
+        [Tooltip("地面开始轻微向下弯曲贴合球面的离地高度(m) [LiveShader]")]
+        [Range(30f, 260f)] public float PlanetCurvatureStartAglM = 95f;
+        [Tooltip("地面达到完整球面弯曲程度的离地高度(m) [LiveShader]")]
+        [Range(200f, 800f)] public float PlanetCurvatureFullAglM = 460f;
+        [Tooltip("视觉球面弯曲半径(m)，越小弧度越明显 [LiveShader]")]
+        [Range(150f, 2000f)] public float PlanetCurvatureRadiusM = 420f;
+        [Tooltip("弯曲地表开始融接 3D 星球的离地高度(m) [LiveShader]")]
+        [Range(140f, 520f)] public float GroundToGlobeBlendStartAglM = 280f;
+        [Tooltip("完全切换为 3D 星球的离地高度(m) [LiveShader]")]
+        [Range(260f, 900f)] public float GroundToGlobeBlendEndAglM = 540f;
+
+        [Header("16. 高空稀疏飘浮云层与太空星球外观（18 项）")]
+        [Tooltip("稀疏飘浮云层开始显现的离地高度(m) [LiveShader]")]
+        [Range(80f, 400f)] public float SparseCloudMinAglM = 180f;
+        [Tooltip("稀疏飘浮云层淡出隐没的离地高度(m) [LiveShader]")]
+        [Range(300f, 900f)] public float SparseCloudMaxAglM = 560f;
+        [Tooltip("稀疏飘浮云层不透明度（上限 0.65，保持通透云隙）[LiveShader]")]
+        [Range(0.0f, 0.65f)] public float SparseCloudDensity = 0.34f;
+        [Tooltip("稀疏飘浮云层覆盖率 [LiveShader]")]
+        [Range(0.05f, 0.85f)] public float SparseCloudCoverage = 0.38f;
+        [Tooltip("稀疏飘浮云层边缘柔和度 [LiveShader]")]
+        [Range(0.10f, 1.0f)] public float SparseCloudSoftness = 0.55f;
+        [Tooltip("稀疏飘浮云层飘移速度 [LiveShader]")]
+        [Range(0.0f, 0.08f)] public float SparseCloudDriftSpeed = 0.012f;
+        [Tooltip("星球气旋云壳悬浮高度占半径比例 [LiveShader]")]
+        [Range(0.008f, 0.09f)] public float OrbitalCloudAltitudeRatio = 0.036f;
+        [Tooltip("星球气旋云壳覆盖率 [LiveShader]")]
+        [Range(0.05f, 0.85f)] public float OrbitalCloudCoverage = 0.42f;
+        [Tooltip("星球云带涡旋拉伸强度 [LiveShader]")]
+        [Range(0.0f, 1.5f)] public float OrbitalCloudSwirlStrength = 0.65f;
+        [Tooltip("星球云壳在海陆表面投射偏移阴影强度 [LiveShader]")]
+        [Range(0.0f, 0.8f)] public float OrbitalCloudShadowStrength = 0.32f;
+        [Tooltip("星球表面高清卫星微地貌细节强度 [LiveShader]")]
+        [Range(0.0f, 1.5f)] public float OrbitalDetailStrength = 0.62f;
+        [Tooltip("星球表面山脉立体浮雕强度 [LiveShader]")]
+        [Range(0.0f, 1.8f)] public float OrbitalMountainRelief = 0.78f;
+        [Tooltip("星球近海浅青大陆架提亮强度 [LiveShader]")]
+        [Range(0.0f, 1.5f)] public float OrbitalOceanShallowBoost = 0.68f;
+        [Tooltip("星球海洋阳光镜面反光强度 [LiveShader]")]
+        [Range(0.0f, 2.0f)] public float OrbitalOceanSpecStrength = 0.75f;
+        [Tooltip("星球外圈天蓝大气光晕强度 [LiveShader]")]
+        [Range(0.0f, 2.5f)] public float OrbitalAtmoIntensity = 1.18f;
+        [Tooltip("星球外圈大气光晕壳厚度比例 [LiveShader]")]
+        [Range(0.015f, 0.16f)] public float OrbitalAtmoThickness = 0.068f;
+        [Tooltip("星球大气边缘锐度（越高光环越贴边精致）[LiveShader]")]
+        [Range(1.2f, 7.0f)] public float OrbitalAtmoFresnelPower = 3.6f;
+        [Tooltip("星球陆地植被与地貌自然色彩饱和度 [LiveShader]")]
+        [Range(0.4f, 1.8f)] public float OrbitalLandSaturation = 1.12f;
+
         public void ResetToDefault()
         {
             PresetLabel = "3A写实默认草原河谷";
@@ -403,6 +662,69 @@ namespace BinGames.TerrainVisual.GenV6
             GrassSilkSpecStrength = 0.78f;
             GrassSkySheenStrength = 0.52f;
             ApplyCompositionStyle(TerrainCompositionStyleVisualPreset.StylizedOrganizedSemiReal);
+            ResetSeamlessFieldsToFactory();
+        }
+
+        public void ResetSeamlessFieldsToFactory()
+        {
+            _seamlessSchemaVersion = CurrentSeamlessSchemaVersion;
+            var d = TerrainSeamlessRuntimeConfig.Default;
+            GrassDistRefM = d.GrassDistRefM;
+            GrassWidthBaseScale = d.GrassWidthBaseScale;
+            GrassWidthDistRate = d.GrassWidthDistRate;
+            GrassWidthMinScale = d.GrassWidthMinScale;
+            GrassWidthMaxScale = d.GrassWidthMaxScale;
+            GrassHeightBaseScale = d.GrassHeightBaseScale;
+            GrassHeightDistRate = d.GrassHeightDistRate;
+            GrassHeightMinScale = d.GrassHeightMinScale;
+            GrassHeightMaxScale = d.GrassHeightMaxScale;
+
+            GrassFadeStartAglM = d.GrassFadeStartAglM;
+            GrassFadeEndAglM = d.GrassFadeEndAglM;
+            AquaticFadeStartAglM = d.AquaticFadeStartAglM;
+            AquaticFadeEndAglM = d.AquaticFadeEndAglM;
+            MinorPropFadeStartAglM = d.MinorPropFadeStartAglM;
+            MinorPropFadeEndAglM = d.MinorPropFadeEndAglM;
+            TreeImpostorStartAglM = d.TreeImpostorStartAglM;
+            TreeImpostorEndAglM = d.TreeImpostorEndAglM;
+            TreeFadeStartAglM = d.TreeFadeStartAglM;
+            TreeFadeEndAglM = d.TreeFadeEndAglM;
+            MajorPropFadeStartAglM = d.MajorPropFadeStartAglM;
+            MajorPropFadeEndAglM = d.MajorPropFadeEndAglM;
+            WaterFarBlendStartAglM = d.WaterFarBlendStartAglM;
+            WaterFarBlendEndAglM = d.WaterFarBlendEndAglM;
+            GroundWorldTileScale = d.GroundWorldTileScale;
+            GroundDetailFadeScale = d.GroundDetailFadeScale;
+            GroundMacroBlendStrength = d.GroundMacroBlendStrength;
+            GroundMicroGrainScale = d.GroundMicroGrainScale;
+            TreeGlobalScaleMult = d.TreeGlobalScaleMult;
+            RockGlobalScaleMult = d.RockGlobalScaleMult;
+            MountainReliefBoost = d.MountainReliefBoost;
+
+            PlanetCurvatureStartAglM = d.PlanetCurvatureStartAglM;
+            PlanetCurvatureFullAglM = d.PlanetCurvatureFullAglM;
+            PlanetCurvatureRadiusM = d.PlanetCurvatureRadiusM;
+            GroundToGlobeBlendStartAglM = d.GroundToGlobeBlendStartAglM;
+            GroundToGlobeBlendEndAglM = d.GroundToGlobeBlendEndAglM;
+
+            SparseCloudMinAglM = d.SparseCloudMinAglM;
+            SparseCloudMaxAglM = d.SparseCloudMaxAglM;
+            SparseCloudDensity = d.SparseCloudDensity;
+            SparseCloudCoverage = d.SparseCloudCoverage;
+            SparseCloudSoftness = d.SparseCloudSoftness;
+            SparseCloudDriftSpeed = d.SparseCloudDriftSpeed;
+            OrbitalCloudAltitudeRatio = d.OrbitalCloudAltitudeRatio;
+            OrbitalCloudCoverage = d.OrbitalCloudCoverage;
+            OrbitalCloudSwirlStrength = d.OrbitalCloudSwirlStrength;
+            OrbitalCloudShadowStrength = d.OrbitalCloudShadowStrength;
+            OrbitalDetailStrength = d.OrbitalDetailStrength;
+            OrbitalMountainRelief = d.OrbitalMountainRelief;
+            OrbitalOceanShallowBoost = d.OrbitalOceanShallowBoost;
+            OrbitalOceanSpecStrength = d.OrbitalOceanSpecStrength;
+            OrbitalAtmoIntensity = d.OrbitalAtmoIntensity;
+            OrbitalAtmoThickness = d.OrbitalAtmoThickness;
+            OrbitalAtmoFresnelPower = d.OrbitalAtmoFresnelPower;
+            OrbitalLandSaturation = d.OrbitalLandSaturation;
         }
 
         public void ApplyCompositionStyle(TerrainCompositionStyleVisualPreset style)
@@ -743,12 +1065,162 @@ namespace BinGames.TerrainVisual.GenV6
             RoadsideStoryDensity = Mathf.Clamp(RoadsideStoryDensity, 0.00f, 1.50f);
             BarePatchBreakupStrength = Mathf.Clamp(BarePatchBreakupStrength, 0.20f, 0.85f);
             StylizedSilhouetteSimplify = Mathf.Clamp(StylizedSilhouetteSimplify, 0.00f, 1.00f);
+
+            // 旧 .asset 反序列化新 float 字段默认 0f，按版本号一次性安全迁移并防 NaN/除零
+            if (_seamlessSchemaVersion < CurrentSeamlessSchemaVersion)
+            {
+                ResetSeamlessFieldsToFactory();
+            }
+
+            var d = TerrainSeamlessRuntimeConfig.Default;
+            GrassDistRefM = SafePosClamp(GrassDistRefM, d.GrassDistRefM, 5f, 60f);
+            GrassWidthBaseScale = SafePosClamp(GrassWidthBaseScale, d.GrassWidthBaseScale, 0.3f, 2.5f);
+            GrassWidthDistRate = SafeFiniteClamp(GrassWidthDistRate, d.GrassWidthDistRate, -0.5f, 1.0f);
+            GrassWidthMinScale = SafePosClamp(GrassWidthMinScale, d.GrassWidthMinScale, 0.2f, 2.0f);
+            GrassWidthMaxScale = SafePosClamp(GrassWidthMaxScale, d.GrassWidthMaxScale, 0.5f, 5.0f);
+            if (GrassWidthMaxScale < GrassWidthMinScale) GrassWidthMaxScale = GrassWidthMinScale;
+            GrassHeightBaseScale = SafePosClamp(GrassHeightBaseScale, d.GrassHeightBaseScale, 0.3f, 2.5f);
+            GrassHeightDistRate = SafeFiniteClamp(GrassHeightDistRate, d.GrassHeightDistRate, -0.5f, 1.0f);
+            GrassHeightMinScale = SafePosClamp(GrassHeightMinScale, d.GrassHeightMinScale, 0.1f, 2.0f);
+            GrassHeightMaxScale = SafePosClamp(GrassHeightMaxScale, d.GrassHeightMaxScale, 0.5f, 4.0f);
+            if (GrassHeightMaxScale < GrassHeightMinScale) GrassHeightMaxScale = GrassHeightMinScale;
+
+            GrassFadeStartAglM = SafePosClamp(GrassFadeStartAglM, d.GrassFadeStartAglM, 15f, 120f);
+            GrassFadeEndAglM = SafePosClamp(GrassFadeEndAglM, d.GrassFadeEndAglM, 40f, 240f);
+            if (GrassFadeEndAglM < GrassFadeStartAglM + 8f) GrassFadeEndAglM = Mathf.Clamp(GrassFadeStartAglM + 8f, 40f, 240f);
+            AquaticFadeStartAglM = SafePosClamp(AquaticFadeStartAglM, d.AquaticFadeStartAglM, 15f, 120f);
+            AquaticFadeEndAglM = SafePosClamp(AquaticFadeEndAglM, d.AquaticFadeEndAglM, 35f, 200f);
+            if (AquaticFadeEndAglM < AquaticFadeStartAglM + 6f) AquaticFadeEndAglM = Mathf.Clamp(AquaticFadeStartAglM + 6f, 35f, 200f);
+            MinorPropFadeStartAglM = SafePosClamp(MinorPropFadeStartAglM, d.MinorPropFadeStartAglM, 20f, 160f);
+            MinorPropFadeEndAglM = SafePosClamp(MinorPropFadeEndAglM, d.MinorPropFadeEndAglM, 50f, 260f);
+            if (MinorPropFadeEndAglM < MinorPropFadeStartAglM + 8f) MinorPropFadeEndAglM = Mathf.Clamp(MinorPropFadeStartAglM + 8f, 50f, 260f);
+            TreeImpostorStartAglM = SafePosClamp(TreeImpostorStartAglM, d.TreeImpostorStartAglM, 30f, 200f);
+            TreeImpostorEndAglM = SafePosClamp(TreeImpostorEndAglM, d.TreeImpostorEndAglM, 60f, 300f);
+            if (TreeImpostorEndAglM < TreeImpostorStartAglM + 8f) TreeImpostorEndAglM = Mathf.Clamp(TreeImpostorStartAglM + 8f, 60f, 300f);
+            TreeFadeStartAglM = SafePosClamp(TreeFadeStartAglM, d.TreeFadeStartAglM, 80f, 360f);
+            TreeFadeEndAglM = SafePosClamp(TreeFadeEndAglM, d.TreeFadeEndAglM, 140f, 560f);
+            if (TreeFadeEndAglM < TreeFadeStartAglM + 15f) TreeFadeEndAglM = Mathf.Clamp(TreeFadeStartAglM + 15f, 140f, 560f);
+            MajorPropFadeStartAglM = SafePosClamp(MajorPropFadeStartAglM, d.MajorPropFadeStartAglM, 100f, 400f);
+            MajorPropFadeEndAglM = SafePosClamp(MajorPropFadeEndAglM, d.MajorPropFadeEndAglM, 180f, 620f);
+            if (MajorPropFadeEndAglM < MajorPropFadeStartAglM + 15f) MajorPropFadeEndAglM = Mathf.Clamp(MajorPropFadeStartAglM + 15f, 180f, 620f);
+            WaterFarBlendStartAglM = SafePosClamp(WaterFarBlendStartAglM, d.WaterFarBlendStartAglM, 25f, 180f);
+            WaterFarBlendEndAglM = SafePosClamp(WaterFarBlendEndAglM, d.WaterFarBlendEndAglM, 60f, 320f);
+            if (WaterFarBlendEndAglM < WaterFarBlendStartAglM + 10f) WaterFarBlendEndAglM = Mathf.Clamp(WaterFarBlendStartAglM + 10f, 60f, 320f);
+            GroundWorldTileScale = SafePosClamp(GroundWorldTileScale, d.GroundWorldTileScale, 0.05f, 1.0f);
+            GroundDetailFadeScale = SafePosClamp(GroundDetailFadeScale, d.GroundDetailFadeScale, 0.3f, 2.5f);
+            GroundMacroBlendStrength = SafeFiniteClamp(GroundMacroBlendStrength, d.GroundMacroBlendStrength, 0.0f, 1.0f);
+            GroundMicroGrainScale = SafePosClamp(GroundMicroGrainScale, d.GroundMicroGrainScale, 0.2f, 2.5f);
+            TreeGlobalScaleMult = SafePosClamp(TreeGlobalScaleMult, d.TreeGlobalScaleMult, 0.4f, 2.2f);
+            RockGlobalScaleMult = SafePosClamp(RockGlobalScaleMult, d.RockGlobalScaleMult, 0.4f, 2.2f);
+            MountainReliefBoost = SafePosClamp(MountainReliefBoost, d.MountainReliefBoost, 0.3f, 2.5f);
+
+            PlanetCurvatureStartAglM = SafePosClamp(PlanetCurvatureStartAglM, d.PlanetCurvatureStartAglM, 30f, 260f);
+            PlanetCurvatureFullAglM = SafePosClamp(PlanetCurvatureFullAglM, d.PlanetCurvatureFullAglM, 200f, 800f);
+            if (PlanetCurvatureFullAglM < PlanetCurvatureStartAglM + 20f) PlanetCurvatureFullAglM = Mathf.Clamp(PlanetCurvatureStartAglM + 20f, 200f, 800f);
+            PlanetCurvatureRadiusM = SafePosClamp(PlanetCurvatureRadiusM, d.PlanetCurvatureRadiusM, 150f, 2000f);
+            GroundToGlobeBlendStartAglM = SafePosClamp(GroundToGlobeBlendStartAglM, d.GroundToGlobeBlendStartAglM, 140f, 520f);
+            GroundToGlobeBlendEndAglM = SafePosClamp(GroundToGlobeBlendEndAglM, d.GroundToGlobeBlendEndAglM, 260f, 900f);
+            if (GroundToGlobeBlendEndAglM < GroundToGlobeBlendStartAglM + 20f) GroundToGlobeBlendEndAglM = Mathf.Clamp(GroundToGlobeBlendStartAglM + 20f, 260f, 900f);
+
+            SparseCloudMinAglM = SafePosClamp(SparseCloudMinAglM, d.SparseCloudMinAglM, 80f, 400f);
+            SparseCloudMaxAglM = SafePosClamp(SparseCloudMaxAglM, d.SparseCloudMaxAglM, 300f, 900f);
+            if (SparseCloudMaxAglM < SparseCloudMinAglM + 20f) SparseCloudMaxAglM = Mathf.Clamp(SparseCloudMinAglM + 20f, 300f, 900f);
+            SparseCloudDensity = SafeFiniteClamp(SparseCloudDensity, d.SparseCloudDensity, 0.0f, 0.65f);
+            SparseCloudCoverage = SafePosClamp(SparseCloudCoverage, d.SparseCloudCoverage, 0.05f, 0.85f);
+            SparseCloudSoftness = SafePosClamp(SparseCloudSoftness, d.SparseCloudSoftness, 0.10f, 1.0f);
+            SparseCloudDriftSpeed = SafeFiniteClamp(SparseCloudDriftSpeed, d.SparseCloudDriftSpeed, 0.0f, 0.08f);
+            OrbitalCloudAltitudeRatio = SafePosClamp(OrbitalCloudAltitudeRatio, d.OrbitalCloudAltitudeRatio, 0.008f, 0.09f);
+            OrbitalCloudCoverage = SafePosClamp(OrbitalCloudCoverage, d.OrbitalCloudCoverage, 0.05f, 0.85f);
+            OrbitalCloudSwirlStrength = SafeFiniteClamp(OrbitalCloudSwirlStrength, d.OrbitalCloudSwirlStrength, 0.0f, 1.5f);
+            OrbitalCloudShadowStrength = SafeFiniteClamp(OrbitalCloudShadowStrength, d.OrbitalCloudShadowStrength, 0.0f, 0.8f);
+            OrbitalDetailStrength = SafeFiniteClamp(OrbitalDetailStrength, d.OrbitalDetailStrength, 0.0f, 1.5f);
+            OrbitalMountainRelief = SafeFiniteClamp(OrbitalMountainRelief, d.OrbitalMountainRelief, 0.0f, 1.8f);
+            OrbitalOceanShallowBoost = SafeFiniteClamp(OrbitalOceanShallowBoost, d.OrbitalOceanShallowBoost, 0.0f, 1.5f);
+            OrbitalOceanSpecStrength = SafeFiniteClamp(OrbitalOceanSpecStrength, d.OrbitalOceanSpecStrength, 0.0f, 2.0f);
+            OrbitalAtmoIntensity = SafeFiniteClamp(OrbitalAtmoIntensity, d.OrbitalAtmoIntensity, 0.0f, 2.5f);
+            OrbitalAtmoThickness = SafePosClamp(OrbitalAtmoThickness, d.OrbitalAtmoThickness, 0.015f, 0.16f);
+            OrbitalAtmoFresnelPower = SafePosClamp(OrbitalAtmoFresnelPower, d.OrbitalAtmoFresnelPower, 1.2f, 7.0f);
+            OrbitalLandSaturation = SafePosClamp(OrbitalLandSaturation, d.OrbitalLandSaturation, 0.4f, 1.8f);
+        }
+
+        public TerrainSeamlessRuntimeConfig BuildSeamlessRuntimeConfig()
+        {
+            return new TerrainSeamlessRuntimeConfig
+            {
+                IsInitialized = true,
+                GrassDistRefM = GrassDistRefM,
+                GrassWidthBaseScale = GrassWidthBaseScale,
+                GrassWidthDistRate = GrassWidthDistRate,
+                GrassWidthMinScale = GrassWidthMinScale,
+                GrassWidthMaxScale = GrassWidthMaxScale,
+                GrassHeightBaseScale = GrassHeightBaseScale,
+                GrassHeightDistRate = GrassHeightDistRate,
+                GrassHeightMinScale = GrassHeightMinScale,
+                GrassHeightMaxScale = GrassHeightMaxScale,
+                GrassFadeStartAglM = GrassFadeStartAglM,
+                GrassFadeEndAglM = GrassFadeEndAglM,
+                AquaticFadeStartAglM = AquaticFadeStartAglM,
+                AquaticFadeEndAglM = AquaticFadeEndAglM,
+                MinorPropFadeStartAglM = MinorPropFadeStartAglM,
+                MinorPropFadeEndAglM = MinorPropFadeEndAglM,
+                TreeImpostorStartAglM = TreeImpostorStartAglM,
+                TreeImpostorEndAglM = TreeImpostorEndAglM,
+                TreeFadeStartAglM = TreeFadeStartAglM,
+                TreeFadeEndAglM = TreeFadeEndAglM,
+                MajorPropFadeStartAglM = MajorPropFadeStartAglM,
+                MajorPropFadeEndAglM = MajorPropFadeEndAglM,
+                WaterFarBlendStartAglM = WaterFarBlendStartAglM,
+                WaterFarBlendEndAglM = WaterFarBlendEndAglM,
+                GroundWorldTileScale = GroundWorldTileScale,
+                GroundDetailFadeScale = GroundDetailFadeScale,
+                GroundMacroBlendStrength = GroundMacroBlendStrength,
+                GroundMicroGrainScale = GroundMicroGrainScale,
+                TreeGlobalScaleMult = TreeGlobalScaleMult,
+                RockGlobalScaleMult = RockGlobalScaleMult,
+                MountainReliefBoost = MountainReliefBoost,
+                PlanetCurvatureStartAglM = PlanetCurvatureStartAglM,
+                PlanetCurvatureFullAglM = PlanetCurvatureFullAglM,
+                PlanetCurvatureRadiusM = PlanetCurvatureRadiusM,
+                GroundToGlobeBlendStartAglM = GroundToGlobeBlendStartAglM,
+                GroundToGlobeBlendEndAglM = GroundToGlobeBlendEndAglM,
+                SparseCloudMinAglM = SparseCloudMinAglM,
+                SparseCloudMaxAglM = SparseCloudMaxAglM,
+                SparseCloudDensity = SparseCloudDensity,
+                SparseCloudCoverage = SparseCloudCoverage,
+                SparseCloudSoftness = SparseCloudSoftness,
+                SparseCloudDriftSpeed = SparseCloudDriftSpeed,
+                OrbitalCloudAltitudeRatio = OrbitalCloudAltitudeRatio,
+                OrbitalCloudCoverage = OrbitalCloudCoverage,
+                OrbitalCloudSwirlStrength = OrbitalCloudSwirlStrength,
+                OrbitalCloudShadowStrength = OrbitalCloudShadowStrength,
+                OrbitalDetailStrength = OrbitalDetailStrength,
+                OrbitalMountainRelief = OrbitalMountainRelief,
+                OrbitalOceanShallowBoost = OrbitalOceanShallowBoost,
+                OrbitalOceanSpecStrength = OrbitalOceanSpecStrength,
+                OrbitalAtmoIntensity = OrbitalAtmoIntensity,
+                OrbitalAtmoThickness = OrbitalAtmoThickness,
+                OrbitalAtmoFresnelPower = OrbitalAtmoFresnelPower,
+                OrbitalLandSaturation = OrbitalLandSaturation,
+            };
+        }
+
+        private static float SafeFiniteClamp(float val, float fallback, float min, float max)
+        {
+            if (float.IsNaN(val) || float.IsInfinity(val)) val = fallback;
+            return Mathf.Clamp(val, min, max);
+        }
+
+        private static float SafePosClamp(float val, float fallback, float min, float max)
+        {
+            if (float.IsNaN(val) || float.IsInfinity(val) || val <= 0.0001f) val = fallback;
+            return Mathf.Clamp(val, min, max);
         }
 
         /// <summary>将全部实时 Shader 全局变量推送给 GPU（0ms 零 GC 即时生效）。</summary>
         public void ApplyLiveShaderGlobals()
         {
             ClampAll();
+            TerrainSeamlessRuntimeConfig seamless = BuildSeamlessRuntimeConfig();
             PushLiveShaderGlobals(
                 SoilBareCutoffM, BarePatchThreshold, BareEdgeSharpness,
                 CutbankCavityAO, CutbankWetRiseM, BarAnisoRatio, BarFlowFreqAlong,
@@ -765,7 +1237,8 @@ namespace BinGames.TerrainVisual.GenV6
                 GrassFlowStrength, GrassFlowScaleM, GrassRidgeContrast, GrassTurbulenceScaleM,
                 GrassSilkSpecStrength, GrassSkySheenStrength,
                 CutbankSaturationScale, CutbankMinAmbientFloor, ReedPlumeMaxSat,
-                BarePatchBreakupStrength, StylizedSilhouetteSimplify);
+                BarePatchBreakupStrength, StylizedSilhouetteSimplify,
+                in seamless);
         }
 
         public static void PushLiveShaderGlobals(
@@ -954,6 +1427,82 @@ namespace BinGames.TerrainVisual.GenV6
             Shader.SetGlobalFloat(PropEcoReedPlumeMaxSat, Mathf.Clamp(reedPlumeMaxSat, 0.18f, 0.55f));
             Shader.SetGlobalFloat(PropEcoBareBreakup, Mathf.Clamp(barePatchBreakup, 0.20f, 0.85f));
             Shader.SetGlobalFloat(PropEcoSilhouetteSimplify, Mathf.Clamp(silhouetteSimplify, 0.00f, 1.00f));
+
+            TerrainSeamlessRuntimeConfig fallback = TerrainSeamlessRuntimeConfig.Current.IsInitialized
+                ? TerrainSeamlessRuntimeConfig.Current
+                : TerrainSeamlessRuntimeConfig.Default;
+            PushSeamlessShaderGlobals(in fallback);
+        }
+
+        public static void PushLiveShaderGlobals(
+            float soilBareCutoff, float bareThreshold, float bareSharpness,
+            float cutbankCavityAO, float cutbankWetRise, float barAnisoRatio, float barFlowFreq,
+            float activeBedHand, float shoreWetDarken, float shoreWetSmooth,
+            float understoryLitter, float understoryMoss, float understoryAO, float nurseLogMoss,
+            float grassRing0M, float grassRing1M,
+            float roadHalfGauge, float roadRutHalfW, float roadPersist, float roadEncroach, float ruinMoss,
+            float postSaturation, float postContrast, float sunIntensity, float shadowBlue, float dayFogStartM,
+            float canopySmooth, float canopySSS,
+            float windYawDeg, float cloudStrength, float cloudScaleM, float grassWaveSSS, float waterCaustics,
+            float windBaseLean, float windGustStrength, float windGustSpeed, float windMaxDeflectDeg, float windDriftSpeed,
+            float alpineSnowLineY, float alpineSnowSlopeMax, float alpineSnowStrength, float alpineRockFacetStrength,
+            float heightFogFalloff, float heightFogMaxOpacity,
+            float grassFlowStrength, float grassFlowScaleM, float grassRidgeContrast, float grassTurbulenceScaleM,
+            float grassSilkSpecStrength, float grassSkySheenStrength,
+            float cutbankSatScale, float cutbankMinAmbient, float reedPlumeMaxSat,
+            float barePatchBreakup, float silhouetteSimplify,
+            in TerrainSeamlessRuntimeConfig seamless)
+        {
+            TerrainSeamlessRuntimeConfig prev = TerrainSeamlessRuntimeConfig.Current;
+            TerrainSeamlessRuntimeConfig.Current = seamless.IsInitialized ? seamless : TerrainSeamlessRuntimeConfig.Default;
+            PushLiveShaderGlobals(
+                soilBareCutoff, bareThreshold, bareSharpness,
+                cutbankCavityAO, cutbankWetRise, barAnisoRatio, barFlowFreq,
+                activeBedHand, shoreWetDarken, shoreWetSmooth,
+                understoryLitter, understoryMoss, understoryAO, nurseLogMoss,
+                grassRing0M, grassRing1M,
+                roadHalfGauge, roadRutHalfW, roadPersist, roadEncroach, ruinMoss,
+                postSaturation, postContrast, sunIntensity, shadowBlue, dayFogStartM,
+                canopySmooth, canopySSS,
+                windYawDeg, cloudStrength, cloudScaleM, grassWaveSSS, waterCaustics,
+                windBaseLean, windGustStrength, windGustSpeed, windMaxDeflectDeg, windDriftSpeed,
+                alpineSnowLineY, alpineSnowSlopeMax, alpineSnowStrength, alpineRockFacetStrength,
+                heightFogFalloff, heightFogMaxOpacity,
+                grassFlowStrength, grassFlowScaleM, grassRidgeContrast, grassTurbulenceScaleM,
+                grassSilkSpecStrength, grassSkySheenStrength,
+                cutbankSatScale, cutbankMinAmbient, reedPlumeMaxSat,
+                barePatchBreakup, silhouetteSimplify);
+            if (!seamless.IsInitialized)
+            {
+                TerrainSeamlessRuntimeConfig.Current = prev.IsInitialized ? prev : TerrainSeamlessRuntimeConfig.Default;
+            }
+        }
+
+        public static void PushSeamlessShaderGlobals(in TerrainSeamlessRuntimeConfig cfg)
+        {
+            TerrainSeamlessRuntimeConfig c = cfg.IsInitialized ? cfg : TerrainSeamlessRuntimeConfig.Default;
+            c.IsInitialized = true;
+            TerrainSeamlessRuntimeConfig.Current = c;
+
+            // 严禁覆盖 _EcoTransitionFadeA / _EcoTransitionFadeB / _TerrainCurvatureParams（由 ZoomLodController 每帧实时驱动）
+            Shader.SetGlobalVector(PropEcoGrassDistScaleW, new Vector4(
+                c.GrassDistRefM, c.GrassWidthBaseScale, c.GrassWidthDistRate, c.GrassWidthMinScale));
+            Shader.SetGlobalVector(PropEcoGrassDistScaleH, new Vector4(
+                c.GrassWidthMaxScale, c.GrassHeightBaseScale, c.GrassHeightDistRate, c.GrassHeightMinScale));
+            Shader.SetGlobalVector(PropEcoGrassDistScaleEx, new Vector4(
+                c.GrassHeightMaxScale, c.GrassFadeStartAglM, c.GrassFadeEndAglM, 1.0f));
+            Shader.SetGlobalVector(PropEcoGroundTuneParams, new Vector4(
+                c.GroundWorldTileScale, c.GroundDetailFadeScale, c.GroundMacroBlendStrength, c.GroundMicroGrainScale));
+            Shader.SetGlobalVector(PropEcoElementScaleParams, new Vector4(
+                c.TreeGlobalScaleMult, c.RockGlobalScaleMult, c.MountainReliefBoost, 1.0f));
+            Shader.SetGlobalVector(PropEcoSparseCloudParams, new Vector4(
+                c.SparseCloudDensity, c.SparseCloudCoverage, c.SparseCloudSoftness, c.SparseCloudDriftSpeed));
+            Shader.SetGlobalVector(PropEcoOrbitalCloudParams, new Vector4(
+                c.OrbitalCloudAltitudeRatio, c.OrbitalCloudCoverage, c.OrbitalCloudSwirlStrength, c.OrbitalCloudShadowStrength));
+            Shader.SetGlobalVector(PropEcoOrbitalSurfaceParamsA, new Vector4(
+                c.OrbitalDetailStrength, c.OrbitalMountainRelief, c.OrbitalOceanShallowBoost, c.OrbitalOceanSpecStrength));
+            Shader.SetGlobalVector(PropEcoOrbitalSurfaceParamsB, new Vector4(
+                c.OrbitalAtmoIntensity, c.OrbitalAtmoThickness, c.OrbitalAtmoFresnelPower, c.OrbitalLandSaturation));
         }
 
         public void ApplyToRuntime(bool notifyLive = true, bool notifyTiles = false)
@@ -991,6 +1540,11 @@ namespace BinGames.TerrainVisual.GenV6
             {
                 return false;
             }
+        }
+
+        private void OnEnable()
+        {
+            ClampAll();
         }
 
         private void OnValidate()

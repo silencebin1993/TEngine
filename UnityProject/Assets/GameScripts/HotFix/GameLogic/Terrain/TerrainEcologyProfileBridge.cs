@@ -12,6 +12,7 @@ namespace GameLogic.Terrain
         public static TerrainEcologyParamsBlittable ToBlittable(TerrainEcologyProfile profile)
         {
             if (profile == null) return TerrainEcologyParamsBlittable.GhibliPrairieDefault();
+            profile.ClampAll();
             var p = new TerrainEcologyParamsBlittable
             {
                 Initialized = 1,
@@ -115,13 +116,129 @@ namespace GameLogic.Terrain
                 RoadsideStoryDensity = profile.RoadsideStoryDensity,
                 BarePatchBreakupStrength = profile.BarePatchBreakupStrength,
                 StylizedSilhouetteSimplify = profile.StylizedSilhouetteSimplify,
+                GrassDistRefM = profile.GrassDistRefM,
+                GrassWidthBaseScale = profile.GrassWidthBaseScale,
+                GrassWidthDistRate = profile.GrassWidthDistRate,
+                GrassWidthMinScale = profile.GrassWidthMinScale,
+                GrassWidthMaxScale = profile.GrassWidthMaxScale,
+                GrassHeightBaseScale = profile.GrassHeightBaseScale,
+                GrassHeightDistRate = profile.GrassHeightDistRate,
+                GrassHeightMinScale = profile.GrassHeightMinScale,
+                GrassHeightMaxScale = profile.GrassHeightMaxScale,
+                GrassFadeStartAglM = profile.GrassFadeStartAglM,
+                GrassFadeEndAglM = profile.GrassFadeEndAglM,
+                AquaticFadeStartAglM = profile.AquaticFadeStartAglM,
+                AquaticFadeEndAglM = profile.AquaticFadeEndAglM,
+                MinorPropFadeStartAglM = profile.MinorPropFadeStartAglM,
+                MinorPropFadeEndAglM = profile.MinorPropFadeEndAglM,
+                TreeImpostorStartAglM = profile.TreeImpostorStartAglM,
+                TreeImpostorEndAglM = profile.TreeImpostorEndAglM,
+                TreeFadeStartAglM = profile.TreeFadeStartAglM,
+                TreeFadeEndAglM = profile.TreeFadeEndAglM,
+                MajorPropFadeStartAglM = profile.MajorPropFadeStartAglM,
+                MajorPropFadeEndAglM = profile.MajorPropFadeEndAglM,
+                WaterFarBlendStartAglM = profile.WaterFarBlendStartAglM,
+                WaterFarBlendEndAglM = profile.WaterFarBlendEndAglM,
+                GroundWorldTileScale = profile.GroundWorldTileScale,
+                GroundDetailFadeScale = profile.GroundDetailFadeScale,
+                GroundMacroBlendStrength = profile.GroundMacroBlendStrength,
+                GroundMicroGrainScale = profile.GroundMicroGrainScale,
+                TreeGlobalScaleMult = profile.TreeGlobalScaleMult,
+                RockGlobalScaleMult = profile.RockGlobalScaleMult,
+                MountainReliefBoost = profile.MountainReliefBoost,
+                PlanetCurvatureStartAglM = profile.PlanetCurvatureStartAglM,
+                PlanetCurvatureFullAglM = profile.PlanetCurvatureFullAglM,
+                PlanetCurvatureRadiusM = profile.PlanetCurvatureRadiusM,
+                GroundToGlobeBlendStartAglM = profile.GroundToGlobeBlendStartAglM,
+                GroundToGlobeBlendEndAglM = profile.GroundToGlobeBlendEndAglM,
+                SparseCloudMinAglM = profile.SparseCloudMinAglM,
+                SparseCloudMaxAglM = profile.SparseCloudMaxAglM,
+                SparseCloudDensity = profile.SparseCloudDensity,
+                SparseCloudCoverage = profile.SparseCloudCoverage,
+                SparseCloudSoftness = profile.SparseCloudSoftness,
+                SparseCloudDriftSpeed = profile.SparseCloudDriftSpeed,
+                OrbitalCloudAltitudeRatio = profile.OrbitalCloudAltitudeRatio,
+                OrbitalCloudCoverage = profile.OrbitalCloudCoverage,
+                OrbitalCloudSwirlStrength = profile.OrbitalCloudSwirlStrength,
+                OrbitalCloudShadowStrength = profile.OrbitalCloudShadowStrength,
+                OrbitalDetailStrength = profile.OrbitalDetailStrength,
+                OrbitalMountainRelief = profile.OrbitalMountainRelief,
+                OrbitalOceanShallowBoost = profile.OrbitalOceanShallowBoost,
+                OrbitalOceanSpecStrength = profile.OrbitalOceanSpecStrength,
+                OrbitalAtmoIntensity = profile.OrbitalAtmoIntensity,
+                OrbitalAtmoThickness = profile.OrbitalAtmoThickness,
+                OrbitalAtmoFresnelPower = profile.OrbitalAtmoFresnelPower,
+                OrbitalLandSaturation = profile.OrbitalLandSaturation,
             };
             return p.Sanitized();
+        }
+
+        public static TerrainSeamlessRuntimeConfig ToSeamlessConfig(in TerrainEcologyParamsBlittable raw)
+        {
+            TerrainEcologyParamsBlittable p = raw.Sanitized();
+            return new TerrainSeamlessRuntimeConfig
+            {
+                IsInitialized = true,
+                GrassDistRefM = p.GrassDistRefM,
+                GrassWidthBaseScale = p.GrassWidthBaseScale,
+                GrassWidthDistRate = p.GrassWidthDistRate,
+                GrassWidthMinScale = p.GrassWidthMinScale,
+                GrassWidthMaxScale = p.GrassWidthMaxScale,
+                GrassHeightBaseScale = p.GrassHeightBaseScale,
+                GrassHeightDistRate = p.GrassHeightDistRate,
+                GrassHeightMinScale = p.GrassHeightMinScale,
+                GrassHeightMaxScale = p.GrassHeightMaxScale,
+                GrassFadeStartAglM = p.GrassFadeStartAglM,
+                GrassFadeEndAglM = p.GrassFadeEndAglM,
+                AquaticFadeStartAglM = p.AquaticFadeStartAglM,
+                AquaticFadeEndAglM = p.AquaticFadeEndAglM,
+                MinorPropFadeStartAglM = p.MinorPropFadeStartAglM,
+                MinorPropFadeEndAglM = p.MinorPropFadeEndAglM,
+                TreeImpostorStartAglM = p.TreeImpostorStartAglM,
+                TreeImpostorEndAglM = p.TreeImpostorEndAglM,
+                TreeFadeStartAglM = p.TreeFadeStartAglM,
+                TreeFadeEndAglM = p.TreeFadeEndAglM,
+                MajorPropFadeStartAglM = p.MajorPropFadeStartAglM,
+                MajorPropFadeEndAglM = p.MajorPropFadeEndAglM,
+                WaterFarBlendStartAglM = p.WaterFarBlendStartAglM,
+                WaterFarBlendEndAglM = p.WaterFarBlendEndAglM,
+                GroundWorldTileScale = p.GroundWorldTileScale,
+                GroundDetailFadeScale = p.GroundDetailFadeScale,
+                GroundMacroBlendStrength = p.GroundMacroBlendStrength,
+                GroundMicroGrainScale = p.GroundMicroGrainScale,
+                TreeGlobalScaleMult = p.TreeGlobalScaleMult,
+                RockGlobalScaleMult = p.RockGlobalScaleMult,
+                MountainReliefBoost = p.MountainReliefBoost,
+                PlanetCurvatureStartAglM = p.PlanetCurvatureStartAglM,
+                PlanetCurvatureFullAglM = p.PlanetCurvatureFullAglM,
+                PlanetCurvatureRadiusM = p.PlanetCurvatureRadiusM,
+                GroundToGlobeBlendStartAglM = p.GroundToGlobeBlendStartAglM,
+                GroundToGlobeBlendEndAglM = p.GroundToGlobeBlendEndAglM,
+                SparseCloudMinAglM = p.SparseCloudMinAglM,
+                SparseCloudMaxAglM = p.SparseCloudMaxAglM,
+                SparseCloudDensity = p.SparseCloudDensity,
+                SparseCloudCoverage = p.SparseCloudCoverage,
+                SparseCloudSoftness = p.SparseCloudSoftness,
+                SparseCloudDriftSpeed = p.SparseCloudDriftSpeed,
+                OrbitalCloudAltitudeRatio = p.OrbitalCloudAltitudeRatio,
+                OrbitalCloudCoverage = p.OrbitalCloudCoverage,
+                OrbitalCloudSwirlStrength = p.OrbitalCloudSwirlStrength,
+                OrbitalCloudShadowStrength = p.OrbitalCloudShadowStrength,
+                OrbitalDetailStrength = p.OrbitalDetailStrength,
+                OrbitalMountainRelief = p.OrbitalMountainRelief,
+                OrbitalOceanShallowBoost = p.OrbitalOceanShallowBoost,
+                OrbitalOceanSpecStrength = p.OrbitalOceanSpecStrength,
+                OrbitalAtmoIntensity = p.OrbitalAtmoIntensity,
+                OrbitalAtmoThickness = p.OrbitalAtmoThickness,
+                OrbitalAtmoFresnelPower = p.OrbitalAtmoFresnelPower,
+                OrbitalLandSaturation = p.OrbitalLandSaturation,
+            };
         }
 
         public static void PushBlittableLiveGlobals(in TerrainEcologyParamsBlittable raw)
         {
             TerrainEcologyParamsBlittable p = raw.Sanitized();
+            TerrainSeamlessRuntimeConfig seamless = ToSeamlessConfig(in p);
             TerrainEcologyProfile.PushLiveShaderGlobals(
                 p.SoilBareCutoffM, p.BarePatchThreshold, p.BareEdgeSharpness,
                 p.CutbankCavityAO, p.CutbankWetRiseM, p.BarAnisoRatio, p.BarFlowFreqAlong,
@@ -138,7 +255,8 @@ namespace GameLogic.Terrain
                 p.GrassFlowStrength, p.GrassFlowScaleM, p.GrassRidgeContrast, p.GrassTurbulenceScaleM,
                 p.GrassSilkSpecStrength, p.GrassSkySheenStrength,
                 p.CutbankSaturationScale, p.CutbankMinAmbientFloor, p.ReedPlumeMaxSat,
-                p.BarePatchBreakupStrength, p.StylizedSilhouetteSimplify);
+                p.BarePatchBreakupStrength, p.StylizedSilhouetteSimplify,
+                in seamless);
         }
 
         public static TerrainEcologyParamsBlittable SyncToRuntime(TerrainEcologyProfile profile)

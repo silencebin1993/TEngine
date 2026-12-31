@@ -10,10 +10,17 @@ namespace BinGames.TerrainVisual.GenV6
     public sealed class TerrainV6AmbientDust : System.IDisposable
     {
         public const int MaxDustParticles = 96;
+        private const float BaseEmissionRate = 14f;
+        private const float BaseMaterialAlpha = 0.55f;
+        private static readonly int PropBaseColor = Shader.PropertyToID("_BaseColor");
+        private static readonly int PropColor = Shader.PropertyToID("_Color");
+        private static readonly Color BaseTint = new Color(1.00f, 0.96f, 0.84f, BaseMaterialAlpha);
 
         private readonly GameObject _go;
         private readonly ParticleSystem _ps;
         private readonly Material _mat;
+        private float _fade01 = 1f;
+        private float _lastAppliedFade01 = 1f;
         private bool _disposed;
 
         public GameObject GameObject => _go;
@@ -90,7 +97,7 @@ namespace BinGames.TerrainVisual.GenV6
         {
             if (_disposed || _go == null) return;
             _go.transform.position = new Vector3(focusWorldPos.x, focusWorldPos.y, focusWorldPos.z);
-            float alpha = Mathf.Lerp(0.08f, 0.46f, Mathf.Clamp01(daylight01));
+            float alpha = Mathf.Lerp(0.08f, 0.46f, Mathf.Clamp01(daylight01)) * _fade01;
             var main = _ps.main;
             main.startColor = new Color(1.00f, 0.96f, 0.84f, alpha);
             // 随生态盛行风同步光尘飘移方向（零 Sim 程序集依赖）
@@ -98,6 +105,36 @@ namespace BinGames.TerrainVisual.GenV6
             var vel = _ps.velocityOverLifetime;
             vel.x = new ParticleSystem.MinMaxCurve(wDir.x * 1.1f, wDir.x * 2.2f);
             vel.z = new ParticleSystem.MinMaxCurve(wDir.y * 1.1f, wDir.y * 2.2f);
+        }
+
+        /// <summary>平滑调节光尘发射速率与材质透明度（不切换 SetActive，避免现存粒子瞬间蒸发）。</summary>
+        public void SetFade01(float fade01)
+        {
+            if (_disposed || _go == null || _ps == null) return;
+            float clamped = Mathf.Clamp01(fade01);
+            if (Mathf.Abs(clamped - _lastAppliedFade01) < 0.001f) return;
+            _fade01 = clamped;
+            _lastAppliedFade01 = clamped;
+
+            var emission = _ps.emission;
+            if (clamped <= 0.005f)
+            {
+                emission.rateOverTime = 0f;
+                emission.enabled = false;
+            }
+            else
+            {
+                emission.enabled = true;
+                emission.rateOverTime = BaseEmissionRate * clamped;
+            }
+
+            if (_mat != null)
+            {
+                Color c = BaseTint;
+                c.a = BaseMaterialAlpha * clamped;
+                if (_mat.HasProperty(PropBaseColor)) _mat.SetColor(PropBaseColor, c);
+                if (_mat.HasProperty(PropColor)) _mat.SetColor(PropColor, c);
+            }
         }
 
         public void SetVisible(bool visible)
