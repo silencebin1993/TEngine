@@ -225,7 +225,30 @@ namespace GameLogic.Terrain
         private int _lastDensityQuantized = 20;
         private Vector3 _lastViewOriginOffset;
         private bool _forceReupload = true;
+        private bool _sphereProjectionEnabled;
+        private float _sphereRadiusM = PlanetSphereMath.DefaultRadiusM;
+        private float _sphereCoreX;
+        private float _sphereCoreZ;
         private bool _disposed;
+
+        /// <summary>启用/关闭真 3D 球面实例投影（默认关闭，平面模式逐比特不变）。</summary>
+        public void SetSphereProjection(bool enabled, float radiusM, float coreX = 0f, float coreZ = 0f)
+        {
+            float clampedR = PlanetSphereMath.ClampRadius(radiusM);
+            if (_sphereProjectionEnabled == enabled &&
+                Mathf.Abs(_sphereRadiusM - clampedR) < 0.01f &&
+                Mathf.Abs(_sphereCoreX - coreX) < 0.01f &&
+                Mathf.Abs(_sphereCoreZ - coreZ) < 0.01f)
+            {
+                return;
+            }
+            _sphereProjectionEnabled = enabled;
+            _sphereRadiusM = clampedR;
+            _sphereCoreX = coreX;
+            _sphereCoreZ = coreZ;
+            _forceReupload = true;
+            _lastVisibleHash = 0UL;
+        }
 
         public int LastMeadowLod0Count => _buckets[0]?.ActiveCount ?? 0;
         public int LastMeadowLod1Count => _buckets[1]?.ActiveCount ?? 0;
@@ -613,7 +636,7 @@ namespace GameLogic.Terrain
             float scanMaxX = focusWorldPos.x + r2;
             float scanMinZ = focusWorldPos.z - r2;
             float scanMaxZ = focusWorldPos.z + r2;
-            bool useTrapezoid = hasZoom && zoom.HasGroundFrustum;
+            bool useTrapezoid = !_sphereProjectionEnabled && hasZoom && zoom.HasGroundFrustum;
             if (useTrapezoid)
             {
                 scanMinX = Mathf.Max(scanMinX, zoom.QuadMinXZ.x - _originOffset.x);
@@ -658,10 +681,15 @@ namespace GameLogic.Terrain
                         continue;
                     }
 
-                    // 瓦片包围盒视锥 6 平面严格裁剪（0 视锥外废草！）
+                    // 瓦片包围盒视锥 6 平面严格裁剪（0 视锥外废草；球面模式下先投影瓦片中心防误裁）
+                    Vector3 tileCenterWS = _sphereProjectionEnabled
+                        ? ToVector3(PlanetSphereMath.FlatToSpherePos(tileCx + _originOffset.x, baseGroundY + 1.5f, tileCz + _originOffset.z, _sphereCoreX, _sphereCoreZ, _sphereRadiusM)) + viewOriginOffset
+                        : new Vector3(tileCx + _originOffset.x + viewOriginOffset.x, baseGroundY + 1.5f + viewOriginOffset.y, tileCz + _originOffset.z + viewOriginOffset.z);
                     Bounds tileBounds = new Bounds(
-                        new Vector3(tileCx + _originOffset.x + viewOriginOffset.x, baseGroundY + 1.5f + viewOriginOffset.y, tileCz + _originOffset.z + viewOriginOffset.z),
-                        new Vector3(TileSizeM + 2.5f, 18.0f, TileSizeM + 2.5f));
+                        tileCenterWS,
+                        _sphereProjectionEnabled
+                            ? new Vector3(TileSizeM * 1.5f, TileSizeM * 1.5f, TileSizeM * 1.5f)
+                            : new Vector3(TileSizeM + 2.5f, 18.0f, TileSizeM + 2.5f));
 
                     if (useOrthoBox)
                     {
@@ -786,7 +814,11 @@ namespace GameLogic.Terrain
             Material grassMat = ResolveGrassMaterial();
             if (grassMat == null) return;
 
-            Bounds drawBounds = new Bounds(worldCenter, new Vector3(boundsRadius * 2f, 96f, boundsRadius * 2f));
+            Vector3 boundsCenter = _sphereProjectionEnabled
+                ? ToVector3(PlanetSphereMath.FlatToSpherePos(worldCenter.x - _lastViewOriginOffset.x, worldCenter.y - _lastViewOriginOffset.y, worldCenter.z - _lastViewOriginOffset.z, _sphereCoreX, _sphereCoreZ, _sphereRadiusM)) + _lastViewOriginOffset
+                : worldCenter;
+            float boundsExtent = _sphereProjectionEnabled ? Mathf.Max(boundsRadius * 2f + 128f, 256f) : boundsRadius * 2f;
+            Bounds drawBounds = new Bounds(boundsCenter, new Vector3(boundsExtent, _sphereProjectionEnabled ? boundsExtent : 96f, boundsExtent));
             for (int i = 0; i < BucketCount; i++) _bucketCounts[i] = 0;
             float dScale = Mathf.Clamp01(effDensity);
 
@@ -845,9 +877,20 @@ namespace GameLogic.Terrain
                     cursor += toCopy;
                 }
 
+                if (_sphereProjectionEnabled && cursor > 0)
+                {
+                    var offF = new Unity.Mathematics.float3(_originOffset.x, _originOffset.y, _originOffset.z);
+                    for (int k = 0; k < cursor; k++)
+                    {
+                        dst[k] = PlanetSphereMath.ProjectPropInstanceToSphere(in dst[k], _sphereCoreX, _sphereCoreZ, _sphereRadiusM, offF);
+                    }
+                }
+
                 _buckets[bi].Upload(cursor, mesh, drawBounds);
             }
         }
+
+        private static Vector3 ToVector3(Unity.Mathematics.float3 v) => new Vector3(v.x, v.y, v.z);
 
         private static TerrainPropInstance[] GetTileArray(CachedTile t, int slotIdx)
         {

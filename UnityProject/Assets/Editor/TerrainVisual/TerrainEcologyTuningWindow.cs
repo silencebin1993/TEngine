@@ -14,7 +14,7 @@ namespace BinGames.TerrainVisual.Editor
     {
         private const float AutoSaveDebounceSeconds = 0.25f;
         private const int Level1Count = 4;
-        private const int Level2Count = 14;
+        private const int Level2Count = 15;
 
         private TerrainEcologyProfile _profile;
         private TerrainWaterProfile _waterProfile;
@@ -36,12 +36,12 @@ namespace BinGames.TerrainVisual.Editor
         // 一级展开：默认展开草原地形、缓动与云层星球；扩展目录默认展开便于直观看到预留槽
         private readonly bool[] _l1Expanded = { true, true, true, false };
 
-        // 二级展开（0..6 属草原地形；7..10 属平滑缓动；11..13 属云层与太空星球）
+        // 二级展开（0..6 属草原地形；7..10 属平滑缓动；11..14 属云层与太空星球，14 置顶）
         private readonly bool[] _l2Expanded =
         {
             true, false, false, false, false, false, false,
             true, false, false, true,
-            true, true, true,
+            true, true, true, true,
         };
 
         private static readonly string[] Level1Titles =
@@ -67,10 +67,11 @@ namespace BinGames.TerrainVisual.Editor
             "树木立体 ↔ 远树交叉与终隐",
             "水面与地表贴图平滑过渡",
             "地面连续曲率弯曲与星球融接",
-            // 一级 2：云层与星球（11..13）
+            // 一级 2：云层与星球（11..14）
             "高空稀疏飘浮穿云层",
             "星球悬浮气旋云壳与投影",
             "星球高清卫星地表与天蓝大气",
+            "真 3D 星球核心尺寸与细分（实时）",
         };
 
         [MenuItem("BinGames/地形/自然生态实时调参台", false, 320)]
@@ -293,6 +294,11 @@ namespace BinGames.TerrainVisual.Editor
             int l1Mod2 = CountLevel1Modified(2);
             if (BeginLevel1(2, l1Mod2))
             {
+                if (BeginLevel2(14, CountGroupModified(14)))
+                {
+                    DrawGroup14_RealPlanetCore(ref anyLiveChanged);
+                    EndLevel2();
+                }
                 if (BeginLevel2(11, CountGroupModified(11)))
                 {
                     DrawGroup11_SparseCloudLayer(ref anyLiveChanged);
@@ -804,6 +810,14 @@ namespace BinGames.TerrainVisual.Editor
             EcoFloat("完全切为 3D 星球高度(m)", "地面完全退场、呈现完整高清星球", ref _profile.GroundToGlobeBlendEndAglM, d.GroundToGlobeBlendEndAglM, 260f, 900f, "即时 0ms", ref live);
         }
 
+        private void DrawGroup14_RealPlanetCore(ref bool live)
+        {
+            var d = TerrainTuningFactoryDefaults.Ecology;
+            EcoFloat("真 3D 星球半径(m)", "真3D星球半径(米)，默认1200m", ref _profile.RealPlanetRadiusM, d.RealPlanetRadiusM, 600f, 3000f, "即时 0ms", ref live);
+            EcoFloat("球面四叉树细分精细度", "球面四叉树动态细分精细度倍率", ref _profile.RealPlanetLodDetail, d.RealPlanetLodDetail, 0.6f, 1.6f, "即时 0ms", ref live);
+            EcoFloat("稀疏云壳悬浮高度(m)", "稀疏飘浮云壳悬浮于海平面上方高度(米)", ref _profile.RealPlanetCloudAltitudeM, d.RealPlanetCloudAltitudeM, 80f, 420f, "即时 0ms", ref live);
+        }
+
         private void DrawGroup11_SparseCloudLayer(ref bool live)
         {
             var d = TerrainTuningFactoryDefaults.Ecology;
@@ -1027,7 +1041,7 @@ namespace BinGames.TerrainVisual.Editor
             if (l1Idx == 2)
             {
                 int sum = 0;
-                for (int i = 11; i <= 13; i++) sum += CountGroupModified(i);
+                for (int i = 11; i <= 14; i++) sum += CountGroupModified(i);
                 return sum;
             }
             int extSum = 0;
@@ -1302,6 +1316,12 @@ namespace BinGames.TerrainVisual.Editor
                     if (M(_profile.OrbitalAtmoFresnelPower, d.OrbitalAtmoFresnelPower)) n++;
                     if (M(_profile.OrbitalLandSaturation, d.OrbitalLandSaturation)) n++;
                     return n;
+                case 14:
+                    if (_profile == null) return 0;
+                    if (M(_profile.RealPlanetRadiusM, d.RealPlanetRadiusM)) n++;
+                    if (M(_profile.RealPlanetLodDetail, d.RealPlanetLodDetail)) n++;
+                    if (M(_profile.RealPlanetCloudAltitudeM, d.RealPlanetCloudAltitudeM)) n++;
+                    return n;
                 default:
                     return 0;
             }
@@ -1530,6 +1550,11 @@ namespace BinGames.TerrainVisual.Editor
                     _profile.OrbitalAtmoThickness = d.OrbitalAtmoThickness;
                     _profile.OrbitalAtmoFresnelPower = d.OrbitalAtmoFresnelPower;
                     _profile.OrbitalLandSaturation = d.OrbitalLandSaturation;
+                    break;
+                case 14:
+                    _profile.RealPlanetRadiusM = d.RealPlanetRadiusM;
+                    _profile.RealPlanetLodDetail = d.RealPlanetLodDetail;
+                    _profile.RealPlanetCloudAltitudeM = d.RealPlanetCloudAltitudeM;
                     break;
             }
 

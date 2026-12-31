@@ -221,6 +221,11 @@ namespace BinGames.Sim.TerrainEcologyKit
         public float OrbitalAtmoFresnelPower;    // #152 default 3.6
         public float OrbitalLandSaturation;      // #153 default 1.12
 
+        // ── 组 15：真 3D 球面星球核心参数（3 项，末尾追加保旧布局） ──
+        public float RealPlanetRadiusM;          // #154 default 1200.0 [600.0, 3000.0]
+        public float RealPlanetLodDetail;        // #155 default 1.0    [0.6, 1.6]
+        public float RealPlanetCloudAltitudeM;   // #156 default 190.0  [80.0, 420.0]
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public float2 GetPrevailingWindDir()
         {
@@ -419,6 +424,11 @@ namespace BinGames.Sim.TerrainEcologyKit
                 OrbitalAtmoThickness = 0.068f,
                 OrbitalAtmoFresnelPower = 3.6f,
                 OrbitalLandSaturation = 1.12f,
+
+                // 组 15：真 3D 球面星球核心参数
+                RealPlanetRadiusM = 1200f,
+                RealPlanetLodDetail = 1.0f,
+                RealPlanetCloudAltitudeM = 190f,
             };
         }
 
@@ -851,6 +861,10 @@ namespace BinGames.Sim.TerrainEcologyKit
             p.OrbitalAtmoThickness = SafePosClamp(p.OrbitalAtmoThickness, 0.068f, 0.015f, 0.16f);
             p.OrbitalAtmoFresnelPower = SafePosClamp(p.OrbitalAtmoFresnelPower, 3.6f, 1.2f, 7.0f);
             p.OrbitalLandSaturation = SafePosClamp(p.OrbitalLandSaturation, 1.12f, 0.4f, 1.8f);
+
+            p.RealPlanetRadiusM = SafePosClamp(p.RealPlanetRadiusM, 1200f, 600f, 3000f);
+            p.RealPlanetLodDetail = SafePosClamp(p.RealPlanetLodDetail, 1.0f, 0.6f, 1.6f);
+            p.RealPlanetCloudAltitudeM = SafePosClamp(p.RealPlanetCloudAltitudeM, 190f, 80f, 420f);
             return p;
         }
 
@@ -875,12 +889,12 @@ namespace BinGames.Sim.TerrainEcologyKit
     /// </summary>
     public static class TerrainEcologySharedParams
     {
-        // 结构体从 100 字段扩充至 153 字段（末尾追加草地距离缩放、全元素缓动、曲率、云层与星球参数），升级 Key 类型避免热重载时撞上旧尺寸 SharedStatic 槽位。
-        private sealed class ParamsKeyV5_153 { }
+        // 结构体从 153 字段扩充至 156 字段（末尾追加真 3D 星球半径、四叉树精细度与云壳高度），升级 Key 类型避免热重载时撞上旧尺寸 SharedStatic 槽位。
+        private sealed class ParamsKeyV6_156 { }
         private sealed class VersionKey { }
 
         private static readonly SharedStatic<TerrainEcologyParamsBlittable> CurrentStorage =
-            SharedStatic<TerrainEcologyParamsBlittable>.GetOrCreate<ParamsKeyV5_153>();
+            SharedStatic<TerrainEcologyParamsBlittable>.GetOrCreate<ParamsKeyV6_156>();
 
         private static readonly SharedStatic<int> VersionStorage =
             SharedStatic<int>.GetOrCreate<VersionKey>();

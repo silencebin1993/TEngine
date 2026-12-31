@@ -4,7 +4,7 @@ using UnityEngine;
 namespace BinGames.TerrainVisual.Editor
 {
     /// <summary>
-    /// 生态与无缝星球参数只读出厂快照（153 项全字段）。
+    /// 生态与无缝星球参数只读出厂快照（156 项全字段）。
     /// </summary>
     public struct TerrainEcologyProfileSnapshot
     {
@@ -195,6 +195,11 @@ namespace BinGames.TerrainVisual.Editor
         public float OrbitalAtmoThickness;
         public float OrbitalAtmoFresnelPower;
         public float OrbitalLandSaturation;
+
+        // 17. 真 3D 星球核心尺寸与细分（3项）
+        public float RealPlanetRadiusM;
+        public float RealPlanetLodDetail;
+        public float RealPlanetCloudAltitudeM;
     }
 
     /// <summary>
@@ -460,6 +465,11 @@ namespace BinGames.TerrainVisual.Editor
                 OrbitalAtmoThickness = s.OrbitalAtmoThickness,
                 OrbitalAtmoFresnelPower = s.OrbitalAtmoFresnelPower,
                 OrbitalLandSaturation = s.OrbitalLandSaturation,
+
+                // 17. 真 3D 星球核心尺寸与细分
+                RealPlanetRadiusM = s.RealPlanetRadiusM,
+                RealPlanetLodDetail = s.RealPlanetLodDetail,
+                RealPlanetCloudAltitudeM = s.RealPlanetCloudAltitudeM,
             };
         }
 
@@ -702,6 +712,10 @@ namespace BinGames.TerrainVisual.Editor
             profile.OrbitalAtmoThickness = d.OrbitalAtmoThickness;
             profile.OrbitalAtmoFresnelPower = d.OrbitalAtmoFresnelPower;
             profile.OrbitalLandSaturation = d.OrbitalLandSaturation;
+
+            profile.RealPlanetRadiusM = d.RealPlanetRadiusM;
+            profile.RealPlanetLodDetail = d.RealPlanetLodDetail;
+            profile.RealPlanetCloudAltitudeM = d.RealPlanetCloudAltitudeM;
         }
 
         public static void ApplyFactoryTo(TerrainWaterProfile water)

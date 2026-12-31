@@ -230,10 +230,17 @@ namespace GameLogic.Terrain
         private bool _lastWhiteTide;
         private readonly List<MeshRenderer> _rendererScanScratch = new List<MeshRenderer>(160);
         private readonly List<MeshRenderer> _suspendedRenderers = new List<MeshRenderer>(160);
+        private readonly List<MeshRenderer> _flatMeshHiddenRenderers = new List<MeshRenderer>(160);
+        private readonly byte[] _patchSphereScratch = new byte[640 * 32];
         private Vector3 _lastParentPos;
         private bool _hasParentPos;
         private bool _groundWorldVisible = true;
         private bool _groundRenderingSuspended;
+        private bool _terrainMeshHiddenForRealSphere;
+        private bool _sphereProjectionEnabled;
+        private float _sphereRadiusM = PlanetSphereMath.DefaultRadiusM;
+        private float _sphereCoreX;
+        private float _sphereCoreZ;
         private int _disposedCount;
         private bool _disposed;
 
@@ -266,7 +273,73 @@ namespace GameLogic.Terrain
         public void SetFarRingStrategicMapHidden(bool strategicMapOpen)
         {
             _farRingStrategicHidden = strategicMapOpen;
-            _farRingRenderer?.SetVisible(_groundWorldVisible && !_groundRenderingSuspended && !strategicMapOpen);
+            _farRingRenderer?.SetVisible(_groundWorldVisible && !_groundRenderingSuspended && !_terrainMeshHiddenForRealSphere && !strategicMapOpen);
+        }
+
+        /// <summary>
+        /// 真 3D 球面星球模式下仅隐藏平面 Chunk 地面/水体 MeshRenderer 与 FarRing，
+        /// 保持 34 槽间接桶（废墟/桥梁/岩石/陡坎/线件）及水生流式器正常运行与提交。
+        /// </summary>
+        public void SetTerrainMeshHiddenForRealSphere(bool hidden)
+        {
+            if (_disposed || _terrainMeshHiddenForRealSphere == hidden) return;
+            _terrainMeshHiddenForRealSphere = hidden;
+
+            if (hidden)
+            {
+                _flatMeshHiddenRenderers.Clear();
+                if (_parentTransform != null)
+                {
+                    _rendererScanScratch.Clear();
+                    _parentTransform.GetComponentsInChildren(includeInactive: true, _rendererScanScratch);
+                    for (int i = 0; i < _rendererScanScratch.Count; i++)
+                    {
+                        MeshRenderer mr = _rendererScanScratch[i];
+                        if (mr != null && mr.enabled)
+                        {
+                            mr.enabled = false;
+                            _flatMeshHiddenRenderers.Add(mr);
+                        }
+                    }
+                    _rendererScanScratch.Clear();
+                }
+                _farRingRenderer?.SetVisible(false);
+            }
+            else
+            {
+                if (!_groundRenderingSuspended)
+                {
+                    for (int i = 0; i < _flatMeshHiddenRenderers.Count; i++)
+                    {
+                        MeshRenderer mr = _flatMeshHiddenRenderers[i];
+                        if (mr != null) mr.enabled = true;
+                    }
+                }
+                _flatMeshHiddenRenderers.Clear();
+                _farRingRenderer?.SetVisible(_groundWorldVisible && !_groundRenderingSuspended && !_farRingStrategicHidden);
+            }
+        }
+
+        /// <summary>
+        /// 启用/关闭真 3D 球面投影模式（透传至水生流式器与全部 34 槽间接道具上传；默认关闭，平面模式逐比特不变）。
+        /// </summary>
+        public void SetSphereProjection(bool enabled, float radiusM, float coreX = 0f, float coreZ = 0f)
+        {
+            float clampedR = PlanetSphereMath.ClampRadius(radiusM);
+            bool changed = _sphereProjectionEnabled != enabled ||
+                           Mathf.Abs(_sphereRadiusM - clampedR) > 0.01f ||
+                           Mathf.Abs(_sphereCoreX - coreX) > 0.01f ||
+                           Mathf.Abs(_sphereCoreZ - coreZ) > 0.01f;
+            _sphereProjectionEnabled = enabled;
+            _sphereRadiusM = clampedR;
+            _sphereCoreX = coreX;
+            _sphereCoreZ = coreZ;
+            _aquaticStreamer?.SetSphereProjection(enabled, clampedR, coreX, coreZ);
+            if (changed)
+            {
+                _dirtyBucketMask = AllBucketsMask;
+                _hasWindowLandmarkSig = false;
+            }
         }
 
         /// <summary>
@@ -301,16 +374,19 @@ namespace GameLogic.Terrain
             }
             else
             {
-                for (int i = 0; i < _suspendedRenderers.Count; i++)
+                if (!_terrainMeshHiddenForRealSphere)
                 {
-                    MeshRenderer mr = _suspendedRenderers[i];
-                    if (mr != null)
+                    for (int i = 0; i < _suspendedRenderers.Count; i++)
                     {
-                        mr.enabled = true;
+                        MeshRenderer mr = _suspendedRenderers[i];
+                        if (mr != null)
+                        {
+                            mr.enabled = true;
+                        }
                     }
                 }
                 _suspendedRenderers.Clear();
-                _farRingRenderer?.SetVisible(_groundWorldVisible && !_farRingStrategicHidden);
+                _farRingRenderer?.SetVisible(_groundWorldVisible && !_terrainMeshHiddenForRealSphere && !_farRingStrategicHidden);
             }
 
             if (_ambientWindFx != null)
@@ -328,7 +404,7 @@ namespace GameLogic.Terrain
             {
                 _parentTransform.gameObject.SetActive(visible);
             }
-            _farRingRenderer?.SetVisible(visible && !_groundRenderingSuspended && !_farRingStrategicHidden);
+            _farRingRenderer?.SetVisible(visible && !_groundRenderingSuspended && !_terrainMeshHiddenForRealSphere && !_farRingStrategicHidden);
             if (_ambientWindFxGo != null && _ambientWindFxGo.activeSelf != visible)
             {
                 _ambientWindFxGo.SetActive(visible);
@@ -479,6 +555,10 @@ namespace GameLogic.Terrain
             if (artPack != null || ecoPack != null)
             {
                 _aquaticStreamer = new TerrainV6AquaticStreamer(_context, artPack, ecoPack, _renderer.OriginOffset);
+                if (_sphereProjectionEnabled)
+                {
+                    _aquaticStreamer.SetSphereProjection(true, _sphereRadiusM, _sphereCoreX, _sphereCoreZ);
+                }
             }
 
             if (_ambientWindFxGo == null)
@@ -524,7 +604,7 @@ namespace GameLogic.Terrain
         {
             if (_farRingRenderer == null || _context?.Source?.Plan == null) return;
             bool zoomHide = TerrainV6ZoomLodBus.Current.IsValid && TerrainV6ZoomLodBus.Current.HideFarRing;
-            bool strategicHidden = _farRingStrategicHidden || !_groundWorldVisible || zoomHide;
+            bool strategicHidden = _farRingStrategicHidden || !_groundWorldVisible || _terrainMeshHiddenForRealSphere || zoomHide;
             bool chunkMoved = _farRingState.UpdateWindowChunk(focusCx, focusCy, strategicHidden);
             _farRingRenderer.SetVisible(_farRingState.Visible);
             if (!_farRingState.Visible) return;
@@ -654,7 +734,7 @@ namespace GameLogic.Terrain
             int lod1Cheb = useZoomLod
                 ? (lod0Cheb <= 0 ? (keepCenterLod1 ? 3 : -1) : Mathf.Max(lod0Cheb + 2, 3))
                 : 5;
-            bool useFrustum = useZoomLod && zoomSnap.HasGroundFrustum;
+            bool useFrustum = !_sphereProjectionEnabled && useZoomLod && zoomSnap.HasGroundFrustum;
             bool fastZoom = useZoomLod && zoomSnap.IsFastZooming;
 
             _pendingBuild.Clear();
@@ -783,7 +863,9 @@ namespace GameLogic.Terrain
                     int count = _propAccumulator.CopyPackedBytes(_propPackedBuffer);
                     if (count > 0)
                     {
-                        _renderer.UploadIndirectInstances(_propPackedBuffer, count, blob.Meshes[0], blob.Material, new Bounds(focusWorldPos, new Vector3(1024f, 64f, 1024f)));
+                        ProjectPacked32BInPlace(_propPackedBuffer, count);
+                        Bounds propBounds = ComputeBucketDrawBounds(focusWorldPos, 512f, 64f);
+                        _renderer.UploadIndirectInstances(_propPackedBuffer, count, blob.Meshes[0], blob.Material, propBounds);
                     }
                 }
                 _renderer.SubmitIndirectDraws();
@@ -822,6 +904,7 @@ namespace GameLogic.Terrain
             bool hasWater = TerrainV6MeshBuilder.BuildChunkWaterMesh(_mergedTerrain34, _mergedSemantic34, (TerrainV6LodLevel)cc.Lod, wMesh);
             _renderer.SetSlotWaterVisible(slot, hasWater);
             _renderer.SetSlotGroundShadowCasting(slot, cc.Lod != (byte)TerrainV6LodLevel.Lod2_Coarse8 && ChunkHasCliffOrCover(chunkData.Terrain));
+            ApplyFlatMeshVisibilityForSlot(slot);
             if (hasFormalBuckets)
             {
                 RebuildChunkDetailCache(key, cc.X, cc.Y, (TerrainV6LodLevel)cc.Lod, slot.ControlSlice, chunkData.Hazard);
@@ -945,7 +1028,7 @@ namespace GameLogic.Terrain
             int lod1Cheb = useZoomLod
                 ? (lod0Cheb <= 0 ? (keepCenterLod1 ? 3 : -1) : Mathf.Max(lod0Cheb + 2, 3))
                 : 5;
-            bool useFrustum = useZoomLod && zoomSnap.HasGroundFrustum;
+            bool useFrustum = !_sphereProjectionEnabled && useZoomLod && zoomSnap.HasGroundFrustum;
             bool fastZoom = useZoomLod && zoomSnap.IsFastZooming;
 
             _pendingBuild.Clear();
@@ -1190,6 +1273,7 @@ namespace GameLogic.Terrain
 
                 _renderer.SetSlotWaterVisible(slot, hasWater);
                 _renderer.SetSlotGroundShadowCasting(slot, bs.GroundShadowCast);
+                ApplyFlatMeshVisibilityForSlot(slot);
 
                 if (cache != null)
                 {
@@ -1219,6 +1303,7 @@ namespace GameLogic.Terrain
             bool hasWater = TerrainV6MeshBuilder.BuildChunkWaterMesh(_mergedTerrain34, _mergedSemantic34, (TerrainV6LodLevel)cc.Lod, wMesh);
             _renderer.SetSlotWaterVisible(slot, hasWater);
             _renderer.SetSlotGroundShadowCasting(slot, cc.Lod != (byte)TerrainV6LodLevel.Lod2_Coarse8 && ChunkHasCliffOrCover(_mergedTerrain));
+            ApplyFlatMeshVisibilityForSlot(slot);
             if (hasFormalBuckets)
             {
                 RebuildChunkDetailCache(key, cc.X, cc.Y, (TerrainV6LodLevel)cc.Lod, slot.ControlSlice, logicChunk != null ? logicChunk.Pollution : baseData.Hazard);
@@ -2166,7 +2251,7 @@ namespace GameLogic.Terrain
             }
 
             Vector3 viewFocus = focusWorldPos + _renderer.ViewOriginOffset;
-            Bounds drawBounds = new Bounds(viewFocus, new Vector3((radius * 2 + 4) * 32f, 96f, (radius * 2 + 4) * 32f));
+            Bounds drawBounds = ComputeBucketDrawBounds(viewFocus, (radius + 2) * 32f, 96f);
             ulong mask = _dirtyBucketMask;
             if (mask == 0UL && _pendingPatches.Count == 0)
             {
@@ -2209,7 +2294,14 @@ namespace GameLogic.Terrain
 
                     if (patch.ByteCount > 0 && patch.SrcBytes != null)
                     {
-                        _renderer.UploadBucketSubRange(bucketIdx, patch.SrcBytes, 0, patch.DstOffsetInst * 32, patch.ByteCount, arena.HighWater, mesh, mat, drawBounds, shMode, recvSh, updateArgs: false);
+                        byte[] srcBytes = patch.SrcBytes;
+                        if (_sphereProjectionEnabled && patch.ByteCount <= _patchSphereScratch.Length)
+                        {
+                            Buffer.BlockCopy(patch.SrcBytes, 0, _patchSphereScratch, 0, patch.ByteCount);
+                            ProjectPacked32BInPlace(_patchSphereScratch, patch.ByteCount / 32);
+                            srcBytes = _patchSphereScratch;
+                        }
+                        _renderer.UploadBucketSubRange(bucketIdx, srcBytes, 0, patch.DstOffsetInst * 32, patch.ByteCount, arena.HighWater, mesh, mat, drawBounds, shMode, recvSh, updateArgs: false);
                         argsDirtyMask |= (1UL << bucketIdx);
                     }
                     if (patch.ZeroTailByteCount > 0)
@@ -2249,7 +2341,10 @@ namespace GameLogic.Terrain
                 int written = PackChunkBucket(bucketIdx, reassignArena: true);
                 _bucketLastCounts[bucketIdx] = written;
                 if (written > 0)
+                {
+                    ProjectPacked32BInPlace(_bucketUploadScratch, written);
                     _renderer.UploadBucketInstances(bucketIdx, _bucketUploadScratch, written, mesh, mat, drawBounds, shMode, recvSh);
+                }
                 else
                     _renderer.ClearBucket(bucketIdx);
             }
@@ -2295,7 +2390,10 @@ namespace GameLogic.Terrain
                             }
                             _bucketLastCounts[bucketIdx] = written;
                             if (written > 0)
+                            {
+                                ProjectPacked32BInPlace(_bucketUploadScratch, written);
                                 _renderer.UploadBucketInstances(bucketIdx, _bucketUploadScratch, written, ruinMesh, ruinMat, drawBounds, ShadowCastingMode.On, true);
+                            }
                             else
                                 _renderer.ClearBucket(bucketIdx);
                         }
@@ -2387,14 +2485,84 @@ namespace GameLogic.Terrain
             }
             _bucketLastCounts[bucketIdx] = written;
             if (written > 0)
+            {
+                ProjectPacked32BInPlace(_bucketUploadScratch, written);
                 _renderer.UploadBucketInstances(bucketIdx, _bucketUploadScratch, written, hMesh, hMat, drawBounds, shadowMode, true);
+            }
             else
                 _renderer.ClearBucket(bucketIdx);
         }
 
+        private Bounds ComputeBucketDrawBounds(Vector3 viewFocus, float halfExtentXZ, float heightY)
+        {
+            if (!_sphereProjectionEnabled)
+            {
+                return new Bounds(viewFocus, new Vector3(halfExtentXZ * 2f, heightY, halfExtentXZ * 2f));
+            }
+            Vector3 off = _renderer != null ? _renderer.ViewOriginOffset : Vector3.zero;
+            float3 sPos = PlanetSphereMath.FlatToSpherePos(viewFocus.x - off.x, viewFocus.y - off.y, viewFocus.z - off.z, _sphereCoreX, _sphereCoreZ, _sphereRadiusM);
+            float extent = Mathf.Max(halfExtentXZ * 2f + 192f, 384f);
+            return new Bounds(new Vector3(sPos.x + off.x, sPos.y + off.y, sPos.z + off.z), new Vector3(extent, extent, extent));
+        }
+
+        private void ApplyFlatMeshVisibilityForSlot(TerrainV6ChunkRenderer.RenderSlot slot)
+        {
+            if (slot == null || (!_terrainMeshHiddenForRealSphere && !_groundRenderingSuspended)) return;
+            if (slot.GroundRenderer != null && slot.GroundRenderer.enabled)
+            {
+                slot.GroundRenderer.enabled = false;
+            }
+            if (slot.WaterRenderer != null && slot.WaterRenderer.enabled)
+            {
+                slot.WaterRenderer.enabled = false;
+            }
+        }
+
+        private void ProjectPacked32BInPlace(byte[] buf, int count)
+        {
+            if (!_sphereProjectionEnabled || buf == null || count <= 0) return;
+            Vector3 off = _renderer != null ? _renderer.OriginOffset : Vector3.zero;
+            var offF = new float3(off.x, off.y, off.z);
+            for (int i = 0; i < count; i++)
+            {
+                int o = i * 32;
+                if (o + 16 > buf.Length) break;
+                var src = new TerrainPropInstance
+                {
+                    PositionWS = new float3(
+                        BitConverter.ToSingle(buf, o),
+                        BitConverter.ToSingle(buf, o + 4),
+                        BitConverter.ToSingle(buf, o + 8)),
+                    RotQuatPacked = BitConverter.ToUInt32(buf, o + 12),
+                };
+                TerrainPropInstance dst = PlanetSphereMath.ProjectPropInstanceToSphere(in src, _sphereCoreX, _sphereCoreZ, _sphereRadiusM, offF);
+                WriteFloatLE(buf, o, dst.PositionWS.x);
+                WriteFloatLE(buf, o + 4, dst.PositionWS.y);
+                WriteFloatLE(buf, o + 8, dst.PositionWS.z);
+                WriteUIntLE(buf, o + 12, dst.RotQuatPacked);
+            }
+        }
+
+        private static void WriteFloatLE(byte[] buf, int offset, float v)
+        {
+            int bits = BitConverter.SingleToInt32Bits(v);
+            buf[offset] = (byte)bits;
+            buf[offset + 1] = (byte)(bits >> 8);
+            buf[offset + 2] = (byte)(bits >> 16);
+            buf[offset + 3] = (byte)(bits >> 24);
+        }
+
+        private static void WriteUIntLE(byte[] buf, int offset, uint v)
+        {
+            buf[offset] = (byte)v;
+            buf[offset + 1] = (byte)(v >> 8);
+            buf[offset + 2] = (byte)(v >> 16);
+            buf[offset + 3] = (byte)(v >> 24);
+        }
+
         private void AppendHeroPierColliders(in PlannedLandmarkSlot lm)
         {
-            if (_activePropCircles.Count >= 480) return;
+            if (_activePropCircles.Count >= 1024) return;
             float yawDeg = Mathf.Abs(lm.YawDegrees) > 1e-4f ? lm.YawDegrees : (lm.Rotation90 & 3) * 90f;
             float rad = yawDeg * Mathf.Deg2Rad;
             float cos = Mathf.Cos(rad);
@@ -2404,7 +2572,7 @@ namespace GameLogic.Terrain
 
             void AddLocal(float lx, float lz, float r)
             {
-                if (_activePropCircles.Count >= 480) return;
+                if (_activePropCircles.Count >= 1024) return;
                 float rx = lx * cos + lz * sin;
                 float rz = -lx * sin + lz * cos;
                 _activePropCircles.Add(new TerrainPropColliderCircle(ox + rx, oz + rz, r));
@@ -2422,6 +2590,13 @@ namespace GameLogic.Terrain
                 AddLocal(6.2f, -2.5f, 1.05f);
                 AddLocal(6.2f, 2.5f, 1.05f);
             }
+            else if (lm.Category == LandmarkCategoryV6.UrbanGantryCrane)
+            {
+                AddLocal(-5.5f, -3.5f, 0.9f);
+                AddLocal(-5.5f, 3.5f, 0.9f);
+                AddLocal(5.5f, -3.5f, 0.9f);
+                AddLocal(5.5f, 3.5f, 0.9f);
+            }
             else if (lm.Category == LandmarkCategoryV6.UrbanPipeBridge)
             {
                 AddLocal(-6.8f, 0f, 0.9f);
@@ -2431,13 +2606,13 @@ namespace GameLogic.Terrain
 
         private void AppendRotatedLandmarkCircles(in PlannedLandmarkSlot lm, Vector3[] localCircles)
         {
-            if (localCircles == null || localCircles.Length == 0 || _activePropCircles.Count >= 480) return;
+            if (localCircles == null || localCircles.Length == 0 || _activePropCircles.Count >= 1024) return;
             // 与 TerrainV6DetailBatchEmitter.WriteLandmarkInstance 的 quaternion.RotateY(YawDegrees) 严格同步任意角度旋转
             float yawDeg = Mathf.Abs(lm.YawDegrees) > 1e-4f ? lm.YawDegrees : (lm.Rotation90 & 3) * 90f;
             float rad = yawDeg * Mathf.Deg2Rad;
             float cos = Mathf.Cos(rad);
             float sin = Mathf.Sin(rad);
-            for (int c = 0; c < localCircles.Length && _activePropCircles.Count < 480; c++)
+            for (int c = 0; c < localCircles.Length && _activePropCircles.Count < 1024; c++)
             {
                 Vector3 lc = localCircles[c];
                 float dx = lc.x;
@@ -2605,6 +2780,7 @@ namespace GameLogic.Terrain
             _loadedStamps.Clear();
             _rendererScanScratch.Clear();
             _suspendedRenderers.Clear();
+            _flatMeshHiddenRenderers.Clear();
             ReleaseAllDetailCaches();
             _detailEmitter.Dispose();
             _propAccumulator.Dispose();

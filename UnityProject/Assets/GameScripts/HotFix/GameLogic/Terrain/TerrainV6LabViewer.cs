@@ -11,9 +11,8 @@ namespace GameLogic.Terrain
 {
     /// <summary>
     /// 地球新地形自由飞图验收场漫游组件（仅挂载于 TerrainLab.unity 开发验收场景）。
-    /// 支持无战争迷雾自由飞行、切换种子、一键瞬移 7 大地貌机位（原野 / 荒漠废墟镇 / 丛林废墟镇 /
-    /// 自然湖泊与弯道 / 高山与大悬崖 / 广袤大草原 / 蔚蓝海湾与沙滩）、切换昼夜时刻、对比正式高清贴图与白盒、
-    /// 以及开关低空风沙和贴合连续起伏地表的起点基地发光参照建筑。
+    /// 已升级为真 3D 球面动态细分星球（默认半径 1200m 可实时调整）：从 10m 贴地草木到 3500m 太空全貌 100% 同体对齐，
+    /// 支持无战争迷雾贴地/环绕飞行、拨地球仪 360° 公转、单击任意大洲弧线俯冲落地、8 大地貌机位、昼夜与白盒对比。
     /// </summary>
     public sealed class TerrainV6LabViewer : MonoBehaviour
     {
@@ -46,26 +45,35 @@ namespace GameLogic.Terrain
         private PlanetRuntimeContext _context;
         private TerrainV6WorldPresenter _presenter;
         private TerrainV6ZoomLodController _zoomLod;
-        private PlanetCloudVeilTransition _cloudVeil;
-        private PlanetOrbitalGlobeRenderer _orbitalGlobe;
+        private PlanetSphereQuadtreeTerrain _sphereTerrain;
+        private PlanetRealSphereAtmoCloudRig _atmoCloudRig;
         private TerrainV6CameraGrassStreamer _grassStreamer;
         private TerrainV6EcoPropStreamer _ecoPropStreamer;
         private TerrainV6AmbientDust _ambientDust;
+        private float _activePlanetRadiusM = PlanetSphereMath.DefaultRadiusM;
+        private float _activeLodDetail = 1.0f;
+        private float _activeCloudAltitudeM = 190f;
+        private float _pendingRadiusM = -1f;
+        private float _radiusDebounceTimer;
         private bool _orbitDragActive;
         private Vector3 _orbitMouseDownPos;
         private Vector3 _orbitLastMousePos;
         private bool _orbitDiveActive;
         private float _orbitDiveElapsed;
         private float _orbitDiveDuration = 1.6f;
-        private Vector3 _orbitDiveStartPos;
-        private Vector3 _orbitDiveEndPos;
-        private Vector3 _orbitDiveTargetFocus;
-        private Quaternion _orbitDiveStartRot = Quaternion.identity;
-        private Quaternion _orbitDiveEndRot = Quaternion.identity;
+        private Vector3 _orbitDiveStartDir = Vector3.up;
+        private Vector3 _orbitDiveEndDir = Vector3.up;
+        private float _orbitDiveStartAgl = 3400f;
+        private float _orbitDiveEndAgl = 45f;
+        private Vector3 _camSphereUp = Vector3.up;
+        private Vector3 _camLocalForward = new Vector3(0.70710677f, 0f, 0.70710677f);
+        private float _camPitchDeg = 55f;
+        private float _camAgl = 45f;
         private bool _hasSavedCamOrbitDefaults;
         private CameraClearFlags _origCamClearFlags = CameraClearFlags.Skybox;
         private Color _origCamBgColor;
         private float _origCamFarClip = 1250f;
+        private float _origCamNearClip = 0.5f;
         private bool _hasSavedFogBaseline;
         private bool _savedFogEnabled;
         private float _savedFogDensity;
@@ -73,6 +81,11 @@ namespace GameLogic.Terrain
         private float _savedFogEnd;
         private Color _savedFogColor;
         private static readonly Color SpaceBgColor = new Color(0.012f, 0.020f, 0.045f, 1f);
+        private const float OrbitModeMinAglM = 650f;
+        private const float MaxSphereCamAglM = 4200f;
+        private const float MinSphereCamAglM = 3f;
+        private const float PresenterMaxAglM = 420f;
+        private const float PresenterMaxArcM = 1220f;
         private GameObject _runtimeRoot;
         private GameObject _terrainRoot;
         private GameObject _baseAnchorRoot;
@@ -107,8 +120,6 @@ namespace GameLogic.Terrain
         private Vector3 _oceanBayCamOffset = new Vector3(-30f, 22f, -26f);
         private Vector3 _currentFocusPos = Vector3.zero;
 
-        private float _yaw;
-        private float _pitch;
         private float _smoothedFrame = 1f / 60f;
         private int _lastViewRadius = -1;
         private bool _atmosphereDirty = true;
@@ -127,6 +138,7 @@ namespace GameLogic.Terrain
         private string _cachedTerrainLine = string.Empty;
         private string _cachedChunkLine = string.Empty;
         private string _cachedDecalLine = string.Empty;
+        private string _cachedSphereLine = string.Empty;
 
         private Font _font;
         private Texture2D _panelBgTex;
@@ -136,6 +148,11 @@ namespace GameLogic.Terrain
         private GUIStyle _buttonStyle;
         private GUIStyle _toggleStyle;
 
+        public bool HasFakeOrbitalGlobe => false;
+        public int ActiveQuadtreeLeafCount => _sphereTerrain != null ? _sphereTerrain.ActiveLeafCount : 0;
+        public int ActiveWaterLeafCount => _sphereTerrain != null ? _sphereTerrain.ActiveWaterLeafCount : 0;
+        public int MaxActiveQuadtreeLod => _sphereTerrain != null ? _sphereTerrain.MaxActiveLod : 0;
+        public float RealPlanetRadiusM => _activePlanetRadiusM;
         public int ActiveChunkCount => _presenter != null ? _presenter.ActiveChunkCount : 0;
         public int ActiveBucketCount => _presenter != null ? _presenter.Renderer.ActiveBucketCount : 0;
         public int TrimCount => _presenter != null ? _presenter.LastTrimInstanceCount : 0;
@@ -277,7 +294,7 @@ namespace GameLogic.Terrain
         }
 
         /// <summary>
-        /// 切换 8 大镜头预设：
+        /// 切换 8 大镜头预设（全部投影至真 3D 球面精确坐标）：
         /// 0=开局原野 (55°)，1=荒漠废墟镇，2=丛林废墟镇，3=自然湖泊与弯道，
         /// 4=阿尔卑斯雪峰全景，5=河谷三段式全景，6=蔚蓝海湾与沙滩，7=河岸冲蚀内凹特写 (55°)。
         /// </summary>
@@ -285,10 +302,8 @@ namespace GameLogic.Terrain
         {
             _orbitDiveActive = false;
             _orbitDragActive = false;
-            _cloudVeil?.ResetToGround();
-            _orbitalGlobe?.ResetOrbitRotation();
-            _orbitalGlobe?.SetVisible(false);
             _presenter?.SetGroundRenderingSuspended(false);
+            _presenter?.SetTerrainMeshHiddenForRealSphere(true);
             RestoreCamOrbitDefaults();
 
             Vector3 lookAt;
@@ -333,7 +348,6 @@ namespace GameLogic.Terrain
                 default:
                     float h0 = SampleGroundHeight(0f, 0f);
                     lookAt = new Vector3(0f, h0, 0f);
-                    // 55° 俯视角开局草原机位（无测试白盒遮挡）
                     camOffset = new Vector3(-22.5f, 45.4f, -22.5f);
                     break;
             }
@@ -343,65 +357,234 @@ namespace GameLogic.Terrain
                 ? Mathf.Max(lookAt.y, groundAtLook)
                 : Mathf.Max(groundAtLook, TerrainV6Const.DefaultWaterLevelY);
 
-            Vector3 camPos = lookAt + camOffset;
-            float camGround = SampleGroundHeight(camPos.x, camPos.z);
-            camPos.y = Mathf.Max(camPos.y, Mathf.Max(camGround, TerrainV6Const.DefaultWaterLevelY) + 8f);
+            Vector3 flatCamPos = lookAt + camOffset;
+            float camGround = SampleGroundHeight(flatCamPos.x, flatCamPos.z);
+            flatCamPos.y = Mathf.Max(flatCamPos.y, Mathf.Max(camGround, TerrainV6Const.DefaultWaterLevelY) + 8f);
 
             _currentFocusPos = lookAt;
-            transform.position = camPos;
-            transform.LookAt(lookAt);
-            Vector3 euler = transform.eulerAngles;
-            _pitch = NormalizePitch(euler.x);
-            _yaw = euler.y;
 
-            if (_presenter != null)
-            {
-                _zoomLod ??= new TerrainV6ZoomLodController();
-                TerrainV6ZoomLodSnapshot snap = _zoomLod.UpdateForCamera(
-                    _cam,
-                    _currentFocusPos,
-                    _currentFocusPos.y,
-                    0.016f,
-                    Vector3.zero,
-                    isTeleport: true,
-                    applyCameraOverrides: false);
-                _presenter.SyncWindow(_currentFocusPos, ViewRadiusChunks, _timeOfDay01, 0.016f, buildAllImmediate: true, SunLight);
-                _presenter.UpdateAquaticForCamera(_cam, _currentFocusPos, buildAllImmediate: true, submitImmediate: true, layer: 0);
-                _ecoPropStreamer?.UpdateWindow(_cam, _currentFocusPos, ViewRadiusChunks, Vector3.zero, buildAllImmediate: true, submitImmediate: true);
-                _grassStreamer?.UpdateForCamera(_cam, _currentFocusPos, Vector3.zero, buildAllImmediate: true, submitImmediate: true);
-                ApplyAtmosphereToScene();
-                _zoomLod.ApplyCameraOverrides(_cam);
-                ApplyContinuousBackdropAndFx(snap, snap.IsValid ? snap.GroundToGlobeBlend01 : 0f);
-            }
+            Vector3 camSpherePos = FlatToSphereVec3(flatCamPos.x, flatCamPos.y, flatCamPos.z, out Vector3 camDir);
+            Vector3 lookSpherePos = FlatToSphereVec3(lookAt.x, lookAt.y, lookAt.z, out _);
+
+            _camSphereUp = camDir;
+            transform.position = camSpherePos;
+            Vector3 viewFwd = (lookSpherePos - camSpherePos);
+            if (viewFwd.sqrMagnitude < 1e-5f) viewFwd = -camDir;
+            viewFwd.Normalize();
+            Vector3 tangentFwd = Vector3.ProjectOnPlane(viewFwd, camDir);
+            if (tangentFwd.sqrMagnitude < 1e-5f) tangentFwd = ComputeFallbackTangent(camDir);
+            _camLocalForward = tangentFwd.normalized;
+            float sinPitch = Mathf.Clamp(-Vector3.Dot(viewFwd, camDir), -1f, 1f);
+            _camPitchDeg = Mathf.Clamp(Mathf.Asin(sinPitch) * Mathf.Rad2Deg, 8f, 90f);
+            ApplySphereCameraRotation();
+
+            float surfaceAtCam = SampleSphereSurfaceHeightAtDir(camDir, out _);
+            _camAgl = Mathf.Max(MinSphereCamAglM, Vector3.Distance(camSpherePos, SphereCenterWS) - (_activePlanetRadiusM + surfaceAtCam));
+
+            SyncFrameAfterPoseChange(buildAllImmediate: true, convergeSteps: 16);
+        }
+
+        /// <summary>兼容旧接口：转发至真 3D 球面垂直/高空定位探针。</summary>
+        public void SetCameraAltitudeInstantForProbe(float agl)
+        {
+            SetSphereCameraAltitudeForProbe(agl, _currentFocusPos.x, _currentFocusPos.z);
         }
 
         /// <summary>
-        /// 供自动化实测探针精确停靠指定高度（例如 350m 稀疏穿云过渡与 1500m 3D 星球轨道），
-        /// 同步更新连续曲率/星球融合与后台异步贴图就绪状态（零需额外 Update 帧）。
+        /// 自动化探针：将相机精确停靠在主大陆平面坐标 (worldX, worldZ) 对应的真 3D 球面法线上方 agl 米，
+        /// 垂直俯视该地标并立即收敛四叉树细分，确保 30m→3500m 连续拉升零偏移。
         /// </summary>
-        public void SetCameraAltitudeInstantForProbe(float agl)
+        public void SetSphereCameraAltitudeForProbe(float agl, float worldX, float worldZ)
         {
-            if (!_initialized || _presenter == null || _context == null || _cam == null) return;
+            if (!_initialized || _context == null || _cam == null) return;
             _orbitDiveActive = false;
             _orbitDragActive = false;
 
-            float targetAgl = Mathf.Clamp(agl, 4f, 2500f);
-            float groundY = SampleGroundHeight(_currentFocusPos.x, _currentFocusPos.z);
-            _currentFocusPos.y = Mathf.Max(groundY, TerrainV6Const.DefaultWaterLevelY);
+            float targetAgl = Mathf.Clamp(agl, MinSphereCamAglM, MaxSphereCamAglM);
+            float groundY = SampleGroundHeight(worldX, worldZ);
+            float refY = Mathf.Max(groundY, TerrainV6Const.DefaultWaterLevelY);
+            _currentFocusPos = new Vector3(worldX, refY, worldZ);
 
-            float pitchDeg = targetAgl >= 350f ? 88f : (targetAgl >= 100f ? 78f : 55f);
-            float rad = pitchDeg * Mathf.Deg2Rad;
-            float horizDist = targetAgl / Mathf.Max(0.05f, Mathf.Tan(rad));
-            Vector3 camPos = new Vector3(_currentFocusPos.x - horizDist * 0.7071f, _currentFocusPos.y + targetAgl, _currentFocusPos.z - horizDist * 0.7071f);
-            transform.position = camPos;
-            transform.LookAt(_currentFocusPos);
-            Vector3 euler = transform.eulerAngles;
-            _pitch = NormalizePitch(euler.x);
-            _yaw = euler.y;
+            Vector3 surfaceWS = FlatToSphereVec3(worldX, refY, worldZ, out Vector3 u);
+            _camSphereUp = u;
+            _camLocalForward = OrthonormalizeTangent(_camLocalForward, u);
+            _camPitchDeg = 90f;
+            _camAgl = targetAgl;
+            transform.position = surfaceWS + u * targetAgl;
+            ApplySphereCameraRotation();
 
-            EnsureOrbitalRig();
-            float dayFactor = GetDayFactor();
-            UpdateCameraFarClipForAltitude(targetAgl);
+            SyncFrameAfterPoseChange(buildAllImmediate: true, convergeSteps: 28);
+        }
+
+        /// <summary>自动化探针：驱动球面四叉树立即步进收敛指定轮数。</summary>
+        public void StepQuadtreeForProbe(int steps = 24)
+        {
+            if (_sphereTerrain == null || _cam == null) return;
+            _sphereTerrain.StepConvergenceForProbe(_cam, _activeLodDetail, Mathf.Max(1, steps));
+        }
+
+        /// <summary>自动化探针：将相机直接移动至星球任意单位方向 sphereDir 上方 agl 米（如背面新大陆）。</summary>
+        public void OrbitToDirectionForProbe(Vector3 sphereDir, float agl)
+        {
+            if (!_initialized || _context == null || _cam == null) return;
+            _orbitDiveActive = false;
+            _orbitDragActive = false;
+
+            Vector3 u = sphereDir.sqrMagnitude > 1e-6f ? sphereDir.normalized : Vector3.up;
+            float targetAgl = Mathf.Clamp(agl, MinSphereCamAglM, MaxSphereCamAglM);
+            float elev = SampleSphereSurfaceHeightAtDir(u, out Vector3 surfaceWS);
+            float baseRadius = _activePlanetRadiusM + Mathf.Max(elev, TerrainV6Const.DefaultWaterLevelY);
+
+            _camSphereUp = u;
+            _camLocalForward = OrthonormalizeTangent(ComputeFallbackTangent(u), u);
+            _camPitchDeg = 90f;
+            _camAgl = targetAgl;
+            transform.position = SphereCenterWS + u * (baseRadius + targetAgl);
+            ApplySphereCameraRotation();
+
+            PlanetSphereMath.SphereDirToFlat(ToFloat3(u), 0f, 0f, _activePlanetRadiusM, out float wx, out float wz, out _);
+            _currentFocusPos = new Vector3(wx, Mathf.Max(elev, TerrainV6Const.DefaultWaterLevelY), wz);
+
+            SyncFrameAfterPoseChange(buildAllImmediate: true, convergeSteps: 28);
+        }
+
+        /// <summary>自动化探针：将平面世界地标坐标经真 3D 球面映射后投射至相机视口 (u, v, depth)。</summary>
+        public Vector3 ProjectWorldLandmarkToViewport(float wx, float wz)
+        {
+            if (_cam == null) return Vector3.zero;
+            float gy = Mathf.Max(SampleGroundHeight(wx, wz), TerrainV6Const.DefaultWaterLevelY);
+            Vector3 spherePos = FlatToSphereVec3(wx, gy, wz, out _);
+            return _cam.WorldToViewportPoint(spherePos);
+        }
+
+        /// <summary>自动化探针：模拟拨地球仪屏幕空间左键拖拽（验证“指哪拉哪”方向）。</summary>
+        public void SimulateOrbitDragForProbe(Vector2 screenDeltaPx)
+        {
+            if (_cam == null) return;
+            ApplyOrbitDragDelta(screenDeltaPx, 0.18f);
+            UpdateSphereVisualsOnly(Time.unscaledDeltaTime);
+        }
+
+        private Vector3 SphereCenterWS => _sphereTerrain != null
+            ? _sphereTerrain.SphereCenterWS
+            : new Vector3(0f, -_activePlanetRadiusM, 0f);
+
+        private Vector3 FlatToSphereVec3(float wx, float y, float wz, out Vector3 sphereDir)
+        {
+            Unity.Mathematics.float3 p = PlanetSphereMath.FlatToSpherePos(
+                wx, y, wz, 0f, 0f, _activePlanetRadiusM, out Unity.Mathematics.float3 u);
+            sphereDir = new Vector3(u.x, u.y, u.z);
+            return new Vector3(p.x, p.y, p.z);
+        }
+
+        private static Unity.Mathematics.float3 ToFloat3(Vector3 v) => new Unity.Mathematics.float3(v.x, v.y, v.z);
+
+        private float SampleSphereSurfaceHeightAtDir(Vector3 u, out Vector3 surfaceWS)
+        {
+            if (_sphereTerrain != null && _sphereTerrain.SampleSurfaceAtDir(u, out float elev, out surfaceWS))
+            {
+                return elev;
+            }
+            surfaceWS = SphereCenterWS + u.normalized * _activePlanetRadiusM;
+            return 0f;
+        }
+
+        private static Vector3 ComputeFallbackTangent(Vector3 up)
+        {
+            Vector3 refAxis = Mathf.Abs(up.z) < 0.9f ? Vector3.forward : Vector3.right;
+            Vector3 t = Vector3.ProjectOnPlane(refAxis, up);
+            return t.sqrMagnitude > 1e-6f ? t.normalized : Vector3.forward;
+        }
+
+        private static Vector3 OrthonormalizeTangent(Vector3 forward, Vector3 up)
+        {
+            Vector3 t = Vector3.ProjectOnPlane(forward, up);
+            if (t.sqrMagnitude < 1e-6f) return ComputeFallbackTangent(up);
+            return t.normalized;
+        }
+
+        private void ApplySphereCameraRotation()
+        {
+            Vector3 up = _camSphereUp.sqrMagnitude > 1e-6f ? _camSphereUp.normalized : Vector3.up;
+            Vector3 fwd = OrthonormalizeTangent(_camLocalForward, up);
+            _camSphereUp = up;
+            _camLocalForward = fwd;
+
+            if (_camPitchDeg >= 89.5f)
+            {
+                transform.rotation = Quaternion.LookRotation(-up, fwd);
+                return;
+            }
+            Vector3 right = Vector3.Cross(up, fwd).normalized;
+            Vector3 viewFwd = (Quaternion.AngleAxis(_camPitchDeg, right) * fwd).normalized;
+            Vector3 viewUp = Vector3.Cross(viewFwd, right).normalized;
+            transform.rotation = Quaternion.LookRotation(viewFwd, viewUp);
+        }
+
+        private void ApplyOrbitDragDelta(Vector2 deltaPx, float sensitivity)
+        {
+            if (_cam == null || deltaPx.sqrMagnitude < 1e-6f) return;
+            Vector3 center = SphereCenterWS;
+            Vector3 rel = transform.position - center;
+            float dist = rel.magnitude;
+            if (dist < 1e-3f) return;
+
+            // 向右拖 -> 相机绕 cam.up 正向向左绕球 -> 星球表面在屏幕上向右转；
+            // 向上拖 -> 相机绕 cam.right 负向向下绕球 -> 星球表面在屏幕上向上移。
+            Quaternion dq = Quaternion.AngleAxis(deltaPx.x * sensitivity, _cam.transform.up)
+                          * Quaternion.AngleAxis(-deltaPx.y * sensitivity, _cam.transform.right);
+
+            Vector3 newRel = (dq * rel).normalized * dist;
+            _camSphereUp = newRel.normalized;
+            _camLocalForward = OrthonormalizeTangent(dq * _camLocalForward, _camSphereUp);
+            transform.position = center + newRel;
+            transform.rotation = dq * transform.rotation;
+
+            float elev = SampleSphereSurfaceHeightAtDir(_camSphereUp, out _);
+            _camAgl = Mathf.Max(MinSphereCamAglM, dist - (_activePlanetRadiusM + Mathf.Max(elev, TerrainV6Const.DefaultWaterLevelY)));
+            PlanetSphereMath.SphereDirToFlat(ToFloat3(_camSphereUp), 0f, 0f, _activePlanetRadiusM, out float wx, out float wz, out _);
+            _currentFocusPos = new Vector3(wx, Mathf.Max(elev, TerrainV6Const.DefaultWaterLevelY), wz);
+        }
+
+        private void ReadSphereConfig(out float radiusM, out float lodDetail, out float cloudAltM)
+        {
+            TerrainSeamlessRuntimeConfig cfg = TerrainSeamlessRuntimeConfig.Current;
+            if (!cfg.IsInitialized)
+            {
+                cfg = TerrainSeamlessRuntimeConfig.Default;
+            }
+            radiusM = (!float.IsNaN(cfg.RealPlanetRadiusM) && !float.IsInfinity(cfg.RealPlanetRadiusM) && cfg.RealPlanetRadiusM > 1f)
+                ? Mathf.Clamp(cfg.RealPlanetRadiusM, 600f, 3000f)
+                : PlanetSphereMath.DefaultRadiusM;
+            lodDetail = (!float.IsNaN(cfg.RealPlanetLodDetail) && !float.IsInfinity(cfg.RealPlanetLodDetail) && cfg.RealPlanetLodDetail > 0.01f)
+                ? Mathf.Clamp(cfg.RealPlanetLodDetail, 0.6f, 1.6f)
+                : 1.0f;
+            cloudAltM = (!float.IsNaN(cfg.RealPlanetCloudAltitudeM) && !float.IsInfinity(cfg.RealPlanetCloudAltitudeM) && cfg.RealPlanetCloudAltitudeM > 1f)
+                ? Mathf.Clamp(cfg.RealPlanetCloudAltitudeM, 80f, 420f)
+                : 190f;
+        }
+
+        private void EnsureSphereRig()
+        {
+            if (_runtimeRoot == null) return;
+            if (_sphereTerrain == null)
+            {
+                _sphereTerrain = new PlanetSphereQuadtreeTerrain(_runtimeRoot.transform);
+            }
+            if (_atmoCloudRig == null)
+            {
+                _atmoCloudRig = new PlanetRealSphereAtmoCloudRig(_runtimeRoot.transform);
+            }
+        }
+
+        private void SyncFrameAfterPoseChange(bool buildAllImmediate, int convergeSteps)
+        {
+            EnsureSphereRig();
+            ReadSphereConfig(out _, out float lodDetail, out float cloudAltM);
+            _activeLodDetail = lodDetail;
+            _activeCloudAltitudeM = cloudAltM;
+
+            UpdateCameraClipPlanesForAltitude(_camAgl);
 
             _zoomLod ??= new TerrainV6ZoomLodController();
             TerrainV6ZoomLodSnapshot snap = _zoomLod.UpdateForCamera(
@@ -413,83 +596,73 @@ namespace GameLogic.Terrain
                 isTeleport: true,
                 applyCameraOverrides: false);
 
-            float effectiveAgl = snap.IsValid ? snap.AltitudeAGL : targetAgl;
-            _cloudVeil?.UpdateForAltitude(effectiveAgl, _currentFocusPos, _cam, dayFactor, 0.016f);
+            // 强制清除旧平面弯曲参数（真 3D 球面零二次下弯）
+            Shader.SetGlobalVector("_TerrainCurvatureParams", new Vector4(0f, 0f, 0f, Mathf.Max(120f, _activePlanetRadiusM)));
 
-            float globeBlend = snap.IsValid ? snap.GroundToGlobeBlend01 : (_cloudVeil != null ? _cloudVeil.GroundToGlobeBlend01 : 0f);
-            if (globeBlend > 0.005f)
+            bool nearPlayableCore = IsNearPlayableCore(_camSphereUp, _camAgl);
+            if (_presenter != null)
             {
-                if (_context.Source?.Plan != null)
+                _presenter.SetTerrainMeshHiddenForRealSphere(true);
+                if (nearPlayableCore)
                 {
-                    _orbitalGlobe?.EnsureBaked(_context.Source.Plan, _context.WhiteTideActivated);
+                    _presenter.SetGroundRenderingSuspended(false);
+                    _presenter.SyncWindow(_currentFocusPos, ViewRadiusChunks, _timeOfDay01, 0.016f, buildAllImmediate: buildAllImmediate, SunLight);
+                    _presenter.UpdateAquaticForCamera(_cam, _currentFocusPos, buildAllImmediate: buildAllImmediate, submitImmediate: true, layer: 0);
+                    _ecoPropStreamer?.UpdateWindow(_cam, _currentFocusPos, ViewRadiusChunks, Vector3.zero, buildAllImmediate: buildAllImmediate, submitImmediate: true);
+                    _grassStreamer?.UpdateForCamera(_cam, _currentFocusPos, Vector3.zero, buildAllImmediate: buildAllImmediate, submitImmediate: true);
                 }
-                _orbitalGlobe?.SetVisible(true);
-                _orbitalGlobe?.UpdateOrbitalView(_cam, _currentFocusPos, dayFactor, 0.016f, globeBlend);
-            }
-            else
-            {
-                _orbitalGlobe?.SetVisible(false);
+                else
+                {
+                    _presenter.SetGroundRenderingSuspended(true);
+                }
             }
 
-            if (globeBlend < 0.998f)
-            {
-                _presenter.SetGroundRenderingSuspended(false);
-                _presenter.SyncWindow(_currentFocusPos, ViewRadiusChunks, _timeOfDay01, 0.016f, buildAllImmediate: true, SunLight);
-                _presenter.UpdateAquaticForCamera(_cam, _currentFocusPos, buildAllImmediate: true, submitImmediate: true, layer: 0);
-                _ecoPropStreamer?.UpdateWindow(_cam, _currentFocusPos, ViewRadiusChunks, Vector3.zero, buildAllImmediate: true, submitImmediate: true);
-                _grassStreamer?.UpdateForCamera(_cam, _currentFocusPos, Vector3.zero, buildAllImmediate: true, submitImmediate: true);
-                ApplyAtmosphereToScene();
-            }
-            else
-            {
-                _presenter.SetGroundRenderingSuspended(true);
-            }
-
+            ApplyAtmosphereToScene();
             _zoomLod.ApplyCameraOverrides(_cam);
-            ApplyContinuousBackdropAndFx(snap, globeBlend);
-        }
+            ApplyContinuousBackdropAndFx(snap, _camAgl);
+            Shader.SetGlobalVector("_TerrainCurvatureParams", new Vector4(0f, 0f, 0f, Mathf.Max(120f, _activePlanetRadiusM)));
 
-        private void EnsureOrbitalRig()
-        {
-            if (_runtimeRoot == null) return;
-            if (_cloudVeil == null)
+            if (_sphereTerrain != null)
             {
-                _cloudVeil = new PlanetCloudVeilTransition(_runtimeRoot.transform);
-                _cloudVeil.OnOpaqueCloudSwitch += HandleOpaqueCloudSwitch;
-                _cloudVeil.OnDescentPrewarmRequested += HandleDescentPrewarm;
-            }
-            if (_orbitalGlobe == null)
-            {
-                _orbitalGlobe = new PlanetOrbitalGlobeRenderer(_runtimeRoot.transform);
-            }
-        }
-
-        private void HandleOpaqueCloudSwitch(bool toOrbit)
-        {
-            // 已切换至连续曲率与互补 Bayer 无缝叠合，此处不再硬切隐藏地面或同步烘焙以免打断过渡
-        }
-
-        private void HandleDescentPrewarm(Vector2 landingXZ)
-        {
-            TerrainV6GridSource src = _context?.Source;
-            if (src == null) return;
-            int cx = TerrainV6Math.FloorDiv(Mathf.FloorToInt(landingXZ.x), TerrainV6Const.ChunkSize);
-            int cy = TerrainV6Math.FloorDiv(Mathf.FloorToInt(landingXZ.y), TerrainV6Const.ChunkSize);
-            bool scheduled = false;
-            for (int dy = -1; dy <= 1; dy++)
-            {
-                for (int dx = -1; dx <= 1; dx++)
+                _sphereTerrain.SetCloudAltitudeM(_activeCloudAltitudeM);
+                if (convergeSteps > 0)
                 {
-                    if (src.TryPrefetchChunk(cx + dx, cy + dy))
-                    {
-                        scheduled = true;
-                    }
+                    _sphereTerrain.StepConvergenceForProbe(_cam, _activeLodDetail, convergeSteps);
+                }
+                else
+                {
+                    _sphereTerrain.UpdateForCamera(_cam, _activeLodDetail);
                 }
             }
-            if (scheduled)
-            {
-                src.KickPrefetch();
-            }
+            UpdateAtmoCloudRig();
+        }
+
+        private void UpdateSphereVisualsOnly(float dt)
+        {
+            UpdateCameraClipPlanesForAltitude(_camAgl);
+            Shader.SetGlobalVector("_TerrainCurvatureParams", new Vector4(0f, 0f, 0f, Mathf.Max(120f, _activePlanetRadiusM)));
+            _sphereTerrain?.SetCloudAltitudeM(_activeCloudAltitudeM);
+            _sphereTerrain?.UpdateForCamera(_cam, _activeLodDetail);
+            UpdateAtmoCloudRig();
+            ApplyContinuousBackdropAndFx(_zoomLod != null ? _zoomLod.CurrentSnapshot : default, _camAgl);
+        }
+
+        private void UpdateAtmoCloudRig()
+        {
+            if (_atmoCloudRig == null || _cam == null) return;
+            Vector3 sunDir = SunLight != null ? -SunLight.transform.forward.normalized : new Vector3(-0.52f, 0.48f, 0.70f).normalized;
+            Color sunColor = SunLight != null ? SunLight.color : new Color(1.0f, 0.96f, 0.89f, 1.0f);
+            float dayFactor = GetDayFactor();
+            _atmoCloudRig.UpdateForView(_cam, SphereCenterWS, _activePlanetRadiusM, _activeCloudAltitudeM, dayFactor, sunDir, sunColor, 1f);
+        }
+
+        private bool IsNearPlayableCore(Vector3 sphereDir, float agl)
+        {
+            if (agl >= PresenterMaxAglM) return false;
+            float horizLen = Mathf.Sqrt(sphereDir.x * sphereDir.x + sphereDir.z * sphereDir.z);
+            float polarAngle = Mathf.Atan2(horizLen, sphereDir.y);
+            float arcDistM = polarAngle * _activePlanetRadiusM;
+            return arcDistM <= PresenterMaxArcM;
         }
 
         private void CaptureCamOrbitDefaultsIfNeeded()
@@ -498,6 +671,7 @@ namespace GameLogic.Terrain
             _origCamClearFlags = _cam.clearFlags;
             _origCamBgColor = _cam.backgroundColor;
             _origCamFarClip = _cam.farClipPlane;
+            _origCamNearClip = _cam.nearClipPlane;
             _hasSavedCamOrbitDefaults = true;
         }
 
@@ -508,6 +682,7 @@ namespace GameLogic.Terrain
             _cam.clearFlags = _origCamClearFlags;
             _cam.backgroundColor = _origCamBgColor;
             _cam.farClipPlane = _origCamFarClip;
+            _cam.nearClipPlane = _origCamNearClip;
         }
 
         private void CaptureFogBaseline()
@@ -531,40 +706,25 @@ namespace GameLogic.Terrain
             _hasSavedFogBaseline = false;
         }
 
-        private void UpdateCameraFarClipForAltitude(float agl)
+        private void UpdateCameraClipPlanesForAltitude(float agl)
         {
             if (_cam == null) return;
             CaptureCamOrbitDefaultsIfNeeded();
-            float curBlend = (_zoomLod != null && _zoomLod.CurrentSnapshot.IsValid) ? _zoomLod.CurrentSnapshot.GroundToGlobeBlend01 : 0f;
-            bool highOrOrbit = agl > 240f || curBlend > 0.005f;
-            float radius = _orbitalGlobe != null ? _orbitalGlobe.GlobeRadius : 420f;
-            float baseFar = _origCamFarClip > 10f ? _origCamFarClip : 1250f;
-            float wantFar = highOrOrbit ? Mathf.Max(baseFar, agl + radius * 3f + 500f) : baseFar;
-            if (Mathf.Abs(_cam.farClipPlane - wantFar) > 10f)
-            {
-                _cam.farClipPlane = wantFar;
-            }
+            float wantNear = Mathf.Lerp(0.35f, 8.0f, Mathf.Clamp01((agl - 30f) / 1500f));
+            float wantFar = Mathf.Clamp(agl + _activePlanetRadiusM * 2.5f + 1200f, 2000f, 9500f);
+            if (Mathf.Abs(_cam.nearClipPlane - wantNear) > 0.02f) _cam.nearClipPlane = wantNear;
+            if (Mathf.Abs(_cam.farClipPlane - wantFar) > 5f) _cam.farClipPlane = wantFar;
         }
 
-        private void StartDiveToLandingXZ(Vector2 landingXZ)
+        private void StartDiveToSphereDir(Vector3 targetSphereDir)
         {
-            float groundY = SampleGroundHeight(landingXZ.x, landingXZ.y);
-            Vector3 targetFocus = new Vector3(landingXZ.x, Mathf.Max(groundY, TerrainV6Const.DefaultWaterLevelY), landingXZ.y);
-            Vector3 endOffset = new Vector3(-22.5f, 45.4f, -22.5f);
-            Vector3 endPos = targetFocus + endOffset;
-            float endCamGround = SampleGroundHeight(endPos.x, endPos.z);
-            endPos.y = Mathf.Max(endPos.y, Mathf.Max(endCamGround, TerrainV6Const.DefaultWaterLevelY) + 8f);
-
             _orbitDiveActive = true;
             _orbitDiveElapsed = 0f;
-            _orbitDiveDuration = 1.6f;
-            _orbitDiveStartPos = transform.position;
-            _orbitDiveEndPos = endPos;
-            _orbitDiveTargetFocus = targetFocus;
-            _orbitDiveStartRot = transform.rotation;
-            _orbitDiveEndRot = Quaternion.LookRotation((targetFocus - endPos).normalized, Vector3.up);
-            _currentFocusPos = targetFocus;
-            HandleDescentPrewarm(landingXZ);
+            _orbitDiveDuration = 1.65f;
+            _orbitDiveStartDir = _camSphereUp.sqrMagnitude > 1e-6f ? _camSphereUp.normalized : Vector3.up;
+            _orbitDiveEndDir = targetSphereDir.sqrMagnitude > 1e-6f ? targetSphereDir.normalized : Vector3.up;
+            _orbitDiveStartAgl = _camAgl;
+            _orbitDiveEndAgl = 45f;
         }
 
         private void EnsureVisualRig()
@@ -793,22 +953,27 @@ namespace GameLogic.Terrain
                 _context.BindVisualTheme(new TerrainVisualThemeResolver("earth", null, TerrainVisualMode.Whitebox));
             }
 
+            ReadSphereConfig(out float cfgRadius, out float cfgLod, out float cfgCloudAlt);
+            _activePlanetRadiusM = cfgRadius;
+            _activeLodDetail = cfgLod;
+            _activeCloudAltitudeM = cfgCloudAlt;
+            _pendingRadiusM = -1f;
+            _radiusDebounceTimer = 0f;
+
             _presenter = new TerrainV6WorldPresenter(_context, _terrainRoot.transform, 256);
+            _presenter.SetTerrainMeshHiddenForRealSphere(true);
+            _presenter.SetSphereProjection(true, _activePlanetRadiusM, 0f, 0f);
             if (useFormal)
             {
                 _presenter.ConfigureEcologyExtensions(EarthArtPack, EarthEcoPack, _cam != null ? _cam.transform : transform);
                 _grassStreamer = new TerrainV6CameraGrassStreamer(_context, EarthArtPack, EarthEcoPack, _presenter.Renderer.OriginOffset);
+                _grassStreamer.SetSphereProjection(true, _activePlanetRadiusM, 0f, 0f);
                 _ecoPropStreamer = new TerrainV6EcoPropStreamer(_context, EarthArtPack, EarthEcoPack, _presenter.Renderer.OriginOffset);
+                _ecoPropStreamer.SetSphereProjection(true, _activePlanetRadiusM, 0f, 0f);
             }
-            EnsureOrbitalRig();
-            _cloudVeil?.ResetToGround();
-            _orbitalGlobe?.ResetOrbitRotation();
-            _orbitalGlobe?.SetVisible(false);
-            _presenter.SetGroundRenderingSuspended(false);
-            if (_context?.Source?.Plan != null)
-            {
-                _orbitalGlobe?.StartAsyncBake(_context.Source.Plan, _context.WhiteTideActivated);
-            }
+            EnsureSphereRig();
+            _sphereTerrain.Rebuild(_context.Source.Plan, _activePlanetRadiusM, _context.WhiteTideActivated, EarthArtPack, useFormal);
+            _sphereTerrain.SetCloudAltitudeM(_activeCloudAltitudeM);
             SyncPostProcessingFromEcology();
             LocateSamplePoints();
             AlignBaseAnchorsToGround();
@@ -819,31 +984,11 @@ namespace GameLogic.Terrain
             }
             else
             {
-                _currentFocusPos = ComputeCameraGroundFocus();
-                _zoomLod ??= new TerrainV6ZoomLodController();
-                TerrainV6ZoomLodSnapshot snap = _zoomLod.UpdateForCamera(
-                    _cam,
-                    _currentFocusPos,
-                    _currentFocusPos.y,
-                    0.016f,
-                    Vector3.zero,
-                    isTeleport: true,
-                    applyCameraOverrides: false);
-                float globeBlend = snap.IsValid ? snap.GroundToGlobeBlend01 : 0f;
-                if (globeBlend < 0.998f)
-                {
-                    _presenter.SetGroundRenderingSuspended(false);
-                    _presenter.SyncWindow(_currentFocusPos, ViewRadiusChunks, _timeOfDay01, 0.016f, buildAllImmediate: true, SunLight);
-                    _ecoPropStreamer?.UpdateWindow(_cam, _currentFocusPos, ViewRadiusChunks, Vector3.zero, buildAllImmediate: true, submitImmediate: true);
-                    _grassStreamer?.UpdateForCamera(_cam, _currentFocusPos, Vector3.zero, buildAllImmediate: true, submitImmediate: true);
-                    ApplyAtmosphereToScene();
-                }
-                else
-                {
-                    _presenter.SetGroundRenderingSuspended(true);
-                }
-                _zoomLod.ApplyCameraOverrides(_cam);
-                ApplyContinuousBackdropAndFx(snap, globeBlend);
+                float elev = SampleSphereSurfaceHeightAtDir(_camSphereUp, out Vector3 surfaceWS);
+                float baseR = _activePlanetRadiusM + Mathf.Max(elev, TerrainV6Const.DefaultWaterLevelY);
+                transform.position = SphereCenterWS + _camSphereUp * (baseR + _camAgl);
+                ApplySphereCameraRotation();
+                SyncFrameAfterPoseChange(buildAllImmediate: true, convergeSteps: 16);
             }
         }
 
@@ -1152,7 +1297,10 @@ namespace GameLogic.Terrain
                 AnchorPlacement ap = _anchorPlacements[i];
                 if (ap.Transform == null) continue;
                 float groundY = SampleGroundHeight(ap.GroundOffsetX, ap.GroundOffsetZ);
-                ap.Transform.position = new Vector3(ap.WorldX, groundY + ap.LocalCenterY, ap.WorldZ);
+                Vector3 pos = FlatToSphereVec3(ap.WorldX, groundY + ap.LocalCenterY, ap.WorldZ, out Vector3 u);
+                ap.Transform.position = pos;
+                Unity.Mathematics.quaternion q = PlanetSphereMath.SphereUpRotation(ToFloat3(u));
+                ap.Transform.rotation = new Quaternion(q.value.x, q.value.y, q.value.z, q.value.w);
             }
         }
 
@@ -1162,6 +1310,32 @@ namespace GameLogic.Terrain
 
             float dt = Mathf.Max(0.0001f, Time.unscaledDeltaTime);
             _smoothedFrame = Mathf.Lerp(_smoothedFrame, dt, 0.05f);
+
+            // 调参台实时联动：精细度与云壳高度逐帧生效，半径变化防抖 0.25s 后重建整颗球体
+            ReadSphereConfig(out float cfgRadius, out float cfgLod, out float cfgCloudAlt);
+            _activeLodDetail = cfgLod;
+            _activeCloudAltitudeM = cfgCloudAlt;
+            if (Mathf.Abs(cfgRadius - _activePlanetRadiusM) > 1.0f)
+            {
+                if (Mathf.Abs(cfgRadius - _pendingRadiusM) > 1.0f)
+                {
+                    _pendingRadiusM = cfgRadius;
+                    _radiusDebounceTimer = 0.25f;
+                }
+                else
+                {
+                    _radiusDebounceTimer -= dt;
+                    if (_radiusDebounceTimer <= 0f)
+                    {
+                        RebuildWorld(_seed, resetCamera: false);
+                        return;
+                    }
+                }
+            }
+            else
+            {
+                _pendingRadiusM = -1f;
+            }
 
             if (Input.GetKeyDown(KeyCode.Tab)) _showUi = !_showUi;
             if (Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.Alpha1)) FocusPreset(0);
@@ -1174,39 +1348,34 @@ namespace GameLogic.Terrain
             if (Input.GetKeyDown(KeyCode.Alpha8)) FocusPreset(7);
             if (Input.GetKeyDown(KeyCode.Alpha9))
             {
-                float curBlend = (_zoomLod != null && _zoomLod.CurrentSnapshot.IsValid) ? _zoomLod.CurrentSnapshot.GroundToGlobeBlend01 : 0f;
-                if (curBlend >= 0.55f || (_cloudVeil != null && _cloudVeil.IsInOrbitSpace)) FocusPreset(0);
-                else SetCameraAltitudeInstantForProbe(1500f);
+                if (_camAgl >= OrbitModeMinAglM) FocusPreset(0);
+                else SetSphereCameraAltitudeForProbe(3400f, _currentFocusPos.x, _currentFocusPos.z);
                 return;
             }
 
-            EnsureOrbitalRig();
-            _orbitalGlobe?.PollAsyncBakeComplete();
-
-            float prevGlobeBlend = (_zoomLod != null && _zoomLod.CurrentSnapshot.IsValid)
-                ? _zoomLod.CurrentSnapshot.GroundToGlobeBlend01
-                : 0f;
+            EnsureSphereRig();
 
             if (_orbitDiveActive)
             {
                 _orbitDiveElapsed += dt;
                 float t = Mathf.Clamp01(_orbitDiveElapsed / Mathf.Max(0.1f, _orbitDiveDuration));
                 float eased = t * t * (3f - 2f * t);
-                transform.position = Vector3.Lerp(_orbitDiveStartPos, _orbitDiveEndPos, eased);
-                transform.rotation = Quaternion.Slerp(_orbitDiveStartRot, _orbitDiveEndRot, eased);
-                Vector3 diveEuler = transform.eulerAngles;
-                _pitch = NormalizePitch(diveEuler.x);
-                _yaw = diveEuler.y;
-                _currentFocusPos = _orbitDiveTargetFocus;
-                if (t >= 1f)
-                {
-                    _orbitDiveActive = false;
-                }
+                Vector3 nextDir = Vector3.Slerp(_orbitDiveStartDir, _orbitDiveEndDir, eased).normalized;
+                float nextAgl = Mathf.Lerp(_orbitDiveStartAgl, _orbitDiveEndAgl, eased);
+                float elev = SampleSphereSurfaceHeightAtDir(nextDir, out _);
+                float baseR = _activePlanetRadiusM + Mathf.Max(elev, TerrainV6Const.DefaultWaterLevelY);
+                _camSphereUp = nextDir;
+                _camLocalForward = OrthonormalizeTangent(_camLocalForward, nextDir);
+                _camPitchDeg = Mathf.Lerp(90f, 55f, eased);
+                _camAgl = nextAgl;
+                transform.position = SphereCenterWS + nextDir * (baseR + nextAgl);
+                ApplySphereCameraRotation();
+                if (t >= 1f) _orbitDiveActive = false;
             }
             else
             {
-                bool allowOrbitDrag = prevGlobeBlend >= 0.55f && _orbitalGlobe != null;
-                if (allowOrbitDrag)
+                bool allowOrbitControls = _camAgl >= OrbitModeMinAglM && _sphereTerrain != null;
+                if (allowOrbitControls)
                 {
                     if (Input.GetMouseButtonDown(0))
                     {
@@ -1218,16 +1387,16 @@ namespace GameLogic.Terrain
                     {
                         Vector3 delta = Input.mousePosition - _orbitLastMousePos;
                         _orbitLastMousePos = Input.mousePosition;
-                        _orbitalGlobe.AddScreenSpaceOrbitDrag(new Vector2(delta.x, delta.y), _cam, 0.28f);
+                        ApplyOrbitDragDelta(new Vector2(delta.x, delta.y), 0.18f);
                     }
                     else if (_orbitDragActive && Input.GetMouseButtonUp(0))
                     {
                         _orbitDragActive = false;
                         if ((Input.mousePosition - _orbitMouseDownPos).sqrMagnitude <= 36f && _cam != null)
                         {
-                            if (_orbitalGlobe.TryPickSurfaceXZ(_cam.ScreenPointToRay(Input.mousePosition), out Vector2 landXZ))
+                            if (_sphereTerrain.TryRaycastSurface(_cam.ScreenPointToRay(Input.mousePosition), 15000f, out _, out Vector3 hitDir, out _))
                             {
-                                StartDiveToLandingXZ(landXZ);
+                                StartDiveToSphereDir(hitDir);
                             }
                         }
                     }
@@ -1239,45 +1408,61 @@ namespace GameLogic.Terrain
 
                 if (Input.GetMouseButton(1))
                 {
-                    _yaw += Input.GetAxisRaw("Mouse X") * 2.2f;
-                    _pitch = Mathf.Clamp(_pitch - Input.GetAxisRaw("Mouse Y") * 2.2f, 8f, 89f);
-                    transform.rotation = Quaternion.Euler(_pitch, _yaw, 0f);
+                    float dYaw = Input.GetAxisRaw("Mouse X") * 2.2f;
+                    float dPitch = Input.GetAxisRaw("Mouse Y") * 2.2f;
+                    _camLocalForward = OrthonormalizeTangent(Quaternion.AngleAxis(dYaw, _camSphereUp) * _camLocalForward, _camSphereUp);
+                    _camPitchDeg = Mathf.Clamp(_camPitchDeg - dPitch, 8f, 90f);
+                    ApplySphereCameraRotation();
                 }
 
-                float altBoost = Mathf.Lerp(1f, 8f, Mathf.Clamp01((transform.position.y - 30f) / 1000f));
-                float speed = (Input.GetKey(KeyCode.LeftShift) ? 90f : 34f) * altBoost * dt;
-                Vector3 forward = Vector3.ProjectOnPlane(transform.forward, Vector3.up);
-                if (forward.sqrMagnitude > 1e-4f) forward.Normalize();
-                Vector3 right = Vector3.ProjectOnPlane(transform.right, Vector3.up);
-                if (right.sqrMagnitude > 1e-4f) right.Normalize();
-
+                // 球面切平面移动与对数平滑滚轮缩放
+                float altBoost = Mathf.Lerp(1f, 9f, Mathf.Clamp01((_camAgl - 30f) / 1400f));
+                float speed = (Input.GetKey(KeyCode.LeftShift) ? 95f : 36f) * altBoost * dt;
+                Vector3 tanFwd = _camLocalForward;
+                Vector3 tanRight = Vector3.Cross(_camSphereUp, tanFwd).normalized;
                 Vector3 move = Vector3.zero;
-                if (Input.GetKey(KeyCode.W)) move += forward;
-                if (Input.GetKey(KeyCode.S)) move -= forward;
-                if (Input.GetKey(KeyCode.D)) move += right;
-                if (Input.GetKey(KeyCode.A)) move -= right;
-                if (Input.GetKey(KeyCode.E)) move += Vector3.up;
-                if (Input.GetKey(KeyCode.Q)) move -= Vector3.up;
+                if (Input.GetKey(KeyCode.W)) move += tanFwd;
+                if (Input.GetKey(KeyCode.S)) move -= tanFwd;
+                if (Input.GetKey(KeyCode.D)) move += tanRight;
+                if (Input.GetKey(KeyCode.A)) move -= tanRight;
 
-                float scrollScale = Mathf.Lerp(6.5f, 140f, Mathf.Clamp01((transform.position.y - 20f) / 1000f));
-                Vector3 pos = transform.position + move * speed + transform.forward * (Input.mouseScrollDelta.y * scrollScale);
-                float groundH = SampleGroundHeight(pos.x, pos.z);
-                float minCamY = Mathf.Max(groundH, TerrainV6Const.DefaultWaterLevelY) + 2.5f;
-                pos.y = Mathf.Clamp(pos.y, minCamY, 2500f);
-                transform.position = pos;
+                float vertDelta = 0f;
+                if (Input.GetKey(KeyCode.E)) vertDelta += speed;
+                if (Input.GetKey(KeyCode.Q)) vertDelta -= speed;
 
-                if (prevGlobeBlend < 0.998f)
+                float scroll = Input.mouseScrollDelta.y;
+                if (Mathf.Abs(scroll) > 1e-4f)
                 {
-                    _currentFocusPos = ComputeCameraGroundFocus();
+                    float scaleFactor = Mathf.Exp(-scroll * 0.16f);
+                    _camAgl = Mathf.Clamp(_camAgl * scaleFactor, MinSphereCamAglM, MaxSphereCamAglM);
                 }
+                _camAgl = Mathf.Clamp(_camAgl + vertDelta, MinSphereCamAglM, MaxSphereCamAglM);
+
+                if (move.sqrMagnitude > 1e-6f)
+                {
+                    move.Normalize();
+                    Vector3 oldUp = _camSphereUp;
+                    float arcStep = speed / Mathf.Max(100f, _activePlanetRadiusM);
+                    Vector3 newUp = (oldUp + move * arcStep).normalized;
+                    Quaternion transport = Quaternion.FromToRotation(oldUp, newUp);
+                    _camSphereUp = newUp;
+                    _camLocalForward = OrthonormalizeTangent(transport * _camLocalForward, newUp);
+                }
+
+                float groundElev = SampleSphereSurfaceHeightAtDir(_camSphereUp, out _);
+                float baseR = _activePlanetRadiusM + Mathf.Max(groundElev, TerrainV6Const.DefaultWaterLevelY);
+                transform.position = SphereCenterWS + _camSphereUp * (baseR + _camAgl);
+                ApplySphereCameraRotation();
             }
+
+            PlanetSphereMath.SphereDirToFlat(ToFloat3(_camSphereUp), 0f, 0f, _activePlanetRadiusM, out float fx, out float fz, out _);
+            float focusGroundY = SampleGroundHeight(fx, fz);
+            _currentFocusPos = new Vector3(fx, Mathf.Max(focusGroundY, TerrainV6Const.DefaultWaterLevelY), fz);
 
             bool radiusChanged = ViewRadiusChunks != _lastViewRadius;
             if (radiusChanged) _lastViewRadius = ViewRadiusChunks;
 
-            float focusGroundY = SampleGroundHeight(_currentFocusPos.x, _currentFocusPos.z);
-            float rawAgl = Mathf.Max(0.5f, transform.position.y - focusGroundY);
-            UpdateCameraFarClipForAltitude(rawAgl);
+            UpdateCameraClipPlanesForAltitude(_camAgl);
 
             _zoomLod ??= new TerrainV6ZoomLodController();
             TerrainV6ZoomLodSnapshot snap = _zoomLod.UpdateForCamera(
@@ -1289,24 +1474,15 @@ namespace GameLogic.Terrain
                 isTeleport: false,
                 applyCameraOverrides: false);
 
-            float globeBlend = snap.IsValid ? snap.GroundToGlobeBlend01 : 0f;
-            float dayFactor = GetDayFactor();
-            _cloudVeil?.UpdateForAltitude(snap.IsValid ? snap.AltitudeAGL : rawAgl, _currentFocusPos, _cam, dayFactor, dt);
+            Shader.SetGlobalVector("_TerrainCurvatureParams", new Vector4(0f, 0f, 0f, Mathf.Max(120f, _activePlanetRadiusM)));
 
-            if (globeBlend > 0.005f)
+            bool nearPlayableCore = IsNearPlayableCore(_camSphereUp, _camAgl);
+            if (nearPlayableCore)
             {
-                _orbitalGlobe?.SetVisible(true);
-                _orbitalGlobe?.UpdateOrbitalView(_cam, _currentFocusPos, dayFactor, dt, globeBlend);
-            }
-            else
-            {
-                _orbitalGlobe?.SetVisible(false);
-            }
-
-            if (globeBlend < 0.998f)
-            {
+                _presenter.SetTerrainMeshHiddenForRealSphere(true);
                 _presenter.SetGroundRenderingSuspended(false);
                 _presenter.SyncWindow(_currentFocusPos, ViewRadiusChunks, _timeOfDay01, dt, buildAllImmediate: radiusChanged, SunLight);
+                _presenter.UpdateAquaticForCamera(_cam, _currentFocusPos, buildAllImmediate: radiusChanged, submitImmediate: true, layer: 0);
                 _ecoPropStreamer?.UpdateWindow(_cam, _currentFocusPos, ViewRadiusChunks, Vector3.zero, buildAllImmediate: radiusChanged, submitImmediate: true);
                 _grassStreamer?.UpdateForCamera(_cam, _currentFocusPos, Vector3.zero, buildAllImmediate: radiusChanged, submitImmediate: true);
                 ApplyAtmosphereIfDirty();
@@ -1317,29 +1493,29 @@ namespace GameLogic.Terrain
             }
 
             _zoomLod.ApplyCameraOverrides(_cam);
-            ApplyContinuousBackdropAndFx(snap, globeBlend);
+            ApplyContinuousBackdropAndFx(snap, _camAgl);
+            Shader.SetGlobalVector("_TerrainCurvatureParams", new Vector4(0f, 0f, 0f, Mathf.Max(120f, _activePlanetRadiusM)));
+
+            _sphereTerrain.SetCloudAltitudeM(_activeCloudAltitudeM);
+            _sphereTerrain.UpdateForCamera(_cam, _activeLodDetail);
+            UpdateAtmoCloudRig();
         }
 
-        private void ApplyContinuousBackdropAndFx(in TerrainV6ZoomLodSnapshot snap, float globeBlend)
+        private void ApplyContinuousBackdropAndFx(in TerrainV6ZoomLodSnapshot snap, float agl)
         {
-            float clampedBlend = Mathf.Clamp01(globeBlend);
-            float bgT = clampedBlend;
-            if (snap.IsValid && snap.Tier >= 3)
-            {
-                bgT = Mathf.Max(bgT, Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((snap.AltitudeAGL - 260f) / 280f)));
-            }
+            float skyFadeT = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((agl - 160f) / 590f));
+            bool useSolidBackdrop = agl >= 160f || (snap.IsValid && (snap.DisableSkybox || snap.Tier >= 3));
 
             if (_cam != null)
             {
                 CaptureCamOrbitDefaultsIfNeeded();
-                bool useSolidBackdrop = clampedBlend >= 0.005f || (snap.IsValid && (snap.DisableSkybox || snap.Tier >= 3));
                 if (useSolidBackdrop)
                 {
                     if (_cam.clearFlags != CameraClearFlags.SolidColor)
                     {
                         _cam.clearFlags = CameraClearFlags.SolidColor;
                     }
-                    _cam.backgroundColor = Color.Lerp(_origCamBgColor, SpaceBgColor, bgT);
+                    _cam.backgroundColor = Color.Lerp(_origCamBgColor, SpaceBgColor, skyFadeT);
                 }
                 else
                 {
@@ -1347,27 +1523,25 @@ namespace GameLogic.Terrain
                 }
             }
 
-            // 进入高空（globeBlend > 0.05）后柔和收敛距离雾，避免 360m~440m 过渡期画面被灰雾洗白
-            if (clampedBlend > 0.05f)
+            if (skyFadeT > 0.01f)
             {
                 if (!_hasSavedFogBaseline)
                 {
                     CaptureFogBaseline();
                 }
-                float fadeT = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((clampedBlend - 0.05f) / 0.85f));
-                float fogKeep = 1f - fadeT;
+                float fogKeep = 1f - skyFadeT;
                 RenderSettings.fog = _savedFogEnabled && fogKeep > 0.01f;
                 RenderSettings.fogDensity = _savedFogDensity * fogKeep;
-                RenderSettings.fogStartDistance = Mathf.Lerp(_savedFogStart, _savedFogStart + 900f, fadeT);
-                RenderSettings.fogEndDistance = Mathf.Lerp(_savedFogEnd, _savedFogEnd + 1800f, fadeT);
-                RenderSettings.fogColor = Color.Lerp(_savedFogColor, SpaceBgColor, fadeT);
+                RenderSettings.fogStartDistance = Mathf.Lerp(_savedFogStart, _savedFogStart + 1600f, skyFadeT);
+                RenderSettings.fogEndDistance = Mathf.Lerp(_savedFogEnd, _savedFogEnd + 3400f, skyFadeT);
+                RenderSettings.fogColor = Color.Lerp(_savedFogColor, SpaceBgColor, skyFadeT);
             }
             else if (_hasSavedFogBaseline)
             {
                 RestoreFogDefaults();
             }
 
-            float ambientFade = snap.IsValid ? snap.AmbientFxFade01 : 1f;
+            float ambientFade = snap.IsValid ? snap.AmbientFxFade01 : (1f - Mathf.Clamp01((agl - 35f) / 40f));
             float dustFade = _showDust ? ambientFade : 0f;
             _ambientDust?.SetFade01(dustFade);
             if (_presenter?.AmbientWindFx != null)
@@ -1428,30 +1602,6 @@ namespace GameLogic.Terrain
             if (_context?.Source == null) return 0f;
             float offsetY = _presenter != null ? _presenter.Renderer.OriginOffset.y : -0.04f;
             return TerrainV6ContinuousField.SampleHeight(_context.Source.Plan, wx, wz) + offsetY;
-        }
-
-        private Vector3 ComputeCameraGroundFocus()
-        {
-            Vector3 origin = transform.position;
-            Vector3 fwd = transform.forward;
-            if (fwd.y < -0.05f)
-            {
-                float estY = SampleGroundHeight(origin.x, origin.z);
-                float dist = Mathf.Clamp((estY - origin.y) / fwd.y, 4f, 80f);
-                for (int iter = 0; iter < 3; iter++)
-                {
-                    Vector3 p = origin + fwd * dist;
-                    float gh = SampleGroundHeight(p.x, p.z);
-                    dist = Mathf.Clamp((gh - origin.y) / fwd.y, 4f, 90f);
-                }
-                Vector3 hit = origin + fwd * dist;
-                hit.y = SampleGroundHeight(hit.x, hit.z);
-                return hit;
-            }
-            Vector3 flatFwd = Vector3.ProjectOnPlane(fwd, Vector3.up).normalized;
-            float fx = origin.x + flatFwd.x * 32f;
-            float fz = origin.z + flatFwd.z * 32f;
-            return new Vector3(fx, SampleGroundHeight(fx, fz), fz);
         }
 
         private void BuildBaseEmissiveAnchors(Transform parent)
@@ -1566,16 +1716,16 @@ namespace GameLogic.Terrain
                 return;
             }
 
-            GUILayout.BeginArea(new Rect(18, 18, 404, 576), _panelStyle);
+            GUILayout.BeginArea(new Rect(18, 18, 404, 598), _panelStyle);
             GUILayout.BeginHorizontal();
-            GUILayout.Label("地球新地形 · 自由飞图验收场", _titleStyle);
+            GUILayout.Label("真 3D 球面星球 · 自由飞图验收场", _titleStyle);
             GUILayout.FlexibleSpace();
             if (GUILayout.Button("收起 (Tab)", _buttonStyle, GUILayout.Width(86), GUILayout.Height(24)))
             {
                 _showUi = false;
             }
             GUILayout.EndHorizontal();
-            GUILayout.Label("WASD 移动 · 右键转动视角 · 滚轮推拉 · Q/E 升降\nShift 加速 · 1~7 快速切机位 · 空格回起点 · Tab 收起面板", _labelStyle);
+            GUILayout.Label("WASD 沿球面飞行 · 右键转向 · 滚轮拉升/俯冲 · Q/E 升降\n650m+ 左键拨地球仪公转 / 单击俯冲落地 · 9 太空全景 · Tab 收起", _labelStyle);
             GUILayout.Space(6);
 
             GUILayout.BeginHorizontal();
@@ -1681,13 +1831,15 @@ namespace GameLogic.Terrain
                 float fps = 1f / Mathf.Max(0.001f, _smoothedFrame);
                 _cachedBiomeLine = $"当前生态：{BiomeDisplayName(cs.DominantBiome)} | 坐标 ({fx:F0}, {fz:F0}) | {fps:F0} 帧/秒";
                 _cachedTerrainLine = $"连续海拔：{cs.Height:F2}m · 坡度 {slopeDeg:F1}° · {extraTag}";
-                _cachedChunkLine = $"已加载 {ActiveChunkCount} 块地形 · 风化巨岩 {TrimCount} 块 · 废墟 {RuinCount} 组";
+                _cachedChunkLine = $"已加载 {ActiveChunkCount} 块细节 · 风化巨岩 {TrimCount} 块 · 废墟 {RuinCount} 组";
                 _cachedDecalLine = $"贴地印花 {DecalCount} 处 · 植物与散件 {ScatterCount} 处";
+                _cachedSphereLine = $"真 3D 球面四叉树：叶节点 {ActiveQuadtreeLeafCount}（水体 {ActiveWaterLeafCount}）· 最高细分 {MaxActiveQuadtreeLod} 阶 · 半径 {_activePlanetRadiusM:F0}m · 海拔 {_camAgl:F0}m";
             }
             GUILayout.Label(_cachedBiomeLine, _labelStyle);
             GUILayout.Label(_cachedTerrainLine, _labelStyle);
             GUILayout.Label(_cachedChunkLine, _labelStyle);
             GUILayout.Label(_cachedDecalLine, _labelStyle);
+            GUILayout.Label(_cachedSphereLine, _labelStyle);
             if (EarthArtPack == null)
             {
                 GUILayout.Label("提示：未找到正式地形美术包，当前显示简易底色。", _labelStyle);
@@ -1714,12 +1866,6 @@ namespace GameLogic.Terrain
             }
         }
 
-        private static float NormalizePitch(float eulerX)
-        {
-            float p = eulerX > 180f ? eulerX - 360f : eulerX;
-            return Mathf.Clamp(p, 8f, 84f);
-        }
-
         private static void SafeDestroy(UnityEngine.Object obj)
         {
             if (obj == null) return;
@@ -1732,15 +1878,10 @@ namespace GameLogic.Terrain
             _initialized = false;
             _orbitDiveActive = false;
             _orbitDragActive = false;
-            if (_cloudVeil != null)
-            {
-                _cloudVeil.OnOpaqueCloudSwitch -= HandleOpaqueCloudSwitch;
-                _cloudVeil.OnDescentPrewarmRequested -= HandleDescentPrewarm;
-                _cloudVeil.Dispose();
-                _cloudVeil = null;
-            }
-            _orbitalGlobe?.Dispose();
-            _orbitalGlobe = null;
+            _atmoCloudRig?.Dispose();
+            _atmoCloudRig = null;
+            _sphereTerrain?.Dispose();
+            _sphereTerrain = null;
             _zoomLod?.Dispose();
             _zoomLod = null;
             RestoreCamOrbitDefaults();

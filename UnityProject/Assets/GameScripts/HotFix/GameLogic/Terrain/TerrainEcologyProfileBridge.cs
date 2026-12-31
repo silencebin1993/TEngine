@@ -169,6 +169,9 @@ namespace GameLogic.Terrain
                 OrbitalAtmoThickness = profile.OrbitalAtmoThickness,
                 OrbitalAtmoFresnelPower = profile.OrbitalAtmoFresnelPower,
                 OrbitalLandSaturation = profile.OrbitalLandSaturation,
+                RealPlanetRadiusM = profile.RealPlanetRadiusM,
+                RealPlanetLodDetail = profile.RealPlanetLodDetail,
+                RealPlanetCloudAltitudeM = profile.RealPlanetCloudAltitudeM,
             };
             return p.Sanitized();
         }
@@ -232,6 +235,9 @@ namespace GameLogic.Terrain
                 OrbitalAtmoThickness = p.OrbitalAtmoThickness,
                 OrbitalAtmoFresnelPower = p.OrbitalAtmoFresnelPower,
                 OrbitalLandSaturation = p.OrbitalLandSaturation,
+                RealPlanetRadiusM = p.RealPlanetRadiusM,
+                RealPlanetLodDetail = p.RealPlanetLodDetail,
+                RealPlanetCloudAltitudeM = p.RealPlanetCloudAltitudeM,
             };
         }
 

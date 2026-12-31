@@ -242,7 +242,31 @@ namespace GameLogic.Terrain
         private int _lastZoomFlags = -1;
         private Vector3 _lastViewOriginOffset;
         private bool _forceReupload = true;
+        private bool _sphereProjectionEnabled;
+        private float _sphereRadiusM = PlanetSphereMath.DefaultRadiusM;
+        private float _sphereCoreX;
+        private float _sphereCoreZ;
         private bool _disposed;
+
+        /// <summary>启用/关闭真 3D 球面实例投影（默认关闭，平面模式逐比特不变）。</summary>
+        public void SetSphereProjection(bool enabled, float radiusM, float coreX = 0f, float coreZ = 0f)
+        {
+            float clampedR = PlanetSphereMath.ClampRadius(radiusM);
+            if (_sphereProjectionEnabled == enabled &&
+                Mathf.Abs(_sphereRadiusM - clampedR) < 0.01f &&
+                Mathf.Abs(_sphereCoreX - coreX) < 0.01f &&
+                Mathf.Abs(_sphereCoreZ - coreZ) < 0.01f)
+            {
+                return;
+            }
+            _sphereProjectionEnabled = enabled;
+            _sphereRadiusM = clampedR;
+            _sphereCoreX = coreX;
+            _sphereCoreZ = coreZ;
+            _forceReupload = true;
+            _lastZoomFlags = -1;
+            _lastVisibleHash = 0UL;
+        }
 
         public int LastTreeCount { get; private set; }
         public int LastDiverseTreeCount { get; private set; }
@@ -254,6 +278,8 @@ namespace GameLogic.Terrain
         public int LastCobbleCount { get; private set; }
         public int LastCragCount { get; private set; }
         public int LastStoryPropCount { get; private set; }
+        /// <summary>生态瓦片实体碰撞圆集合版本号（瓦片重建或缓存失效时递增，供外部零开销脏同步）。</summary>
+        public int SolidCircleRevision { get; private set; }
 
         public TerrainV6EcoPropStreamer(
             PlanetRuntimeContext context,
@@ -361,6 +387,106 @@ namespace GameLogic.Terrain
             foreach (var kv in _cache) _tilePool.Push(kv.Value);
             _cache.Clear();
             _forceReupload = true;
+            SolidCircleRevision++;
+        }
+
+        /// <summary>
+        /// 契约 E：零 GC 收集焦点半径内已缓存生态瓦片的实体障碍圆（树干/枯木/河岸断层/复合山岩/路边石墙栅栏/生态巨构），
+        /// 自动排除灌木/藤蔓/碎石卵石簇等可通行装饰物；扫描 _cache 而非仅视锥 _activeTiles，避免倒车或视野外单位穿树。
+        /// </summary>
+        public void CollectActiveSolidCircles(
+            float focusX,
+            float focusZ,
+            float radiusMeters,
+            List<TerrainPropColliderCircle> dest,
+            int maxCount = 1024)
+        {
+            if (dest == null) return;
+            dest.Clear();
+            if (_disposed || radiusMeters <= 0.1f || maxCount <= 0) return;
+
+            float rSq = radiusMeters * radiusMeters;
+            float tileHalfDiag = TileSizeM * 0.72f;
+            float tileCullDist = radiusMeters + tileHalfDiag;
+            float tileCullSq = tileCullDist * tileCullDist;
+
+            foreach (var kv in _cache)
+            {
+                if (dest.Count >= maxCount) break;
+                CachedEcoTile tile = kv.Value;
+                float tCx = (tile.TileX + 0.5f) * TileSizeM + _originOffset.x;
+                float tCz = (tile.TileZ + 0.5f) * TileSizeM + _originOffset.z;
+                float tdx = tCx - focusX;
+                float tdz = tCz - focusZ;
+                if (tdx * tdx + tdz * tdz > tileCullSq) continue;
+
+                for (int slot = 0; slot < TerrainV6EcoPropConst.CountSlots && dest.Count < maxCount; slot++)
+                {
+                    float baseR = GetSolidRadiusForSlot(slot, out float minR, out float maxR);
+                    if (baseR <= 0f) continue;
+
+                    int count = tile.Counts[slot];
+                    if (count <= 0) continue;
+                    TerrainPropInstance[] arr = tile.Slots[slot];
+                    for (int i = 0; i < count && dest.Count < maxCount; i++)
+                    {
+                        TerrainPropInstance inst = arr[i];
+                        float wx = inst.PositionWS.x;
+                        float wz = inst.PositionWS.z;
+                        float dx = wx - focusX;
+                        float dz = wz - focusZ;
+                        if (dx * dx + dz * dz > rSq) continue;
+
+                        float sx = Mathf.Abs(Mathf.HalfToFloat((ushort)(inst.ScaleXY_F16x2 & 0xFFFFu)));
+                        float sz = Mathf.Abs(Mathf.HalfToFloat((ushort)(inst.ScaleZ_SliceFlags & 0xFFFFu)));
+                        float sXZ = Mathf.Max(0.2f, (sx + sz) * 0.5f);
+                        float rad = Mathf.Clamp(baseR * sXZ, minR, maxR);
+                        dest.Add(new TerrainPropColliderCircle(wx, wz, rad));
+                    }
+                }
+            }
+        }
+
+        private static float GetSolidRadiusForSlot(int slot, out float minR, out float maxR)
+        {
+            // 0..3: 4 温带树种（树干半径）
+            if (slot <= 3) { minR = 0.25f; maxR = 1.25f; return 0.38f; }
+            // 4..6: 死木（枯立木/倒木/树桩）
+            if (slot == 4) { minR = 0.22f; maxR = 1.1f; return 0.35f; }
+            if (slot == 5) { minR = 0.45f; maxR = 1.8f; return 0.85f; }
+            if (slot == 6) { minR = 0.28f; maxR = 1.1f; return 0.42f; }
+            // 7..10: 内凹河岸断层
+            if (slot <= 10) { minR = 0.6f; maxR = 3.0f; return 1.15f; }
+            // 11..14: 碎石/卵石簇（可通行装饰）
+            if (slot <= 14) { minR = 0f; maxR = 0f; return 0f; }
+            // 15..18: 4 多样树形（树干半径）
+            if (slot <= 18) { minR = 0.24f; maxR = 1.2f; return 0.36f; }
+            // 19..21: 灌木与悬垂藤蔓（可通行装饰）
+            if (slot <= 21) { minR = 0f; maxR = 0f; return 0f; }
+            // 22..24: 复合山体岩块
+            if (slot <= 24) { minR = 1.0f; maxR = 5.5f; return 2.0f; }
+            // 25..28: 故事引导点缀（栅栏/石墙/路标/桥墩）
+            if (slot == 25) { minR = 0.35f; maxR = 1.4f; return 0.65f; }
+            if (slot == 26) { minR = 0.45f; maxR = 1.8f; return 0.85f; }
+            if (slot == 27) { minR = 0.18f; maxR = 0.55f; return 0.25f; }
+            if (slot == 28) { minR = 0.25f; maxR = 0.75f; return 0.35f; }
+            // 29..38: 专属生态结构套件
+            switch (slot)
+            {
+                case 29: minR = 0.8f; maxR = 4.2f; return 1.6f;  // 玄武岩六棱柱
+                case 30: minR = 0.6f; maxR = 3.2f; return 1.1f;  // 石英晶簇
+                case 31: minR = 1.1f; maxR = 5.5f; return 2.2f;  // 蓝冰断崖
+                case 32: minR = 0.6f; maxR = 3.2f; return 1.2f;  // 冰瀑
+                case 33: minR = 0.8f; maxR = 3.5f; return 1.4f;  // 倾倒通信塔
+                case 34: minR = 1.2f; maxR = 6.0f; return 2.4f;  // 断桥
+                case 35: minR = 0.9f; maxR = 4.5f; return 1.8f;  // 荒漠巨管
+                case 36: minR = 1.3f; maxR = 6.0f; return 2.6f;  // 圆形基座
+                case 37: minR = 0.7f; maxR = 3.8f; return 1.4f;  // 页岩露头
+                case 38: minR = 0.6f; maxR = 3.2f; return 1.2f;  // 硫磺喷气锥
+            }
+            // 39..43: 5 新复合山体岩块
+            if (slot <= 43) { minR = 1.0f; maxR = 5.8f; return 2.1f; }
+            minR = 0f; maxR = 0f; return 0f;
         }
 
         public void UpdateWindow(
@@ -419,8 +545,16 @@ namespace GameLogic.Terrain
             int fTx = Mathf.FloorToInt(focusWorldPos.x / TileSizeM);
             int fTz = Mathf.FloorToInt(focusWorldPos.z / TileSizeM);
             Vector3 lodRefPos = cam != null ? (cam.transform.position - viewOriginOffset) : (focusWorldPos + new Vector3(0f, 35f, 0f));
+            if (_sphereProjectionEnabled && cam != null)
+            {
+                PlanetSphereMath.SpherePosToFlat(
+                    new Unity.Mathematics.float3(lodRefPos.x, lodRefPos.y, lodRefPos.z),
+                    _sphereCoreX, _sphereCoreZ, _sphereRadiusM,
+                    out float flatX, out float flatZ, out float elevY, out _, out _);
+                lodRefPos = new Vector3(flatX, elevY, flatZ);
+            }
 
-            bool useTrapezoid = hasZoom && zoom.HasGroundFrustum;
+            bool useTrapezoid = !_sphereProjectionEnabled && hasZoom && zoom.HasGroundFrustum;
             bool freezeNewTiles = hasZoom && zoom.IsFastZooming && !buildAllImmediate;
             if (cam != null)
             {
@@ -446,9 +580,11 @@ namespace GameLogic.Terrain
                     if (useTrapezoid && !zoom.IntersectsAabbXZ(tMinX, tMinZ, tMaxX, tMaxZ)) continue;
                     if (cam != null)
                     {
-                        Bounds tileBounds = new Bounds(
-                            new Vector3(tCx + viewOriginOffset.x, focusWorldPos.y + 18f + viewOriginOffset.y, tCz + viewOriginOffset.z),
-                            new Vector3(TileSizeM + 10f, 110f, TileSizeM + 10f));
+                        Vector3 tileCenterWS = _sphereProjectionEnabled
+                            ? ToVector3(PlanetSphereMath.FlatToSpherePos(tCx, focusWorldPos.y + 18f, tCz, _sphereCoreX, _sphereCoreZ, _sphereRadiusM)) + viewOriginOffset
+                            : new Vector3(tCx + viewOriginOffset.x, focusWorldPos.y + 18f + viewOriginOffset.y, tCz + viewOriginOffset.z);
+                        float extent = _sphereProjectionEnabled ? Mathf.Max(TileSizeM * 1.6f, 64f) : (TileSizeM + 10f);
+                        Bounds tileBounds = new Bounds(tileCenterWS, new Vector3(extent, _sphereProjectionEnabled ? extent : 110f, extent));
                         if (!GeometryUtility.TestPlanesAABB(_frustumPlanes, tileBounds)) continue;
                     }
 
@@ -463,6 +599,7 @@ namespace GameLogic.Terrain
                         BuildTileBurst(plan, in eco, tile);
                         _cache[key] = tile;
                         rebuilt++;
+                        SolidCircleRevision++;
                     }
                     tile.LastUsedFrame = _frameTick;
                     _activeTiles.Add(tile);
@@ -535,7 +672,11 @@ namespace GameLogic.Terrain
 
         private void UploadAllBuckets(Vector3 lodCamPos, Vector3 worldCenter, Vector3 viewOriginOffset, float boundsRadius, bool hideMinorProps, bool hideMajorProps, bool use3DTrees, bool useImpostor)
         {
-            Bounds drawBounds = new Bounds(worldCenter, new Vector3(boundsRadius * 2f, 110f, boundsRadius * 2f));
+            Vector3 boundsCenter = _sphereProjectionEnabled
+                ? ToVector3(PlanetSphereMath.FlatToSpherePos(worldCenter.x - viewOriginOffset.x, worldCenter.y - viewOriginOffset.y, worldCenter.z - viewOriginOffset.z, _sphereCoreX, _sphereCoreZ, _sphereRadiusM)) + viewOriginOffset
+                : worldCenter;
+            float boundsExtent = _sphereProjectionEnabled ? Mathf.Max(boundsRadius * 2f + 160f, 320f) : boundsRadius * 2f;
+            Bounds drawBounds = new Bounds(boundsCenter, new Vector3(boundsExtent, _sphereProjectionEnabled ? boundsExtent : 110f, boundsExtent));
             float lod0Sq = TreeLod0DistM * TreeLod0DistM;
             float lod1Sq = TreeLod1DistM * TreeLod1DistM;
             float shSq = TreeShadowMaxDistM * TreeShadowMaxDistM;
@@ -590,6 +731,7 @@ namespace GameLogic.Terrain
                             impDiverseTotal += toCopy;
                         }
                     }
+                    ProjectStagingIfSphere(_treeImpostorBucket.Staging, cursor);
                     Bounds impBounds = ComputeTightBounds(_treeImpostorBucket.Staging, cursor, viewOriginOffset, drawBounds, 10f);
                     _treeImpostorBucket.Upload(cursor, _treeImpostorMesh, impBounds, ShadowCastingMode.Off, false);
                 }
@@ -682,11 +824,15 @@ namespace GameLogic.Terrain
                         }
                     }
 
+                    ProjectStagingIfSphere(_treeBuckets[s, 0].Staging, c0);
+                    ProjectStagingIfSphere(_treeBuckets[s, 1].Staging, c1);
+                    ProjectStagingIfSphere(_treeBuckets[s, 2].Staging, c2);
                     _treeBuckets[s, 0].Upload(c0, mLod0, ComputeTightBounds(_treeBuckets[s, 0].Staging, c0, viewOriginOffset, drawBounds, 12f), renderCast, true);
                     _treeBuckets[s, 1].Upload(c1, mLod1, ComputeTightBounds(_treeBuckets[s, 1].Staging, c1, viewOriginOffset, drawBounds, 12f), renderCast, true);
                     _treeBuckets[s, 2].Upload(c2, mLod2, ComputeTightBounds(_treeBuckets[s, 2].Staging, c2, viewOriginOffset, drawBounds, 12f), ShadowCastingMode.Off, true);
                     if (hasDedicatedShadowProxy)
                     {
+                        ProjectStagingIfSphere(_treeBuckets[s, 3].Staging, cSh);
                         _treeBuckets[s, 3].Upload(cSh, mShadow, ComputeTightBounds(_treeBuckets[s, 3].Staging, cSh, viewOriginOffset, drawBounds, 12f), ShadowCastingMode.ShadowsOnly, false);
                     }
                     else
@@ -750,10 +896,17 @@ namespace GameLogic.Terrain
                             if (dHasShProxy && dSq <= shSq && dcSh < _diverseTreeBuckets[d, 3].Capacity) _diverseTreeBuckets[d, 3].Staging[dcSh++] = inst;
                         }
                     }
+                    ProjectStagingIfSphere(_diverseTreeBuckets[d, 0].Staging, dc0);
+                    ProjectStagingIfSphere(_diverseTreeBuckets[d, 1].Staging, dc1);
+                    ProjectStagingIfSphere(_diverseTreeBuckets[d, 2].Staging, dc2);
                     _diverseTreeBuckets[d, 0].Upload(dc0, dm0, ComputeTightBounds(_diverseTreeBuckets[d, 0].Staging, dc0, viewOriginOffset, drawBounds, 12f), dCast, true);
                     _diverseTreeBuckets[d, 1].Upload(dc1, dm1, ComputeTightBounds(_diverseTreeBuckets[d, 1].Staging, dc1, viewOriginOffset, drawBounds, 12f), dCast, true);
                     _diverseTreeBuckets[d, 2].Upload(dc2, dm2, ComputeTightBounds(_diverseTreeBuckets[d, 2].Staging, dc2, viewOriginOffset, drawBounds, 12f), ShadowCastingMode.Off, true);
-                    if (dHasShProxy) _diverseTreeBuckets[d, 3].Upload(dcSh, dmSh, ComputeTightBounds(_diverseTreeBuckets[d, 3].Staging, dcSh, viewOriginOffset, drawBounds, 12f), ShadowCastingMode.ShadowsOnly, false);
+                    if (dHasShProxy)
+                    {
+                        ProjectStagingIfSphere(_diverseTreeBuckets[d, 3].Staging, dcSh);
+                        _diverseTreeBuckets[d, 3].Upload(dcSh, dmSh, ComputeTightBounds(_diverseTreeBuckets[d, 3].Staging, dcSh, viewOriginOffset, drawBounds, 12f), ShadowCastingMode.ShadowsOnly, false);
+                    }
                     else _diverseTreeBuckets[d, 3].ActiveCount = 0;
                 }
                 LastDiverseTreeCount = diverseTotal;
@@ -960,9 +1113,22 @@ namespace GameLogic.Terrain
                 Array.Copy(src, 0, bucket.Staging, cursor, toCopy);
                 cursor += toCopy;
             }
+            ProjectStagingIfSphere(bucket.Staging, cursor);
             bucket.Upload(cursor, mesh, ComputeTightBounds(bucket.Staging, cursor, viewOriginOffset, drawBounds, 10f), shadowMode, receiveShadows);
             return cursor;
         }
+
+        private void ProjectStagingIfSphere(TerrainPropInstance[] staging, int count)
+        {
+            if (!_sphereProjectionEnabled || staging == null || count <= 0) return;
+            var offF = new Unity.Mathematics.float3(_originOffset.x, _originOffset.y, _originOffset.z);
+            for (int k = 0; k < count; k++)
+            {
+                staging[k] = PlanetSphereMath.ProjectPropInstanceToSphere(in staging[k], _sphereCoreX, _sphereCoreZ, _sphereRadiusM, offF);
+            }
+        }
+
+        private static Vector3 ToVector3(Unity.Mathematics.float3 v) => new Vector3(v.x, v.y, v.z);
 
         private Material ResolveTreeMaterial()
         {

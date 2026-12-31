@@ -92,6 +92,11 @@ namespace BinGames.TerrainVisual.GenV6
         public float OrbitalAtmoFresnelPower;
         public float OrbitalLandSaturation;
 
+        // 真 3D 球面星球核心参数（V2 新增 3 项）
+        public float RealPlanetRadiusM;
+        public float RealPlanetLodDetail;
+        public float RealPlanetCloudAltitudeM;
+
         public static TerrainSeamlessRuntimeConfig Default => new TerrainSeamlessRuntimeConfig
         {
             IsInitialized = true,
@@ -151,13 +156,17 @@ namespace BinGames.TerrainVisual.GenV6
             OrbitalAtmoThickness = 0.068f,
             OrbitalAtmoFresnelPower = 3.6f,
             OrbitalLandSaturation = 1.12f,
+
+            RealPlanetRadiusM = 1200f,
+            RealPlanetLodDetail = 1.0f,
+            RealPlanetCloudAltitudeM = 190f,
         };
 
         public static TerrainSeamlessRuntimeConfig Current = Default;
     }
 
     /// <summary>
-    /// 独立可移植的后人类自然生态规则与实时调参配置资产（153 项全开放参数，含草原生态、水陆缓动、连续曲率、云层与太空星球）。
+    /// 独立可移植的后人类自然生态规则与实时调参配置资产（156 项全开放参数，含草原生态、水陆缓动、连续曲率、云层与真 3D 星球）。
     /// - 零业务/Sim 程序集依赖：纯 UnityEngine 层，编译顺序最先，可随时独立拷给其他游戏；
     /// - 画面/材质参数通过 ApplyLiveShaderGlobals() 推送全部 _Eco* 全局 Uniform（0ms 即时生效）；
     /// - 规则参数通过 OnLiveParamsChanged / OnTileParamsChanged / OnRegenerateTerrainRequested 事件低耦合通知 Burst 侧同步。
@@ -166,7 +175,7 @@ namespace BinGames.TerrainVisual.GenV6
     public sealed class TerrainEcologyProfile : ScriptableObject
     {
         public const string DefaultAssetPath = "Assets/GameRes/Raw/Terrain/Planets/earth/planet_earth_ecology_profile.asset";
-        public const int CurrentSeamlessSchemaVersion = 1;
+        public const int CurrentSeamlessSchemaVersion = 2;
 
         // ── 全部 _Eco* 全局 Shader Uniform 静态 PropertyID 契约（供 @shader-lookdev 直接消费） ──
         public static readonly int PropEcoEnabled = Shader.PropertyToID("_EcoEnabled");
@@ -576,6 +585,14 @@ namespace BinGames.TerrainVisual.GenV6
         [Tooltip("星球陆地植被与地貌自然色彩饱和度 [LiveShader]")]
         [Range(0.4f, 1.8f)] public float OrbitalLandSaturation = 1.12f;
 
+        [Header("17. 真 3D 星球核心尺寸与细分（3 项）")]
+        [Tooltip("真3D星球半径(米)，默认1200m")]
+        [Range(600f, 3000f)] public float RealPlanetRadiusM = 1200f;
+        [Tooltip("球面四叉树动态细分精细度倍率")]
+        [Range(0.6f, 1.6f)] public float RealPlanetLodDetail = 1.0f;
+        [Tooltip("稀疏飘浮云壳悬浮于海平面上方高度(米)")]
+        [Range(80f, 420f)] public float RealPlanetCloudAltitudeM = 190f;
+
         public void ResetToDefault()
         {
             PresetLabel = "3A写实默认草原河谷";
@@ -725,6 +742,16 @@ namespace BinGames.TerrainVisual.GenV6
             OrbitalAtmoThickness = d.OrbitalAtmoThickness;
             OrbitalAtmoFresnelPower = d.OrbitalAtmoFresnelPower;
             OrbitalLandSaturation = d.OrbitalLandSaturation;
+            ResetRealPlanetFieldsToFactory();
+        }
+
+        public void ResetRealPlanetFieldsToFactory()
+        {
+            _seamlessSchemaVersion = CurrentSeamlessSchemaVersion;
+            var d = TerrainSeamlessRuntimeConfig.Default;
+            RealPlanetRadiusM = d.RealPlanetRadiusM;
+            RealPlanetLodDetail = d.RealPlanetLodDetail;
+            RealPlanetCloudAltitudeM = d.RealPlanetCloudAltitudeM;
         }
 
         public void ApplyCompositionStyle(TerrainCompositionStyleVisualPreset style)
@@ -1066,10 +1093,14 @@ namespace BinGames.TerrainVisual.GenV6
             BarePatchBreakupStrength = Mathf.Clamp(BarePatchBreakupStrength, 0.20f, 0.85f);
             StylizedSilhouetteSimplify = Mathf.Clamp(StylizedSilhouetteSimplify, 0.00f, 1.00f);
 
-            // 旧 .asset 反序列化新 float 字段默认 0f，按版本号一次性安全迁移并防 NaN/除零
-            if (_seamlessSchemaVersion < CurrentSeamlessSchemaVersion)
+            // 旧 .asset 反序列化新 float 字段默认 0f，按版本号逐级无损迁移并防 NaN/除零
+            if (_seamlessSchemaVersion < 1)
             {
                 ResetSeamlessFieldsToFactory();
+            }
+            else if (_seamlessSchemaVersion < CurrentSeamlessSchemaVersion)
+            {
+                ResetRealPlanetFieldsToFactory();
             }
 
             var d = TerrainSeamlessRuntimeConfig.Default;
@@ -1141,6 +1172,10 @@ namespace BinGames.TerrainVisual.GenV6
             OrbitalAtmoThickness = SafePosClamp(OrbitalAtmoThickness, d.OrbitalAtmoThickness, 0.015f, 0.16f);
             OrbitalAtmoFresnelPower = SafePosClamp(OrbitalAtmoFresnelPower, d.OrbitalAtmoFresnelPower, 1.2f, 7.0f);
             OrbitalLandSaturation = SafePosClamp(OrbitalLandSaturation, d.OrbitalLandSaturation, 0.4f, 1.8f);
+
+            RealPlanetRadiusM = SafePosClamp(RealPlanetRadiusM, d.RealPlanetRadiusM, 600f, 3000f);
+            RealPlanetLodDetail = SafePosClamp(RealPlanetLodDetail, d.RealPlanetLodDetail, 0.6f, 1.6f);
+            RealPlanetCloudAltitudeM = SafePosClamp(RealPlanetCloudAltitudeM, d.RealPlanetCloudAltitudeM, 80f, 420f);
         }
 
         public TerrainSeamlessRuntimeConfig BuildSeamlessRuntimeConfig()
@@ -1201,6 +1236,9 @@ namespace BinGames.TerrainVisual.GenV6
                 OrbitalAtmoThickness = OrbitalAtmoThickness,
                 OrbitalAtmoFresnelPower = OrbitalAtmoFresnelPower,
                 OrbitalLandSaturation = OrbitalLandSaturation,
+                RealPlanetRadiusM = RealPlanetRadiusM,
+                RealPlanetLodDetail = RealPlanetLodDetail,
+                RealPlanetCloudAltitudeM = RealPlanetCloudAltitudeM,
             };
         }
 

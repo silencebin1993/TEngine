@@ -183,7 +183,30 @@ namespace GameLogic.Terrain
         private uint _lastSeed;
         private ulong _lastVisibleHash;
         private bool _forceReupload = true;
+        private bool _sphereProjectionEnabled;
+        private float _sphereRadiusM = PlanetSphereMath.DefaultRadiusM;
+        private float _sphereCoreX;
+        private float _sphereCoreZ;
         private bool _disposed;
+
+        /// <summary>启用/关闭真 3D 球面实例投影（默认关闭，平面模式逐比特不变）。</summary>
+        public void SetSphereProjection(bool enabled, float radiusM, float coreX = 0f, float coreZ = 0f)
+        {
+            float clampedR = PlanetSphereMath.ClampRadius(radiusM);
+            if (_sphereProjectionEnabled == enabled &&
+                Mathf.Abs(_sphereRadiusM - clampedR) < 0.01f &&
+                Mathf.Abs(_sphereCoreX - coreX) < 0.01f &&
+                Mathf.Abs(_sphereCoreZ - coreZ) < 0.01f)
+            {
+                return;
+            }
+            _sphereProjectionEnabled = enabled;
+            _sphereRadiusM = clampedR;
+            _sphereCoreX = coreX;
+            _sphereCoreZ = coreZ;
+            _forceReupload = true;
+            _lastVisibleHash = 0UL;
+        }
 
         public int LastSubmergedCount => _buckets[0]?.ActiveCount ?? 0;
         public int LastFloatingCount => _buckets[1]?.ActiveCount ?? 0;
@@ -296,7 +319,7 @@ namespace GameLogic.Terrain
             float scanMaxX = focusWorldPos.x + streamR;
             float scanMinZ = focusWorldPos.z - streamR;
             float scanMaxZ = focusWorldPos.z + streamR;
-            bool useTrapezoid = hasZoom && zoom.HasGroundFrustum;
+            bool useTrapezoid = !_sphereProjectionEnabled && hasZoom && zoom.HasGroundFrustum;
             if (useTrapezoid)
             {
                 scanMinX = Mathf.Max(scanMinX, zoom.QuadMinXZ.x - _originOffset.x);
@@ -336,9 +359,14 @@ namespace GameLogic.Terrain
                         continue;
                     }
 
+                    Vector3 tileCenterWS = _sphereProjectionEnabled
+                        ? ToVector3(PlanetSphereMath.FlatToSpherePos(tileCx + _originOffset.x, waterLevelY + 0.5f, tileCz + _originOffset.z, _sphereCoreX, _sphereCoreZ, _sphereRadiusM)) + viewOriginOffset
+                        : new Vector3(tileCx + _originOffset.x + viewOriginOffset.x, waterLevelY + 0.5f + viewOriginOffset.y, tileCz + _originOffset.z + viewOriginOffset.z);
                     Bounds tileBounds = new Bounds(
-                        new Vector3(tileCx + _originOffset.x + viewOriginOffset.x, waterLevelY + 0.5f + viewOriginOffset.y, tileCz + _originOffset.z + viewOriginOffset.z),
-                        new Vector3(TileSizeM + 2.5f, 12.0f, TileSizeM + 2.5f));
+                        tileCenterWS,
+                        _sphereProjectionEnabled
+                            ? new Vector3(TileSizeM * 1.5f, TileSizeM * 1.5f, TileSizeM * 1.5f)
+                            : new Vector3(TileSizeM + 2.5f, 12.0f, TileSizeM + 2.5f));
                     if (useOrthoBox)
                     {
                         if (!orthoBounds.Intersects(tileBounds)) continue;
@@ -394,7 +422,11 @@ namespace GameLogic.Terrain
 
         private void UploadVisibleBuckets(Vector3 worldCenter, float boundsRadius)
         {
-            Bounds drawBounds = new Bounds(worldCenter, new Vector3(boundsRadius * 2f, 64f, boundsRadius * 2f));
+            Vector3 boundsCenter = _sphereProjectionEnabled
+                ? ToVector3(PlanetSphereMath.FlatToSpherePos(worldCenter.x, worldCenter.y, worldCenter.z, _sphereCoreX, _sphereCoreZ, _sphereRadiusM))
+                : worldCenter;
+            float boundsExtent = _sphereProjectionEnabled ? Mathf.Max(boundsRadius * 2f + 128f, 256f) : boundsRadius * 2f;
+            Bounds drawBounds = new Bounds(boundsCenter, new Vector3(boundsExtent, _sphereProjectionEnabled ? boundsExtent : 64f, boundsExtent));
             for (int bi = 0; bi < BucketCount; bi++) _bucketCounts[bi] = 0;
 
             for (int i = 0; i < _visibleTiles.Count; i++)
@@ -433,9 +465,19 @@ namespace GameLogic.Terrain
                     Array.Copy(tile.Slots[bi], 0, dst, cursor, toCopy);
                     cursor += toCopy;
                 }
+                if (_sphereProjectionEnabled && cursor > 0)
+                {
+                    var offF = new Unity.Mathematics.float3(_originOffset.x, _originOffset.y, _originOffset.z);
+                    for (int k = 0; k < cursor; k++)
+                    {
+                        dst[k] = PlanetSphereMath.ProjectPropInstanceToSphere(in dst[k], _sphereCoreX, _sphereCoreZ, _sphereRadiusM, offF);
+                    }
+                }
                 _buckets[bi].Upload(cursor, mesh, drawBounds);
             }
         }
+
+        private static Vector3 ToVector3(Unity.Mathematics.float3 v) => new Vector3(v.x, v.y, v.z);
 
         private void ResolveOrBuildMeshes()
         {

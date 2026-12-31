@@ -20,6 +20,7 @@ namespace BinGames.TerrainVisual.GenV6
         private static readonly int PropLensParams = Shader.PropertyToID("_WaterLensParams");
         private static readonly int PropLensWaveParams = Shader.PropertyToID("_WaterLensWaveParams");
         private static readonly int PropLensTint = Shader.PropertyToID("_WaterLensTint");
+        private static readonly int PropPlanetSphereParams = Shader.PropertyToID("_PlanetSphereParams");
 
         public static bool GlobalEnabled = true;
         public static float DomeRadiusM = 0.34f;
@@ -213,8 +214,17 @@ namespace BinGames.TerrainVisual.GenV6
             }
 
             float waterY = TerrainWaterInteractSystem.WaterLevelY;
+            float camElev = cam.transform.position.y;
+            Vector4 sphereParams = Shader.GetGlobalVector(PropPlanetSphereParams);
+            if (sphereParams.w > 0.5f)
+            {
+                // 真 3D 球面模式：按球心径向海拔判定水位，严禁绕到南半球/背面时误触发水下青色滤镜
+                var sphereCenter = new Vector3(sphereParams.x, sphereParams.y, sphereParams.z);
+                camElev = Vector3.Distance(cam.transform.position, sphereCenter) - sphereParams.w;
+            }
+
             float activeCeiling = waterY + DomeRadiusM + WaveAmpM + 0.35f;
-            bool shouldEnable = cam.transform.position.y <= activeCeiling;
+            bool shouldEnable = camElev <= activeCeiling;
 
             if (!shouldEnable)
             {
@@ -226,7 +236,7 @@ namespace BinGames.TerrainVisual.GenV6
                 return;
             }
 
-            float fadeW = Mathf.Clamp01((activeCeiling - cam.transform.position.y) / 0.25f);
+            float fadeW = Mathf.Clamp01((activeCeiling - camElev) / 0.25f);
             PublishActiveGlobals(waterY, -1f, fadeW);
             SetFeatureEnabled(true);
         }
