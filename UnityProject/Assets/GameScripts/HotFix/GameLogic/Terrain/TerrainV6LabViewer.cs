@@ -18,12 +18,14 @@ namespace GameLogic.Terrain
     public sealed class TerrainV6LabViewer : MonoBehaviour
     {
         public const string DefaultEarthArtPackPath = "Assets/GameRes/Raw/Terrain/Planets/earth/planet_earth_artpack.asset";
+        public const string DefaultEarthWaterProfilePath = "Assets/GameRes/Raw/Terrain/Planets/earth/planet_earth_water_profile.asset";
         public const string RealisticVolumePath = "Assets/GameRes/Raw/Terrain/Planets/earth/ter_earth_realistic_volume.asset";
 
         [Header("资源与场景绑定")]
         public PlanetArtPack EarthArtPack;
         public PlanetEcoPackV6 EarthEcoPack;
         public TerrainEcologyProfile EcologyProfile;
+        public TerrainWaterProfile WaterProfile;
         public Light SunLight;
 
         [Header("初始参数")]
@@ -374,7 +376,18 @@ namespace GameLogic.Terrain
                     ? EarthEcoPack.DefaultProfile
                     : UnityEditor.AssetDatabase.LoadAssetAtPath<TerrainEcologyProfile>(TerrainEcologyProfile.DefaultAssetPath);
             }
+            if (WaterProfile == null)
+            {
+                WaterProfile = UnityEditor.AssetDatabase.LoadAssetAtPath<TerrainWaterProfile>(DefaultEarthWaterProfilePath);
+            }
 #endif
+            if (WaterProfile != null)
+            {
+                WaterProfile.ApplyLiveShaderGlobals();
+            }
+            TerrainWaterInteractSystem.WaterLevelY = TerrainV6Const.DefaultWaterLevelY;
+            TerrainWaterInteractSystem.EnsureInstance();
+
             if (EcologyProfile != null)
             {
                 EcologyProfile.ApplyToRuntime(notifyLive: false, notifyTiles: false);

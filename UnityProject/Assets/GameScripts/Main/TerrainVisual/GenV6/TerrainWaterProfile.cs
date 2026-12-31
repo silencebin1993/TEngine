@@ -45,7 +45,7 @@ namespace BinGames.TerrainVisual.GenV6
         public bool EnableSubmergeLens = true;
 
         [Header("物理光学与湿润清漆")]
-        [Range(0f, 1.5f)] public float CapillaryWaveStrength = 0.90f;
+        [Range(0f, 1.5f)] public float CapillaryWaveStrength = 0.95f;
         [Range(0f, 1.5f)] public float ShoreWetClearcoatStrength = 0.92f;
 
         [Header("水波起伏与波纹")]
@@ -55,8 +55,8 @@ namespace BinGames.TerrainVisual.GenV6
         [Range(0f, 0.8f)] public float GerstnerSteepness = 0.48f;
         [Range(1.5f, 16f)] public float GerstnerWavelength = 5.6f;
         [Range(0f, 3f)] public float GerstnerSpeed = 1.24f;
-        [Range(0f, 2f)] public float WaveNormalStrengthA = 0.72f;
-        [Range(0f, 2f)] public float WaveNormalStrengthB = 0.62f;
+        [Range(0f, 2f)] public float WaveNormalStrengthA = 0.60f;
+        [Range(0f, 2f)] public float WaveNormalStrengthB = 0.44f;
         [Range(0.02f, 1f)] public float WaveNormalTilingA = 0.18f;
         [Range(0.05f, 2f)] public float WaveNormalTilingB = 0.46f;
         [Range(0.1f, 3f)] public float WaveScale = 0.74f;
@@ -67,16 +67,16 @@ namespace BinGames.TerrainVisual.GenV6
 
         [Header("水流速度与流丝")]
         [Range(0f, 2.5f)] public float FlowSpeedMul = 1f;
-        [Range(0f, 3f)] public float WaveSpeed = 0.78f;
-        [Range(0.5f, 5f)] public float FlowNormalScale = 2.15f;
-        [Range(0f, 1.5f)] public float FlowStreakStrength = 0.38f;
+        [Range(0f, 3f)] public float WaveSpeed = 1.12f;
+        [Range(0.5f, 5f)] public float FlowNormalScale = 2.55f;
+        [Range(0f, 1.5f)] public float FlowStreakStrength = 0.54f;
 
         [Header("岸沫与拍岸尾迹")]
-        [Range(0.05f, 1.2f)] public float ShoreFoamWidth = 0.24f;
-        [Range(0f, 1.5f)] public float ShoreFoamStrength = 0.44f;
+        [Range(0.05f, 1.2f)] public float ShoreFoamWidth = 0.28f;
+        [Range(0f, 1.5f)] public float ShoreFoamStrength = 0.62f;
         [Range(0.2f, 4f)] public float SwashWaveSpeed = 1.55f;
-        [Range(0f, 1.5f)] public float SwashFoamIntensity = 0.32f;
-        [Range(0f, 1.8f)] public float ObstacleWakeStrength = 0.68f;
+        [Range(0f, 1.5f)] public float SwashFoamIntensity = 0.48f;
+        [Range(0f, 1.8f)] public float ObstacleWakeStrength = 0.78f;
         public Color ShoreFoamColor = new Color(0.92f, 0.96f, 0.98f, 0.85f);
         [Range(0f, 1.2f)] public float WetBandWidth = 0.55f;
         [Range(0f, 0.6f)] public float WetBandDarken = 0.28f;
@@ -129,7 +129,7 @@ namespace BinGames.TerrainVisual.GenV6
                     EnableForwardCaustics = true;
                     EnableDielectricFresnel = true;
                     EnableSubmergeLens = true;
-                    CapillaryWaveStrength = 0.90f;
+                    CapillaryWaveStrength = 0.95f;
                     ShoreWetClearcoatStrength = 0.92f;
 
                     ShallowColor = new Color(0.14f, 0.38f, 0.36f, 0.28f);
@@ -151,8 +151,8 @@ namespace BinGames.TerrainVisual.GenV6
                     GerstnerSpeed = 1.24f;
                     WaveNormalTilingA = 0.18f;
                     WaveNormalTilingB = 0.46f;
-                    WaveNormalStrengthA = 0.72f;
-                    WaveNormalStrengthB = 0.62f;
+                    WaveNormalStrengthA = 0.60f;
+                    WaveNormalStrengthB = 0.44f;
                     WaveScale = 0.74f;
                     WaveNormalStrength = 0.36f;
                     WaveMicroScale = 3.4f;
@@ -164,15 +164,15 @@ namespace BinGames.TerrainVisual.GenV6
                     CrestFoamThreshold = 0.68f;
                     CrestFoamStrength = 0.24f;
 
-                    WaveSpeed = 0.78f;
-                    FlowNormalScale = 2.15f;
-                    FlowStreakStrength = 0.38f;
+                    WaveSpeed = 1.12f;
+                    FlowNormalScale = 2.55f;
+                    FlowStreakStrength = 0.54f;
 
-                    ShoreFoamWidth = 0.24f;
-                    ShoreFoamStrength = 0.44f;
+                    ShoreFoamWidth = 0.28f;
+                    ShoreFoamStrength = 0.62f;
                     SwashWaveSpeed = 1.55f;
-                    SwashFoamIntensity = 0.32f;
-                    ObstacleWakeStrength = 0.68f;
+                    SwashFoamIntensity = 0.48f;
+                    ObstacleWakeStrength = 0.78f;
                     ShoreFoamColor = new Color(0.92f, 0.96f, 0.98f, 0.85f);
                     WetBandWidth = 0.55f;
                     WetBandDarken = 0.28f;
@@ -400,7 +400,7 @@ namespace BinGames.TerrainVisual.GenV6
         public static void ClearLiveOverride()
         {
             Shader.SetGlobalVector(TuneFlagsId, Vector4.zero);
-            Shader.SetGlobalVector(TunePhysId, new Vector4(1f, 1f, 0.90f, 0.92f));
+            Shader.SetGlobalVector(TunePhysId, new Vector4(1f, 1f, 0.95f, 0.92f));
         }
 
         public void ApplyToMaterial(Material mat)

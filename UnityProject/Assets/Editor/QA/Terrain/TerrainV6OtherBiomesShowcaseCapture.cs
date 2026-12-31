@@ -179,46 +179,63 @@ namespace BinGames.Editor.QA.Terrain
                 TerrainV6MacroPlan plan = ctx.Source.Plan;
                 TerrainV6GridSource src = ctx.Source;
 
-                // ── 1. b01_shattered_city.png（破碎都市） ──
+                // ── 1. b01_silent_shale_creek.png（01 静默领地：暗页岩与反光冷雾溪网） ──
+                LocateSilentShaleCreekSpot(src, plan, presenter, out Vector3 b01sLook, out Vector3 b01sCam);
+                allStats.Add(SyncAndCapture(presenter, sun, cam, rt, readTex, b01sLook, b01sCam, "b01_silent_shale_creek.png", activeEco.SunIntensity, 5));
+
+                // ── 2. b01b_shattered_city_ruins.png（破碎都市废墟街区） ──
                 LocateBiome1Spot(src, plan, presenter, out Vector3 b01Look, out Vector3 b01Cam);
-                allStats.Add(SyncAndCapture(presenter, sun, cam, rt, readTex, b01Look, b01Cam, "b01_shattered_city.png", activeEco.SunIntensity, 5));
+                allStats.Add(SyncAndCapture(presenter, sun, cam, rt, readTex, b01Look, b01Cam, "b01b_shattered_city_ruins.png", activeEco.SunIntensity, 5));
 
-                // ── 2. b02_foundry_outpost.png（铸造前哨） ──
+                // ── 3. b02_foundry_volcanic_rust.png（02 铸造领地：黑火山渣丘陵与铁锈矿溪） ──
                 LocateBiome2Spot(src, plan, presenter, out Vector3 b02Look, out Vector3 b02Cam);
-                allStats.Add(SyncAndCapture(presenter, sun, cam, rt, readTex, b02Look, b02Cam, "b02_foundry_outpost.png", activeEco.SunIntensity, 5));
+                allStats.Add(SyncAndCapture(presenter, sun, cam, rt, readTex, b02Look, b02Cam, "b02_foundry_volcanic_rust.png", activeEco.SunIntensity, 5));
 
-                // ── 3. b03_sediment_lake.png（沉淀湖与盐壳酸沼） ──
+                // ── 4. b03_pristine_travertine_pools.png（03 澄净领地：苍白盐碱滩涂与雪白钙华翡翠池） ──
                 LocateBiome3Spot(src, plan, presenter, out Vector3 b03Look, out Vector3 b03Cam);
-                allStats.Add(SyncAndCapture(presenter, sun, cam, rt, readTex, b03Look, b03Cam, "b03_sediment_lake.png", activeEco.SunIntensity, 5));
+                allStats.Add(SyncAndCapture(presenter, sun, cam, rt, readTex, b03Look, b03Cam, "b03_pristine_travertine_pools.png", activeEco.SunIntensity, 5));
 
-                // ── 4. b04_heat_death_datacity.png（热寂数据城与冷却水池） ──
+                // ── 5. b04_overclocked_lava_basalt.png（04 超频领地：黑熔岩原、玄武岩六棱柱与地热裂隙） ──
                 LocateBiome4Spot(src, plan, presenter, out Vector3 b04Look, out Vector3 b04Cam);
-                allStats.Add(SyncAndCapture(presenter, sun, cam, rt, readTex, b04Look, b04Cam, "b04_heat_death_datacity.png", activeEco.SunIntensity, 5));
+                allStats.Add(SyncAndCapture(presenter, sun, cam, rt, readTex, b04Look, b04Cam, "b04_overclocked_lava_basalt.png", activeEco.SunIntensity, 5));
 
-                // ── 5a. b05a_white_tide_before_reveal.png（白潮预留区揭示前——必须呈普通荒原/岸线） ──
+                // ── 6a. b05a_white_tide_before_reveal.png（05 白潮揭示前：0 剧透） ──
                 LocateBiome5Spot(src, plan, presenter, out Vector3 b05Look, out Vector3 b05Cam);
                 Shader.SetGlobalFloat("_GlobalWhiteTideRevealed", 0f);
                 ShotStats s05a = SyncAndCapture(presenter, sun, cam, rt, readTex, b05Look, b05Cam, "b05a_white_tide_before_reveal.png", activeEco.SunIntensity, 5);
                 allStats.Add(s05a);
                 Color32[] pixelsBeforeWt = readTex.GetPixels32();
 
-                // ── 6. b06_wasteland_fringe.png（揭示前先拍荒原、外海、丛林、草原，防止白潮全局开关影响其他生态） ──
-                LocateBiome6Spot(src, plan, presenter, out Vector3 b06Look, out Vector3 b06Cam);
-                allStats.Add(SyncAndCapture(presenter, sun, cam, rt, readTex, b06Look, b06Cam, "b06_wasteland_fringe.png", activeEco.SunIntensity, 5));
+                // ── 7. b06_polar_icefield_snow.png（06 极地冰原/雪原：皑皑雪原 + 幽蓝冰川裂谷 + 焦橙地热彩池 + 冰封断桥铁塔） ──
+                LocatePolarIcefieldSpot(src, plan, presenter, out Vector3 b06Look, out Vector3 b06Cam);
+                allStats.Add(SyncAndCapture(presenter, sun, cam, rt, readTex, b06Look, b06Cam, "b06_polar_icefield_snow.png", activeEco.SunIntensity, 6));
 
-                // ── 7. b07_ocean_shelf_coast.png（外海沙滩与海岬礁石） ──
-                LocateBiome7Spot(src, plan, presenter, out Vector3 b07Look, out Vector3 b07Cam);
-                allStats.Add(SyncAndCapture(presenter, sun, cam, rt, readTex, b07Look, b07Cam, "b07_ocean_shelf_coast.png", activeEco.SunIntensity, 6));
+                // ── 8. b07_overgrown_jungle_wetland.png（07 吞噬丛林：高挑空稀疏巨木浅滩 + 边缘石灰岩崖垂藤） ──
+                LocateBiome8Spot(src, plan, presenter, out Vector3 b07Look, out Vector3 b07Cam);
+                allStats.Add(SyncAndCapture(presenter, sun, cam, rt, readTex, b07Look, b07Cam, "b07_overgrown_jungle_wetland.png", activeEco.SunIntensity, 5));
 
-                // ── 8. b08_overgrown_jungle.png（蔓生丛林密林与藤蔓） ──
-                LocateBiome8Spot(src, plan, presenter, out Vector3 b08Look, out Vector3 b08Cam);
-                allStats.Add(SyncAndCapture(presenter, sun, cam, rt, readTex, b08Look, b08Cam, "b08_overgrown_jungle.png", activeEco.SunIntensity, 5));
+                // ── 9. b08_red_rock_desert_pipes.png（08 风蚀红岩荒漠：红砂岩雅丹断崖 + 新月沙丘 + 干涸河床 + 断裂巨型管线与圆形基座） ──
+                LocateRedRockDesertSpot(src, plan, presenter, out Vector3 b08Look, out Vector3 b08Cam);
+                allStats.Add(SyncAndCapture(presenter, sun, cam, rt, readTex, b08Look, b08Cam, "b08_red_rock_desert_pipes.png", activeEco.SunIntensity, 6));
 
-                // ── 9. b09_prairie_guard_regression.png（草原河谷守护对比图） ──
-                LocatePrairieGuardSpot(plan, presenter, out Vector3 b09Look, out Vector3 b09Cam);
-                allStats.Add(SyncAndCapture(presenter, sun, cam, rt, readTex, b09Look, b09Cam, "b09_prairie_guard_regression.png", activeEco.SunIntensity, 6));
+                // ── 10. b09_ocean_shelf_coast.png（外海陆架海岸） ──
+                LocateBiome7Spot(src, plan, presenter, out Vector3 b09Look, out Vector3 b09Cam);
+                allStats.Add(SyncAndCapture(presenter, sun, cam, rt, readTex, b09Look, b09Cam, "b09_ocean_shelf_coast.png", activeEco.SunIntensity, 6));
 
-                // ── 5b. b05b_white_tide_after_reveal.png（先排空异步预取，再激活白潮滩头 + 严格同机位复拍，验证黑曜玻璃焦土+淡金裂纹） ──
+                // ── 11. b10_prairie_guard_regression.png（09 现有草原河谷零回归守护图） ──
+                LocatePrairieGuardSpot(plan, presenter, out Vector3 b10Look, out Vector3 b10Cam);
+                allStats.Add(SyncAndCapture(presenter, sun, cam, rt, readTex, b10Look, b10Cam, "b10_prairie_guard_regression.png", activeEco.SunIntensity, 6));
+
+                // ── 额外补拍：用户同款陡岸河道视角 (-164, 33) 1080p 实拍图（不计入原有 12 张断言） ──
+                Vector3 userRiverLook = new Vector3(-164f, TerrainV6Const.DefaultWaterLevelY, 33f);
+                Vector3 userRiverCam = userRiverLook + new Vector3(-18.0f, 16.5f, 14.0f);
+                ShotStats userShot = SyncAndCapture(presenter, sun, cam, rt, readTex, userRiverLook, userRiverCam, "b11_steep_river_user_view.png", activeEco.SunIntensity, 6);
+                string userCopyDst = "G:/AI-Work/Output/water-physical-showcase/b11_steep_river_user_view.png";
+                Directory.CreateDirectory(Path.GetDirectoryName(userCopyDst));
+                File.Copy(Path.Combine(OutputDir, "b11_steep_river_user_view.png"), userCopyDst, true);
+                Debug.Log($"[BiomesShowcase] 用户同款陡岸河道图已输出: {userCopyDst} (luma={userShot.AvgLuma:F3}, magenta={userShot.MagentaPixels})");
+
+                // ── 6b. b05b_white_tide_after_reveal.png（05 白潮揭示后：银白喀斯特灰岩 + 石英晶簇 + 淡金细脉） ──
                 ctx.Source.ClearChunkCache();
                 ctx.ActivateWhiteTideBeachhead();
                 RecreateStreamers(ctx, artPack, ecoPack, presenter.Renderer.OriginOffset);
@@ -249,14 +266,14 @@ namespace BinGames.Editor.QA.Terrain
 
                 WriteManifestJson(allStats, whiteTideDiff, totalMagenta);
 
-                bool passed = totalMagenta == 0 && whiteTideDiff > WhiteTideDiffThreshold && allStats.Count == 10;
+                bool passed = totalMagenta == 0 && whiteTideDiff > WhiteTideDiffThreshold && allStats.Count == 12;
                 if (!passed)
                 {
                     sb.AppendLine($"[BiomesShowcase] FAIL: totalMagenta={totalMagenta}, whiteTideDiff={whiteTideDiff:F4}, shots={allStats.Count}");
                 }
                 else
                 {
-                    sb.AppendLine("[BiomesShowcase] PASS: 10/10 张 1080p HDR 实拍验收图全部达标");
+                    sb.AppendLine("[BiomesShowcase] PASS: 12/12 张 1080p HDR 实拍验收图全部达标");
                 }
                 report = sb.ToString();
                 return passed;
@@ -347,6 +364,88 @@ namespace BinGames.Editor.QA.Terrain
         }
 
         // ── 各生态标志性机位自动定位 ──
+
+        private static void LocateSilentShaleCreekSpot(TerrainV6GridSource src, TerrainV6MacroPlan plan, TerrainV6WorldPresenter presenter, out Vector3 lookAt, out Vector3 camPos)
+        {
+            const float tan55 = 1.428148f;
+            TryFindZone(plan, MacroZoneKind.Territory, BiomeIdV6.ShatteredCity, out MacroZoneV6 z);
+            Vector2 bestXZ = new Vector2(z.Ax, z.Ay);
+            float bestScore = -1e6f;
+
+            for (int dz = -140; dz <= 140; dz += 10)
+            {
+                for (int dx = -140; dx <= 140; dx += 10)
+                {
+                    int wx = z.Ax + dx;
+                    int wz = z.Ay + dz;
+                    src.SampleSemantic(wx, wz, out byte c, out ChunkSemanticCell sem);
+                    if (sem.BiomeId != BiomeIdV6.ShatteredCity) continue;
+                    int ruins = 0, water = 0, lowRelief = 0;
+                    for (int oz = -16; oz <= 16; oz += 4)
+                    {
+                        for (int ox = -16; ox <= 16; ox += 4)
+                        {
+                            src.Sample(wx + ox, wz + oz, out byte nc, out _);
+                            if (nc == TerrainCodeV6.Ruin) ruins++;
+                            else if (nc == TerrainCodeV6.Water || nc == TerrainCodeV6.Coast) water++;
+                            float h = TerrainV6ContinuousField.SampleHeight(plan, wx + ox, wz + oz);
+                            if (h >= TerrainV6Const.DefaultWaterLevelY - 0.35f && h <= TerrainV6Const.DefaultWaterLevelY + 2.5f) lowRelief++;
+                        }
+                    }
+                    // 避开核心废墟街区，优先锁定暗页岩溪网原生地貌
+                    if (ruins > 6) continue;
+                    float sc = math.min(water, 18) * 6.5f + math.min(lowRelief, 32) * 1.8f - ruins * 4.0f - math.abs(math.sqrt(dx * dx + dz * dz) - 85f) * 0.12f;
+                    if (sc > bestScore) { bestScore = sc; bestXZ = new Vector2(wx, wz); }
+                }
+            }
+            float gy = Mathf.Max(SampleRenderGroundY(presenter, bestXZ.x, bestXZ.y), TerrainV6Const.DefaultWaterLevelY);
+            lookAt = new Vector3(bestXZ.x, gy + 0.4f, bestXZ.y);
+            camPos = lookAt + new Vector3(-24f, 24f * tan55 * 0.85f, -24f);
+        }
+
+        private static void LocatePolarIcefieldSpot(TerrainV6GridSource src, TerrainV6MacroPlan plan, TerrainV6WorldPresenter presenter, out Vector3 lookAt, out Vector3 camPos)
+        {
+            const float tan55 = 1.428148f;
+            if (!TryFindZone(plan, MacroZoneKind.NaturalBiomePatch, BiomeIdV6.PolarIcefield, out MacroZoneV6 z))
+            {
+                lookAt = new Vector3(400f, 2f, 400f);
+                camPos = lookAt + new Vector3(-34f, 34f * tan55 * 0.82f, -34f);
+                return;
+            }
+            // 按 #37 几何契约直接对准 (z.Ax, z.Ay) 主裂谷 + 断桥 + 偏侧地热温泉彩池
+            float ang = (z.SubSeed & 0xFFu) * (Mathf.PI / 256f);
+            float sa = Mathf.Sin(ang);
+            float ca = Mathf.Cos(ang);
+            // 沿 rz 正方向略偏移 8m，同时框入主冰川裂谷(rz=0)、跨谷断桥(rx=0)、焦橙温泉彩池(rz=+30)
+            float ox = -sa * 10f;
+            float oz = ca * 10f;
+            float lx = z.Ax + ox;
+            float lz = z.Ay + oz;
+            float gy = Mathf.Max(SampleRenderGroundY(presenter, lx, lz), TerrainV6Const.DefaultWaterLevelY + 0.5f);
+            lookAt = new Vector3(lx, gy + 0.8f, lz);
+            // 从斜侧 55° 高机位沿裂谷轴向斜俯瞰（兼顾冰崖立体高度与深裂谷+彩池）
+            Vector2 camDir = new Vector2(ca * 0.72f - sa * 0.69f, sa * 0.72f + ca * 0.69f).normalized;
+            camPos = lookAt + new Vector3(camDir.x * 38f, 38f * tan55 * 0.72f, camDir.y * 38f);
+        }
+
+        private static void LocateRedRockDesertSpot(TerrainV6GridSource src, TerrainV6MacroPlan plan, TerrainV6WorldPresenter presenter, out Vector3 lookAt, out Vector3 camPos)
+        {
+            const float tan55 = 1.428148f;
+            if (!TryFindZone(plan, MacroZoneKind.NaturalBiomePatch, BiomeIdV6.RedRockDesert, out MacroZoneV6 z))
+            {
+                lookAt = new Vector3(-400f, 2f, -400f);
+                camPos = lookAt + new Vector3(-34f, 34f * tan55 * 0.82f, -34f);
+                return;
+            }
+            // 按 #37 几何契约直接对准 (z.Ax, z.Ay) 干涸辫状河床 + 横跨河床的断裂巨型管线(rx=0) + 两侧红岩雅丹断崖与新月沙丘
+            float ang = (z.SubSeed & 0xFFu) * (Mathf.PI / 256f);
+            float sa = Mathf.Sin(ang);
+            float ca = Mathf.Cos(ang);
+            float gy = Mathf.Max(SampleRenderGroundY(presenter, z.Ax, z.Ay), TerrainV6Const.DefaultWaterLevelY + 0.4f);
+            lookAt = new Vector3(z.Ax, gy + 1.0f, z.Ay);
+            Vector2 camDir = new Vector2(ca * 0.78f - sa * 0.62f, sa * 0.78f + ca * 0.62f).normalized;
+            camPos = lookAt + new Vector3(camDir.x * 36f, 36f * tan55 * 0.70f, camDir.y * 36f);
+        }
 
         private static void LocateBiome1Spot(TerrainV6GridSource src, TerrainV6MacroPlan plan, TerrainV6WorldPresenter presenter, out Vector3 lookAt, out Vector3 camPos)
         {
