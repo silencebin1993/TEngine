@@ -838,9 +838,14 @@ namespace BinGames.Sim.TerrainGenV6
 
             // 扫描本地已排序 Zone：区分连续生态权重、领地柔化、城镇、地基、水域、弯曲道路
             // ECO-R17 消除开局 R12~R26 正圆发白大秃盘（纯视觉草甸权重 patchStartEnv 采用柔和域扭曲破正圆，绝不改动高度场 corePadMask / plainH / TerrainCodeV6）
-            float coreWarpN = TerrainV6FastNoise.OpenSimplex2S(seed ^ 0x434F5245, wx * 0.12f, wz * 0.12f) * 3.8f
-                            + TerrainV6FastNoise.OpenSimplex2S(seed ^ 0x434F5232, wx * 0.31f, wz * 0.31f) * 1.6f;
-            float patchStartEnv = TerrainV6FastNoise.QuinticSmoothstep(4.5f, 14.5f, distCore + coreWarpN) * landMask;
+            // 100% 数学等价剪枝：|coreWarpN| <= 5.4f，distCore >= 21.0f 时必有 QuinticSmoothstep == 1.0f，零调用省 ~3000 次 OpenSimplex2S/chunk
+            float patchStartEnv = landMask;
+            if (distCore < 21.0f)
+            {
+                float coreWarpN = TerrainV6FastNoise.OpenSimplex2S(seed ^ 0x434F5245, wx * 0.12f, wz * 0.12f) * 3.8f
+                                + TerrainV6FastNoise.OpenSimplex2S(seed ^ 0x434F5232, wx * 0.31f, wz * 0.31f) * 1.6f;
+                patchStartEnv = TerrainV6FastNoise.QuinticSmoothstep(4.5f, 14.5f, distCore + coreWarpN) * landMask;
+            }
             float patchJungleW = 0f;
             float patchMeadowW = 0f;
             float patchDesertW = 0f;
@@ -850,6 +855,7 @@ namespace BinGames.Sim.TerrainGenV6
             float terrSuppressLush = 0f;
             float sedimentLakeW = 0f;
             float foundryOutpostW = 0f;
+            bool hasNonPrairieCityOrHeat = false;
 
             float hillSuppress = 1.0f;
             float lakeSuppress = 1.0f;
@@ -926,6 +932,7 @@ namespace BinGames.Sim.TerrainGenV6
                             terrSuppressLush = math.max(terrSuppressLush, tw);
                             if (z.BiomeId == BiomeIdV6.SedimentLake) sedimentLakeW = math.max(sedimentLakeW, tw);
                             else if (z.BiomeId == BiomeIdV6.FoundryOutpost) foundryOutpostW = math.max(foundryOutpostW, tw);
+                            else if (z.BiomeId == BiomeIdV6.ShatteredCity || z.BiomeId == BiomeIdV6.HeatDeathDatacity) hasNonPrairieCityOrHeat = true;
                         }
                         // 领地排海经 44m Quintic 平滑渐变（严禁 d==z.Radius 硬归零导致海岬与海面水下阶跃直线！）
                         float terrDry = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(z.Radius - 12.0f, z.Radius + 32.0f, d);
@@ -1374,6 +1381,13 @@ namespace BinGames.Sim.TerrainGenV6
                 float shelfT = TerrainV6FastNoise.Smoothstep(0.0f, 0.40f, lakeZoneDepthMax);
                 float basinT = TerrainV6FastNoise.Smoothstep(0.34f, 1.0f, lakeZoneDepthMax);
                 float targetBasin = math.lerp(waterY + 0.26f, -2.08f, basinT);
+
+                if (sedimentLakeW > 0.01f && roadBlendMax < 0.08f && padBlendMax < 0.08f && meadowW < 0.05f)
+                {
+                    targetBasin = ApplySedimentLakeIslandsCold(
+                        in zones, in sortedLocalZones, wx, wz, waterY, targetBasin, sedimentLakeW, roadBlendMax, padBlendMax);
+                }
+
                 h = math.lerp(h, math.min(h, targetBasin), math.max(shelfT * 0.72f, basinT));
             }
             if (riverDepthMax > 0f)
@@ -1482,17 +1496,37 @@ namespace BinGames.Sim.TerrainGenV6
                 // 三段真实海滩/海岬剖面：内凹海湾形成宽缓金色沙滩与清浅踏浪浅滩，突出海岬保留微高礁石岩岸
                 float beachBack = TerrainV6FastNoise.Smoothstep(0.0f, 0.38f, oceanBlend);
                 float swashZone = TerrainV6FastNoise.Smoothstep(0.30f, 0.72f, oceanBlend);
-                float deepDrop = TerrainV6FastNoise.Smoothstep(0.54f, 1.0f, oceanBlend);
 
                 float beachMicro = oceanBlend < 0.72f
                     ? TerrainV6FastNoise.OpenSimplex2S(seed + 521, wx * 0.08f, wz * 0.08f) * 0.14f
                     : 0f;
-                float coveTarget = math.lerp(waterY + 0.52f + beachMicro, waterY - 0.68f, swashZone);
-                coveTarget = math.lerp(coveTarget, -3.85f, deepDrop);
-                float headlandTarget = math.lerp(waterY + 0.85f, -3.85f, TerrainV6FastNoise.Smoothstep(0.28f, 0.92f, oceanBlend));
-                float targetSeaBed = math.lerp(coveTarget, headlandTarget, oceanHeadland01 * 0.75f);
-                float blendStrength = math.max(beachBack * math.lerp(0.86f, 0.55f, oceanHeadland01), swashZone);
+                // Biome 7 (OceanShelf): 优化近岸海湾平滑坡度（稳定可建 Coast(12) 船坞）与海岬礁岩层理轮廓
+                float coveTarget = math.lerp(waterY + 0.48f + beachMicro, waterY - 0.62f, swashZone);
+                coveTarget = math.lerp(coveTarget, -3.95f, TerrainV6FastNoise.QuinticSmoothstep(0.54f, 0.96f, oceanBlend));
+                float reefLedge = oceanHeadland01 > 0.30f
+                    ? (math.floor(math.saturate(1.0f - oceanBlend) * 3.5f) * 0.22f - 0.18f) * TerrainV6FastNoise.Smoothstep(0.30f, 0.70f, oceanHeadland01)
+                    : 0f;
+                float headlandTarget = math.lerp(waterY + 0.92f + reefLedge, -3.95f, TerrainV6FastNoise.QuinticSmoothstep(0.26f, 0.90f, oceanBlend));
+                float targetSeaBed = math.lerp(coveTarget, headlandTarget, oceanHeadland01 * 0.78f);
+                float blendStrength = math.max(beachBack * math.lerp(0.88f, 0.60f, oceanHeadland01), swashZone);
                 h = math.lerp(h, math.min(h, targetSeaBed), math.saturate(blendStrength));
+            }
+
+            // 4.5 非草原 8 大地球生态连续地貌雕刻（NoInlining 冷路径且零 ref 参数：彻底消除 Burst 对 EvaluatePointCore 热帧的寄存器/栈溢出）
+            if ((hasNonPrairieCityOrHeat || foundryOutpostW > 0.01f ||
+                 (distCore > 175.0f && (jungleW > 0.05f || (biome == BiomeIdV6.WastelandFringe && distCore > 205.0f && jungleW < 0.05f)))) &&
+                meadowW < 0.05f && landMask > 0.25f &&
+                riverDepthMax <= 0.01f && lakeZoneDepthMax <= 0.01f && naturalLakeDepth <= 0.01f)
+            {
+                h = ApplyNonPrairieBiomeSculptCold(
+                    in zones, in sortedLocalZones, warp, wx, wz, h, waterY, distCore,
+                    meadowW, jungleW, biome, corePadMask, roadBlendMax, padBlendMax, townBlendMax,
+                    seed);
+                if (biome == BiomeIdV6.WastelandFringe && distCore > 420.0f && jungleW < 0.05f)
+                {
+                    byte wh = distCore > 1800.0f ? (byte)3 : (distCore > 900.0f ? (byte)2 : (byte)1);
+                    if (wh > hazard) hazard = wh;
+                }
             }
 
             // 5. 层 D：废墟城镇柔化、建筑基底压平与竞技场（保持局部自然高度，建筑零悬空）
@@ -1591,20 +1625,12 @@ namespace BinGames.Sim.TerrainGenV6
                 }
             }
 
-            // 运行时生态覆写（如第三幕白潮激活 BiomeId=5）
-            if (runtimeOverrides.IsCreated)
+            // 运行时生态覆写（如第三幕白潮激活 BiomeId=5，严守 FGR-GEN-041 生成期绝不产出 5；零 ref 参数）
+            if (runtimeOverrides.IsCreated && runtimeOverrides.Length > 0)
             {
-                for (int r = 0; r < runtimeOverrides.Length; r++)
-                {
-                    BiomeOverrideZone ov = runtimeOverrides[r];
-                    if (ov.Active == 0) continue;
-                    float dx = wx - ov.CenterX;
-                    float dz = wz - ov.CenterY;
-                    if (dx * dx + dz * dz <= (float)ov.Radius * ov.Radius)
-                    {
-                        biome = ov.BiomeId;
-                    }
-                }
+                float4 ro = ApplyRuntimeBiomeOverridesCold(in runtimeOverrides, wx, wz, h, waterY, roadBlendMax, corePadMask, padBlendMax, biome);
+                h = ro.x;
+                biome = (byte)ro.y;
             }
 
             outRoadMask = roadMaskMax;
@@ -1621,9 +1647,14 @@ namespace BinGames.Sim.TerrainGenV6
             {
                 float outerDesertFade = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(175.0f, 205.0f, distCore);
                 // ECO-R17 消除开局核心周围正圆草甸秃环：仅视觉 visualMeadowW 采用域扭曲柔和边界，不动高度场 corePadMask / plainH
-                float coreVisWarp = TerrainV6FastNoise.OpenSimplex2S(seed ^ 0x434F5245, wx * 0.14f, wz * 0.14f) * 4.5f
-                                  + TerrainV6FastNoise.OpenSimplex2S(seed ^ 0x43525032, wx * 0.31f + 9.3f, wz * 0.31f - 5.1f) * 2.2f;
-                float coreVisSuppress = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(6.0f, 16.5f, distCore + coreVisWarp);
+                // 100% 数学等价剪枝：|coreVisWarp| <= 6.7f，distCore >= 24.0f 时必有 coreVisSuppress == 0.0f，零调用省 ~2800 次 OpenSimplex2S/chunk
+                float coreVisSuppress = 0f;
+                if (distCore < 24.0f)
+                {
+                    float coreVisWarp = TerrainV6FastNoise.OpenSimplex2S(seed ^ 0x434F5245, wx * 0.14f, wz * 0.14f) * 4.5f
+                                      + TerrainV6FastNoise.OpenSimplex2S(seed ^ 0x43525032, wx * 0.31f + 9.3f, wz * 0.31f - 5.1f) * 2.2f;
+                    coreVisSuppress = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(6.0f, 16.5f, distCore + coreVisWarp);
+                }
                 float returnValleyBase = (1.0f - suppressLush) * (1.0f - jungleW) * (1.0f - coreVisSuppress * 0.85f) * landMask * outerDesertFade;
                 if (returnValleyBase > 0.005f)
                 {
@@ -1634,6 +1665,303 @@ namespace BinGames.Sim.TerrainGenV6
             outMeadowW = visualMeadowW;
             outMountainBelt01 = mountainBelt01;
             return h;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static float ApplySedimentLakeIslandsCold(
+            in NativeArray<MacroZoneV6> zones,
+            in NativeArray<int> sortedLocalZones,
+            float wx,
+            float wz,
+            float waterY,
+            float targetBasin,
+            float sedimentLakeW,
+            float roadBlendMax,
+            float padBlendMax)
+        {
+            float bestW = 0f;
+            float2 lakeCenter = float2.zero;
+            float lakeRadius = 90f;
+            uint lakeSeed = 0u;
+            for (int k = 0; k < sortedLocalZones.Length; k++)
+            {
+                MacroZoneV6 z = zones[sortedLocalZones[k]];
+                if (z.Kind != MacroZoneKind.LakeBasin) continue;
+                float dx = wx - z.Ax;
+                float dz = wz - z.Ay;
+                float d = math.sqrt(dx * dx + dz * dz);
+                float r = math.max(20.0f, z.Radius);
+                float w = 1.0f - math.saturate(d / (r + 24.0f));
+                if (w > bestW)
+                {
+                    bestW = w;
+                    lakeCenter = new float2(z.Ax, z.Ay);
+                    lakeRadius = r;
+                    lakeSeed = z.SubSeed;
+                }
+            }
+            if (bestW <= 0f) return targetBasin;
+
+            float ldx = wx - lakeCenter.x;
+            float ldz = wz - lakeCenter.y;
+            float lDistSq = ldx * ldx + ldz * ldz;
+            float maxR = lakeRadius * 0.90f;
+            if (lDistSq <= 484.0f || lDistSq >= maxR * maxR) return targetBasin;
+
+            float invDist = math.rsqrt(lDistSq);
+            float lDist = lDistSq * invDist;
+            float ux = ldx * invDist;
+            float uz = ldz * invDist;
+            // 无 atan2 切比雪夫角谐波（sin2/cos2/sin3/cos3）
+            float s2 = 2.0f * ux * uz;
+            float c2 = ux * ux - uz * uz;
+            float s3 = 3.0f * ux * ux * uz - uz * uz * uz;
+            float c3 = ux * ux * ux - 3.0f * ux * uz * uz;
+            math.sincos((lakeSeed & 0xFFu) * (Tau / 256.0f), out float sp, out float cp);
+            float arcR = lakeRadius * 0.56f + (s2 * cp + c2 * sp) * 13.0f + (c3 * cp + s3 * sp) * 6.5f;
+            float dArc = math.abs(lDist - arcR);
+            if (dArc >= 10.5f) return targetBasin;
+
+            float isletN = FastHummockValueNoise(unchecked((int)(lakeSeed ^ 0x49534C44u)), wx * 0.044f, wz * 0.044f);
+            float isletBreak = TerrainV6FastNoise.Smoothstep(0.02f, 0.46f, isletN);
+            float innerClear = TerrainV6FastNoise.Smoothstep(22.0f, 31.0f, lDist);
+            float outerClear = 1.0f - TerrainV6FastNoise.Smoothstep(lakeRadius * 0.74f, maxR, lDist);
+            float islandMask = (1.0f - TerrainV6FastNoise.QuinticSmoothstep(2.2f, 9.5f, dArc))
+                               * isletBreak * innerClear * outerClear * sedimentLakeW
+                               * (1.0f - roadBlendMax) * (1.0f - padBlendMax);
+            if (islandMask <= 0.01f) return targetBasin;
+
+            float peakAdd = math.saturate((isletN - 0.02f) * 1.35f) * 0.68f;
+            return math.lerp(targetBasin, waterY + 0.36f + peakAdd, islandMask);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static float ApplyNonPrairieBiomeSculptCold(
+            in NativeArray<MacroZoneV6> zones,
+            in NativeArray<int> sortedLocalZones,
+            float2 warp,
+            float wx,
+            float wz,
+            float h,
+            float waterY,
+            float distCore,
+            float meadowW,
+            float jungleW,
+            byte biome,
+            float corePadMask,
+            float roadBlendMax,
+            float padBlendMax,
+            float townBlendMax,
+            int seed)
+        {
+            float npProtect = math.saturate(math.max(corePadMask, math.max(roadBlendMax, math.max(padBlendMax, townBlendMax))));
+            float npEnv = (1.0f - npProtect) * (1.0f - TerrainV6FastNoise.Smoothstep(0.01f, 0.05f, meadowW));
+            if (npEnv <= 0.01f) return h;
+
+            float shatteredCityW = 0f;
+            float2 shatteredCityCenter = float2.zero;
+            uint shatteredCitySeed = 0u;
+            float foundryOutpostW = 0f;
+            float foundryOutpostRadius = 280f;
+            float2 foundryOutpostCenter = float2.zero;
+            uint foundryOutpostSeed = 0u;
+            float heatDeathW = 0f;
+            float heatDeathRadius = 320f;
+            float2 heatDeathCenter = float2.zero;
+            uint heatDeathSeed = 0u;
+
+            for (int k = 0; k < sortedLocalZones.Length; k++)
+            {
+                MacroZoneV6 z = zones[sortedLocalZones[k]];
+                if (z.Kind != MacroZoneKind.Territory) continue;
+                float d = math.length(new float2(warp.x - z.Ax, warp.y - z.Ay));
+                float tw = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(z.Radius - 22.0f, z.Radius + 8.0f, d);
+                if (tw <= 0.01f) continue;
+                if (z.BiomeId == BiomeIdV6.ShatteredCity && tw > shatteredCityW)
+                {
+                    shatteredCityW = tw;
+                    shatteredCityCenter = new float2(z.Ax, z.Ay);
+                    shatteredCitySeed = z.SubSeed;
+                }
+                else if (z.BiomeId == BiomeIdV6.FoundryOutpost && tw > foundryOutpostW)
+                {
+                    foundryOutpostW = tw;
+                    foundryOutpostCenter = new float2(z.Ax, z.Ay);
+                    foundryOutpostRadius = math.max(40.0f, z.Radius);
+                    foundryOutpostSeed = z.SubSeed;
+                }
+                else if (z.BiomeId == BiomeIdV6.HeatDeathDatacity && tw > heatDeathW)
+                {
+                    heatDeathW = tw;
+                    heatDeathCenter = new float2(z.Ax, z.Ay);
+                    heatDeathRadius = math.max(40.0f, z.Radius);
+                    heatDeathSeed = z.SubSeed;
+                }
+            }
+
+            if (shatteredCityW > 0.01f)
+            {
+                math.sincos((shatteredCitySeed & 0xFFu) * (3.14159265f / 256.0f), out float sa, out float ca);
+                float dxC = wx - shatteredCityCenter.x;
+                float dzC = wz - shatteredCityCenter.y;
+                float rx = dxC * ca - dzC * sa;
+                float rz = dxC * sa + dzC * ca;
+                const float cityPeriod = 32.0f;
+                float u = rx - math.floor(rx / cityPeriod) * cityPeriod;
+                float v = rz - math.floor(rz / cityPeriod) * cityPeriod;
+                float dMainU = math.min(u, cityPeriod - u);
+                float dMainV = math.min(v, cityPeriod - v);
+                float dAlleyU = math.abs(u - 18.0f);
+                float dAlleyV = math.abs(v - 18.0f);
+                float mainStreetM = math.max(1.0f - TerrainV6FastNoise.Smoothstep(3.2f, 4.6f, dMainU),
+                                             1.0f - TerrainV6FastNoise.Smoothstep(3.2f, 4.6f, dMainV));
+                float alleyM = math.max(1.0f - TerrainV6FastNoise.Smoothstep(1.6f, 2.5f, dAlleyU),
+                                        1.0f - TerrainV6FastNoise.Smoothstep(1.6f, 2.5f, dAlleyV));
+                float streetM = math.max(mainStreetM, alleyM * 0.72f);
+                float fractureNoise = FastHummockValueNoise(unchecked((int)(shatteredCitySeed ^ 0x43495459u)), wx * 0.06f, wz * 0.06f);
+                float targetCityH = math.lerp(math.max(waterY + 0.58f, math.min(h, 3.6f) - 0.14f),
+                                              math.max(waterY + 0.55f, h - 0.30f + fractureNoise * 0.06f),
+                                              streetM);
+                float cityBlend = shatteredCityW * npEnv * (0.55f + 0.30f * math.max(streetM, (1.0f - streetM) * 0.4f));
+                h = math.lerp(h, targetCityH, math.saturate(cityBlend));
+            }
+            else if (foundryOutpostW > 0.01f)
+            {
+                float fBase = math.lerp(h, math.clamp(h, 1.0f, 6.8f), 0.32f);
+                const float stepH = 2.0f;
+                float tf = fBase / stepH;
+                float ti = math.floor(tf);
+                float rampT = TerrainV6FastNoise.Smoothstep(0.62f, 0.96f, tf - ti);
+                float terracedH = math.max(waterY + 0.62f, (ti + rampT) * stepH);
+
+                float fdx = wx - foundryOutpostCenter.x;
+                float fdz = wz - foundryOutpostCenter.y;
+                float fDistSq = fdx * fdx + fdz * fdz;
+                float invFD = math.rsqrt(fDistSq + 1e-4f);
+                float fDist = fDistSq * invFD;
+                float trenchW = 0f;
+                float b1 = math.abs(fDist - foundryOutpostRadius * 0.66f);
+                float b2 = math.abs(fDist - foundryOutpostRadius * 0.82f);
+                if (b1 < 4.6f || b2 < 4.6f)
+                {
+                    float ux = fdx * invFD;
+                    float uz = fdz * invFD;
+                    float sin3 = 3.0f * ux * ux * uz - uz * uz * uz;
+                    float cos3 = ux * ux * ux - 3.0f * ux * uz * uz;
+                    math.sincos((foundryOutpostSeed & 0xFFu) * (Tau / 256.0f), out float fsp, out float fcp);
+                    float gapWave = math.abs(sin3 * fcp + cos3 * fsp);
+                    float trenchCorridorClear = TerrainV6FastNoise.Smoothstep(0.24f, 0.48f, gapWave);
+                    float trenchBand1 = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(2.6f, 4.6f, b1);
+                    float trenchBand2 = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(2.6f, 4.6f, b2);
+                    trenchW = math.max(trenchBand1, trenchBand2 * 0.85f) * trenchCorridorClear;
+                }
+
+                float targetFoundryH = math.max(waterY + 0.25f, terracedH - trenchW * 0.82f);
+                h = math.lerp(h, targetFoundryH, foundryOutpostW * npEnv * 0.86f);
+            }
+            else if (heatDeathW > 0.01f)
+            {
+                math.sincos((heatDeathSeed & 0xFFu) * (3.14159265f / 256.0f), out float hsa, out float hca);
+                float hdx = wx - heatDeathCenter.x;
+                float hdz = wz - heatDeathCenter.y;
+                float hDistSq = hdx * hdx + hdz * hdz;
+                float rx = hdx * hca - hdz * hsa;
+                float rz = hdx * hsa + hdz * hca;
+
+                float flatCityBase = math.lerp(h, math.clamp(h, 1.1f, 4.4f), 0.72f);
+                const float pStep = 1.6f;
+                float ptf = flatCityBase / pStep;
+                float pti = math.floor(ptf);
+                float plinthH = (pti + TerrainV6FastNoise.Smoothstep(0.68f, 0.96f, ptf - pti)) * pStep;
+
+                float zMod = rz - math.floor(rz / 22.0f) * 22.0f;
+                float absZ = math.abs(zMod - 11.0f);
+                float trenchMask = 0f;
+                if (absZ < 3.45f)
+                {
+                    float xMod = rx - math.floor(rx / 48.0f) * 48.0f;
+                    float bridgeDist = math.min(xMod, 48.0f - xMod);
+                    float bridgeClear = TerrainV6FastNoise.Smoothstep(4.5f, 7.0f, bridgeDist);
+                    trenchMask = (1.0f - TerrainV6FastNoise.QuinticSmoothstep(2.65f, 3.45f, absZ)) * bridgeClear;
+                }
+                float targetHeatH = plinthH - trenchMask * 0.98f;
+
+                float poolLimitR = heatDeathRadius * 0.88f;
+                if (hDistSq < poolLimitR * poolLimitR)
+                {
+                    float poolN = FastHummockValueNoise(unchecked((int)(heatDeathSeed ^ 0x434F4F4Cu)), rx * (1.0f / 54.0f), rz * (1.0f / 54.0f));
+                    if (poolN > 0.24f)
+                    {
+                        float hDist = math.sqrt(hDistSq);
+                        float poolMask = TerrainV6FastNoise.QuinticSmoothstep(0.24f, 0.44f, poolN)
+                                         * (1.0f - TerrainV6FastNoise.Smoothstep(heatDeathRadius * 0.72f, poolLimitR, hDist));
+                        targetHeatH = math.lerp(targetHeatH, waterY - 0.76f, poolMask);
+                    }
+                }
+
+                h = math.lerp(h, targetHeatH, heatDeathW * npEnv * 0.92f);
+            }
+
+            if (biome == BiomeIdV6.WastelandFringe && distCore > 205.0f && jungleW < 0.05f)
+            {
+                float windN = FastHummockValueNoise(seed ^ 0x57494E44, (wx * 0.82f + wz * 0.57f) * 0.045f, (-wx * 0.57f + wz * 0.82f) * 0.014f);
+                float washN = 1.0f - math.sqrt(windN * windN + 0.025f);
+                float gully = math.max(0f, washN - 0.56f) * 1.65f;
+                float ht = h * (1.0f / 1.85f);
+                float ti = math.floor(ht);
+                float terraceW = (ti + TerrainV6FastNoise.Smoothstep(0.65f, 0.97f, ht - ti)) * 1.85f;
+                float fringeTarget = math.max(waterY + 0.52f, math.lerp(h, terraceW, 0.34f) - gully * 0.68f);
+                float fringeFade = TerrainV6FastNoise.Smoothstep(205.0f, 260.0f, distCore)
+                                   * (1.0f - TerrainV6FastNoise.Smoothstep(0.01f, 0.05f, jungleW));
+                h = math.lerp(h, fringeTarget, fringeFade * npEnv * 0.68f);
+            }
+
+            if (jungleW > 0.05f)
+            {
+                float dampN = FastHummockValueNoise(seed ^ 0x4A554E47, wx * (1.0f / 24.0f), wz * (1.0f / 24.0f));
+                float hollow = dampN < -0.10f ? -TerrainV6FastNoise.Smoothstep(-0.10f, -0.75f, dampN) * 0.42f : dampN * 0.16f;
+                float jBlend = TerrainV6FastNoise.Smoothstep(0.05f, 0.35f, jungleW) * npEnv;
+                h = math.max(waterY + 0.12f, h + hollow * jBlend);
+            }
+
+            return h;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static float4 ApplyRuntimeBiomeOverridesCold(
+            in NativeArray<BiomeOverrideZone> runtimeOverrides,
+            float wx,
+            float wz,
+            float h,
+            float waterY,
+            float roadBlendMax,
+            float corePadMask,
+            float padBlendMax,
+            byte biome)
+        {
+            for (int r = 0; r < runtimeOverrides.Length; r++)
+            {
+                BiomeOverrideZone ov = runtimeOverrides[r];
+                if (ov.Active == 0) continue;
+                float dx = wx - ov.CenterX;
+                float dz = wz - ov.CenterY;
+                float distSq = dx * dx + dz * dz;
+                float radSq = (float)ov.Radius * ov.Radius;
+                if (distSq <= radSq)
+                {
+                    biome = ov.BiomeId;
+                    if (ov.BiomeId == BiomeIdV6.WhiteTideBeachhead && h > waterY + 0.35f &&
+                        roadBlendMax < 0.12f && corePadMask < 0.12f && padBlendMax < 0.12f)
+                    {
+                        float dWt = math.sqrt(distSq);
+                        float edgeT = 1.0f - TerrainV6FastNoise.Smoothstep(ov.Radius * 0.72f, ov.Radius, dWt);
+                        float ringWave = math.sin(dWt * 0.14f) * 0.18f;
+                        float smoothBase = math.lerp(h, math.clamp(h, 0.6f, 3.2f) + ringWave, 0.45f * edgeT);
+                        h = math.max(waterY + 0.35f, smoothBase);
+                    }
+                }
+            }
+            return new float4(h, biome, 0f, 0f);
         }
 
         private static float EvaluateOceanBlend(

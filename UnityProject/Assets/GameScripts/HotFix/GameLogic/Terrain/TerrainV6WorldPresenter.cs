@@ -699,7 +699,7 @@ namespace GameLogic.Terrain
             var slot = _renderer.AcquireOrUpdateSlot(key, cc.X, cc.Y, cc.Lod, chunkData.ControlPixels34, chunkData.BlendPixels34, out Mesh gMesh, out Mesh wMesh);
             FillHalo36And34(cc.X, cc.Y, chunkData.Terrain, chunkData.Semantic, null);
             TerrainV6MeshBuilder.BuildChunkTerrainMeshContinuous(_context.Source.Plan, cc.X, cc.Y, _mergedTerrain36, _mergedSemantic36, (TerrainV6LodLevel)cc.Lod, gMesh, controlSlice: slot.ControlSlice, planetId: _context.PlanetId);
-            bool hasWater = TerrainV6MeshBuilder.BuildChunkWaterMesh(_mergedTerrain34, (TerrainV6LodLevel)cc.Lod, wMesh);
+            bool hasWater = TerrainV6MeshBuilder.BuildChunkWaterMesh(_mergedTerrain34, _mergedSemantic34, (TerrainV6LodLevel)cc.Lod, wMesh);
             _renderer.SetSlotWaterVisible(slot, hasWater);
             _renderer.SetSlotGroundShadowCasting(slot, cc.Lod != (byte)TerrainV6LodLevel.Lod2_Coarse8 && ChunkHasCliffOrCover(chunkData.Terrain));
             if (hasFormalBuckets)
@@ -1064,7 +1064,7 @@ namespace GameLogic.Terrain
 
             var slot = _renderer.AcquireOrUpdateSlot(key, cc.X, cc.Y, cc.Lod, _mergedControl34, _mergedBlend34, out Mesh gMesh, out Mesh wMesh);
             TerrainV6MeshBuilder.BuildChunkTerrainMeshContinuous(_context.Source.Plan, cc.X, cc.Y, _mergedTerrain36, _mergedSemantic36, (TerrainV6LodLevel)cc.Lod, gMesh, controlSlice: slot.ControlSlice, planetId: _context.PlanetId);
-            bool hasWater = TerrainV6MeshBuilder.BuildChunkWaterMesh(_mergedTerrain34, (TerrainV6LodLevel)cc.Lod, wMesh);
+            bool hasWater = TerrainV6MeshBuilder.BuildChunkWaterMesh(_mergedTerrain34, _mergedSemantic34, (TerrainV6LodLevel)cc.Lod, wMesh);
             _renderer.SetSlotWaterVisible(slot, hasWater);
             _renderer.SetSlotGroundShadowCasting(slot, cc.Lod != (byte)TerrainV6LodLevel.Lod2_Coarse8 && ChunkHasCliffOrCover(_mergedTerrain));
             if (hasFormalBuckets)

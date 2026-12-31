@@ -158,10 +158,15 @@ namespace BinGames.TerrainVisual.GenV6
             var px = new Color32[256 * 16];
             for (int biome = 0; biome < 16; biome++)
             {
+                bool isCity = biome == 1;
+                bool isFoundry = biome == 2;
+                bool isWetland = biome == 3;
+                bool isHeatDeath = biome == 4;
+                bool isWhiteTide = biome == 5;
+                bool isWasteland = biome == 6;
+                bool isOcean = biome == 7;
                 bool isJungle = biome == 8;
                 bool isTemperate = biome == 9;
-                bool isWetland = biome == 3;
-                bool isCity = biome == 1;
 
                 for (int code = 0; code < 256; code++)
                 {
@@ -174,9 +179,14 @@ namespace BinGames.TerrainVisual.GenV6
                         case 0: // buildable
                             if (isJungle)         { pri = 12; sec = 13; blend = 135; } // 丛林腐殖土 + 深绿苔草
                             else if (isTemperate) { pri = 14; sec = 13; blend = 100; } // 温带野草泥土 + 苔草
-                            else if (isWetland)   { pri = 11; sec = 12; blend = 110; } // 湿泥沙 + 腐殖土
-                            else if (isCity)      { pri = 0;  sec = 3;  blend = 85;  } // 干裂土 + 残破水泥
-                            else                  { pri = 0;  sec = 1;  blend = 105; } // 干裂荒漠土 + 自然荒漠沙地
+                            else if (isWetland)   { pri = 11; sec = 17; blend = 120; } // 沉淀湖暗湿泥底 + 淤泥砂砾
+                            else if (isCity)      { pri = 3;  sec = 2;  blend = 110; } // 破碎都市风化混凝土板 + 龟裂旧沥青
+                            else if (isFoundry)   { pri = 7;  sec = 5;  blend = 125; } // 铸造前哨焦黑灰土 + 铁锈红褐碎砾
+                            else if (isHeatDeath) { pri = 7;  sec = 2;  blend = 95;  } // 热寂数据城烧结焦黑碳化地表
+                            else if (isWhiteTide) { pri = 7;  sec = 3;  blend = 90;  } // 白潮滩头黑曜焦土 + 瓷白碎壳（揭示后）
+                            else if (isOcean)     { pri = 1;  sec = 11; blend = 95;  } // 外海陆架沙砾 + 湿泥
+                            else if (isWasteland) { pri = 0;  sec = 1;  blend = 110; } // 荒原外延带干裂荒漠土 + 风积沙
+                            else                  { pri = 0;  sec = 1;  blend = 105; } // 归还谷地保持不变
                             break;
                         case 1:  // water
                         case 11: // deep_water
@@ -194,42 +204,55 @@ namespace BinGames.TerrainVisual.GenV6
                         case 5:  // ruin
                             if (isJungle)         { pri = 3; sec = 13; blend = 130; } // 丛林废墟：水泥板缝长苔草
                             else if (isTemperate) { pri = 3; sec = 14; blend = 95;  }
+                            else if (isCity)      { pri = 3; sec = 2;  blend = 115; } // 都市废墟：混凝土板 + 旧沥青碎裂街面
+                            else if (isFoundry)   { pri = 5; sec = 7;  blend = 110; } // 铸造废墟：铁锈碎砾 + 焦黑灰土
+                            else if (isHeatDeath) { pri = 7; sec = 3;  blend = 105; } // 热寂废墟：烧结焦黑碳化构件基座
                             else                  { pri = 3; sec = 1;  blend = 95;  } // 荒漠废墟：水泥板嵌风积沙
                             break;
                         case 6:  // cliff
-                            pri = (byte)((isJungle || isWetland || isTemperate) ? 15 : 6);
+                            pri = (byte)((isJungle || isWetland || isTemperate || isOcean) ? 15 : (isFoundry || isHeatDeath ? 7 : 6));
                             sec = pri;
                             blend = 0;
                             break;
                         case 7:  // scorched
                         case 10: // meltpit
-                            pri = 7; sec = 0; blend = 40;
+                            pri = 7; sec = (byte)(isFoundry ? 5 : 0); blend = (byte)(isFoundry ? 85 : 40);
                             break;
                         case 8:  // glazed
-                            pri = 7; sec = 9; blend = 70;
+                            pri = 7; sec = (byte)(isWhiteTide ? 15 : 9); blend = (byte)(isWhiteTide ? 65 : 70);
                             break;
                         case 9:  // frozen
                         case 18: // ice_bridge
                             pri = 15; sec = 11; blend = 60;
                             break;
                         case 12: // coast
-                            pri = 1; sec = 11; blend = 100;
+                            if (isWetland) pri = 11;
+                            else if (isOcean) pri = 1;
+                            else pri = 1;
+                            sec = 11;
+                            blend = (byte)(isOcean ? 120 : 100);
                             break;
                         case 13: // acid_marsh
-                            pri = 12; sec = 11; blend = 110;
+                            pri = (byte)(isWetland ? 17 : 12); sec = 11; blend = (byte)(isWetland ? 125 : 110);
                             break;
                         case 14: // low_cliff
                         case 17: // cover_wall
-                            if (isJungle || isWetland) { pri = 15; sec = 13; blend = 85; }
-                            else                       { pri = 5;  sec = 6;  blend = 95; }
+                            if (isJungle || isWetland || isOcean) { pri = 15; sec = (byte)(isJungle ? 13 : 11); blend = 85; }
+                            else if (isCity)                      { pri = 3;  sec = 2;  blend = 90; }
+                            else if (isFoundry || isHeatDeath)    { pri = 7;  sec = 5;  blend = 95; }
+                            else                                  { pri = 5;  sec = 6;  blend = 95; }
                             break;
                         case 15: // ramp
-                            if (isJungle) { pri = 12; sec = 2; blend = 120; }
-                            else          { pri = 5;  sec = 2; blend = 120; }
+                            if (isJungle)      { pri = 12; sec = 2; blend = 120; }
+                            else if (isCity)   { pri = 3;  sec = 2; blend = 115; }
+                            else if (isFoundry){ pri = 5;  sec = 7; blend = 115; }
+                            else               { pri = 5;  sec = 2; blend = 120; }
                             break;
                         case 16: // road
                             if (isJungle)         { pri = 2; sec = 12; blend = 95; }
                             else if (isTemperate) { pri = 2; sec = 14; blend = 80; }
+                            else if (isCity)      { pri = 2; sec = 3;  blend = 95; }
+                            else if (isFoundry)   { pri = 2; sec = 7;  blend = 95; }
                             else                  { pri = 2; sec = 1;  blend = 75; }
                             break;
                         default:
@@ -269,16 +292,16 @@ namespace BinGames.TerrainVisual.GenV6
             SetWb(17, 0.54f, 0.52f, 0.49f, 0.72f);   // cover_wall 半高掩体
             SetWb(18, 0.68f, 0.84f, 0.92f, 0.24f);   // ice_bridge
 
-            SetBiomeTint(0, 0.62f, 0.54f, 0.43f, 0.16f); // ReturnValley 归还谷地（暖亮黄沙土）
-            SetBiomeTint(1, 0.52f, 0.52f, 0.53f, 0.22f); // ShatteredCity 破碎都市（冷灰混凝土）
-            SetBiomeTint(2, 0.56f, 0.46f, 0.38f, 0.22f); // FoundryOutpost 铸造前哨（铁锈暖褐）
-            SetBiomeTint(3, 0.44f, 0.52f, 0.48f, 0.22f); // SedimentLake 沉淀湖（湿润青灰）
-            SetBiomeTint(4, 0.52f, 0.48f, 0.50f, 0.22f); // HeatDeathDatacity 热寂数据城（柔和灰矿岩）
-            SetBiomeTint(5, 0.78f, 0.77f, 0.74f, 0.42f); // WhiteTideBeachhead (仅第三幕揭示后生效)
-            SetBiomeTint(6, 0.63f, 0.53f, 0.42f, 0.16f); // WastelandFringe 干旱暖砂荒漠
-            SetBiomeTint(7, 0.36f, 0.48f, 0.56f, 0.20f); // OceanShelf 外海陆架
-            SetBiomeTint(8, 0.41f, 0.47f, 0.35f, 0.24f); // OvergrownJungle 蔓生丛林（低饱和湿润森林绿）
-            SetBiomeTint(9, 0.51f, 0.54f, 0.40f, 0.22f); // TemperateValley 温带大草原（明快自然草绿）
+            SetBiomeTint(0, 0.62f, 0.54f, 0.43f, 0.16f); // ReturnValley 归还谷地（暖亮黄沙土，保持原样）
+            SetBiomeTint(1, 0.47f, 0.49f, 0.53f, 0.28f); // ShatteredCity 破碎都市（冷电灰蓝混凝土）
+            SetBiomeTint(2, 0.52f, 0.39f, 0.32f, 0.28f); // FoundryOutpost 铸造前哨（暗褐铁锈重工）
+            SetBiomeTint(3, 0.38f, 0.42f, 0.36f, 0.26f); // SedimentLake 沉淀湖（沉稳暗灰绿与矿物盐壳，避免过曝）
+            SetBiomeTint(4, 0.28f, 0.26f, 0.25f, 0.30f); // HeatDeathDatacity 热寂数据城（中性焦黑炭灰 R>=G>=B，禁偏紫）
+            SetBiomeTint(5, 0.84f, 0.85f, 0.86f, 0.40f); // WhiteTideBeachhead (仅第三幕揭示后生效，瓷白高对比)
+            SetBiomeTint(6, 0.64f, 0.54f, 0.41f, 0.20f); // WastelandFringe 干旱暖砂荒原外延带
+            SetBiomeTint(7, 0.33f, 0.46f, 0.55f, 0.24f); // OceanShelf 外海陆架（冷湿青灰海岩）
+            SetBiomeTint(8, 0.35f, 0.43f, 0.30f, 0.28f); // OvergrownJungle 蔓生丛林（低饱和深湿腐殖绿）
+            SetBiomeTint(9, 0.51f, 0.54f, 0.40f, 0.22f); // TemperateValley 温带大草原（明快自然草绿，保持原样）
         }
 
         private void PopulateVulcanPalette()

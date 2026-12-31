@@ -79,6 +79,20 @@ namespace BinGames.Sim.TerrainGenV6
             var ruralRoadZones = new NativeList<int>(12, Allocator.Temp);
             var wideRoadZones = new NativeList<int>(8, Allocator.Temp);
 
+            bool hasCityTerr = false;
+            float2 cityCenter = float2.zero;
+            uint citySeed = 0u;
+            float citySa = 0.6f, cityCa = 0.8f;
+            bool hasFoundryTerr = false;
+            float2 foundryCenter = float2.zero;
+            float foundryRadius = 280f;
+            float foundryRing1 = 173.6f, foundryRing2 = 218.4f;
+            uint foundrySeed = 0u;
+            bool hasHeatTerr = false;
+            float2 heatCenter = float2.zero;
+            uint heatSeed = 0u;
+            float heatSa = 0.389f, heatCa = 0.921f;
+
             for (int k = 0; k < localZones.Length; k++)
             {
                 int zi = localZones[k];
@@ -89,6 +103,31 @@ namespace BinGames.Sim.TerrainGenV6
                     case MacroZoneKind.LandmarkPad: padZones.Add(zi); break;
                     case MacroZoneKind.ArenaSite: arenaZones.Add(zi); break;
                     case MacroZoneKind.LakeBasin: lakeZones.Add(zi); break;
+                    case MacroZoneKind.Territory:
+                        if (z.BiomeId == BiomeIdV6.ShatteredCity)
+                        {
+                            hasCityTerr = true;
+                            cityCenter = new float2(z.Ax, z.Ay);
+                            citySeed = z.SubSeed;
+                            math.sincos((citySeed & 0xFFu) * (3.14159265f / 256.0f), out citySa, out cityCa);
+                        }
+                        else if (z.BiomeId == BiomeIdV6.FoundryOutpost)
+                        {
+                            hasFoundryTerr = true;
+                            foundryCenter = new float2(z.Ax, z.Ay);
+                            foundryRadius = math.max(40.0f, z.Radius);
+                            foundryRing1 = foundryRadius * 0.62f;
+                            foundryRing2 = foundryRadius * 0.78f;
+                            foundrySeed = z.SubSeed;
+                        }
+                        else if (z.BiomeId == BiomeIdV6.HeatDeathDatacity)
+                        {
+                            hasHeatTerr = true;
+                            heatCenter = new float2(z.Ax, z.Ay);
+                            heatSeed = z.SubSeed;
+                            math.sincos((heatSeed & 0xFFu) * (3.14159265f / 256.0f), out heatSa, out heatCa);
+                        }
+                        break;
                     case MacroZoneKind.RoadCorridor:
                         if (z.Radius <= 2) ruralRoadZones.Add(zi);
                         else wideRoadZones.Add(zi);
@@ -96,6 +135,25 @@ namespace BinGames.Sim.TerrainGenV6
                     case MacroZoneKind.FlattenCorridor:
                         wideRoadZones.Add(zi);
                         break;
+                }
+            }
+
+            // 运行时白潮覆写检测（FGR-GEN-041：生成期绝无 active BiomeId==5）
+            bool hasWhiteTideOv = false;
+            float2 wtCenter = float2.zero;
+            float wtRadius = 220f;
+            if (RuntimeOverrides.IsCreated)
+            {
+                for (int r = 0; r < RuntimeOverrides.Length; r++)
+                {
+                    BiomeOverrideZone ov = RuntimeOverrides[r];
+                    if (ov.Active != 0 && ov.BiomeId == BiomeIdV6.WhiteTideBeachhead)
+                    {
+                        hasWhiteTideOv = true;
+                        wtCenter = new float2(ov.CenterX, ov.CenterY);
+                        wtRadius = math.max(1.0f, ov.Radius);
+                        break;
+                    }
                 }
             }
 
@@ -122,6 +180,7 @@ namespace BinGames.Sim.TerrainGenV6
             NativeArray<int> sortedArr = localZones.AsArray();
             TerrainEcologyParamsBlittable eco = TerrainEcologySharedParams.Get();
             bool anyTreeEligibleBiome = false;
+            bool anyNonPrairieBiome = hasCityTerr || hasFoundryTerr || hasHeatTerr || hasWhiteTideOv || lakeZones.Length > 0;
 
             // ── Pass S1: 批量求值唯一真源连续高度场与连续生态权重（单次外提 eco 零拷贝透传） ──
             for (int ly = 0; ly < W; ly++)
@@ -163,6 +222,10 @@ namespace BinGames.Sim.TerrainGenV6
                     hazard[idx] = haz;
                     jungleWs[idx] = jW;
                     meadowWs[idx] = mW;
+                    if (!anyNonPrairieBiome && bId != BiomeIdV6.ReturnValley && bId != BiomeIdV6.TemperateValley)
+                    {
+                        anyNonPrairieBiome = true;
+                    }
                     if (!anyTreeEligibleBiome && isOc == 0 &&
                         (bId == BiomeIdV6.TemperateValley || bId == BiomeIdV6.ReturnValley ||
                          bId == BiomeIdV6.OvergrownJungle || mW > 0.05f || jW > 0.05f))
@@ -215,6 +278,21 @@ namespace BinGames.Sim.TerrainGenV6
                     byte pMask = 0;
                     float featSoft = 0f;
 
+                    bool inLakeBasinCore = false;
+                    if (anyNonPrairieBiome && lakeZones.Length > 0 && cellBiome == BiomeIdV6.SedimentLake)
+                    {
+                        for (int lk = 0; lk < lakeZones.Length; lk++)
+                        {
+                            MacroZoneV6 lzCheck = Zones[lakeZones[lk]];
+                            long dSqCheck = (long)(wx - lzCheck.Ax) * (wx - lzCheck.Ax) + (long)(wy - lzCheck.Ay) * (wy - lzCheck.Ay);
+                            if (dSqCheck <= (long)lzCheck.Radius * lzCheck.Radius)
+                            {
+                                inLakeBasinCore = true;
+                                break;
+                            }
+                        }
+                    }
+
                     // 1. 弯曲主干道 / 城镇街网（逻辑 Road 仍严格 rMask >= 0.48f）
                     if (rMask >= 0.48f)
                     {
@@ -222,17 +300,36 @@ namespace BinGames.Sim.TerrainGenV6
                         cTier = TerrainV6Height.TierBase0;
                         cFlags |= TacticalFlagBits.MainCorridor | TacticalFlagBits.NoPropScatter;
                         pMask |= 2;
+                        if (cellBiome == BiomeIdV6.SedimentLake && cellHazard > 1)
+                        {
+                            cellHazard = 1;
+                        }
                     }
                     // 2. 连续水域与自然缓坡岸带（WaterLevelY = -0.45f）
                     else if (h <= waterY - 0.85f)
                     {
-                        cCode = TerrainCodeV6.DeepWater;
-                        cTier = TerrainV6Height.TierDeepWater;
+                        if (inLakeBasinCore)
+                        {
+                            cCode = TerrainCodeV6.Water;
+                            cTier = TerrainV6Height.TierShallowWater;
+                        }
+                        else
+                        {
+                            cCode = TerrainCodeV6.DeepWater;
+                            cTier = TerrainV6Height.TierDeepWater;
+                        }
                         pMask |= 8;
                     }
                     else if (h <= waterY)
                     {
-                        cCode = (cellBiome == BiomeIdV6.SedimentLake && cellHazard >= 2) ? TerrainCodeV6.AcidMarsh : TerrainCodeV6.Water;
+                        if (inLakeBasinCore)
+                        {
+                            cCode = TerrainCodeV6.Water;
+                        }
+                        else
+                        {
+                            cCode = (cellBiome == BiomeIdV6.SedimentLake && cellHazard >= 2) ? TerrainCodeV6.AcidMarsh : TerrainCodeV6.Water;
+                        }
                         cTier = TerrainV6Height.TierShallowWater;
                         pMask |= 8;
                     }
@@ -244,7 +341,13 @@ namespace BinGames.Sim.TerrainGenV6
                     // 3. 自然小山包与高海拔缓坡保持可通行 Buildable；仅真实陡坡才判定为 LowCliff/Cliff（避免封死 mem_letters 等遗迹通路）
                     else if (padMask < 0.35f)
                     {
-                        if (slopeGrade >= 0.68f || (h >= 12.0f && slopeGrade >= 0.48f))
+                        if (anyNonPrairieBiome && cellBiome == BiomeIdV6.HeatDeathDatacity && h < 6.0f && slopeGrade >= 0.36f && slopeGrade < 0.95f && meadowWs[idx] < 0.05f)
+                        {
+                            cCode = TerrainCodeV6.LowCliff;
+                            cTier = TerrainV6Height.TierPlateau1;
+                            cFlags |= TacticalFlagBits.HighGround;
+                        }
+                        else if (slopeGrade >= 0.68f || (h >= 12.0f && slopeGrade >= 0.48f))
                         {
                             cCode = TerrainCodeV6.Cliff;
                             cTier = (byte)(h >= 5.0f ? TerrainV6Height.TierHighCliff : TerrainV6Height.TierPlateau1);
@@ -258,14 +361,15 @@ namespace BinGames.Sim.TerrainGenV6
                         }
                     }
 
-                    // 4. 沉淀湖外圈酸沼带
+                    // 4. 沉淀湖外圈酸沼带（扩至约 100 格宽，严格避开 Road/Start/Arena/LakeBasin 内部，AABB 预留充足零接缝）
                     for (int k = 0; k < lakeZones.Length; k++)
                     {
                         MacroZoneV6 lz = Zones[lakeZones[k]];
                         if (cCode == TerrainCodeV6.Buildable || cCode == TerrainCodeV6.Coast)
                         {
                             long dSq = (long)(wx - lz.Ax) * (wx - lz.Ax) + (long)(wy - lz.Ay) * (wy - lz.Ay);
-                            if (dSq > (long)lz.Radius * lz.Radius && dSq <= (long)lz.OuterRadius * lz.OuterRadius && pMask == 0)
+                            long marshOuterR = math.min((long)lz.Radius + 100L, (long)lz.OuterRadius + 50L);
+                            if (dSq > (long)lz.Radius * lz.Radius && dSq <= marshOuterR * marshOuterR && pMask == 0)
                             {
                                 cCode = TerrainCodeV6.AcidMarsh;
                                 cellHazard = (byte)math.max((int)cellHazard, 2);
@@ -274,20 +378,157 @@ namespace BinGames.Sim.TerrainGenV6
                         }
                     }
 
+                    // 4.5 非草原生态坡道与热槽中观语法（严格仅在非草原区触发，草原 ReturnValley/TemperateValley 0 开销）
+                    if (anyNonPrairieBiome && cellBiome == BiomeIdV6.FoundryOutpost && pMask == 0 && padMask < 0.35f &&
+                        cCode == TerrainCodeV6.Buildable && meadowWs[idx] < 0.05f)
+                    {
+                        float fdx = wxF - foundryCenter.x;
+                        float fdz = wzF - foundryCenter.y;
+                        float fDist = math.sqrt(fdx * fdx + fdz * fdz);
+                        float rampX = hasFoundryTerr ? fdx : wxF;
+                        float rampBand = rampX - math.floor(rampX / 28.0f) * 28.0f;
+                        // 台地衔接缓坡处写入 Ramp(15)（buildable=0，Land 可通）
+                        if (slopeGrade >= 0.14f && slopeGrade < 0.50f && (rampBand < 6.0f || slopeGrade >= 0.24f))
+                        {
+                            cCode = TerrainCodeV6.Ramp;
+                            int rStep = math.clamp((int)math.round(math.frac(math.max(0f, h) / 2.0f) * 31.0f), 0, 31);
+                            cTier = TerrainV6Height.TierBase0;
+                            cRelief = (byte)rStep;
+                        }
+                        // 低洼熔渣热槽写入 Scorched(7) / HazardLevel >= 1
+                        else if (h < 1.85f && slopeGrade < 0.34f)
+                        {
+                            float vSlag = TerrainV6FastNoise.OpenSimplex2S(unchecked((int)(foundrySeed ^ 0x534C4147u)), wxF * 0.065f, wzF * 0.065f);
+                            if (h < 1.25f || vSlag > 0.20f)
+                            {
+                                cCode = TerrainCodeV6.Scorched;
+                                cellHazard = (byte)math.max((int)cellHazard, 1);
+                                cFlags |= TacticalFlagBits.HazardZone;
+                                featSoft = math.max(featSoft, 0.72f);
+                            }
+                        }
+                        // 防线前沿写入成簇 CoverWall(17)（3 格簇 + 5 格缺口 >= 4 格净距，零 atan2）
+                        else if (hasFoundryTerr && slopeGrade < 0.22f && fDist > foundryRadius * 0.58f && fDist < foundryRadius * 0.88f)
+                        {
+                            if (math.abs(fDist - foundryRing1) < 0.6f || math.abs(fDist - foundryRing2) < 0.6f)
+                            {
+                                int arcSlot = ((wx + wy) & 7);
+                                if (arcSlot < 3)
+                                {
+                                    cCode = TerrainCodeV6.CoverWall;
+                                    cFlags |= TacticalFlagBits.CoverEdge;
+                                }
+                            }
+                        }
+                    }
+
                     // 5. 生态中观微语法 + 3 个独立域翘曲 OpenSimplex2S 有机矿斑场（彻底消灭平行紫条与阴阳脸）
                     if (cCode == TerrainCodeV6.Buildable && pMask == 0 && padMask < 0.35f && slopeGrade < 0.26f)
                     {
                         BiomeRuleBlittable rule = biomeLut[cellBiome & 0x0F];
-                        if (cellBiome == BiomeIdV6.ShatteredCity)
+                        if (anyNonPrairieBiome)
                         {
-                            int gx = (wx + wy / 2) & 15;
-                            int gy = (wy - wx / 2) & 15;
-                            if (gx >= 6 && gx <= 13 && gy >= 6 && gy <= 13)
+                            if (cellBiome == BiomeIdV6.ShatteredCity && meadowWs[idx] < 0.05f)
+                        {
+                            float rxf = hasCityTerr ? ((wxF - cityCenter.x) * cityCa - (wzF - cityCenter.y) * citySa) : (wxF * cityCa - wzF * citySa);
+                            float rzf = hasCityTerr ? ((wxF - cityCenter.x) * citySa + (wzF - cityCenter.y) * cityCa) : (wxF * citySa + wzF * cityCa);
+                            const int cityP = 32;
+                            int u = ((int)math.floor(rxf) % cityP + cityP) % cityP;
+                            int v = ((int)math.floor(rzf) % cityP + cityP) % cityP;
+                            // 8 格主街 [0..7] + 4 格支巷 [16..19]，非街道区块高比例可熔 Ruin(5) + 沿街 CoverWall(17) 掩体簇（净距 >= 4 格）
+                            bool isStreet = (u < 8) || (v < 8) || (u >= 16 && u < 20) || (v >= 16 && v < 20);
+                            if (!isStreet)
                             {
-                                uint bh = TerrainV6Math.Hash((uint)(wx >> 4), (uint)(wy >> 4), 1u, stageSeedMeso);
-                                if ((bh & 3u) == 0u) { cCode = TerrainCodeV6.Ruin; featSoft = 0.85f; }
-                                else if ((gx == 6 || gy == 6) && (bh & 7u) == 1u && (gx % 3 == 0 || gy % 3 == 0)) cCode = TerrainCodeV6.CoverWall;
+                                uint blkX = unchecked((uint)(int)math.floor(rxf / cityP));
+                                uint blkZ = unchecked((uint)(int)math.floor(rzf / cityP));
+                                uint bh = TerrainV6Math.Hash(blkX, blkZ, 1u, stageSeedMeso);
+                                int localSlot = (u + v) & 7;
+                                bool onEdge = (u == 8 || u == 15 || u == 20 || u == 31 || v == 8 || v == 15 || v == 20 || v == 31);
+                                if (onEdge && localSlot < 3 && (bh & 3u) != 3u)
+                                {
+                                    cCode = TerrainCodeV6.CoverWall;
+                                    cFlags |= TacticalFlagBits.CoverEdge;
+                                }
+                                else if ((bh & 3u) <= 1u)
+                                {
+                                    cCode = TerrainCodeV6.Ruin;
+                                    featSoft = 0.85f;
+                                }
                             }
+                        }
+                        else if (cellBiome == BiomeIdV6.HeatDeathDatacity && meadowWs[idx] < 0.05f)
+                        {
+                            float rxf = hasHeatTerr ? ((wxF - heatCenter.x) * heatCa - (wzF - heatCenter.y) * heatSa) : wxF;
+                            float rzf = hasHeatTerr ? ((wxF - heatCenter.x) * heatSa + (wzF - heatCenter.y) * heatCa) : wzF;
+                            float vHeat = TerrainV6FastNoise.OpenSimplex2S(unchecked((int)(heatSeed ^ 0x48454154u)), wxF * 0.048f, wzF * 0.048f);
+                            // 机柜废墟基座 Ruin(5) 规则布置在服务器基台上
+                            int rxMod = ((int)math.floor(rxf) % 24 + 24) % 24;
+                            int rzMod = ((int)math.floor(rzf) % 22 + 22) % 22;
+                            if (rxMod >= 6 && rxMod <= 12 && rzMod >= 2 && rzMod <= 5 && ((rxMod + rzMod) & 1) == 0)
+                            {
+                                cCode = TerrainCodeV6.Ruin;
+                                featSoft = 0.85f;
+                            }
+                            else if (vHeat > 0.36f)
+                            {
+                                cCode = TerrainCodeV6.Glazed;
+                                cellHazard = (byte)math.max((int)cellHazard, 2);
+                                cFlags |= TacticalFlagBits.HazardZone;
+                                featSoft = math.max(featSoft, 0.78f);
+                            }
+                            else if (cellHazard >= 2 || vHeat > 0.04f)
+                            {
+                                cCode = TerrainCodeV6.Scorched;
+                                cellHazard = (byte)math.max((int)cellHazard, 1);
+                                cFlags |= TacticalFlagBits.HazardZone;
+                                featSoft = math.max(featSoft, 0.68f);
+                            }
+                        }
+                        else if (cellBiome == BiomeIdV6.WhiteTideBeachhead && hasWhiteTideOv)
+                        {
+                            // FGR-GEN-041：仅运行时激活的白潮滩头覆写区内写入环状/放射状黑曜玻璃化 Glazed(8) 与 Scorched(7)
+                            float wdx = wxF - wtCenter.x;
+                            float wdz = wzF - wtCenter.y;
+                            float wDist = math.sqrt(wdx * wdx + wdz * wdz);
+                            if (wDist <= wtRadius)
+                            {
+                                float wAng = math.atan2(wdz, wdx);
+                                float ringSig = math.sin(wDist * 0.22f);
+                                float raySig = math.cos(wAng * 8.0f);
+                                if (ringSig > 0.22f || raySig > 0.72f)
+                                {
+                                    cCode = TerrainCodeV6.Glazed;
+                                    cellHazard = (byte)math.max((int)cellHazard, 2);
+                                    cFlags |= TacticalFlagBits.HazardZone;
+                                    featSoft = math.max(featSoft, 0.85f);
+                                }
+                                else if (ringSig > -0.35f || wDist < wtRadius * 0.65f)
+                                {
+                                    cCode = TerrainCodeV6.Scorched;
+                                    cellHazard = (byte)math.max((int)cellHazard, 1);
+                                    cFlags |= TacticalFlagBits.HazardZone;
+                                    featSoft = math.max(featSoft, 0.75f);
+                                }
+                            }
+                        }
+                        else if (cellBiome == BiomeIdV6.WastelandFringe && meadowWs[idx] < 0.05f && jungleWs[idx] < 0.05f && cellHazard >= 2)
+                        {
+                            float vFringe = TerrainV6FastNoise.OpenSimplex2S(seedRuin ^ 0x4652494E, wxF * 0.055f, wzF * 0.055f);
+                            if (vFringe > 0.56f)
+                            {
+                                cCode = TerrainCodeV6.Scorched;
+                                featSoft = math.max(featSoft, 0.65f);
+                            }
+                        }
+                        else if (cellBiome == BiomeIdV6.OvergrownJungle && meadowWs[idx] < 0.05f)
+                        {
+                            float vJR = TerrainV6FastNoise.OpenSimplex2S(seedRuin ^ 0x4A525549, wxF * 0.042f, wzF * 0.042f);
+                            if (vJR > 0.62f)
+                            {
+                                cCode = TerrainCodeV6.Ruin;
+                                featSoft = math.max(featSoft, TerrainV6FastNoise.Smoothstep(0.32f, 0.78f, vJR));
+                            }
+                        }
                         }
 
                         if (cCode == TerrainCodeV6.Buildable && distCore > 28 &&
@@ -306,7 +547,9 @@ namespace BinGames.Sim.TerrainGenV6
                             float vO = TerrainV6FastNoise.OpenSimplex2S(seedOil + 53, (wRes.x - 211.9f) * (1.0f / 19.5f), (wRes.y + 173.1f) * (1.0f / 19.5f));
                             float sO = TerrainV6FastNoise.Smoothstep(0.48f, 0.82f, vO);
 
-                            if (vM > 0.65f)
+                            // 铸造前哨提高金属矿脉富集度（0.48f vs 其他地区 0.65f）
+                            float metalThresh = (cellBiome == BiomeIdV6.FoundryOutpost && meadowWs[idx] < 0.05f) ? 0.48f : 0.65f;
+                            if (vM > metalThresh)
                             {
                                 cCode = TerrainCodeV6.OreMetal;
                                 featSoft = math.max(featSoft, sM);
@@ -573,6 +816,39 @@ namespace BinGames.Sim.TerrainGenV6
                         code[idx] = TerrainCodeV6.Coast;
                         tier[idx] = TerrainV6Height.TierBase0;
                     }
+                    else if (anyNonPrairieBiome && biome[idx] == BiomeIdV6.OceanShelf && (c == TerrainCodeV6.DeepWater || c == TerrainCodeV6.Water))
+                    {
+                        int deepNeighbors = 0;
+                        for (int dy = -1; dy <= 1; dy++)
+                        {
+                            for (int dx = -1; dx <= 1; dx++)
+                            {
+                                if (dx == 0 && dy == 0) continue;
+                                if (tempCode[(y + dy) * W + (x + dx)] == TerrainCodeV6.DeepWater) deepNeighbors++;
+                            }
+                        }
+                        if (c == TerrainCodeV6.DeepWater && deepNeighbors <= 1)
+                        {
+                            code[idx] = TerrainCodeV6.Water;
+                            tier[idx] = TerrainV6Height.TierShallowWater;
+                        }
+                        else if (c == TerrainCodeV6.Water && deepNeighbors >= 6)
+                        {
+                            code[idx] = TerrainCodeV6.DeepWater;
+                            tier[idx] = TerrainV6Height.TierDeepWater;
+                        }
+                    }
+                    else if (anyNonPrairieBiome && biome[idx] == BiomeIdV6.ShatteredCity && IsCitySolid(c))
+                    {
+                        // 单向快照（仅 +x 与 +y），与下面额外 2 遍顺序收敛确保 ShatteredCity 窄缝严格归 0 且跨块对称
+                        bool clearCityH = !IsCitySolid(tempCode[y * W + (x + 1)]) && IsCitySolid(tempCode[y * W + (x + 2)]);
+                        bool clearCityV = !IsCitySolid(tempCode[(y + 1) * W + x]) && IsCitySolid(tempCode[(y + 2) * W + x]);
+                        if (clearCityH || clearCityV)
+                        {
+                            code[idx] = TerrainCodeV6.Buildable;
+                            tier[idx] = TerrainV6Height.TierBase0;
+                        }
+                    }
                     else if (IsSolid(c))
                     {
                         // 纯对称读本地判定：若右侧 (x+1) 为水平 1 格窄缝或上方 (y+1) 为竖向 1 格窄缝，则清本壁格（不写邻格，跨块严格对称）
@@ -582,6 +858,31 @@ namespace BinGames.Sim.TerrainGenV6
                         {
                             code[idx] = TerrainCodeV6.Buildable;
                             tier[idx] = TerrainV6Height.TierBase0;
+                        }
+                    }
+                }
+            }
+            // 仅在 ShatteredCity 存在时追加 2 遍单向快照 (+x/+y) 收敛清零次生 1 格窄缝（跨块严格对称，草原 0 开销）
+            if (anyNonPrairieBiome && hasCityTerr)
+            {
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    for (int i = 0; i < N; i++) tempCode[i] = code[i];
+                    for (int y = 2; y < W - 2; y++)
+                    {
+                        for (int x = 2; x < W - 2; x++)
+                        {
+                            int idx = y * W + x;
+                            if (biome[idx] != BiomeIdV6.ShatteredCity || (prot[idx] & 7) != 0) continue;
+                            byte c = tempCode[idx];
+                            if (!IsCitySolid(c)) continue;
+                            bool hPinch = !IsCitySolid(tempCode[y * W + (x + 1)]) && IsCitySolid(tempCode[y * W + (x + 2)]);
+                            bool vPinch = !IsCitySolid(tempCode[(y + 1) * W + x]) && IsCitySolid(tempCode[(y + 2) * W + x]);
+                            if (hPinch || vPinch)
+                            {
+                                code[idx] = TerrainCodeV6.Buildable;
+                                tier[idx] = TerrainV6Height.TierBase0;
+                            }
                         }
                     }
                 }
@@ -951,6 +1252,9 @@ namespace BinGames.Sim.TerrainGenV6
 
         private static bool IsSolid(byte c) =>
             c == TerrainCodeV6.Cliff || c == TerrainCodeV6.LowCliff || c == TerrainCodeV6.Meltpit;
+
+        private static bool IsCitySolid(byte c) =>
+            c == TerrainCodeV6.Cliff || c == TerrainCodeV6.LowCliff || c == TerrainCodeV6.Meltpit || c == TerrainCodeV6.CoverWall;
 
         private static bool IsCliffCode(byte c) =>
             c == TerrainCodeV6.Cliff || c == TerrainCodeV6.LowCliff;

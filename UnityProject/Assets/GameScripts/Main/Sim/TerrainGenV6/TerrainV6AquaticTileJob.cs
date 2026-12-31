@@ -293,7 +293,8 @@ namespace BinGames.Sim.TerrainGenV6
                     gridRoad[idx] = rMask;
                     gridBiome[idx] = biome;
                     gridOcean[idx] = isOc;
-                    if (h >= WaterLevelY - 1.65f && h <= WaterLevelY + 0.98f)
+                    if (h >= WaterLevelY - 1.65f && h <= WaterLevelY + 0.98f &&
+                        (biome == BiomeIdV6.ReturnValley || biome == BiomeIdV6.TemperateValley || biome == BiomeIdV6.OvergrownJungle))
                     {
                         anyInBand = true;
                     }
@@ -330,6 +331,14 @@ namespace BinGames.Sim.TerrainGenV6
 
                     SampleGrid(in gridH, in gridRoad, in gridBiome, in gridOcean, lx, lz,
                         out float hC, out float slopeDeg, out float roadMask, out byte biomeId, out byte isOc);
+
+                    // 未净化/战区/酸湖/热寂/白潮/荒原/咸海严禁滋生新鲜绿睡莲、鲜绿芦苇、香蒲与沉水草（0 影响 Biome 0/9 草原与 Biome 8 丛林）
+                    if (biomeId != BiomeIdV6.ReturnValley &&
+                        biomeId != BiomeIdV6.TemperateValley &&
+                        biomeId != BiomeIdV6.OvergrownJungle)
+                    {
+                        continue;
+                    }
 
                     float handM = hC - WaterLevelY;
                     if (handM > 0.96f || handM < -1.65f) continue;

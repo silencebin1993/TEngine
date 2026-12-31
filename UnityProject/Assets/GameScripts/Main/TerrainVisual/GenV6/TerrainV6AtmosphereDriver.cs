@@ -325,29 +325,78 @@ namespace BinGames.TerrainVisual.GenV6
 
         private static BiomeAtmosphereOverride DefaultBiomeOverride(byte biomeId)
         {
-            if (biomeId == 8) // OvergrownJungle：微凉潮湿森林雾偏色
+            switch (biomeId)
             {
-                return new BiomeAtmosphereOverride
-                {
-                    FogTint = new Color(0.84f, 0.90f, 0.82f, 1f),
-                    SunTempShift = -0.15f,
-                    BlendDurationSeconds = 2.4f,
-                };
+                case 1: // ShatteredCity：冷电紫灰雾（电磁噪声废墟）
+                    return new BiomeAtmosphereOverride
+                    {
+                        FogTint = new Color(0.84f, 0.83f, 0.94f, 1f),
+                        SunTempShift = -0.22f,
+                        BlendDurationSeconds = 2.4f,
+                    };
+                case 2: // FoundryOutpost：暖锈烟雾（熔渣热区工业烟尘）
+                    return new BiomeAtmosphereOverride
+                    {
+                        FogTint = new Color(0.98f, 0.82f, 0.72f, 1f),
+                        SunTempShift = 0.28f,
+                        BlendDurationSeconds = 2.4f,
+                    };
+                case 3: // SedimentLake：沉稳低饱和消毒白灰黄绿雾（避过曝粉绿）
+                    return new BiomeAtmosphereOverride
+                    {
+                        FogTint = new Color(0.86f, 0.88f, 0.82f, 1f),
+                        SunTempShift = -0.08f,
+                        BlendDurationSeconds = 2.5f,
+                    };
+                case 4: // HeatDeathDatacity：中性偏暖焦烟热雾（配合炭黑地表禁偏紫）
+                    return new BiomeAtmosphereOverride
+                    {
+                        FogTint = new Color(0.95f, 0.84f, 0.77f, 1f),
+                        SunTempShift = 0.32f,
+                        BlendDurationSeconds = 2.4f,
+                    };
+                case 5: // WhiteTideBeachhead：洁净冷白雾（第三幕揭示后生效）
+                    return new BiomeAtmosphereOverride
+                    {
+                        FogTint = new Color(0.94f, 0.97f, 1.00f, 1f),
+                        SunTempShift = -0.18f,
+                        BlendDurationSeconds = 2.2f,
+                    };
+                case 6: // WastelandFringe：干旱沙尘雾
+                    return new BiomeAtmosphereOverride
+                    {
+                        FogTint = new Color(0.98f, 0.90f, 0.78f, 1f),
+                        SunTempShift = 0.16f,
+                        BlendDurationSeconds = 2.3f,
+                    };
+                case 7: // OceanShelf：清蓝海雾
+                    return new BiomeAtmosphereOverride
+                    {
+                        FogTint = new Color(0.84f, 0.92f, 1.00f, 1f),
+                        SunTempShift = -0.14f,
+                        BlendDurationSeconds = 2.4f,
+                    };
+                case 8: // OvergrownJungle：微凉潮湿森林雾偏色（保持原值不变）
+                    return new BiomeAtmosphereOverride
+                    {
+                        FogTint = new Color(0.84f, 0.90f, 0.82f, 1f),
+                        SunTempShift = -0.15f,
+                        BlendDurationSeconds = 2.4f,
+                    };
+                case 9: // TemperateValley：保持干爽淡暖灰蓝空气透视（保持原值不变）
+                    return new BiomeAtmosphereOverride
+                    {
+                        FogTint = new Color(0.95f, 0.97f, 1.00f, 1f),
+                        SunTempShift = 0.0f,
+                        BlendDurationSeconds = 2.2f,
+                    };
+                default: // ReturnValley(0) 等默认返回（保持原值不变）
+                    return new BiomeAtmosphereOverride
+                    {
+                        FogTint = Color.white,
+                        BlendDurationSeconds = 2.0f,
+                    };
             }
-            if (biomeId == 9 || biomeId == 3) // TemperateValley / SedimentLake：保持干爽淡暖灰蓝空气透视
-            {
-                return new BiomeAtmosphereOverride
-                {
-                    FogTint = new Color(0.95f, 0.97f, 1.00f, 1f),
-                    SunTempShift = 0.0f,
-                    BlendDurationSeconds = 2.2f,
-                };
-            }
-            return new BiomeAtmosphereOverride
-            {
-                FogTint = Color.white,
-                BlendDurationSeconds = 2.0f,
-            };
         }
 
         public void Dispose()

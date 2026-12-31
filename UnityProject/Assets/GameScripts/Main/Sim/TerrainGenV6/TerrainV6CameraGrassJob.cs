@@ -246,7 +246,8 @@ namespace BinGames.Sim.TerrainGenV6
                     gridJungle[idx] = jW;
 
                     if (isOc == 0 && hC > TerrainV6Const.DefaultWaterLevelY + 0.05f &&
-                        (biome == BiomeIdV6.TemperateValley || biome == BiomeIdV6.ReturnValley || mW > 0.20f))
+                        (biome == BiomeIdV6.TemperateValley || biome == BiomeIdV6.ReturnValley ||
+                         (biome == BiomeIdV6.OvergrownJungle && mW > 0.20f)))
                     {
                         anyEligibleCell = true;
                     }
@@ -358,7 +359,8 @@ namespace BinGames.Sim.TerrainGenV6
                         lx, lz,
                         out float hC, out float3 normalWS, out float slopeDeg, out float slopeGrade,
                         out float planCurv, out float profCurv, out float erosion01,
-                        out float roadMask, out float padMask, out byte biomeId, out byte isOc, out float meadowW);
+                        out float roadMask, out float padMask, out byte biomeId, out byte isOc, out float meadowW,
+                        out bool nearNonFloraBiome);
 
                     // 强同步 meadowW 门控：杜绝在无草坡荒漠浅白沙砾上强行长出 100% 绿草！
                     // ECO-R17 根治开局核心周围直径 ~50m 的“圆规草洞”：核心区 padMask 由半径 12~34m 的硬圆 corePadMask 贡献，
@@ -366,6 +368,17 @@ namespace BinGames.Sim.TerrainGenV6
                     bool inCoreRing = Planet.StartGuaranteeEnabled != 0 && distCoreSq < 36.0f * 36.0f;
                     float effPadGate = inCoreRing ? 0.0f : padMask;
                     if (isOc != 0 || effPadGate > 0.22f || meadowW < 0.16f) continue;
+                    // 未净化/战区/酸湖/热寂/白潮/荒原/外海严禁边界双线性 meadowW 泄漏绿草（0 影响 Biome 0/9 草原与 Biome 8 丛林）
+                    if (biomeId != BiomeIdV6.ReturnValley &&
+                        biomeId != BiomeIdV6.TemperateValley &&
+                        biomeId != BiomeIdV6.OvergrownJungle)
+                    {
+                        continue;
+                    }
+                    if (nearNonFloraBiome)
+                    {
+                        continue;
+                    }
                     bool isPrairie = biomeId == BiomeIdV6.TemperateValley || biomeId == BiomeIdV6.ReturnValley || meadowW > 0.22f;
                     if (!isPrairie) continue;
 
@@ -668,7 +681,8 @@ namespace BinGames.Sim.TerrainGenV6
             out float padMask,
             out byte biomeId,
             out byte isOcean,
-            out float meadowW)
+            out float meadowW,
+            out bool nearNonFloraBiome)
         {
             const int GDim = 18;
             float gxF = math.clamp(lx + 1.0f, 1.0f, 16.999f);
@@ -684,6 +698,16 @@ namespace BinGames.Sim.TerrainGenV6
             int i10 = z0 * GDim + x1;
             int i01 = z1 * GDim + x0;
             int i11 = z1 * GDim + x1;
+
+            byte b00 = gridBiome[i00];
+            byte b10 = gridBiome[i10];
+            byte b01 = gridBiome[i01];
+            byte b11 = gridBiome[i11];
+            nearNonFloraBiome =
+                (b00 != BiomeIdV6.ReturnValley && b00 != BiomeIdV6.TemperateValley && b00 != BiomeIdV6.OvergrownJungle) ||
+                (b10 != BiomeIdV6.ReturnValley && b10 != BiomeIdV6.TemperateValley && b10 != BiomeIdV6.OvergrownJungle) ||
+                (b01 != BiomeIdV6.ReturnValley && b01 != BiomeIdV6.TemperateValley && b01 != BiomeIdV6.OvergrownJungle) ||
+                (b11 != BiomeIdV6.ReturnValley && b11 != BiomeIdV6.TemperateValley && b11 != BiomeIdV6.OvergrownJungle);
 
             float h0 = math.lerp(gridH[i00], gridH[i10], fx);
             float h1 = math.lerp(gridH[i01], gridH[i11], fx);

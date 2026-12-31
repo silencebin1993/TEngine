@@ -351,10 +351,19 @@ namespace BinGames.Sim.TerrainGenV6
                             in planet, planetSeed, hasOceanZone, in oceanZone, in zones, in cellZonesArr, in runtimeOverrides, in eco,
                             tx, tz,
                             out _, out float roadMaskT, out _, out float flatPadT, out byte biomeT, out _, out byte isOceanT,
-                            out _, out _, out _);
+                            out _, out float meadowWT, out _);
 
                         if (isOceanT != 0 || flatPadT > 0.14f || roadMaskT > 0.08f) continue;
                         if (biomeT == BiomeIdV6.OceanShelf || biomeT == BiomeIdV6.SedimentLake) continue;
+                        // 未净化/战区/荒原/白潮严禁邻近草原团块外溢茂盛绿树与花树（0 影响 ReturnValley/TemperateValley/OvergrownJungle）
+                        if (biomeT == BiomeIdV6.ShatteredCity ||
+                            biomeT == BiomeIdV6.FoundryOutpost ||
+                            biomeT == BiomeIdV6.HeatDeathDatacity ||
+                            biomeT == BiomeIdV6.WhiteTideBeachhead ||
+                            biomeT == BiomeIdV6.WastelandFringe)
+                        {
+                            continue;
+                        }
 
                         float handT = hT - WaterY;
                         // 严禁在活水与河心窄沙洲长树（根治 p2_01/02/07 河心沙洲孤立白桦）：

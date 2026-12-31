@@ -667,6 +667,8 @@ namespace BinGames.Sim.TerrainGenV6
         public uint PlanetSeed;
 
         [ReadOnly] public NativeArray<byte> TerrainCode34;
+        public byte UseSemantic34;
+        [ReadOnly] public NativeArray<ChunkSemanticCell> Semantic34;
         [ReadOnly] public NativeArray<MacroZoneV6> Zones;
         [ReadOnly] public NativeHashMap<long, int2> BucketRanges;
         [ReadOnly] public NativeArray<int> BucketZoneIndices;
@@ -675,7 +677,7 @@ namespace BinGames.Sim.TerrainGenV6
         public NativeArray<int> OutQuadCount; // length = 1
 
         private static bool IsLiquidCell(byte code) =>
-            code == TerrainCodeV6.Water || code == TerrainCodeV6.DeepWater;
+            code == TerrainCodeV6.Water || code == TerrainCodeV6.DeepWater || code == TerrainCodeV6.AcidMarsh;
 
         public void Execute()
         {
@@ -880,6 +882,9 @@ namespace BinGames.Sim.TerrainGenV6
             int liquidNeighbors = 0;
             int depthSum = 0;
             byte modeB = 0;
+            bool hasAcid = false;
+            bool hasSedimentLake = false;
+            bool hasHeatDeath = false;
 
             for (int dy = -1; dy <= 0; dy++)
             {
@@ -887,13 +892,20 @@ namespace BinGames.Sim.TerrainGenV6
                 for (int dx = -1; dx <= 0; dx++)
                 {
                     int hx = math.clamp(baseGx + dx + 1, 0, Halo - 1);
-                    byte code = TerrainCode34[hy * Halo + hx];
+                    int hIdx = hy * Halo + hx;
+                    byte code = TerrainCode34[hIdx];
                     if (IsLiquidCell(code))
                     {
                         liquidNeighbors++;
                         int d = code == TerrainCodeV6.DeepWater ? 245 : (code == TerrainCodeV6.Water ? 170 : 110);
                         depthSum += d;
-                        if (code == TerrainCodeV6.AcidMarsh && modeB == 0) modeB = 2;
+                        if (code == TerrainCodeV6.AcidMarsh) hasAcid = true;
+                        if (UseSemantic34 != 0 && Semantic34.IsCreated && hIdx < Semantic34.Length)
+                        {
+                            byte bId = Semantic34[hIdx].BiomeId;
+                            if (bId == BiomeIdV6.SedimentLake) hasSedimentLake = true;
+                            else if (bId == BiomeIdV6.HeatDeathDatacity) hasHeatDeath = true;
+                        }
                     }
                     else if (code == TerrainCodeV6.Coast)
                     {
@@ -901,6 +913,9 @@ namespace BinGames.Sim.TerrainGenV6
                     }
                 }
             }
+
+            if (hasAcid || hasSedimentLake) modeB = 2;
+            else if (hasHeatDeath) modeB = 6;
 
             // 线性柔和过渡顶点岸线权重（0/64/128/192/255）与均值水深，消灭跨 Chunk 水面亮线突跳
             byte shoreR = liquidNeighbors == 4 ? (byte)255 : (byte)(liquidNeighbors * 64);
@@ -1474,7 +1489,9 @@ namespace BinGames.Sim.TerrainGenV6
                             out float erC, out float rMaskC, out _, out float padC,
                             out byte bC, out _, out byte oceanC, out _, out _, out _);
                         float waterDepthC = TerrainV6Const.DefaultWaterLevelY - hC;
-                        if (waterDepthC > 0.22f || rMaskC > 0.10f || padC > 0.28f) continue;
+                        // 外海陆架近岸暗礁带允许延伸至浅水 0.65m 深处；其余生态保持原有 0.22m 上限
+                        float maxSubmergedDepth = (oceanC != 0 || bC == BiomeIdV6.OceanShelf) ? 0.65f : 0.22f;
+                        if (waterDepthC > maxSubmergedDepth || rMaskC > 0.10f || padC > 0.28f) continue;
 
                         // 前向差分 2 次额外求值替代中心差分 4 次（3 次 vs 5 次 EvaluatePointCore，立减 40% 计算量）
                         const float eps = 0.75f;
@@ -1506,7 +1523,10 @@ namespace BinGames.Sim.TerrainGenV6
                     if (UseContinuousField != 0 && TerrainV6PrairieCluster.IsPrairieBiome(biomeId)) continue;
 
                     uint roll = (h >> 16) & 0xFFu;
-                    bool isShoreBand = UseContinuousField != 0 && waterDepth >= -0.95f && waterDepth <= 0.20f;
+                    bool isOceanBiome = isOcean != 0 || biomeId == BiomeIdV6.OceanShelf;
+                    bool isShoreBand = UseContinuousField != 0 && (isOceanBiome
+                        ? (waterDepth >= -1.20f && waterDepth <= 0.65f)
+                        : (waterDepth >= -0.95f && waterDepth <= 0.20f));
                     bool isSteep = !isShoreBand && slopeGrade > 0.42f;
                     bool isTalus = !isShoreBand && !isSteep && (slopeGrade > 0.22f || (sem.TacticalFlags & TacticalFlagBits.CoverEdge) != 0);
 
@@ -1532,16 +1552,32 @@ namespace BinGames.Sim.TerrainGenV6
 
                     if (isShoreBand)
                     {
-                        // 自然河岸/湖岸鹅卵石与海岸海岬礁石簇（打破光滑岸线与直坑感；缩放严守 [0.65, 1.08] 满足 N3）
-                        bool rockyCape = isOcean != 0 && slopeGrade > 0.16f;
-                        uint shoreRollMax = rockyCape ? 52u : (isOcean != 0 ? 16u : 38u);
-                        if (Lod == TerrainV6LodLevel.Lod1_Half16) shoreRollMax /= 2u;
-                        if (roll > shoreRollMax) continue;
-                        uint pick = (h >> 8) % 3u;
-                        arch = pick == 0 ? (ushort)6 : (pick == 1 ? (ushort)3 : (ushort)5);
-                        baseScale = 0.68f + ((h >> 24) & 0x3Fu) * (0.36f / 63.0f); // [0.68 .. 1.04]
-                        sinkFactor = 0.56f;
-                        tiltAmount = 0.16f;
+                        // 自然河岸/湖岸鹅卵石与海岸海岬礁石簇（避开宽阔船坞平沙，深埋 -0.45m 零浮空）
+                        if (isOceanBiome)
+                        {
+                            float reefNoise = TerrainV6FastNoise.OpenSimplex2S(unchecked((int)PlanetSeed) ^ 0x52454546, pt.x * 0.042f, pt.y * 0.042f);
+                            bool rockyCape = slopeGrade > 0.11f || reefNoise > 0.28f;
+                            if (!rockyCape) continue;
+                            uint shoreRollMax = slopeGrade > 0.18f ? 84u : 56u;
+                            if (Lod == TerrainV6LodLevel.Lod1_Half16) shoreRollMax /= 2u;
+                            if (roll > shoreRollMax) continue;
+                            uint pick = (h >> 8) % 3u;
+                            arch = pick == 0 ? TerrainTrimArchetypeV6.Boulder01 : (pick == 1 ? TerrainTrimArchetypeV6.CornerOut4m : TerrainTrimArchetypeV6.TJunction4m);
+                            baseScale = 0.72f + ((h >> 24) & 0x3Fu) * (0.48f / 63.0f); // [0.72 .. 1.20]
+                            sinkFactor = 0.45f;
+                            tiltAmount = 0.14f;
+                        }
+                        else
+                        {
+                            uint shoreRollMax = 38u;
+                            if (Lod == TerrainV6LodLevel.Lod1_Half16) shoreRollMax /= 2u;
+                            if (roll > shoreRollMax) continue;
+                            uint pick = (h >> 8) % 3u;
+                            arch = pick == 0 ? (ushort)6 : (pick == 1 ? (ushort)3 : (ushort)5);
+                            baseScale = 0.68f + ((h >> 24) & 0x3Fu) * (0.36f / 63.0f); // [0.68 .. 1.04]
+                            sinkFactor = 0.56f;
+                            tiltAmount = 0.16f;
+                        }
                     }
                     else if (isSteep)
                     {
@@ -1577,6 +1613,27 @@ namespace BinGames.Sim.TerrainGenV6
                         baseScale = 0.65f + ((h >> 24) & 0x3Fu) * (0.58f / 63.0f); // [0.65 .. 1.23]
                         sinkFactor = 0.36f;
                         tiltAmount = 0.12f;
+                    }
+                    else if (biomeId == BiomeIdV6.WhiteTideBeachhead)
+                    {
+                        // 白潮滩头（仅运行时激活命中）：低矮棱角岩块阵列
+                        if (roll > 82u) continue;
+                        arch = ((h >> 8) & 1u) == 0u ? TerrainTrimArchetypeV6.CornerOut4m : TerrainTrimArchetypeV6.End2m;
+                        baseScale = 0.68f + ((h >> 24) & 0x3Fu) * (0.50f / 63.0f);
+                        sinkFactor = 0.42f;
+                        tiltAmount = 0.08f;
+                    }
+                    else if (biomeId == BiomeIdV6.WastelandFringe)
+                    {
+                        // 荒原外延带：风蚀岩块聚簇露头
+                        float windClump = TerrainV6FastNoise.OpenSimplex2S(unchecked((int)PlanetSeed) ^ 0x574C524B, pt.x * 0.048f, pt.y * 0.048f);
+                        uint wlMax = windClump > 0.22f ? 52u : 18u;
+                        if (roll > wlMax) continue;
+                        uint pick = (h >> 8) % 4u;
+                        arch = pick == 0 ? TerrainTrimArchetypeV6.StraightLow4m : (pick == 1 ? TerrainTrimArchetypeV6.CornerOut4m : (pick == 2 ? TerrainTrimArchetypeV6.CornerIn4m : TerrainTrimArchetypeV6.Boulder01));
+                        baseScale = 0.66f + ((h >> 24) & 0x3Fu) * (0.54f / 63.0f);
+                        sinkFactor = 0.34f;
+                        tiltAmount = 0.10f;
                     }
                     else
                     {
@@ -2035,7 +2092,7 @@ namespace BinGames.Sim.TerrainGenV6
                         EmitCellScatter(hx, hy, Halo, code, biomeId, flags, Hazard32[idx32], cellX, y, cellZ, wx, wz, rawH, normalWS.y, slopeGrade, roadMask, roadTan, waterDepth, isOcean, forestMask, distCoreSq, h, wear);
                     }
 
-                    if (OutGrass.Length < grassCap)
+                    if (OutGrass.Length < grassCap && code != TerrainCodeV6.AcidMarsh)
                     {
                         EmitCellGrass(code, biomeId, flags, cellX, y, cellZ, wx, wz, rawH, normalWS, slopeGrade, roadMask, waterDepth, isOcean, forestMask, distCoreSq, iSeed, h, wear, in prairieMotherCenters);
                     }
@@ -2102,12 +2159,99 @@ namespace BinGames.Sim.TerrainGenV6
             }
 
             // (b) 焦土战痕 = 5
-            if (code == TerrainCodeV6.Scorched)
+            if (code == TerrainCodeV6.Scorched || code == TerrainCodeV6.Glazed)
             {
-                if (roll > 140u) return;
+                uint scChance = biomeId == BiomeIdV6.WhiteTideBeachhead ? 195u : ((biomeId == BiomeIdV6.HeatDeathDatacity || biomeId == BiomeIdV6.FoundryOutpost) ? 165u : 140u);
+                if (roll > scChance) return;
                 float yaw = ((h >> 8) & 0xFFu) * (6.2831853f / 256.0f);
-                AddInstanceAligned(ref OutDecals, new float3(x, y, z), yaw, normalWS, 3.2f, 1f, 3.2f, TerrainDecalArchetypeV6.ScorchSoot, biomeId, 0, wear, decalFlag);
+                float sz = biomeId == BiomeIdV6.WhiteTideBeachhead ? (3.4f + ((h >> 20) & 0x0Fu) * 0.08f) : 3.2f;
+                AddInstanceAligned(ref OutDecals, new float3(x, y, z), yaw, normalWS, sz, 1f, sz, TerrainDecalArchetypeV6.ScorchSoot, biomeId, 0, wear, decalFlag);
                 return;
+            }
+
+            // (b2) 8 大非草原生态专属贴花分流（严格不触碰 Biome 0 ReturnValley 与 Biome 9 TemperateValley！）
+            if (biomeId == BiomeIdV6.WhiteTideBeachhead)
+            {
+                // 白潮滩头（仅运行时激活命中）：高密焦土贴花
+                if (slopeGrade <= 0.45f && roll <= 176u)
+                {
+                    float yaw = ((h >> 8) & 0xFFu) * (6.2831853f / 256.0f);
+                    float sz = 3.2f + ((h >> 20) & 0x0Fu) * 0.10f;
+                    AddInstanceAligned(ref OutDecals, new float3(x, y, z), yaw, normalWS, sz, 1f, sz, TerrainDecalArchetypeV6.ScorchSoot, biomeId, 0, wear, decalFlag);
+                }
+                return;
+            }
+            if (biomeId == BiomeIdV6.ShatteredCity && slopeGrade <= 0.45f)
+            {
+                if (code == TerrainCodeV6.Ruin)
+                {
+                    if (roll <= 165u)
+                    {
+                        float yaw = ((h >> 8) & 0xFFu) * (6.2831853f / 256.0f);
+                        ushort arch = (roll & 1u) == 0u ? TerrainDecalArchetypeV6.ConcreteCrack : TerrainDecalArchetypeV6.RuinBrickEdge;
+                        AddInstanceAligned(ref OutDecals, new float3(x, y, z), yaw, normalWS, 3.6f, 1f, 3.6f, arch, biomeId, 0, wear, decalFlag);
+                    }
+                    return;
+                }
+                if (code == TerrainCodeV6.Buildable && roll <= 56u)
+                {
+                    float yaw = ((h >> 8) & 0xFFu) * (6.2831853f / 256.0f);
+                    ushort arch = (roll % 3u) == 0u ? TerrainDecalArchetypeV6.RuinBrickEdge : TerrainDecalArchetypeV6.ConcreteCrack;
+                    AddInstanceAligned(ref OutDecals, new float3(x, y, z), yaw, normalWS, 3.2f, 1f, 3.2f, arch, biomeId, 0, wear, decalFlag);
+                    return;
+                }
+            }
+            if (biomeId == BiomeIdV6.FoundryOutpost && slopeGrade <= 0.45f)
+            {
+                uint fChance = (code == TerrainCodeV6.Ruin || (flags & TacticalFlagBits.CoverEdge) != 0 || slopeGrade >= 0.14f) ? 115u : 46u;
+                if ((code == TerrainCodeV6.Buildable || code == TerrainCodeV6.Ruin) && roll <= fChance)
+                {
+                    float yaw = ((h >> 8) & 0xFFu) * (6.2831853f / 256.0f);
+                    float sz = 2.8f + ((h >> 20) & 0x0Fu) * 0.10f;
+                    AddInstanceAligned(ref OutDecals, new float3(x, y, z), yaw, normalWS, sz, 1f, sz, TerrainDecalArchetypeV6.ScorchSoot, biomeId, 0, wear, decalFlag);
+                    return;
+                }
+            }
+            if (biomeId == BiomeIdV6.SedimentLake && slopeGrade <= 0.45f)
+            {
+                if ((code == TerrainCodeV6.Coast || code == TerrainCodeV6.Buildable || code == TerrainCodeV6.AcidMarsh) && roll <= 88u)
+                {
+                    float yaw = ((h >> 8) & 0xFFu) * (6.2831853f / 256.0f);
+                    float sz = 2.6f + ((h >> 20) & 0x0Fu) * 0.12f;
+                    AddInstanceAligned(ref OutDecals, new float3(x, y, z), yaw, normalWS, sz, 1f, sz, TerrainDecalArchetypeV6.JungleMudMoss, biomeId, 0, wear, decalFlag);
+                    return;
+                }
+            }
+            if (biomeId == BiomeIdV6.HeatDeathDatacity && slopeGrade <= 0.45f)
+            {
+                uint hdChance = (code == TerrainCodeV6.Ruin || (flags & TacticalFlagBits.CoverEdge) != 0) ? 148u : 68u;
+                if ((code == TerrainCodeV6.Buildable || code == TerrainCodeV6.Ruin) && roll <= hdChance)
+                {
+                    float yaw = ((h >> 8) & 0xFFu) * (6.2831853f / 256.0f);
+                    ushort arch = (roll % 3u) == 0u ? TerrainDecalArchetypeV6.ConcreteCrack : TerrainDecalArchetypeV6.ScorchSoot;
+                    AddInstanceAligned(ref OutDecals, new float3(x, y, z), yaw, normalWS, 3.3f, 1f, 3.3f, arch, biomeId, 0, wear, decalFlag);
+                    return;
+                }
+            }
+            if (biomeId == BiomeIdV6.WastelandFringe && slopeGrade <= 0.48f)
+            {
+                uint wlChance = (slopeGrade >= 0.14f || erosion > 0.20f) ? 120u : 40u;
+                if ((code == TerrainCodeV6.Buildable || code == TerrainCodeV6.Coast) && roll <= wlChance)
+                {
+                    float contourYaw = math.atan2(normalWS.x, normalWS.z);
+                    AddInstanceAligned(ref OutDecals, new float3(x, y, z), contourYaw, normalWS, 3.4f, 1f, 2.7f, TerrainDecalArchetypeV6.CliffSandDrift, biomeId, 0, wear, decalFlag);
+                    return;
+                }
+            }
+            if (biomeId == BiomeIdV6.OvergrownJungle && slopeGrade <= 0.45f && (code == TerrainCodeV6.Coast || code == TerrainCodeV6.Buildable))
+            {
+                if (roll <= (code == TerrainCodeV6.Coast ? 112u : 72u))
+                {
+                    float yaw = ((h >> 8) & 0xFFu) * (6.2831853f / 256.0f);
+                    float sz = 2.6f + ((h >> 20) & 0x0Fu) * 0.11f;
+                    AddInstanceAligned(ref OutDecals, new float3(x, y, z), yaw, normalWS, sz, 1f, sz, TerrainDecalArchetypeV6.JungleMudMoss, biomeId, 0, wear, decalFlag);
+                    return;
+                }
             }
 
             // (c) 废墟水泥裂纹 = 2 / 碎砖边 = 7（任意角防正交重复）
@@ -2214,8 +2358,11 @@ namespace BinGames.Sim.TerrainGenV6
             bool isReturn = biomeId == BiomeIdV6.ReturnValley;
 
             if ((flags & (TacticalFlagBits.NoPropScatter | TacticalFlagBits.MainCorridor | TacticalFlagBits.LandmarkFootprint | TacticalFlagBits.ArenaFloor)) != 0) return;
-            if (roadMask > 0.14f || code == TerrainCodeV6.Road || code == TerrainCodeV6.Ramp || code == TerrainCodeV6.CoverWall) return;
+            if (roadMask > 0.14f || code == TerrainCodeV6.Road || code == TerrainCodeV6.Ramp || code == TerrainCodeV6.CoverWall || code == TerrainCodeV6.AcidMarsh) return;
             if (distCoreSq < 25f * 25f) return;
+
+            // 白潮滩头：严格 0 植被、0 人类杂物
+            if (biomeId == BiomeIdV6.WhiteTideBeachhead) return;
 
             // ECO-R16 高山雪线绝生区与陡岩禁生硬门禁（100% 禁生灌木、藤蔓、树木与杂物）
             TerrainEcologyParamsBlittable ecoSc = TerrainEcologySharedParams.Get();
@@ -2255,6 +2402,129 @@ namespace BinGames.Sim.TerrainGenV6
             // 开阔草原直接清零一切灌木/杂树/工业杂物，仅靠蓬松呼吸草海与 25m 母子岩簇构建大草坡质感
             if (isOpenPrairieSc) return;
 
+            bool adjRoad =
+                TerrainCode36[(hy + 1) * halo + hx] == TerrainCodeV6.Road ||
+                TerrainCode36[(hy - 1) * halo + hx] == TerrainCodeV6.Road ||
+                TerrainCode36[hy * halo + (hx + 1)] == TerrainCodeV6.Road ||
+                TerrainCode36[hy * halo + (hx - 1)] == TerrainCodeV6.Road;
+
+            // ── 非草原 7 大生态差异化散点分流（严格 0 影响 ReturnValley/TemperateValley；未净化区严禁绿草/绿灌木/绿树） ──
+            if (biomeId == BiomeIdV6.ShatteredCity && slopeGrade < 0.36f)
+            {
+                if (adjRoad && roadMask >= 0.05f && roll <= 88u)
+                {
+                    float roadYaw = math.degrees(math.atan2(-roadTan.y, roadTan.x));
+                    ushort arch = (roll % 3u) != 0u ? TerrainScatterArchetypeV6.TiltedLamp : TerrainScatterArchetypeV6.BarrelCrate;
+                    AddInstanceYaw(ref OutScatter, new float3(x, y - 0.02f, z), roadYaw, 1f, 1f, 1f, arch, biomeId, hazard, wear, TerrainPropPackV6.KindFlagScatter);
+                    return;
+                }
+                if ((code == TerrainCodeV6.Ruin || adjRuinSc || adjLandmark || (flags & TacticalFlagBits.CoverEdge) != 0) && roll <= 118u)
+                {
+                    float yaw = ((h >> 12) & 0xFFu) * (360f / 256f);
+                    float sc = 0.88f + ((h >> 20) & 0x0Fu) * 0.025f;
+                    uint m = roll % 4u;
+                    ushort arch = m == 0u ? TerrainScatterArchetypeV6.IronSheet : (m == 1u ? TerrainScatterArchetypeV6.BarrelCrate : (m == 2u ? TerrainScatterArchetypeV6.TiltedLamp : TerrainScatterArchetypeV6.WoodFrame));
+                    AddInstanceYaw(ref OutScatter, new float3(x, y - 0.03f, z), yaw, sc, sc, sc, arch, biomeId, hazard, wear, TerrainPropPackV6.KindFlagScatter);
+                    return;
+                }
+                if (code == TerrainCodeV6.Buildable && roll <= 32u)
+                {
+                    float yaw = ((h >> 12) & 0xFFu) * (360f / 256f);
+                    ushort arch = (roll & 1u) == 0u ? TerrainScatterArchetypeV6.IronSheet : TerrainScatterArchetypeV6.BarrelCrate;
+                    AddInstanceYaw(ref OutScatter, new float3(x, y - 0.03f, z), yaw, 0.92f, 0.92f, 0.92f, arch, biomeId, hazard, wear, TerrainPropPackV6.KindFlagScatter);
+                }
+                return;
+            }
+            if (biomeId == BiomeIdV6.FoundryOutpost && slopeGrade < 0.36f)
+            {
+                if (adjRoad && roadMask >= 0.05f && roll <= 64u)
+                {
+                    float roadYaw = math.degrees(math.atan2(-roadTan.y, roadTan.x));
+                    ushort arch = (roll & 1u) == 0u ? TerrainScatterArchetypeV6.BarrelCrate : TerrainScatterArchetypeV6.TiltedLamp;
+                    AddInstanceYaw(ref OutScatter, new float3(x, y - 0.02f, z), roadYaw, 1f, 1f, 1f, arch, biomeId, hazard, wear, TerrainPropPackV6.KindFlagScatter);
+                    return;
+                }
+                if ((code == TerrainCodeV6.Ruin || adjRuinSc || (flags & TacticalFlagBits.CoverEdge) != 0) && roll <= 112u)
+                {
+                    float yaw = ((h >> 12) & 0xFFu) * (360f / 256f);
+                    uint m = roll % 3u;
+                    ushort arch = m == 0u ? TerrainScatterArchetypeV6.IronSheet : (m == 1u ? TerrainScatterArchetypeV6.BarrelCrate : TerrainScatterArchetypeV6.WoodFrame);
+                    AddInstanceYaw(ref OutScatter, new float3(x, y - 0.04f, z), yaw, 0.96f, 0.96f, 0.96f, arch, biomeId, hazard, wear, TerrainPropPackV6.KindFlagScatter);
+                    return;
+                }
+                if (code == TerrainCodeV6.Buildable && roll <= 36u)
+                {
+                    float yaw = ((h >> 12) & 0xFFu) * (360f / 256f);
+                    ushort arch = (roll & 1u) == 0u ? TerrainScatterArchetypeV6.IronSheet : TerrainScatterArchetypeV6.BarrelCrate;
+                    AddInstanceYaw(ref OutScatter, new float3(x, y - 0.04f, z), yaw, 0.94f, 0.94f, 0.94f, arch, biomeId, hazard, wear, TerrainPropPackV6.KindFlagScatter);
+                }
+                return;
+            }
+            if (biomeId == BiomeIdV6.SedimentLake && slopeGrade < 0.42f)
+            {
+                // 清除原绿灌木/芦苇，改为零星废弃化工油桶/铁皮 + 枯萎干草簇
+                if (waterDepth >= -1.80f && waterDepth <= -0.05f && (code == TerrainCodeV6.Coast || code == TerrainCodeV6.Buildable))
+                {
+                    float yaw = ((h >> 12) & 0xFFu) * (360f / 256f);
+                    if (roll <= 34u)
+                    {
+                        ushort arch = (roll & 1u) == 0u ? TerrainScatterArchetypeV6.BarrelCrate : TerrainScatterArchetypeV6.IronSheet;
+                        AddInstanceYaw(ref OutScatter, new float3(x, y - 0.04f, z), yaw, 0.95f, 0.95f, 0.95f, arch, biomeId, hazard, wear, TerrainPropPackV6.KindFlagScatter);
+                    }
+                    else if (roll <= 86u)
+                    {
+                        float sc = 0.74f + ((h >> 24) & 0x0Fu) * 0.025f;
+                        AddInstanceYaw(ref OutScatter, new float3(x, y - 0.04f, z), yaw, sc, sc, sc, TerrainScatterArchetypeV6.DryScrub, biomeId, hazard, wear, TerrainPropPackV6.KindFlagScatter);
+                    }
+                    return;
+                }
+                if (code == TerrainCodeV6.Buildable && roll <= 26u)
+                {
+                    float yaw = ((h >> 12) & 0xFFu) * (360f / 256f);
+                    ushort arch = roll <= 10u ? TerrainScatterArchetypeV6.BarrelCrate : TerrainScatterArchetypeV6.DryScrub;
+                    AddInstanceYaw(ref OutScatter, new float3(x, y - 0.03f, z), yaw, 0.88f, 0.88f, 0.88f, arch, biomeId, hazard, wear, TerrainPropPackV6.KindFlagScatter);
+                }
+                return;
+            }
+            if (biomeId == BiomeIdV6.HeatDeathDatacity && slopeGrade < 0.38f)
+            {
+                // 沿散热沟槽和服务器废墟边缘布放倾斜通信/散热柱与焦黑铁板，严格 0 绿植
+                if ((code == TerrainCodeV6.Ruin || adjRuinSc || adjRoad || (flags & TacticalFlagBits.CoverEdge) != 0) && roll <= 108u)
+                {
+                    float yaw = adjRoad ? math.degrees(math.atan2(-roadTan.y, roadTan.x)) : ((h >> 12) & 0xFFu) * (360f / 256f);
+                    ushort arch = (roll % 3u) == 0u ? TerrainScatterArchetypeV6.TiltedLamp : ((roll % 3u) == 1u ? TerrainScatterArchetypeV6.IronSheet : TerrainScatterArchetypeV6.BarrelCrate);
+                    AddInstanceYaw(ref OutScatter, new float3(x, y - 0.03f, z), yaw, 0.96f, 0.96f, 0.96f, arch, biomeId, hazard, wear, TerrainPropPackV6.KindFlagScatter);
+                    return;
+                }
+                if (code == TerrainCodeV6.Buildable && roll <= 28u)
+                {
+                    float yaw = ((h >> 12) & 0xFFu) * (360f / 256f);
+                    ushort arch = (roll & 1u) == 0u ? TerrainScatterArchetypeV6.IronSheet : TerrainScatterArchetypeV6.TiltedLamp;
+                    AddInstanceYaw(ref OutScatter, new float3(x, y - 0.03f, z), yaw, 0.92f, 0.92f, 0.92f, arch, biomeId, hazard, wear, TerrainPropPackV6.KindFlagScatter);
+                }
+                return;
+            }
+            if (biomeId == BiomeIdV6.WastelandFringe && slopeGrade < 0.38f)
+            {
+                if (code == TerrainCodeV6.Buildable && roll <= 20u)
+                {
+                    float yaw = ((h >> 12) & 0xFFu) * (360f / 256f);
+                    float sc = 0.78f + ((h >> 24) & 0x0Fu) * 0.03f;
+                    AddInstanceYaw(ref OutScatter, new float3(x, y - 0.03f, z), yaw, sc, sc, sc, TerrainScatterArchetypeV6.DryScrub, biomeId, hazard, wear, TerrainPropPackV6.KindFlagScatter);
+                }
+                return;
+            }
+            if (biomeId == BiomeIdV6.OceanShelf)
+            {
+                // 保持海湾沙滩干净清爽，仅高地极稀疏干草
+                if (waterDepth < -2.2f && code == TerrainCodeV6.Buildable && slopeGrade < 0.34f && roll <= 10u)
+                {
+                    float yaw = ((h >> 12) & 0xFFu) * (360f / 256f);
+                    AddInstanceYaw(ref OutScatter, new float3(x, y - 0.03f, z), yaw, 0.82f, 0.82f, 0.82f, TerrainScatterArchetypeV6.DryScrub, biomeId, hazard, wear, TerrainPropPackV6.KindFlagScatter);
+                }
+                return;
+            }
+
             // (b) 崖脚依附散点（斜倚锈铁皮=0、破木架=1、油桶木箱=2；草原绝不投放绿汤圆灌木）
             if ((flags & TacticalFlagBits.CoverEdge) != 0 && code == TerrainCodeV6.Buildable && slopeGrade < 0.34f)
             {
@@ -2274,13 +2544,7 @@ namespace BinGames.Sim.TerrainGenV6
             }
 
             // (c) 废墟街肩与弯路路侧：沿公路切线排布歪斜断电路灯=3、油桶木箱=2；丛林废墟墙角加攀墙藤蔓
-            bool adjRoad =
-                TerrainCode36[(hy + 1) * halo + hx] == TerrainCodeV6.Road ||
-                TerrainCode36[(hy - 1) * halo + hx] == TerrainCodeV6.Road ||
-                TerrainCode36[hy * halo + (hx + 1)] == TerrainCodeV6.Road ||
-                TerrainCode36[hy * halo + (hx - 1)] == TerrainCodeV6.Road;
-
-            if (adjLandmark && isJungle && roll <= 95u)
+            if ((adjLandmark || adjRuinSc) && isJungle && roll <= 135u)
             {
                 float yaw = ((h >> 12) & 0xFFu) * (360f / 256f);
                 float sc = 0.92f + ((h >> 20) & 0x0Fu) * 0.025f;
@@ -2380,6 +2644,17 @@ namespace BinGames.Sim.TerrainGenV6
             bool isJungle = biomeId == BiomeIdV6.OvergrownJungle;
             bool isReturn = biomeId == BiomeIdV6.ReturnValley;
             bool isPrairie = isTemp || isReturn;
+
+            // 未净化/战区/危害/白潮生态严格禁绿草与水际芦苇（0 影响 ReturnValley/TemperateValley/OvergrownJungle）
+            if (biomeId == BiomeIdV6.ShatteredCity ||
+                biomeId == BiomeIdV6.FoundryOutpost ||
+                biomeId == BiomeIdV6.SedimentLake ||
+                biomeId == BiomeIdV6.HeatDeathDatacity ||
+                biomeId == BiomeIdV6.WhiteTideBeachhead ||
+                biomeId == BiomeIdV6.WastelandFringe)
+            {
+                return;
+            }
 
             // 二期视锥高密 4 态草海流式器启用时，草原/归还谷地的草海全部交由 TerrainV6CameraGrassStreamer 接管（0 重复渲染，0 视锥外浪费）
             if (isPrairie && TerrainEcologySharedParams.IsCameraGrassStreamerActive) return;
@@ -2533,7 +2808,8 @@ namespace BinGames.Sim.TerrainGenV6
         {
             if (distCoreSq < 25f * 25f || isOcean != 0 || waterDepth > -0.25f) return;
             if ((flags & (TacticalFlagBits.NoPropScatter | TacticalFlagBits.MainCorridor | TacticalFlagBits.LandmarkFootprint | TacticalFlagBits.ArenaFloor)) != 0) return;
-            if (code == TerrainCodeV6.Road || code == TerrainCodeV6.Cliff || code == TerrainCodeV6.Ramp) return;
+            if (code == TerrainCodeV6.Road || code == TerrainCodeV6.Cliff || code == TerrainCodeV6.Ramp || code == TerrainCodeV6.AcidMarsh) return;
+            if (biomeId == BiomeIdV6.WhiteTideBeachhead) return; // 白潮滩头：严格 0 人类杂物
 
             // ECO-R16 高山雪线绝生区硬门禁（禁止任何木栅栏/矮石墙/沙袋/残骸跑上雪山或极陡岩壁）
             TerrainEcologyParamsBlittable ecoLin = TerrainEcologySharedParams.Get();
@@ -2551,14 +2827,79 @@ namespace BinGames.Sim.TerrainGenV6
             bool isOpenPrairie = isValleyBiome && !adjRuin;
 
             // 1. 沿公路外肩（roadMask ∈ [0.16..0.36]）严格顺公路切线排布水泥护栏/路障（仅限废墟镇周边，开阔草原彻底清空野地护栏）
-            if (!isOpenPrairie && roadMask >= 0.16f && roadMask <= 0.36f && slopeGrade < 0.28f && roll <= 52u)
+            if (!isOpenPrairie && roadMask >= 0.16f && roadMask <= 0.36f && slopeGrade < 0.28f)
             {
-                float yaw = math.degrees(math.atan2(-roadTan.y, roadTan.x));
-                AddInstanceYaw(ref OutLinear, new float3(x, y - 0.04f, z), yaw, 1f, 1f, 1f, TerrainLinearArchetypeV6.RoadBarrier, biomeId, hazard, wear, TerrainPropPackV6.KindFlagLinear);
-                return;
+                uint barrierChance = (biomeId == BiomeIdV6.ShatteredCity || biomeId == BiomeIdV6.FoundryOutpost) ? 96u : 52u;
+                if (roll <= barrierChance)
+                {
+                    float yaw = math.degrees(math.atan2(-roadTan.y, roadTan.x));
+                    AddInstanceYaw(ref OutLinear, new float3(x, y - 0.04f, z), yaw, 1f, 1f, 1f, TerrainLinearArchetypeV6.RoadBarrier, biomeId, hazard, wear, TerrainPropPackV6.KindFlagLinear);
+                    return;
+                }
             }
 
             if (roadMask > 0.16f) return;
+
+            // 1b. 非草原战地/都市/热寂专属线性套件（严格 0 影响 ReturnValley/TemperateValley）
+            if (biomeId == BiomeIdV6.ShatteredCity && slopeGrade < 0.30f)
+            {
+                if (code == TerrainCodeV6.Ruin || adjRuin || (flags & TacticalFlagBits.CoverEdge) != 0)
+                {
+                    if (roll <= 62u)
+                    {
+                        float yaw = math.degrees(math.atan2(-normalWS.z, normalWS.x)) + 90f;
+                        AddInstanceYaw(ref OutLinear, new float3(x, y - 0.04f, z), yaw, 1f, 1f, 1f, TerrainLinearArchetypeV6.RoadBarrier, biomeId, hazard, wear, TerrainPropPackV6.KindFlagLinear);
+                    }
+                    else if (roll >= 200u)
+                    {
+                        float yaw = (h & 0xFFu) * (360f / 256f);
+                        AddInstanceYaw(ref OutLinear, new float3(x, y - 0.14f, z), yaw, 0.94f, 0.94f, 0.94f, TerrainLinearArchetypeV6.BattleWreck, biomeId, hazard, wear, TerrainPropPackV6.KindFlagLinear);
+                    }
+                }
+                return;
+            }
+            if (biomeId == BiomeIdV6.FoundryOutpost && slopeGrade < 0.32f)
+            {
+                bool onDefenseLine = adjRuin || craterRim01 > 0.18f || (flags & TacticalFlagBits.CoverEdge) != 0 ||
+                                     (slopeGrade >= 0.05f && TerrainV6ContinuousField.IsTerraceRiserContour(rawH));
+                if (onDefenseLine)
+                {
+                    float yaw = math.degrees(math.atan2(-normalWS.z, normalWS.x)) + 90f;
+                    if (roll <= 52u)
+                    {
+                        AddInstanceYaw(ref OutLinear, new float3(x, y - 0.06f, z), yaw, 1f, 1f, 1f, TerrainLinearArchetypeV6.SandbagFence, biomeId, hazard, wear, TerrainPropPackV6.KindFlagLinear);
+                    }
+                    else if (roll <= 92u)
+                    {
+                        ushort arch = (roll & 1u) == 0u ? TerrainLinearArchetypeV6.StoneWall : TerrainLinearArchetypeV6.RoadBarrier;
+                        AddInstanceYaw(ref OutLinear, new float3(x, y - 0.05f, z), yaw, 1f, 1f, 1f, arch, biomeId, hazard, wear, TerrainPropPackV6.KindFlagLinear);
+                    }
+                    else if (roll >= 224u)
+                    {
+                        float wYaw = (h & 0xFFu) * (360f / 256f);
+                        AddInstanceYaw(ref OutLinear, new float3(x, y - 0.14f, z), wYaw, 0.94f, 0.94f, 0.94f, TerrainLinearArchetypeV6.BattleWreck, biomeId, hazard, wear, TerrainPropPackV6.KindFlagLinear);
+                    }
+                }
+                return;
+            }
+            if (biomeId == BiomeIdV6.HeatDeathDatacity && slopeGrade < 0.32f)
+            {
+                if (code == TerrainCodeV6.Ruin || adjRuin || (flags & TacticalFlagBits.CoverEdge) != 0 || slopeGrade >= 0.14f)
+                {
+                    if (roll <= 48u)
+                    {
+                        float wYaw = (h & 0xFFu) * (360f / 256f);
+                        AddInstanceYaw(ref OutLinear, new float3(x, y - 0.14f, z), wYaw, 0.92f, 0.92f, 0.92f, TerrainLinearArchetypeV6.BattleWreck, biomeId, hazard, wear, TerrainPropPackV6.KindFlagLinear);
+                    }
+                    else if (roll <= 72u)
+                    {
+                        float yaw = math.degrees(math.atan2(-normalWS.z, normalWS.x)) + 90f;
+                        AddInstanceYaw(ref OutLinear, new float3(x, y - 0.04f, z), yaw, 1f, 1f, 1f, TerrainLinearArchetypeV6.RoadBarrier, biomeId, hazard, wear, TerrainPropPackV6.KindFlagLinear);
+                    }
+                }
+                return;
+            }
+            if (biomeId == BiomeIdV6.SedimentLake) return;
 
             // 2. 沿弹坑群外缘与废墟街口前沿排布战地沙袋掩体与少量战损残骸（开阔草原不放野地沙袋与残骸）
             if (!isOpenPrairie && craterRim01 > 0.24f && slopeGrade < 0.32f && distCoreSq > 24f * 24f)
@@ -2944,6 +3285,16 @@ namespace BinGames.Sim.TerrainGenV6
             Mesh targetMesh,
             float waterLevelY = TerrainV6Const.DefaultWaterLevelY)
         {
+            return BuildChunkWaterMesh(terrainCode, null, lod, targetMesh, waterLevelY);
+        }
+
+        public static bool BuildChunkWaterMesh(
+            byte[] terrainCode,
+            ChunkSemanticCell[] semantic,
+            TerrainV6LodLevel lod,
+            Mesh targetMesh,
+            float waterLevelY = TerrainV6Const.DefaultWaterLevelY)
+        {
             if (terrainCode == null || targetMesh == null) return false;
             bool isHalo34 = terrainCode.Length == TerrainV6Const.ControlCells;
             if (!isHalo34 && terrainCode.Length != TerrainV6Const.ChunkCells) return false;
@@ -2953,6 +3304,34 @@ namespace BinGames.Sim.TerrainGenV6
                 ? new NativeArray<byte>(terrainCode, Allocator.TempJob)
                 : new NativeArray<byte>(TerrainV6Const.ControlCells, Allocator.TempJob);
             if (!isHalo34) FillCodeHalo34Clamped(terrainCode, naCode34);
+
+            bool hasSem34 = semantic != null && (semantic.Length == TerrainV6Const.ControlCells || semantic.Length == TerrainV6Const.ChunkCells);
+            NativeArray<ChunkSemanticCell> naSem34 = hasSem34
+                ? new NativeArray<ChunkSemanticCell>(TerrainV6Const.ControlCells, Allocator.TempJob)
+                : new NativeArray<ChunkSemanticCell>(0, Allocator.TempJob);
+            if (hasSem34)
+            {
+                if (semantic.Length == TerrainV6Const.ControlCells)
+                {
+                    naSem34.CopyFrom(semantic);
+                }
+                else
+                {
+                    const int CS = TerrainV6Const.ChunkSize;
+                    const int Halo = TerrainV6Const.ControlSize;
+                    for (int hy = 0; hy < Halo; hy++)
+                    {
+                        int sy = math.clamp(hy - 1, 0, CS - 1);
+                        int sRow = sy * CS;
+                        int dRow = hy * Halo;
+                        for (int hx = 0; hx < Halo; hx++)
+                        {
+                            int sx = math.clamp(hx - 1, 0, CS - 1);
+                            naSem34[dRow + hx] = semantic[sRow + sx];
+                        }
+                    }
+                }
+            }
 
             var outVerts = new NativeList<TerrainV6WaterVertex>((dim + 1) * (dim + 1), Allocator.TempJob);
             var outIndices = new NativeList<uint>(dim * dim * 6, Allocator.TempJob);
@@ -2970,6 +3349,8 @@ namespace BinGames.Sim.TerrainGenV6
                 ChunkY = 0,
                 PlanetSeed = 0u,
                 TerrainCode34 = naCode34,
+                UseSemantic34 = (byte)(hasSem34 ? 1 : 0),
+                Semantic34 = naSem34,
                 Zones = emptyZones,
                 BucketRanges = emptyBuckets,
                 BucketZoneIndices = emptyBucketIdx,
@@ -2978,6 +3359,7 @@ namespace BinGames.Sim.TerrainGenV6
                 OutQuadCount = outQuad,
             };
             job.Run();
+            naSem34.Dispose();
             emptyZones.Dispose();
             emptyBuckets.Dispose();
             emptyBucketIdx.Dispose();
@@ -3490,6 +3872,7 @@ namespace BinGames.Sim.TerrainGenV6
             public NativeArray<byte> Code34;
             public NativeArray<byte> Haz32;
             public NativeArray<ChunkSemanticCell> Sem36;
+            public NativeArray<ChunkSemanticCell> Sem34;
             public NativeList<TerrainStampV6> Stamps;
 
             public NativeArray<TerrainV6Vertex> OutVerts;
@@ -3544,6 +3927,7 @@ namespace BinGames.Sim.TerrainGenV6
                     Code34 = new NativeArray<byte>(TerrainV6Const.ControlCells, Allocator.Persistent),
                     Haz32 = new NativeArray<byte>(TerrainV6Const.ChunkCells, Allocator.Persistent),
                     Sem36 = new NativeArray<ChunkSemanticCell>(TerrainV6Const.MeshHaloCells, Allocator.Persistent),
+                    Sem34 = new NativeArray<ChunkSemanticCell>(TerrainV6Const.ControlCells, Allocator.Persistent),
                     Stamps = new NativeList<TerrainStampV6>(4, Allocator.Persistent),
                     OutVerts = new NativeArray<TerrainV6Vertex>(33 * 33, Allocator.Persistent),
                     OutIndices = new NativeArray<uint>(32 * 32 * 6, Allocator.Persistent),
@@ -3629,6 +4013,15 @@ namespace BinGames.Sim.TerrainGenV6
             s.Code34.CopyFrom(code34);
             s.Haz32.CopyFrom(haz32);
             s.Sem36.CopyFrom(sem36);
+            for (int hy = 0; hy < TerrainV6Const.ControlSize; hy++)
+            {
+                int srcRow = (hy + 1) * TerrainV6Const.MeshHaloSize + 1;
+                int dstRow = hy * TerrainV6Const.ControlSize;
+                for (int hx = 0; hx < TerrainV6Const.ControlSize; hx++)
+                {
+                    s.Sem34[dstRow + hx] = sem36[srcRow + hx];
+                }
+            }
             Array.Copy(controlPixels34, s.Control34Copy, TerrainV6Const.ControlCells);
             Array.Copy(blendPixels34, s.Blend34Copy, TerrainV6Const.ControlCells);
 
@@ -3697,6 +4090,8 @@ namespace BinGames.Sim.TerrainGenV6
                 ChunkY = chunkY,
                 PlanetSeed = pSeed,
                 TerrainCode34 = s.Code34,
+                UseSemantic34 = 1,
+                Semantic34 = s.Sem34,
                 Zones = zones,
                 BucketRanges = bRanges,
                 BucketZoneIndices = bIdx,
@@ -3944,6 +4339,7 @@ namespace BinGames.Sim.TerrainGenV6
                 if (s.Code34.IsCreated) s.Code34.Dispose();
                 if (s.Haz32.IsCreated) s.Haz32.Dispose();
                 if (s.Sem36.IsCreated) s.Sem36.Dispose();
+                if (s.Sem34.IsCreated) s.Sem34.Dispose();
                 if (s.Stamps.IsCreated) s.Stamps.Dispose();
                 if (s.OutVerts.IsCreated) s.OutVerts.Dispose();
                 if (s.OutIndices.IsCreated) s.OutIndices.Dispose();
