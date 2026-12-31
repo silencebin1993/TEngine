@@ -33,19 +33,6 @@ namespace GameLogic.Terrain
         [Range(3, 6)]
         public int ViewRadiusChunks = 4;
 
-        [Header("远景 3D 草保真与加粗参数")]
-        [Range(45f, 160f)]
-        public float GrassFadeStartAglM = TerrainV6ZoomLodController.DefaultGrassFadeStartAglM;
-        [Range(60f, 200f)]
-        public float GrassFadeEndAglM = TerrainV6ZoomLodController.DefaultGrassFadeEndAglM;
-        [Range(0f, 3.5f)]
-        public float GrassTargetScreenWidthPx = TerrainV6ZoomLodController.DefaultGrassTargetScreenWidthPx;
-        [Range(1f, 8f)]
-        public float GrassMaxWidthScale = TerrainV6ZoomLodController.DefaultGrassMaxWidthScale;
-        [Range(1f, 1.6f)]
-        public float GrassFarHeightBoost = TerrainV6ZoomLodController.DefaultGrassFarHeightBoost;
-        public bool GrassEnableMotionVectors = TerrainV6ZoomLodController.DefaultGrassEnableMotionVectors;
-
         private struct AnchorPlacement
         {
             public Transform Transform;
@@ -98,7 +85,6 @@ namespace GameLogic.Terrain
         private bool _useFormalArt = true;
         private bool _showDust = true;
         private bool _showBaseAnchors = false; // 白天画质验收默认隐藏白色测试大盒（需要验夜光可手动勾选）
-        private bool _showGrassFarParams = false;
         private bool _showUi = true;
         private bool _initialized;
 
@@ -162,7 +148,6 @@ namespace GameLogic.Terrain
         private void Start()
         {
             Application.runInBackground = true;
-            SyncGrassFarParamsToController();
             Application.targetFrameRate = 120;
             QualitySettings.vSyncCount = 0;
 
@@ -595,15 +580,8 @@ namespace GameLogic.Terrain
                     uacd.renderShadows = true;
                     uacd.requiresDepthOption = CameraOverrideOption.On;
                     uacd.requiresColorOption = CameraOverrideOption.On;
-                    uacd.antialiasing = AntialiasingMode.TemporalAntiAliasing;
+                    uacd.antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
                     uacd.antialiasingQuality = AntialiasingQuality.Medium;
-                    var taa = uacd.taaSettings;
-                    taa.quality = TemporalAAQuality.Medium;
-                    taa.baseBlendFactor = 0.80f;
-                    taa.jitterScale = 1.0f;
-                    taa.varianceClampScale = 0.90f;
-                    taa.contrastAdaptiveSharpening = 0.0f;
-                    uacd.taaSettings = taa;
                 }
             }
 
@@ -1579,53 +1557,6 @@ namespace GameLogic.Terrain
             GUILayout.Label(_cachedRadiusLabel, _labelStyle);
             ViewRadiusChunks = Mathf.RoundToInt(GUILayout.HorizontalSlider(ViewRadiusChunks, 3f, 6f));
 
-            GUILayout.Space(4);
-            string grassFoldLabel = _showGrassFarParams ? "▼ 远景 3D 草海参数（点击收起）" : "▶ 远景 3D 草海参数（点击展开）";
-            if (GUILayout.Button(grassFoldLabel, _buttonStyle))
-            {
-                _showGrassFarParams = !_showGrassFarParams;
-            }
-            if (_showGrassFarParams)
-            {
-                bool changed = false;
-                GUILayout.Label($"3D 草退场起始高度：{GrassFadeStartAglM:F0} 米", _labelStyle);
-                float nextStart = GUILayout.HorizontalSlider(GrassFadeStartAglM, 45f, 160f);
-                if (Mathf.Abs(nextStart - GrassFadeStartAglM) > 0.1f) { GrassFadeStartAglM = nextStart; changed = true; }
-
-                GUILayout.Label($"3D 草完全退场高度：{GrassFadeEndAglM:F0} 米", _labelStyle);
-                float nextEnd = GUILayout.HorizontalSlider(GrassFadeEndAglM, 60f, 200f);
-                if (Mathf.Abs(nextEnd - GrassFadeEndAglM) > 0.1f) { GrassFadeEndAglM = nextEnd; changed = true; }
-                if (GrassFadeEndAglM < GrassFadeStartAglM + 15f) { GrassFadeEndAglM = Mathf.Min(200f, GrassFadeStartAglM + 15f); changed = true; }
-
-                GUILayout.Label($"远景草叶保底宽度：{GrassTargetScreenWidthPx:F2} 像素", _labelStyle);
-                float nextW = GUILayout.HorizontalSlider(GrassTargetScreenWidthPx, 0f, 3.5f);
-                if (Mathf.Abs(nextW - GrassTargetScreenWidthPx) > 0.01f) { GrassTargetScreenWidthPx = nextW; changed = true; }
-
-                GUILayout.Label($"远景草浪高度增强：{GrassFarHeightBoost:F2} 倍", _labelStyle);
-                float nextH = GUILayout.HorizontalSlider(GrassFarHeightBoost, 1f, 1.6f);
-                if (Mathf.Abs(nextH - GrassFarHeightBoost) > 0.01f) { GrassFarHeightBoost = nextH; changed = true; }
-
-                bool nextMv = GUILayout.Toggle(GrassEnableMotionVectors, " 开启草海风动抗锯齿追踪 (MotionVectors)", _toggleStyle);
-                if (nextMv != GrassEnableMotionVectors) { GrassEnableMotionVectors = nextMv; changed = true; }
-
-                if (GUILayout.Button("恢复默认参数", _buttonStyle))
-                {
-                    TerrainV6ZoomLodController.ResetGrassFarDefaults();
-                    GrassFadeStartAglM = TerrainV6ZoomLodController.DefaultGrassFadeStartAglM;
-                    GrassFadeEndAglM = TerrainV6ZoomLodController.DefaultGrassFadeEndAglM;
-                    GrassTargetScreenWidthPx = TerrainV6ZoomLodController.DefaultGrassTargetScreenWidthPx;
-                    GrassMaxWidthScale = TerrainV6ZoomLodController.DefaultGrassMaxWidthScale;
-                    GrassFarHeightBoost = TerrainV6ZoomLodController.DefaultGrassFarHeightBoost;
-                    GrassEnableMotionVectors = TerrainV6ZoomLodController.DefaultGrassEnableMotionVectors;
-                    changed = false;
-                }
-
-                if (changed)
-                {
-                    SyncGrassFarParamsToController();
-                }
-            }
-
             GUILayout.Space(6);
             if (_hudDirty || Time.unscaledTime >= _nextHudRefreshTime)
             {
@@ -1768,26 +1699,6 @@ namespace GameLogic.Terrain
             _labelStyle = null;
             _buttonStyle = null;
             _toggleStyle = null;
-        }
-
-        private void SyncGrassFarParamsToController()
-        {
-            TerrainV6ZoomLodController.GrassFadeStartAglM = Mathf.Clamp(GrassFadeStartAglM, 45f, 160f);
-            TerrainV6ZoomLodController.GrassFadeEndAglM = Mathf.Clamp(Mathf.Max(GrassFadeEndAglM, TerrainV6ZoomLodController.GrassFadeStartAglM + 15f), 60f, 200f);
-            TerrainV6ZoomLodController.GrassTargetScreenWidthPx = Mathf.Clamp(GrassTargetScreenWidthPx, 0f, 3.5f);
-            TerrainV6ZoomLodController.GrassMaxWidthScale = Mathf.Clamp(GrassMaxWidthScale, 1f, 8f);
-            TerrainV6ZoomLodController.GrassFarHeightBoost = Mathf.Clamp(GrassFarHeightBoost, 1f, 1.6f);
-            TerrainV6ZoomLodController.GrassEnableMotionVectors = GrassEnableMotionVectors;
-        }
-
-        private void OnValidate()
-        {
-            GrassFadeStartAglM = Mathf.Clamp(GrassFadeStartAglM, 45f, 160f);
-            GrassFadeEndAglM = Mathf.Clamp(Mathf.Max(GrassFadeEndAglM, GrassFadeStartAglM + 15f), 60f, 200f);
-            if (Application.isPlaying)
-            {
-                SyncGrassFarParamsToController();
-            }
         }
 
         private void OnDestroy()

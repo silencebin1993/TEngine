@@ -17,7 +17,7 @@ namespace GameLogic.Terrain
     {
         // 6 桶布局：0=MeadowLod0[Ring0], 1=MeadowLod1[Ring1], 2=MeadowLod2[Ring2], 3=WildWheat, 4=RiparianSedge, 5=Wildflower
         private const int BucketCount = 6;
-        private const int MaxCachedTiles = 256;
+        private const int MaxCachedTiles = 128;
         private const int MaxRebuildsPerFrame = 6;
         private const int MaxInFlightAsyncJobs = 6;
         private const float TileSizeM = TerrainV6CameraGrassConst.TileSizeM;
@@ -30,7 +30,7 @@ namespace GameLogic.Terrain
         private const string IndirectKeyword = "_TERRAIN_INDIRECT_BUFFER";
         private const string SolidBladeKeyword = "_GRASS_SOLID_BLADE";
 
-        private static readonly int[] BucketHardCaps = { 14336, 8192, 8192, 4096, 4096, 4096 };
+        private static readonly int[] BucketHardCaps = { 14336, 7168, 4096, 4096, 4096, 4096 };
         private static int _activeStreamerCount;
         private static Texture2D _sharedWindNoiseTex;
 
@@ -162,9 +162,6 @@ namespace GameLogic.Terrain
                     worldBounds = WorldBounds,
                     shadowCastingMode = ShadowCastingMode.Off,
                     receiveShadows = true,
-                    motionVectorMode = TerrainV6ZoomLodController.GrassEnableMotionVectors
-                        ? MotionVectorGenerationMode.Object
-                        : MotionVectorGenerationMode.Camera,
                     matProps = null, // 严格 0 MaterialPropertyBlock！
                     camera = targetCamera,
                     layer = layer,
@@ -423,7 +420,6 @@ namespace GameLogic.Terrain
 
         private static float RotGradDot(int ix, int iy, float dx, float dy, int a, int b, int periodN, int seed)
         {
-            // 整数旋转矩阵模 N = a² + b² 等价环面坐标，确保 u/v 跨 [0,1] 边界数学 100% 严格周期无缝
             int rx = ((a * ix - b * iy) % periodN + periodN) % periodN;
             int ry = ((b * ix + a * iy) % periodN + periodN) % periodN;
             unchecked
@@ -571,7 +567,7 @@ namespace GameLogic.Terrain
                     return;
                 }
             }
-            else if (cam.orthographic && cam.orthographicSize > 52f)
+            else if (cam.orthographic && cam.orthographicSize > 38f)
             {
                 // 兼容未启动 ZoomLodController 的旧正交路径
                 CancelAllAsync();
@@ -590,16 +586,10 @@ namespace GameLogic.Terrain
             float r0 = eco.GrassRing0RadiusM;
             float r1 = eco.GrassRing1RadiusM;
             float r2 = Mathf.Max(r1 + 36f, 118f);
-            byte minRingTier = 0;
-            bool skipHetero = effDensity < 0.25f;
-            if (hasZoom)
+            // 中高俯视将 Ring0 半径扩至 56m，消除屏幕中部 16m 草瓦片 Ring0 -> Ring1 直角硬切阶梯
+            if (hasZoom && zoom.AltitudeAGL >= 28f)
             {
-                // 随高度自动撑大铺草半径，确保 75~100m 远俯视四角全满 3D 草海无秃边
-                r2 = Mathf.Clamp(zoom.AltitudeAGL * 1.72f + 16f, r2, 192f);
-                // 高度联动全局基础草档：消除屏幕中部 16m 瓦片阶梯，远景全切 252t 宽叶清爽草簇降面 85%+
-                if (zoom.AltitudeAGL >= 54f) minRingTier = 2;
-                else if (zoom.AltitudeAGL >= 34f) minRingTier = 1;
-                if (zoom.AltitudeAGL >= 78f) skipHetero = true;
+                r0 = Mathf.Max(r0, 56f);
             }
 
             // 视锥裁剪参数（兼容透视 6 平面、正交视口 AABB 与 ZoomLod 地面梯形投影）
@@ -681,16 +671,16 @@ namespace GameLogic.Terrain
                         if (!GeometryUtility.TestPlanesAABB(_frustumPlanes, tileBounds)) continue;
                     }
 
-                    byte distRing;
-                    if (distXZ <= r0) distRing = 0;
-                    else if (distXZ <= r1) distRing = 1;
-                    else distRing = 2;
+                    byte ringTier;
+                    if (distXZ <= r0) ringTier = 0;
+                    else if (distXZ <= r1) ringTier = 1;
+                    else ringTier = 2;
 
-                    byte ringTier = distRing;
+                    // 按高度缩放密度平滑降档（避开 0.45..1.0 期间误将 Ring0 整片踢成低密 Ring1）
                     if (hasZoom)
                     {
-                        // 0~95m 密度保持 1.0，仅按高度联动切 LOD，绝无屏幕中部降环阶梯
-                        ringTier = (byte)Mathf.Max(distRing, minRingTier);
+                        if (effDensity < 0.22f) ringTier = 2;
+                        else if (effDensity < 0.45f && ringTier == 0) ringTier = 1;
                     }
                     else if (useOrthoBox && cam.orthographicSize > 24f && ringTier == 0)
                     {
@@ -749,13 +739,13 @@ namespace GameLogic.Terrain
             LastCacheRebuiltCount = rebuilt;
 
             // 仅当可见瓦片集合、密度档位变化或参数更新时重传 GPU 缓冲（静止相机 0 GPU 上传！）
-            int densityQuantized = Mathf.RoundToInt(effDensity * 20f) + (skipHetero ? 1000 : 0);
+            int densityQuantized = Mathf.RoundToInt(effDensity * 20f);
             if (_forceReupload || harvested > 0 || (buildAllImmediate && rebuilt > 0) || visibleHash != _lastVisibleHash || densityQuantized != _lastDensityQuantized)
             {
                 _lastVisibleHash = visibleHash;
                 _lastDensityQuantized = densityQuantized;
                 _forceReupload = false;
-                UploadVisibleBuckets(focusWorldPos + viewOriginOffset, r2 + 24f, effDensity, skipHetero);
+                UploadVisibleBuckets(focusWorldPos + viewOriginOffset, r2 + 24f, effDensity);
             }
 
             if (submitImmediate)
@@ -795,15 +785,17 @@ namespace GameLogic.Terrain
                 tile.Counts);
         }
 
-        private void UploadVisibleBuckets(Vector3 worldCenter, float boundsRadius, float effDensity, bool skipHetero)
+        private void UploadVisibleBuckets(Vector3 worldCenter, float boundsRadius, float effDensity)
         {
             Material grassMat = ResolveGrassMaterial();
             if (grassMat == null) return;
 
             Bounds drawBounds = new Bounds(worldCenter, new Vector3(boundsRadius * 2f, 96f, boundsRadius * 2f));
             for (int i = 0; i < BucketCount; i++) _bucketCounts[i] = 0;
+            bool skipHetero = effDensity < 0.32f;
             float dScale = Mathf.Clamp01(effDensity);
-            float meadowTierScale = dScale;
+            // 当高度淡出进入 Ring1 替补区间（0.22..0.45）时，按区间内连续比例过渡，防止“降环 + 前缀截断”双重叠乘断崖
+            float meadowTierScale = dScale >= 0.995f ? 1f : (dScale < 0.45f && dScale >= 0.22f ? Mathf.Clamp01(dScale / 0.45f) : dScale);
 
             for (int i = 0; i < _visibleTiles.Count; i++)
             {

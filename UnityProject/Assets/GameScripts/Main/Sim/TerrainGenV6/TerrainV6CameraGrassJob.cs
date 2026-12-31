@@ -437,10 +437,10 @@ namespace BinGames.Sim.TerrainGenV6
             }
             else
             {
-                // Ring 2 (74..192m): 远景主草海无缝融地表（搭配 252t 宽叶清爽草簇 + Shader 自适应加粗，9x9 满铺零秃斑）
-                baseStep = 1.7777778f;
-                ringScaleXZ = 1.42f;
-                ringScaleY = 1.12f;
+                // Ring 2 (74..118m): 远景主草海无缝融地表
+                baseStep = 2.2857143f;
+                ringScaleXZ = 1.48f;
+                ringScaleY = 1.14f;
                 subClumpMax = 1;
             }
 
