@@ -42,9 +42,41 @@ namespace GameLogic.Terrain
         private const float BudgetMinScale = 0.72f;
         private const float BudgetTargetThrottle = 0.85f;
 
+        // ── 远景 3D 草保真与自适应加粗开放参数（运行时可调，覆盖常规/战术俯视全高度）──
+        public const float DefaultGrassFadeStartAglM = 95f;
+        public const float DefaultGrassFadeEndAglM = 120f;
+        public const float DefaultGrassTargetScreenWidthPx = 1.85f;
+        public const float DefaultGrassMaxWidthScale = 5.5f;
+        public const float DefaultGrassFarHeightBoost = 1.22f;
+        public const bool DefaultGrassEnableMotionVectors = true;
+
+        /// <summary>3D 草开始平滑退场高度（米，默认 95m，范围 45~160m）。</summary>
+        public static float GrassFadeStartAglM = DefaultGrassFadeStartAglM;
+        /// <summary>3D 草完全退场高度（米，默认 120m，范围 60~200m，运行时自动 >= Start+15m）。</summary>
+        public static float GrassFadeEndAglM = DefaultGrassFadeEndAglM;
+        /// <summary>远景草叶屏幕保底宽度（像素，默认 1.85px，0=关闭加粗，范围 0~3.5px）。</summary>
+        public static float GrassTargetScreenWidthPx = DefaultGrassTargetScreenWidthPx;
+        /// <summary>远景草叶加粗最大倍率上限（默认 5.5x，范围 1~8x）。</summary>
+        public static float GrassMaxWidthScale = DefaultGrassMaxWidthScale;
+        /// <summary>远景草浪高度增强倍率（默认 1.22x，范围 1~1.6x）。</summary>
+        public static float GrassFarHeightBoost = DefaultGrassFarHeightBoost;
+        /// <summary>启用草海风吹运动矢量追踪（配合 TAA 降低动态噪点，默认开）。</summary>
+        public static bool GrassEnableMotionVectors = DefaultGrassEnableMotionVectors;
+
+        public static void ResetGrassFarDefaults()
+        {
+            GrassFadeStartAglM = DefaultGrassFadeStartAglM;
+            GrassFadeEndAglM = DefaultGrassFadeEndAglM;
+            GrassTargetScreenWidthPx = DefaultGrassTargetScreenWidthPx;
+            GrassMaxWidthScale = DefaultGrassMaxWidthScale;
+            GrassFarHeightBoost = DefaultGrassFarHeightBoost;
+            GrassEnableMotionVectors = DefaultGrassEnableMotionVectors;
+        }
+
         private static readonly int PropZoomPixelFootprint = Shader.PropertyToID("_TerrainZoomPixelFootprint");
         private static readonly int PropZoomAltitudeAgl = Shader.PropertyToID("_TerrainZoomAltitudeAGL");
         private static readonly int PropGrassZoomFade01 = Shader.PropertyToID("_TerrainGrassZoomFade01");
+        private static readonly int PropGrassFarWidthParams = Shader.PropertyToID("_TerrainGrassFarWidthParams");
 
         private static readonly List<TerrainV6ZoomLodController> ActiveControllers = new List<TerrainV6ZoomLodController>(4);
 
@@ -142,6 +174,7 @@ namespace GameLogic.Terrain
             Shader.SetGlobalFloat(PropZoomPixelFootprint, 0f);
             Shader.SetGlobalFloat(PropZoomAltitudeAgl, 0f);
             Shader.SetGlobalFloat(PropGrassZoomFade01, 0f);
+            Shader.SetGlobalVector(PropGrassFarWidthParams, Vector4.zero);
         }
 
         /// <summary>
@@ -264,9 +297,11 @@ namespace GameLogic.Terrain
             // 5. 30 帧滑动平均自适应帧率油门阀
             UpdateAdaptiveBudget(deltaTime);
 
-            // 6. 组装零 GC 快照（35~56m 提前优雅淡出 3D 细草海，在沦为亚像素雪花沸腾前交棒给丝绒风浪地表）
-            float grassFadeT = SmoothStep01(35f, 56f, effectiveAgl);
-            float grassDensityScale = effectiveAgl >= 56f ? 0f : (1f - grassFadeT);
+            // 6. 组装零 GC 快照（默认 95~120m 全程保留 3D 草海，配合近细远粗自适应加粗消除沸腾）
+            float fadeStart = Mathf.Clamp(GrassFadeStartAglM, 45f, 160f);
+            float fadeEnd = Mathf.Clamp(Mathf.Max(GrassFadeEndAglM, fadeStart + 15f), 60f, 200f);
+            float grassFadeT = SmoothStep01(fadeStart, fadeEnd, effectiveAgl);
+            float grassDensityScale = effectiveAgl >= fadeEnd ? 0f : (1f - grassFadeT);
             int waterTier = tier == 0 ? 0 : ((tier == 1 && effectiveAgl < 65f) ? 1 : 2);
             float shadowDist = tier == 0 ? 100f : (tier == 1 ? 135f : 0f);
             int lod0Cheb = tier == 0 ? 2 : (tier == 1 ? 1 : 0);
@@ -289,9 +324,9 @@ namespace GameLogic.Terrain
                 QuadC2 = _cachedC2,
                 QuadC3 = _cachedC3,
                 GrassDensityScale = grassDensityScale,
-                GrassDisabled = effectiveAgl >= 56f,
-                AquaticDisabled = effectiveAgl >= 60f,
-                TrampleSuspended = effectiveAgl >= 55f,
+                GrassDisabled = effectiveAgl >= fadeEnd,
+                AquaticDisabled = effectiveAgl >= 95f,
+                TrampleSuspended = effectiveAgl >= 85f,
                 WaterComputeTier = waterTier,
                 // 与 PlanetWaterV6.shader(EvalWaterFarLite: AGL >= 85m) 严格对齐：无论升降滞回，AGL < 85m 必开 OpaqueCopy，绝无 55~85m 黑屏断档
                 WaterOpaqueCopyEnabled = tier < 2 || effectiveAgl < 85f,
@@ -315,6 +350,11 @@ namespace GameLogic.Terrain
             Shader.SetGlobalFloat(PropZoomPixelFootprint, snap.PixelFootprint);
             Shader.SetGlobalFloat(PropZoomAltitudeAgl, snap.AltitudeAGL);
             Shader.SetGlobalFloat(PropGrassZoomFade01, grassFadeT);
+            Shader.SetGlobalVector(PropGrassFarWidthParams, new Vector4(
+                Mathf.Clamp(GrassTargetScreenWidthPx, 0f, 3.5f),
+                Mathf.Clamp(GrassMaxWidthScale, 1f, 8f),
+                Mathf.Clamp(GrassFarHeightBoost, 1f, 1.6f),
+                1.0f));
 
             TerrainGrassTrampleSystem.ExternalSuspended = snap.TrampleSuspended;
             TerrainWaterInteractSystem.ExternalSuspended = snap.WaterComputeTier >= 2;
@@ -363,13 +403,13 @@ namespace GameLogic.Terrain
                     _boundUacd.renderShadows = wantShadows;
                 }
 
-                // 中景细草带动态收敛 TAA Jitter（抑制 0.3~0.5px 亚像素草叶在静止/慢移下的沸腾雪花，0 GC）
+                // 中远距草海带动态收敛 TAA Jitter（配合草叶自适应加粗与运动矢量，静止/慢移均稳定顺滑，0 GC）
                 if (_hasSavedTaaSettings && _boundUacd.antialiasing == AntialiasingMode.TemporalAntiAliasing)
                 {
-                    float midGrassBand = SmoothStep01(22f, 36f, _lastSnapshot.AltitudeAGL)
-                        * (1f - SmoothStep01(54f, 64f, _lastSnapshot.AltitudeAGL));
+                    float midGrassBand = SmoothStep01(28f, 44f, _lastSnapshot.AltitudeAGL)
+                        * (1f - SmoothStep01(105f, 122f, _lastSnapshot.AltitudeAGL));
                     float targetJitter = _origTaaSettings.jitterScale
-                        * Mathf.Lerp(1.0f, _lastSnapshot.IsCameraStatic ? 0.45f : 0.70f, midGrassBand);
+                        * Mathf.Lerp(1.0f, _lastSnapshot.IsCameraStatic ? 0.55f : 0.78f, midGrassBand);
                     TemporalAA.Settings curTaa = _boundUacd.taaSettings;
                     if (Mathf.Abs(curTaa.jitterScale - targetJitter) > 0.02f)
                     {
@@ -435,6 +475,7 @@ namespace GameLogic.Terrain
             Shader.SetGlobalFloat(PropZoomPixelFootprint, 0f);
             Shader.SetGlobalFloat(PropZoomAltitudeAgl, 0f);
             Shader.SetGlobalFloat(PropGrassZoomFade01, 0f);
+            Shader.SetGlobalVector(PropGrassFarWidthParams, Vector4.zero);
 
             TerrainV6ZoomLodBus.Reset();
             _lastSnapshot = default;
