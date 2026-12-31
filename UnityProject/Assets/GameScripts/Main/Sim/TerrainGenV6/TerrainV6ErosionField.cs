@@ -181,21 +181,25 @@ namespace BinGames.Sim.TerrainGenV6
         {
             float gentle = uSmooth * (1.10f - 0.10f * uSmooth);
 
-            // 凹弧缓坡脚（严保山脚环带 slopeGrade < 0.48 可通行，不封死遗迹走廊）-> 中高处硬朗断层岩阶 -> 棱角峰脊
-            float sharpCrest = u * (0.62f + 0.38f * u);
+            // 凹弧缓坡脚（严保山脚环带 slopeGrade < 0.48 可通行，不封死 4 大遗迹走廊）
+            // -> 中腰硬朗岩坡 + 柔和清晰断层岩阶 -> 峰顶曲率软化宽脊（彻底消除 1m~2m 网格尖锥针刺与折纸硬棱）
+            float topExcess = math.max(0f, u - 0.70f);
+            float uCrowned = u - (topExcess * topExcess) * 0.62f;
+            float sharpCrest = uCrowned * (0.64f + 0.34f * uCrowned);
+
             const float ledges = 3.0f;
-            float lu = u * ledges;
+            float lu = uCrowned * ledges;
             float li = math.floor(lu);
             float lf = lu - li;
-            float stepT = TerrainV6FastNoise.Smoothstep(0.10f, 0.42f, lf);
+            float stepT = TerrainV6FastNoise.Smoothstep(0.14f, 0.52f, lf);
             float stepped = (li + stepT) * (1.0f / ledges);
-            float ledgeWeight = math.saturate(mountainBelt01 * 0.46f)
+            float ledgeWeight = math.saturate(mountainBelt01 * 0.36f)
                                 * TerrainV6FastNoise.Smoothstep(0.28f, 0.54f, u)
-                                * (1.0f - TerrainV6FastNoise.Smoothstep(0.76f, 0.96f, u));
+                                * (1.0f - TerrainV6FastNoise.Smoothstep(0.72f, 0.92f, u));
             float crag = math.lerp(sharpCrest, stepped, ledgeWeight);
 
             float blend = math.saturate(alpineSharpness01 * math.max(0.45f, mountainBelt01));
-            outSlopeMult = math.lerp(1.0f, 1.24f, blend);
+            outSlopeMult = math.lerp(1.0f, 1.16f, blend);
             return math.lerp(gentle, crag, blend);
         }
 
@@ -483,22 +487,43 @@ namespace BinGames.Sim.TerrainGenV6
         }
 
         /// <summary>
+        /// 无导数 2-Octave 旋转 OpenSimplex2S（与 FbmOpenSimplex2SWithDeriv(..., octaves=2, lacunarity=2.0f, gain=0.48f).x 逐比特等价，零雅可比矩阵开销）。
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static float Fbm2BroadPlainValue(int seed, float x, float z)
+        {
+            const float f0 = 1.0f / 118.0f;
+            float n0 = TerrainV6FastNoise.OpenSimplex2S(seed, x * f0, z * f0);
+            const float j00 = 1.6f * f0;
+            const float j01 = -1.2f * f0;
+            const float j10 = 1.2f * f0;
+            const float j11 = 1.6f * f0;
+            float n1 = TerrainV6FastNoise.OpenSimplex2S(seed + 1013, j00 * x + j01 * z, j10 * x + j11 * z);
+            return (n0 + n1 * 0.48f) * (1.0f / 1.48f);
+        }
+
+        /// <summary>
         /// 供 MacroPlanner 规划期快速评估无道路/无城镇时的自然基底平原高程（用于给城镇/建筑基底定天然高度与绕坡弯路选址）。
         /// </summary>
         public static float EvaluateRawPlainHeight(in PlanetGenConfigBlittable planet, uint planetSeed, float wx, float wz)
         {
-            int seed = unchecked((int)planetSeed);
             float dxCore = wx - planet.CoreX;
             float dzCore = wz - planet.CoreY;
-            float distCore = math.sqrt(dxCore * dxCore + dzCore * dzCore);
+            float distCoreSq = dxCore * dxCore + dzCore * dzCore;
+            if (planet.StartGuaranteeEnabled != 0 && distCoreSq <= 144.0f)
+            {
+                return 0.0f;
+            }
 
-            float3 dBroad = TerrainV6FastNoise.FbmOpenSimplex2SWithDeriv(seed + 11, wx, wz, 1.0f / 118.0f, 2, 2.0f, 0.48f);
-            float3 dGentle = TerrainV6FastNoise.OpenSimplex2SWithDeriv(seed + 29, wx * (1.0f / 58.0f), wz * (1.0f / 58.0f));
-            float plainVal = dBroad.x * 0.74f + dGentle.x * 0.26f;
+            int seed = unchecked((int)planetSeed);
+            float dBroadX = Fbm2BroadPlainValue(seed + 11, wx, wz);
+            float dGentleX = TerrainV6FastNoise.OpenSimplex2S(seed + 29, wx * (1.0f / 58.0f), wz * (1.0f / 58.0f));
+            float plainVal = dBroadX * 0.74f + dGentleX * 0.26f;
             float plainH = 2.65f + plainVal * 1.15f; // [1.60 .. 3.70m] 舒展缓坡起伏（为河谷提供 3.0~4.2m 宏大下切高差，且安全低于 4.4m LowCliff 线）
 
             if (planet.StartGuaranteeEnabled != 0)
             {
+                float distCore = math.sqrt(distCoreSq);
                 float corePad = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(12.0f, 34.0f, distCore);
                 plainH = math.lerp(plainH, 0.0f, corePad);
             }
@@ -792,14 +817,21 @@ namespace BinGames.Sim.TerrainGenV6
             float dzCore = wz - planet.CoreY;
             float distCore = math.sqrt(dxCore * dxCore + dzCore * dzCore);
 
-            // 1. 域翘曲坐标与连续生态/外海权重（FGR-GEN-041：生成期严禁产出 BiomeId=5）
-            float2 warp = TerrainV6FastNoise.DomainWarp2D(seed ^ 0x57415250, wx, wz, 1.0f / 135.0f, 24.0f, 2);
+            // 1. 延迟按需域翘曲坐标（|warp - (wx,wz)| <= 24*(1+0.48)*sqrt(2) = 50.23m < 51.0m；100% 数学等价，内陆核心与斑块深内部零计算）
+            const float WarpMaxShift = 51.0f;
+            bool hasWarp = false;
+            float2 warp = new float2(wx, wz);
 
             float oceanBlend = 0f;
             float oceanHeadland01 = 0f;
             bool isOcean = false;
-            if (hasOceanZone != 0)
+            if (hasOceanZone != 0 && distCore >= oceanZone.Radius - 88.0f)
             {
+                if (!hasWarp)
+                {
+                    warp = TerrainV6FastNoise.DomainWarp2D(seed ^ 0x57415250, wx, wz, 1.0f / 135.0f, 24.0f, 2);
+                    hasWarp = true;
+                }
                 oceanBlend = EvaluateOceanBlend(in planet, planetSeed, in oceanZone, wx, wz, warp, distCore, out oceanHeadland01);
                 if (oceanBlend >= 0.5f)
                 {
@@ -815,17 +847,25 @@ namespace BinGames.Sim.TerrainGenV6
 
             if (planet.HasOcean != 0)
             {
-                float outerEnv = TerrainV6FastNoise.QuinticSmoothstep(175.0f, 235.0f, distCore) * landMask;
-                if (outerEnv > 1e-4f)
+                if (distCore > 175.0f && landMask > 1e-4f)
                 {
-                    float moisture = TerrainV6FastNoise.FbmOpenSimplex2S(seed ^ 0x4D4F4953, warp.x, warp.y, 1.0f / 260.0f, 3, 2.0f, 0.5f);
-                    wildJungleW = TerrainV6FastNoise.QuinticSmoothstep(0.14f, 0.30f, moisture) * outerEnv;
-                    wildMeadowW = TerrainV6FastNoise.QuinticSmoothstep(-0.10f, 0.06f, moisture) * (1.0f - wildJungleW) * outerEnv;
-                    if (distCore > 205.0f)
+                    float outerEnv = TerrainV6FastNoise.QuinticSmoothstep(175.0f, 235.0f, distCore) * landMask;
+                    if (outerEnv > 1e-4f)
                     {
-                        if (moisture > 0.22f) biome = BiomeIdV6.OvergrownJungle;
-                        else if (moisture > -0.02f) biome = BiomeIdV6.TemperateValley;
-                        else biome = planet.FringeBiomeId;
+                        if (!hasWarp)
+                        {
+                            warp = TerrainV6FastNoise.DomainWarp2D(seed ^ 0x57415250, wx, wz, 1.0f / 135.0f, 24.0f, 2);
+                            hasWarp = true;
+                        }
+                        float moisture = TerrainV6FastNoise.FbmOpenSimplex2S(seed ^ 0x4D4F4953, warp.x, warp.y, 1.0f / 260.0f, 3, 2.0f, 0.5f);
+                        wildJungleW = TerrainV6FastNoise.QuinticSmoothstep(0.14f, 0.30f, moisture) * outerEnv;
+                        wildMeadowW = TerrainV6FastNoise.QuinticSmoothstep(-0.10f, 0.06f, moisture) * (1.0f - wildJungleW) * outerEnv;
+                        if (distCore > 205.0f)
+                        {
+                            if (moisture > 0.22f) biome = BiomeIdV6.OvergrownJungle;
+                            else if (moisture > -0.02f) biome = BiomeIdV6.TemperateValley;
+                            else biome = planet.FringeBiomeId;
+                        }
                     }
                 }
             }
@@ -895,36 +935,72 @@ namespace BinGames.Sim.TerrainGenV6
                     {
                         if (patchStartEnv > 1e-4f)
                         {
-                            float d = math.length(new float2(warp.x - z.Ax, warp.y - z.Ay));
                             float innerR = math.max(8.0f, z.Radius - 10.0f);
                             float outerR = math.max(innerR + 22.0f, (float)z.OuterRadius + 4.0f);
-                            if (d < outerR)
-                            {
-                                float pw = (1.0f - TerrainV6FastNoise.QuinticSmoothstep(innerR, outerR, d)) * patchStartEnv;
-                                if (z.BiomeId == BiomeIdV6.OvergrownJungle)
-                                {
-                                    patchJungleW = math.max(patchJungleW, pw);
-                                }
-                                else if (z.BiomeId == BiomeIdV6.TemperateValley)
-                                {
-                                    patchMeadowW = math.max(patchMeadowW, pw);
-                                }
-                                else if (z.BiomeId == BiomeIdV6.WastelandFringe)
-                                {
-                                    patchDesertW = math.max(patchDesertW, pw);
-                                }
+                            float dxZ = wx - z.Ax;
+                            float dzZ = wz - z.Ay;
+                            float dRawSq = dxZ * dxZ + dzZ * dzZ;
+                            float outLim = outerR + WarpMaxShift;
+                            if (dRawSq >= outLim * outLim) break;
 
-                                if (d <= z.Radius && z.Priority >= bestPatchPri && !isOcean)
+                            float inLim = math.min(innerR, (float)z.Radius) - WarpMaxShift;
+                            float pw;
+                            bool insideRadius;
+                            if (inLim > 0f && dRawSq <= inLim * inLim)
+                            {
+                                // 深度位于斑块内部：|warp - p| <= 51m 必有 dWarped <= innerR 且 <= z.Radius，零 DomainWarp2D 逐比特等价
+                                pw = patchStartEnv;
+                                insideRadius = true;
+                            }
+                            else
+                            {
+                                if (!hasWarp)
                                 {
-                                    bestPatchPri = z.Priority;
-                                    if (z.BiomeId != BiomeIdV6.WhiteTideBeachhead) biome = z.BiomeId;
+                                    warp = TerrainV6FastNoise.DomainWarp2D(seed ^ 0x57415250, wx, wz, 1.0f / 135.0f, 24.0f, 2);
+                                    hasWarp = true;
                                 }
+                                float d = math.length(new float2(warp.x - z.Ax, warp.y - z.Ay));
+                                if (d >= outerR) break;
+                                pw = (1.0f - TerrainV6FastNoise.QuinticSmoothstep(innerR, outerR, d)) * patchStartEnv;
+                                insideRadius = d <= z.Radius;
+                            }
+
+                            if (z.BiomeId == BiomeIdV6.OvergrownJungle)
+                            {
+                                patchJungleW = math.max(patchJungleW, pw);
+                            }
+                            else if (z.BiomeId == BiomeIdV6.TemperateValley)
+                            {
+                                patchMeadowW = math.max(patchMeadowW, pw);
+                            }
+                            else if (z.BiomeId == BiomeIdV6.WastelandFringe)
+                            {
+                                patchDesertW = math.max(patchDesertW, pw);
+                            }
+                            else if (z.BiomeId == BiomeIdV6.PolarIcefield || z.BiomeId == BiomeIdV6.RedRockDesert)
+                            {
+                                terrSuppressLush = math.max(terrSuppressLush, pw);
+                            }
+
+                            if (insideRadius && z.Priority >= bestPatchPri && !isOcean)
+                            {
+                                bestPatchPri = z.Priority;
+                                if (z.BiomeId != BiomeIdV6.WhiteTideBeachhead) biome = z.BiomeId;
                             }
                         }
                         break;
                     }
                     case MacroZoneKind.Territory:
                     {
+                        float dxZ = wx - z.Ax;
+                        float dzZ = wz - z.Ay;
+                        float outLim = z.Radius + 32.0f + WarpMaxShift;
+                        if (dxZ * dxZ + dzZ * dzZ >= outLim * outLim) break;
+                        if (!hasWarp)
+                        {
+                            warp = TerrainV6FastNoise.DomainWarp2D(seed ^ 0x57415250, wx, wz, 1.0f / 135.0f, 24.0f, 2);
+                            hasWarp = true;
+                        }
                         float d = math.length(new float2(warp.x - z.Ax, warp.y - z.Ay));
                         float tw = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(z.Radius - 22.0f, z.Radius + 8.0f, d);
                         if (tw > 0f)
@@ -952,6 +1028,18 @@ namespace BinGames.Sim.TerrainGenV6
                     }
                     case MacroZoneKind.HazardBand:
                     {
+                        float dxZ = wx - z.Ax;
+                        float dzZ = wz - z.Ay;
+                        float dRawSq = dxZ * dxZ + dzZ * dzZ;
+                        float outLim = z.OuterRadius + WarpMaxShift;
+                        if (dRawSq >= outLim * outLim) break;
+                        float inLim = z.Radius - WarpMaxShift;
+                        if (inLim > 0f && dRawSq <= inLim * inLim) break;
+                        if (!hasWarp)
+                        {
+                            warp = TerrainV6FastNoise.DomainWarp2D(seed ^ 0x57415250, wx, wz, 1.0f / 135.0f, 24.0f, 2);
+                            hasWarp = true;
+                        }
                         float d = math.length(new float2(warp.x - z.Ax, warp.y - z.Ay));
                         if (d > z.Radius && d <= z.OuterRadius)
                         {
@@ -963,6 +1051,15 @@ namespace BinGames.Sim.TerrainGenV6
                     case MacroZoneKind.WhiteTideReserve:
                     {
                         // FGR-GEN-041：生成期绝不输出 BiomeId=5
+                        float dxZ = wx - z.Ax;
+                        float dzZ = wz - z.Ay;
+                        float outLim = z.Radius + 6.0f + WarpMaxShift;
+                        if (dxZ * dxZ + dzZ * dzZ >= outLim * outLim) break;
+                        if (!hasWarp)
+                        {
+                            warp = TerrainV6FastNoise.DomainWarp2D(seed ^ 0x57415250, wx, wz, 1.0f / 135.0f, 24.0f, 2);
+                            hasWarp = true;
+                        }
                         float d = math.length(new float2(warp.x - z.Ax, warp.y - z.Ay));
                         float wtw = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(z.Radius - 18.0f, z.Radius + 6.0f, d);
                         if (wtw > 0f) terrSuppressLush = math.max(terrSuppressLush, wtw);
@@ -974,8 +1071,17 @@ namespace BinGames.Sim.TerrainGenV6
                     }
                     case MacroZoneKind.LakeBasin:
                     {
-                        float d = math.length(new float2(warp.x - z.Ax, warp.y - z.Ay));
                         float coarseLim = math.max(z.Radius + 37.0f, (float)z.OuterRadius + 20.5f);
+                        float dxZ = wx - z.Ax;
+                        float dzZ = wz - z.Ay;
+                        float outLim = coarseLim + WarpMaxShift;
+                        if (dxZ * dxZ + dzZ * dzZ >= outLim * outLim) break;
+                        if (!hasWarp)
+                        {
+                            warp = TerrainV6FastNoise.DomainWarp2D(seed ^ 0x57415250, wx, wz, 1.0f / 135.0f, 24.0f, 2);
+                            hasWarp = true;
+                        }
+                        float d = math.length(new float2(warp.x - z.Ax, warp.y - z.Ay));
                         if (d < coarseLim)
                         {
                             float lakeScallop = TerrainV6FastNoise.OpenSimplex2S(seed + 373, wx * 0.048f, wz * 0.048f) * 6.5f
@@ -995,12 +1101,15 @@ namespace BinGames.Sim.TerrainGenV6
                     {
                         float d = DistToSegment2D(wx, wz, z.Ax, z.Ay, z.Bx, z.By, out float2 rClosest, out float2 rTan);
                         float baseHalfW = math.max(2.6f, z.Radius);
-                        // 紧支集截断严格落在 AddSegZone AABB (baseHalfW + 32) 以内，边界处权重与导数平滑归 0，保证跨 Chunk/128m 桶零裂隙
-                        if (d < baseHalfW + 24.5f)
+                        // 100% 数学等价剪枝：effHalfW <= baseHalfW + 2.154f, bankW <= 12.8f -> effHalfW + bankW + 4.5f <= baseHalfW + 19.46f
+                        if (d < baseHalfW + 19.6f)
                         {
                             float meander = TerrainV6FastNoise.OpenSimplex2S(seed + 401, wx * 0.036f, wz * 0.036f) * 2.6f;
                             float bankScallop = TerrainV6FastNoise.OpenSimplex2S(seed + 433, wx * 0.095f, wz * 0.095f) * 1.60f
                                                 + TerrainV6FastNoise.OpenSimplex2S(seed + 439, wx * 0.19f, wz * 0.19f) * 0.45f;
+                            float effHalfW = math.max(2.4f, baseHalfW + meander * 0.45f + bankScallop * 0.48f);
+                            if (d >= effHalfW + 17.35f) break;
+
                             float sideSign = (wx - rClosest.x) * (-rTan.y) + (wz - rClosest.y) * rTan.x;
                             float smoothSide = sideSign * math.rsqrt(sideSign * sideSign + 6.25f);
                             // ECO-R03 Howard-Knutson 曲率空间滞后（外弯最大掏蚀中心顺流向下游偏移 MeanderLagRatio）
@@ -1008,7 +1117,6 @@ namespace BinGames.Sim.TerrainGenV6
                             float asymBias = math.clamp(TerrainV6FastNoise.OpenSimplex2S(seed + 419, (wx - rTan.x * lagDist) * 0.020f, (wz - rTan.y * lagDist) * 0.020f) * 1.45f, -1.0f, 1.0f);
                             float gentleSide01 = math.saturate(0.5f + 0.5f * smoothSide * asymBias);
 
-                            float effHalfW = math.max(2.4f, baseHalfW + meander * 0.45f + bankScallop * 0.48f);
                             // 仅针对露出土壤截面的外弯陡坎收紧至 1.9~3.2m 并改用“利落折肩陡切剖面”(62°~78°)；缓坡内弯保持柔和原样！
                             float bankW = math.lerp(1.9f, 12.8f, math.saturate((gentleSide01 - 0.14f) / 0.86f));
                             if (d < effHalfW + bankW + 4.5f)
@@ -1046,11 +1154,15 @@ namespace BinGames.Sim.TerrainGenV6
                     }
                     case MacroZoneKind.RuinTownBounds:
                     {
-                        float d = math.length(new float2(wx - z.Ax, wz - z.Ay));
+                        float dxZ = wx - z.Ax;
+                        float dzZ = wz - z.Ay;
                         float innerR = z.Radius;
                         float outerR = math.max(innerR + 8.0f, z.OuterRadius + 4.0f);
-                        if (d < outerR + 6.0f)
+                        float lim = outerR + 6.0f;
+                        float dSq = dxZ * dxZ + dzZ * dzZ;
+                        if (dSq < lim * lim)
                         {
+                            float d = math.sqrt(dSq);
                             if (d <= innerR + 3.0f && z.BiomeId != BiomeIdV6.WhiteTideBeachhead && !isOcean)
                             {
                                 townBiomeOverride = z.BiomeId;
@@ -1075,11 +1187,15 @@ namespace BinGames.Sim.TerrainGenV6
                     case MacroZoneKind.LandmarkPad:
                     case MacroZoneKind.ArenaSite:
                     {
-                        float d = math.length(new float2(wx - z.Ax, wz - z.Ay));
+                        float dxZ = wx - z.Ax;
+                        float dzZ = wz - z.Ay;
                         float innerR = z.Kind == MacroZoneKind.ArenaSite ? z.Radius : (z.Radius + 0.8f);
                         float outerR = math.max(innerR + 4.5f, z.OuterRadius + 3.0f);
-                        if (d < outerR + 5.0f)
+                        float lim = outerR + 5.0f;
+                        float dSq = dxZ * dxZ + dzZ * dzZ;
+                        if (dSq < lim * lim)
                         {
+                            float d = math.sqrt(dSq);
                             float b = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(innerR, outerR, d);
                             if (b > padBlendMax)
                             {
@@ -1101,15 +1217,18 @@ namespace BinGames.Sim.TerrainGenV6
                         float shoulder = isRuralTrack ? 3.8f : 7.2f;
                         if (d < halfW + shoulder + 3.0f)
                         {
-                            // 仅路肩外侧采样高频自然抖动，让草原野径呈现毛边双辙而非刷油漆公路
+                            // 仅路肩有效过渡带内采样高频自然抖动（100% 数学等价：|edgeJitter|<=0.98f, |edgeWobble|<=1.15f）
                             float dSoft = d;
                             if (isRuralTrack)
                             {
-                                float edgeJitter = TerrainV6FastNoise.OpenSimplex2S(seed + 467, wx * 0.22f, wz * 0.22f) * 0.72f
-                                                   + TerrainV6FastNoise.OpenSimplex2S(seed + 487, wx * 0.48f, wz * 0.48f) * 0.26f;
-                                dSoft = d + edgeJitter * TerrainV6FastNoise.Smoothstep(0.6f, halfW + 1.4f, d);
+                                if (d > 0.6f && d < halfW + shoulder + 1.02f)
+                                {
+                                    float edgeJitter = TerrainV6FastNoise.OpenSimplex2S(seed + 467, wx * 0.22f, wz * 0.22f) * 0.72f
+                                                       + TerrainV6FastNoise.OpenSimplex2S(seed + 487, wx * 0.48f, wz * 0.48f) * 0.26f;
+                                    dSoft = d + edgeJitter * TerrainV6FastNoise.Smoothstep(0.6f, halfW + 1.4f, d);
+                                }
                             }
-                            else if (d > halfW)
+                            else if (d > halfW && d < halfW + shoulder + 1.18f)
                             {
                                 float edgeWobble = TerrainV6FastNoise.OpenSimplex2S(seed + 467, wx * 0.11f, wz * 0.11f) * 1.15f;
                                 dSoft = d + edgeWobble * TerrainV6FastNoise.Smoothstep(halfW, halfW + 2.5f, d);
@@ -1184,65 +1303,81 @@ namespace BinGames.Sim.TerrainGenV6
             }
 
             // 2. 层 A：自然缓坡起伏草原 + 轻量两频自然小山包（hummocks/knolls）+ 柔和河谷双级阶地（对标图2）
-            // dGentle 改用轻量 C1 值噪声替代丢弃导数的 OpenSimplex2SWithDeriv，稳压 avgChunkMs <= 1.25ms
-            float3 dBroad = TerrainV6FastNoise.FbmOpenSimplex2SWithDeriv(seed + 11, wx, wz, 1.0f / 118.0f, 2, 2.0f, 0.48f);
-            float gentleN = FastHummockValueNoise(seed + 29, wx * (1.0f / 58.0f), wz * (1.0f / 58.0f));
-            float plainAmp = math.lerp(1.25f, 1.05f, meadowW);
-            float prairieTerraceLift = 0.52f * meadowW * TerrainV6FastNoise.QuinticSmoothstep(24.0f, 54.0f, distCore);
-            float plainH = (2.65f + prairieTerraceLift) + (dBroad.x * 0.74f + gentleN * 0.26f) * plainAmp;
-            float2 plainGrad = dBroad.yz * (0.74f * plainAmp);
-
-            // 避开核心基地/道路/城镇/河道/湖海的安全包络，叠出两岸连绵起伏的自然小山包与双级阶地（宽缓平滑，杜绝河岸边突兀黄土小圆包堆）
-            float riverClearForHummock = 1.0f - TerrainV6FastNoise.Smoothstep(0.00f, 0.52f, riverDepthMax);
-            float lakeClearForHummock = 1.0f - TerrainV6FastNoise.Smoothstep(0.01f, 0.35f, lakeZoneDepthMax);
-            float hummockMask = (1.0f - corePadMask) * (1.0f - roadBlendMax) * (1.0f - padBlendMax)
-                                * (1.0f - townBlendMax) * landMask * riverClearForHummock * lakeClearForHummock
-                                * TerrainV6FastNoise.Smoothstep(32.0f, 56.0f, distCore);
-            if (hummockMask > 0.02f)
+            // 100% 数学等价剪枝：corePadMask >= 0.9999f（核心 R12 平地）恒归 0，跳过 dBroad 与 gentleN；
+            // distCore <= 32m 且非窄乡野路时 hummockMask==0 且 hillH==0，无需 dBroad.yz 导数，走零雅可比矩阵 Fbm2BroadPlainValue！
+            float plainH = 0f;
+            float2 plainGrad = float2.zero;
+            if (corePadMask < 0.9999f)
             {
-                // 轻量 C1 值噪声替代丢弃导数的 OpenSimplex2S，零视觉损失、立省 ~0.35ms/chunk
-                float hx = wx + dBroad.y * 120.0f;
-                float hz = wz + dBroad.z * 120.0f;
-                float swellN = FastHummockValueNoise(seed + 607, hx * (1.0f / 56.0f), hz * (1.0f / 56.0f));
-                float swellAmp = math.lerp(1.05f, 1.55f, 0.5f + 0.5f * dBroad.x);
-                float hummockH = (swellN * 0.5f + 0.42f) * swellAmp;
+                bool needPlainGrad = (distCore > 32.0f) || (planet.StartGuaranteeEnabled == 0) || (roadBlendMax > 0f && bestRoadHalfW <= 2.1f);
+                float3 dBroad = needPlainGrad
+                    ? TerrainV6FastNoise.FbmOpenSimplex2SWithDeriv(seed + 11, wx, wz, 1.0f / 118.0f, 2, 2.0f, 0.48f)
+                    : new float3(Fbm2BroadPlainValue(seed + 11, wx, wz), 0f, 0f);
+                float gentleN = FastHummockValueNoise(seed + 29, wx * (1.0f / 58.0f), wz * (1.0f / 58.0f));
+                float plainAmp = math.lerp(1.25f, 1.05f, meadowW);
+                float prairieTerraceLift = 0.52f * meadowW * TerrainV6FastNoise.QuinticSmoothstep(24.0f, 54.0f, distCore);
+                plainH = (2.65f + prairieTerraceLift) + (dBroad.x * 0.74f + gentleN * 0.26f) * plainAmp;
+                plainGrad = dBroad.yz * (0.74f * plainAmp);
 
-                if (swellN > -0.15f)
+                // 避开核心基地/道路/城镇/河道/湖海的安全包络，叠出两岸连绵起伏的自然小山包与双级阶地（宽缓平滑，杜绝河岸边突兀黄土小圆包堆）
+                if (distCore > 32.0f)
                 {
-                    float clusterEnv = TerrainV6FastNoise.Smoothstep(0.28f, 0.80f,
-                        FastHummockValueNoise(seed + 617, wx * (1.0f / 68.0f), wz * (1.0f / 68.0f)) * 0.5f + 0.5f);
-                    if (clusterEnv > 0.02f)
+                    float riverClearForHummock = 1.0f - TerrainV6FastNoise.Smoothstep(0.00f, 0.52f, riverDepthMax);
+                    float lakeClearForHummock = 1.0f - TerrainV6FastNoise.Smoothstep(0.01f, 0.35f, lakeZoneDepthMax);
+                    float hummockMask = (1.0f - corePadMask) * (1.0f - roadBlendMax) * (1.0f - padBlendMax)
+                                        * (1.0f - townBlendMax) * landMask * riverClearForHummock * lakeClearForHummock
+                                        * TerrainV6FastNoise.Smoothstep(32.0f, 56.0f, distCore);
+                    if (hummockMask > 0.02f)
                     {
-                        float knollN = FastHummockValueNoise(seed + 631, hx * (1.0f / 36.0f), hz * (1.0f / 36.0f));
-                        float knollDome = math.max(0f, knollN * 0.58f + 0.42f);
-                        hummockH += knollDome * (0.78f * clusterEnv * TerrainV6FastNoise.Smoothstep(0.12f, 0.58f, knollDome));
+                        float hx = wx + dBroad.y * 120.0f;
+                        float hz = wz + dBroad.z * 120.0f;
+                        float swellN = FastHummockValueNoise(seed + 607, hx * (1.0f / 56.0f), hz * (1.0f / 56.0f));
+                        float swellAmp = math.lerp(1.05f, 1.55f, 0.5f + 0.5f * dBroad.x);
+                        float hummockH = (swellN * 0.5f + 0.42f) * swellAmp;
+
+                        if (swellN > -0.15f)
+                        {
+                            float clusterEnv = TerrainV6FastNoise.Smoothstep(0.28f, 0.80f,
+                                FastHummockValueNoise(seed + 617, wx * (1.0f / 68.0f), wz * (1.0f / 68.0f)) * 0.5f + 0.5f);
+                            if (clusterEnv > 0.02f)
+                            {
+                                float knollN = FastHummockValueNoise(seed + 631, hx * (1.0f / 36.0f), hz * (1.0f / 36.0f));
+                                float knollDome = math.max(0f, knollN * 0.58f + 0.42f);
+                                hummockH += knollDome * (0.78f * clusterEnv * TerrainV6FastNoise.Smoothstep(0.12f, 0.58f, knollDome));
+                            }
+                        }
+
+                        plainH += hummockH * hummockMask;
+                        if (plainH > 1.4f && plainH < 6.4f)
+                        {
+                            const float terraceStep = 1.85f;
+                            plainH += -math.sin((plainH / terraceStep) * Tau) * (0.28f / Tau) * terraceStep * (0.65f * hummockMask);
+                        }
                     }
                 }
 
-                plainH += hummockH * hummockMask;
-                if (plainH > 1.4f && plainH < 6.4f)
+                if (plainH > 7.2f)
                 {
-                    const float terraceStep = 1.85f;
-                    plainH += -math.sin((plainH / terraceStep) * Tau) * (0.28f / Tau) * terraceStep * (0.65f * hummockMask);
+                    float ex = plainH - 7.2f;
+                    plainH = 7.2f + ex / (1.0f + ex * 2.4f);
                 }
-            }
 
-            if (plainH > 7.2f)
-            {
-                float ex = plainH - 7.2f;
-                plainH = 7.2f + ex / (1.0f + ex * 2.4f);
-            }
-
-            if (corePadMask > 0f)
-            {
-                plainH = math.lerp(plainH, 0.0f, corePadMask);
-                plainGrad *= (1.0f - corePadMask);
+                if (corePadMask > 0f)
+                {
+                    plainH = math.lerp(plainH, 0.0f, corePadMask);
+                    plainGrad *= (1.0f - corePadMask);
+                }
             }
 
             // 3. 层 B：可玩区受控宽肩刃脊岩山（恢复 #64 通行阈值 + 凹弧缓坡脚 + 远距分枝裁剪，稳保 4 大遗迹全可达、avgChunkMs<=1.38ms、maxInteriorPeakY<=34.0m）
             float mountainBelt01 = 0f;
             if (distCore > 88.0f && sedimentLakeW < 0.99f && landMask > 0.05f)
             {
+                if (!hasWarp)
+                {
+                    warp = TerrainV6FastNoise.DomainWarp2D(seed ^ 0x57415250, wx, wz, 1.0f / 135.0f, 24.0f, 2);
+                    hasWarp = true;
+                }
                 float beltNoise = FastHummockValueNoise(seed + 509, warp.x * (1.0f / 235.0f), warp.y * (1.0f / 235.0f));
                 float meadowBeltAllow = TerrainV6FastNoise.Smoothstep(132.0f, 192.0f, distCore);
                 mountainBelt01 = TerrainV6FastNoise.QuinticSmoothstep(0.14f, 0.48f, beltNoise)
@@ -1279,31 +1414,35 @@ namespace BinGames.Sim.TerrainGenV6
             float effectiveHillSuppress = hillSuppress * landMask * prairieCleanHillMask;
             if (effectiveHillSuppress > 0.005f)
             {
+                if (!hasWarp)
+                {
+                    warp = TerrainV6FastNoise.DomainWarp2D(seed ^ 0x57415250, wx, wz, 1.0f / 135.0f, 24.0f, 2);
+                    hasWarp = true;
+                }
                 bool nearDetailZone = distCore < 320.0f;
                 float alpineZoneNoise = FastHummockValueNoise(seed + 547, warp.x * (1.0f / 210.0f), warp.y * (1.0f / 210.0f));
                 alpineSharpness01 = TerrainV6FastNoise.Smoothstep(-0.28f, 0.12f, alpineZoneNoise);
 
-                // 活跃场景 1m 网格宽肩硬岩山体（远距 >320m 或低矮处自动降 2 八度并跳过 Voronoi/cragN，稳压 avgChunkMs<=1.38ms）
+                // 活跃场景 1m 网格宽肩硬岩山体（统一 C1 连续圆脊噪声，根除双种子硬切裂口与刀片针刺；远距 >320m 自动降 2 八度稳压 avgChunkMs<=1.38ms）
                 int ridgeOctaves = (mountainBelt01 > 0.18f && nearDetailZone) ? 3 : 2;
                 float2 hw = TerrainV6FastNoise.DomainWarp2D(seed + 71, wx, wz, 1.0f / 128.0f, 18.0f, 1);
-                float3 ridge = (alpineSharpness01 > 0.28f)
-                    ? TerrainV6FastNoise.SharpRidgedOpenSimplex2SWithDeriv(seed + 103, hw.x, hw.y, 1.0f / 112.0f, ridgeOctaves, 2.04f, 0.48f, 1.45f)
-                    : TerrainV6FastNoise.RidgedOpenSimplex2SWithDeriv(seed + 109, hw.x, hw.y, 1.0f / 116.0f, ridgeOctaves, 2.02f, 0.48f);
+                float3 ridge = TerrainV6FastNoise.RidgedOpenSimplex2SWithDeriv(seed + 103, hw.x, hw.y, 1.0f / 114.0f, ridgeOctaves, 2.02f, 0.48f);
 
                 const float massifFreq = 1.0f / 195.0f;
                 float3 massifRaw = TerrainV6FastNoise.OpenSimplex2SWithDeriv(seed + 149, wx * massifFreq, wz * massifFreq);
                 float3 massif = new float3(massifRaw.x, massifRaw.y * massifFreq, massifRaw.z * massifFreq);
                 float ridgeW = math.lerp(0.54f, 0.58f, alpineSharpness01);
                 float massifW = math.lerp(0.36f, 0.24f, alpineSharpness01);
-                float vorMaxW = math.lerp(0.10f, 0.18f, alpineSharpness01);
+                float vorMaxW = math.lerp(0.08f, 0.15f, alpineSharpness01);
 
                 float baseSig = ridge.x * ridgeW + (massif.x * 0.5f + 0.5f) * massifW;
                 float sig = baseSig;
                 if (nearDetailZone && mountainBelt01 > 0.14f && baseSig + vorMaxW > hillThreshold)
                 {
+                    float vorEnv = TerrainV6FastNoise.Smoothstep(0.14f, 0.30f, mountainBelt01);
                     float3 vor = TerrainV6FastNoise.CellularVoronoi(seed + 197, hw.x, hw.y, 1.0f / 96.0f, 0.85f);
-                    float vorFacet = math.saturate(math.max(1.0f - vor.x * 1.15f, vor.z * 0.90f));
-                    sig = baseSig + vorFacet * vorMaxW;
+                    float vorFacet = math.saturate(math.max(1.0f - vor.x * 1.12f, vor.z * 0.84f));
+                    sig = baseSig + vorFacet * vorMaxW * vorEnv;
                 }
                 if (sig > hillThreshold)
                 {
@@ -1315,17 +1454,20 @@ namespace BinGames.Sim.TerrainGenV6
                     float shaped = ApplyAlpinePeakShape(u, uSmooth, mountainBelt01, alpineSharpness01, strataAmp, out float slopeMult);
 
                     hillH = shaped * hillMaxH * effectiveHillSuppress;
-                    // 适度 V 型侵蚀沟槽（仅近距山脉带高处触发，兼顾棱角与性能）
-                    if (nearDetailZone && mountainBelt01 > 0.18f && u > 0.25f)
+                    // 克制山腰侵蚀沟槽（严格在峰顶 u > 0.62 平滑衰减至 0，彻底根治峰顶 V 形黑裂口！）
+                    if (nearDetailZone && mountainBelt01 > 0.18f && u > 0.24f && u < 0.88f)
                     {
-                        float cragN = FastHummockValueNoise(seed + 823, hw.x * (1.0f / 26.0f), hw.y * (1.0f / 26.0f));
-                        float vCut = (1.0f - math.sqrt(cragN * cragN + 0.015f)) * 0.95f * mountainBelt01 * alpineSharpness01 * u;
+                        float cragN = FastHummockValueNoise(seed + 823, hw.x * (1.0f / 28.0f), hw.y * (1.0f / 28.0f));
+                        float vCutEnv = TerrainV6FastNoise.Smoothstep(0.18f, 0.34f, mountainBelt01)
+                                        * TerrainV6FastNoise.Smoothstep(0.24f, 0.44f, u)
+                                        * (1.0f - TerrainV6FastNoise.Smoothstep(0.62f, 0.86f, u));
+                        float vCut = (1.0f - math.sqrt(cragN * cragN + 0.065f)) * 0.46f * alpineSharpness01 * vCutEnv;
                         hillH = math.max(0f, hillH - vCut * effectiveHillSuppress);
                     }
                     // 硬守 maxInteriorPeakY <= 34.0m
                     hillH = math.min(hillH, 24.5f);
                     float2 sigGrad = ridge.yz * ridgeW + massif.yz * (massifW * 0.5f);
-                    hillGrad = sigGrad * (math.lerp(duSmooth, 1.0f / span, alpineSharpness01 * 0.65f) * slopeMult * hillMaxH * effectiveHillSuppress);
+                    hillGrad = sigGrad * (math.lerp(duSmooth, 1.0f / span, alpineSharpness01 * 0.55f) * slopeMult * hillMaxH * effectiveHillSuppress);
                 }
             }
 
@@ -1348,6 +1490,11 @@ namespace BinGames.Sim.TerrainGenV6
             float naturalLakeDepth = 0f;
             if (effLakeSuppress > 0.01f && landMask > 0.05f)
             {
+                if (!hasWarp)
+                {
+                    warp = TerrainV6FastNoise.DomainWarp2D(seed ^ 0x57415250, wx, wz, 1.0f / 135.0f, 24.0f, 2);
+                    hasWarp = true;
+                }
                 float lakeStart = math.lerp(-0.34f, -0.26f, lushW);
                 // 半强度域翘曲避免 24m 强折皱奇点把湖岸压缩成水下垂直壁，同时保持完全有机曲折湖形
                 float lakeWarpX = math.lerp(wx, warp.x, 0.50f);
@@ -1435,8 +1582,12 @@ namespace BinGames.Sim.TerrainGenV6
 
                     float s1 = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(hw1 * 0.12f, hw1 * 1.92f, d1);
                     float s2 = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(hw2 * 0.12f, hw2 * 1.92f, d2);
-                    float branch3Env = TerrainV6FastNoise.Smoothstep(0.18f, 0.58f, TerrainV6FastNoise.OpenSimplex2S(seed + 523, wx * 0.022f, wz * 0.022f));
-                    float s3 = (1.0f - TerrainV6FastNoise.QuinticSmoothstep(hw3 * 0.14f, hw3 * 1.88f, d3)) * branch3Env * 0.75f;
+                    float s3 = 0f;
+                    if (d3 < hw3 * 1.88f)
+                    {
+                        float branch3Env = TerrainV6FastNoise.Smoothstep(0.18f, 0.58f, TerrainV6FastNoise.OpenSimplex2S(seed + 523, wx * 0.022f, wz * 0.022f));
+                        s3 = (1.0f - TerrainV6FastNoise.QuinticSmoothstep(hw3 * 0.14f, hw3 * 1.88f, d3)) * branch3Env * 0.75f;
+                    }
 
                     // 平滑概率并集：两溪靠近时顺滑融合为宽浅滩，彻底杜绝河中孤立锯齿蛇脊
                     float s12 = math.saturate(s1 + s2 - s1 * s2 * 0.68f);
@@ -1514,10 +1665,16 @@ namespace BinGames.Sim.TerrainGenV6
 
             // 4.5 非草原 8 大地球生态连续地貌雕刻（NoInlining 冷路径且零 ref 参数：彻底消除 Burst 对 EvaluatePointCore 热帧的寄存器/栈溢出）
             if ((hasNonPrairieCityOrHeat || foundryOutpostW > 0.01f ||
-                 (distCore > 175.0f && (jungleW > 0.05f || (biome == BiomeIdV6.WastelandFringe && distCore > 205.0f && jungleW < 0.05f)))) &&
+                 (distCore > 175.0f && (jungleW > 0.05f || biome == BiomeIdV6.PolarIcefield || biome == BiomeIdV6.RedRockDesert ||
+                                        (biome == BiomeIdV6.WastelandFringe && distCore > 205.0f && jungleW < 0.05f)))) &&
                 meadowW < 0.05f && landMask > 0.25f &&
-                riverDepthMax <= 0.01f && lakeZoneDepthMax <= 0.01f && naturalLakeDepth <= 0.01f)
+                (biome == BiomeIdV6.RedRockDesert || (riverDepthMax <= 0.01f && lakeZoneDepthMax <= 0.01f && naturalLakeDepth <= 0.01f)))
             {
+                if (!hasWarp)
+                {
+                    warp = TerrainV6FastNoise.DomainWarp2D(seed ^ 0x57415250, wx, wz, 1.0f / 135.0f, 24.0f, 2);
+                    hasWarp = true;
+                }
                 h = ApplyNonPrairieBiomeSculptCold(
                     in zones, in sortedLocalZones, warp, wx, wz, h, waterY, distCore,
                     meadowW, jungleW, biome, corePadMask, roadBlendMax, padBlendMax, townBlendMax,
@@ -1526,6 +1683,15 @@ namespace BinGames.Sim.TerrainGenV6
                 {
                     byte wh = distCore > 1800.0f ? (byte)3 : (distCore > 900.0f ? (byte)2 : (byte)1);
                     if (wh > hazard) hazard = wh;
+                }
+                else if (biome == BiomeIdV6.PolarIcefield)
+                {
+                    // 标记地热温泉池周边 8m 融雪露岩区 hazard=1 供 Shader 驱动
+                    hazard = (byte)math.max((int)hazard, EvalPolarGeothermalHazardCold(in zones, in sortedLocalZones, wx, wz));
+                }
+                else if (biome == BiomeIdV6.HeatDeathDatacity)
+                {
+                    hazard = (byte)math.max((int)hazard, 1);
                 }
             }
 
@@ -1542,30 +1708,39 @@ namespace BinGames.Sim.TerrainGenV6
             // 6. 层 E：Catmull-Rom 弯曲道路网（乡野双辙小径顺应草原台地起伏零切壕；遇河谷顺坡降为可通行干爽鹅卵石浅滩）
             if (roadBlendMax > 0f)
             {
-                float roadCenterPlainH = EvaluateRawPlainHeight(in planet, planetSeed, bestRoadCenterPt.x, bestRoadCenterPt.y);
-                float roadPrairieLift = 0.52f * meadowW * TerrainV6FastNoise.QuinticSmoothstep(24.0f, 54.0f, distCore);
-                float rawRoadH = roadCenterPlainH + roadPrairieLift;
-                if (rawRoadH > 3.75f)
+                float hRoad;
+                if (corePadMask >= 0.9999f)
                 {
-                    float exR = rawRoadH - 3.75f;
-                    rawRoadH = 3.75f + exR / (1.0f + exR * 3.0f);
+                    // 100% 数学等价剪枝：核心 R12 内 corePadMask==1 恒把 hRoad 归零，跳过 EvaluateRawPlainHeight（3 次 OpenSimplex2S）
+                    hRoad = 0.0f;
                 }
-                float hRoad = math.max(rawRoadH, TerrainV6Const.DefaultWaterLevelY + 0.42f);
-                if (riverDepthMax > 0.04f)
+                else
                 {
-                    // 跨河渡口改用齐水自然湿卵石浅滩（随沙洲微起伏、彻底告别 +0.26m 笔直拦河坝；同时保 >= waterY+0.08m 严守 ShoreShoulder & FgNavSelfCheck 连通）
-                    float fordDip = TerrainV6FastNoise.Smoothstep(0.04f, 0.55f, riverDepthMax);
-                    float fordMicro = TerrainV6FastNoise.OpenSimplex2S(seed + 547, wx * 0.15f, wz * 0.15f) * 0.04f;
-                    float fordH = math.max(h, TerrainV6Const.DefaultWaterLevelY + 0.085f + math.max(0f, fordMicro));
-                    hRoad = math.lerp(hRoad, fordH, fordDip);
-                }
-                if (townBlendMax > 0.4f)
-                {
-                    hRoad = math.lerp(hRoad, townTargetH, (townBlendMax - 0.4f) * 1.4f);
-                }
-                if (corePadMask > 0f)
-                {
-                    hRoad = math.lerp(hRoad, 0.0f, corePadMask);
+                    float roadCenterPlainH = EvaluateRawPlainHeight(in planet, planetSeed, bestRoadCenterPt.x, bestRoadCenterPt.y);
+                    float roadPrairieLift = 0.52f * meadowW * TerrainV6FastNoise.QuinticSmoothstep(24.0f, 54.0f, distCore);
+                    float rawRoadH = roadCenterPlainH + roadPrairieLift;
+                    if (rawRoadH > 3.75f)
+                    {
+                        float exR = rawRoadH - 3.75f;
+                        rawRoadH = 3.75f + exR / (1.0f + exR * 3.0f);
+                    }
+                    hRoad = math.max(rawRoadH, TerrainV6Const.DefaultWaterLevelY + 0.42f);
+                    if (riverDepthMax > 0.04f)
+                    {
+                        // 跨河渡口改用齐水自然湿卵石浅滩（随沙洲微起伏、彻底告别 +0.26m 笔直拦河坝；同时保 >= waterY+0.08m 严守 ShoreShoulder & FgNavSelfCheck 连通）
+                        float fordDip = TerrainV6FastNoise.Smoothstep(0.04f, 0.55f, riverDepthMax);
+                        float fordMicro = TerrainV6FastNoise.OpenSimplex2S(seed + 547, wx * 0.15f, wz * 0.15f) * 0.04f;
+                        float fordH = math.max(h, TerrainV6Const.DefaultWaterLevelY + 0.085f + math.max(0f, fordMicro));
+                        hRoad = math.lerp(hRoad, fordH, fordDip);
+                    }
+                    if (townBlendMax > 0.4f)
+                    {
+                        hRoad = math.lerp(hRoad, townTargetH, (townBlendMax - 0.4f) * 1.4f);
+                    }
+                    if (corePadMask > 0f)
+                    {
+                        hRoad = math.lerp(hRoad, 0.0f, corePadMask);
+                    }
                 }
                 h = math.lerp(h, hRoad, roadBlendMax);
 
@@ -1646,20 +1821,24 @@ namespace BinGames.Sim.TerrainGenV6
             if (planet.HasOcean != 0 && biome == BiomeIdV6.ReturnValley && visualMeadowW < 0.96f)
             {
                 float outerDesertFade = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(175.0f, 205.0f, distCore);
-                // ECO-R17 消除开局核心周围正圆草甸秃环：仅视觉 visualMeadowW 采用域扭曲柔和边界，不动高度场 corePadMask / plainH
-                // 100% 数学等价剪枝：|coreVisWarp| <= 6.7f，distCore >= 24.0f 时必有 coreVisSuppress == 0.0f，零调用省 ~2800 次 OpenSimplex2S/chunk
-                float coreVisSuppress = 0f;
-                if (distCore < 24.0f)
+                float rvUpperBound = (1.0f - suppressLush) * (1.0f - jungleW) * landMask * outerDesertFade;
+                // 100% 数学等价上界剪枝：候选值最大为 rvUpperBound * 0.96f，若不大于现有 visualMeadowW 则整段零调用
+                if (rvUpperBound > 0.005f && rvUpperBound * 0.96f > visualMeadowW)
                 {
-                    float coreVisWarp = TerrainV6FastNoise.OpenSimplex2S(seed ^ 0x434F5245, wx * 0.14f, wz * 0.14f) * 4.5f
-                                      + TerrainV6FastNoise.OpenSimplex2S(seed ^ 0x43525032, wx * 0.31f + 9.3f, wz * 0.31f - 5.1f) * 2.2f;
-                    coreVisSuppress = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(6.0f, 16.5f, distCore + coreVisWarp);
-                }
-                float returnValleyBase = (1.0f - suppressLush) * (1.0f - jungleW) * (1.0f - coreVisSuppress * 0.85f) * landMask * outerDesertFade;
-                if (returnValleyBase > 0.005f)
-                {
-                    float organicValleyNoise = TerrainV6FastNoise.OpenSimplex2S(seed ^ 0x56414C4C, wx * 0.032f, wz * 0.032f) * 0.5f + 0.5f;
-                    visualMeadowW = math.max(visualMeadowW, returnValleyBase * math.lerp(0.76f, 0.96f, organicValleyNoise));
+                    // ECO-R17 消除开局核心周围正圆草甸秃环：仅视觉 visualMeadowW 采用域扭曲柔和边界，不动高度场 corePadMask / plainH
+                    float coreVisSuppress = 0f;
+                    if (distCore < 24.0f)
+                    {
+                        float coreVisWarp = TerrainV6FastNoise.OpenSimplex2S(seed ^ 0x434F5245, wx * 0.14f, wz * 0.14f) * 4.5f
+                                          + TerrainV6FastNoise.OpenSimplex2S(seed ^ 0x43525032, wx * 0.31f + 9.3f, wz * 0.31f - 5.1f) * 2.2f;
+                        coreVisSuppress = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(6.0f, 16.5f, distCore + coreVisWarp);
+                    }
+                    float returnValleyBase = rvUpperBound * (1.0f - coreVisSuppress * 0.85f);
+                    if (returnValleyBase > 0.005f && returnValleyBase * 0.96f > visualMeadowW)
+                    {
+                        float organicValleyNoise = TerrainV6FastNoise.OpenSimplex2S(seed ^ 0x56414C4C, wx * 0.032f, wz * 0.032f) * 0.5f + 0.5f;
+                        visualMeadowW = math.max(visualMeadowW, returnValleyBase * math.lerp(0.76f, 0.96f, organicValleyNoise));
+                    }
                 }
             }
             outMeadowW = visualMeadowW;
@@ -1729,10 +1908,83 @@ namespace BinGames.Sim.TerrainGenV6
             float islandMask = (1.0f - TerrainV6FastNoise.QuinticSmoothstep(2.2f, 9.5f, dArc))
                                * isletBreak * innerClear * outerClear * sedimentLakeW
                                * (1.0f - roadBlendMax) * (1.0f - padBlendMax);
-            if (islandMask <= 0.01f) return targetBasin;
+            float resH = targetBasin;
+            if (islandMask > 0.01f)
+            {
+                float peakAdd = math.saturate((isletN - 0.02f) * 1.35f) * 0.68f;
+                resH = math.lerp(resH, waterY + 0.36f + peakAdd, islandMask);
+            }
 
-            float peakAdd = math.saturate((isletN - 0.02f) * 1.35f) * 0.68f;
-            return math.lerp(targetBasin, waterY + 0.36f + peakAdd, islandMask);
+            // 03 澄净领地（ref_04）：湖盆浅滩 3~5 级同心扭曲钙华梯田池（池唇微微抬高，池内蓄浅翡翠卤水）
+            if (lDist > lakeRadius * 0.38f && lDist < lakeRadius * 0.90f && roadBlendMax < 0.05f && padBlendMax < 0.05f)
+            {
+                float travWarp = FastHummockValueNoise(unchecked((int)(lakeSeed ^ 0x54524156u)), wx * 0.075f, wz * 0.075f) * 5.2f;
+                float ringPos = (lDist + travWarp) * (1.0f / 8.5f);
+                float ringIdx = math.floor(ringPos);
+                float ringFrac = ringPos - ringIdx;
+                // 池唇 0.80..0.98 抬起成雪白碳酸钙台阶，池内 0.05..0.78 微凹蓄水
+                float lip = TerrainV6FastNoise.Smoothstep(0.76f, 0.92f, ringFrac) * (1.0f - TerrainV6FastNoise.Smoothstep(0.92f, 1.0f, ringFrac));
+                float stepElev = math.lerp(waterY - 0.24f, waterY + 0.42f, math.saturate((ringIdx - 4.0f) * 0.16f));
+                float travH = stepElev + lip * 0.32f;
+                float travW = TerrainV6FastNoise.Smoothstep(lakeRadius * 0.38f, lakeRadius * 0.50f, lDist)
+                              * (1.0f - TerrainV6FastNoise.Smoothstep(lakeRadius * 0.78f, lakeRadius * 0.90f, lDist))
+                              * sedimentLakeW * 0.72f;
+                resH = math.lerp(resH, travH, travW);
+            }
+            return resH;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static byte EvalPolarGeothermalHazardCold(
+            in NativeArray<MacroZoneV6> zones,
+            in NativeArray<int> sortedLocalZones,
+            float wx,
+            float wz)
+        {
+            for (int k = 0; k < sortedLocalZones.Length; k++)
+            {
+                MacroZoneV6 z = zones[sortedLocalZones[k]];
+                if (z.Kind != MacroZoneKind.NaturalBiomePatch || z.BiomeId != BiomeIdV6.PolarIcefield) continue;
+                math.sincos((z.SubSeed & 0xFFu) * (3.14159265f / 256.0f), out float sa, out float ca);
+                float dx = wx - z.Ax;
+                float dz = wz - z.Ay;
+                float rx = dx * ca - dz * sa;
+                float rz = dx * sa + dz * ca;
+                float gx = rx - 6.0f;
+                float gz = rz - 30.0f;
+                float gdSq = gx * gx + gz * gz;
+                if (gdSq <= 34.0f * 34.0f)
+                {
+                    return (byte)(gdSq <= 22.0f * 22.0f ? 2 : 1);
+                }
+            }
+            return 0;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static float EvalVoronoiEdgeDist3x3(float px, float pz, int seed)
+        {
+            int ix = (int)math.floor(px);
+            int iz = (int)math.floor(pz);
+            float d1 = 9e9f;
+            float d2 = 9e9f;
+            for (int dz = -1; dz <= 1; dz++)
+            {
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    int cx = ix + dx;
+                    int cz = iz + dz;
+                    uint h = TerrainV6Math.Hash(unchecked((uint)cx), unchecked((uint)cz), 0x564F5233u, unchecked((uint)seed));
+                    float ox = (h & 0xFFu) * (1.0f / 255.0f);
+                    float oz = ((h >> 8) & 0xFFu) * (1.0f / 255.0f);
+                    float fx = (cx + ox) - px;
+                    float fz = (cz + oz) - pz;
+                    float distSq = fx * fx + fz * fz;
+                    if (distSq < d1) { d2 = d1; d1 = distSq; }
+                    else if (distSq < d2) { d2 = distSq; }
+                }
+            }
+            return math.sqrt(d2) - math.sqrt(d1);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -1769,10 +2021,60 @@ namespace BinGames.Sim.TerrainGenV6
             float heatDeathRadius = 320f;
             float2 heatDeathCenter = float2.zero;
             uint heatDeathSeed = 0u;
+            float polarW = 0f;
+            float2 polarCenter = float2.zero;
+            float polarRadius = 150f;
+            uint polarSeed = 0u;
+            float redRockW = 0f;
+            float2 redRockCenter = float2.zero;
+            float redRockRadius = 150f;
+            uint redRockSeed = 0u;
+            float junglePatchW = 0f;
+            float2 junglePatchCenter = float2.zero;
+            float junglePatchRadius = 140f;
 
             for (int k = 0; k < sortedLocalZones.Length; k++)
             {
                 MacroZoneV6 z = zones[sortedLocalZones[k]];
+                if (z.Kind == MacroZoneKind.NaturalBiomePatch)
+                {
+                    if (z.BiomeId == BiomeIdV6.PolarIcefield)
+                    {
+                        float pd = math.length(new float2(warp.x - z.Ax, warp.y - z.Ay));
+                        float pw = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(z.Radius - 18.0f, z.OuterRadius + 6.0f, pd);
+                        if (pw > polarW)
+                        {
+                            polarW = pw;
+                            polarCenter = new float2(z.Ax, z.Ay);
+                            polarRadius = math.max(60.0f, z.Radius);
+                            polarSeed = z.SubSeed;
+                        }
+                    }
+                    else if (z.BiomeId == BiomeIdV6.RedRockDesert)
+                    {
+                        float rd = math.length(new float2(warp.x - z.Ax, warp.y - z.Ay));
+                        float rw = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(z.Radius - 18.0f, z.OuterRadius + 6.0f, rd);
+                        if (rw > redRockW)
+                        {
+                            redRockW = rw;
+                            redRockCenter = new float2(z.Ax, z.Ay);
+                            redRockRadius = math.max(60.0f, z.Radius);
+                            redRockSeed = z.SubSeed;
+                        }
+                    }
+                    else if (z.BiomeId == BiomeIdV6.OvergrownJungle)
+                    {
+                        float jd = math.length(new float2(warp.x - z.Ax, warp.y - z.Ay));
+                        float jw = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(z.Radius - 18.0f, z.OuterRadius + 6.0f, jd);
+                        if (jw > junglePatchW)
+                        {
+                            junglePatchW = jw;
+                            junglePatchCenter = new float2(z.Ax, z.Ay);
+                            junglePatchRadius = math.max(50.0f, z.Radius);
+                        }
+                    }
+                    continue;
+                }
                 if (z.Kind != MacroZoneKind.Territory) continue;
                 float d = math.length(new float2(warp.x - z.Ax, warp.y - z.Ay));
                 float tw = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(z.Radius - 22.0f, z.Radius + 8.0f, d);
@@ -1819,14 +2121,31 @@ namespace BinGames.Sim.TerrainGenV6
                                         1.0f - TerrainV6FastNoise.Smoothstep(1.6f, 2.5f, dAlleyV));
                 float streetM = math.max(mainStreetM, alleyM * 0.72f);
                 float fractureNoise = FastHummockValueNoise(unchecked((int)(shatteredCitySeed ^ 0x43495459u)), wx * 0.06f, wz * 0.06f);
+
+                // 01 静默领地（ref_02）：城镇/街区外围暗页岩缓丘 + 多股分叉辫状冷雾浅溪网（绝不淹没主街/城块）
+                float cityDist = math.sqrt(dxC * dxC + dzC * dzC);
                 float targetCityH = math.lerp(math.max(waterY + 0.58f, math.min(h, 3.6f) - 0.14f),
                                               math.max(waterY + 0.55f, h - 0.30f + fractureNoise * 0.06f),
                                               streetM);
+                if (cityDist > 85.0f && streetM < 0.05f)
+                {
+                    float shaleRidge = FastHummockValueNoise(unchecked((int)(shatteredCitySeed ^ 0x5348414Cu)), rx * 0.022f, rz * 0.022f);
+                    float cWarp = FastHummockValueNoise(unchecked((int)(shatteredCitySeed ^ 0x4352454Bu)), rx * 0.032f, rz * 0.032f) * 14.0f;
+                    float creek1 = math.abs((rz + cWarp) - math.floor((rz + cWarp) / 68.0f) * 68.0f - 34.0f);
+                    float creek2 = math.abs((rx - cWarp * 0.7f) - math.floor((rx - cWarp * 0.7f) / 86.0f) * 86.0f - 43.0f);
+                    float creekMask = math.max(1.0f - TerrainV6FastNoise.Smoothstep(1.8f, 5.2f, creek1),
+                                               1.0f - TerrainV6FastNoise.Smoothstep(1.4f, 4.0f, creek2));
+                    float shaleH = math.max(waterY + 0.35f, 2.2f + shaleRidge * 2.4f);
+                    float creekFloor = waterY - 0.18f + math.abs(fractureNoise) * 0.08f;
+                    float outerW = TerrainV6FastNoise.Smoothstep(85.0f, 118.0f, cityDist);
+                    targetCityH = math.lerp(targetCityH, math.lerp(shaleH, creekFloor, creekMask), outerW * 0.86f);
+                }
                 float cityBlend = shatteredCityW * npEnv * (0.55f + 0.30f * math.max(streetM, (1.0f - streetM) * 0.4f));
                 h = math.lerp(h, targetCityH, math.saturate(cityBlend));
             }
             else if (foundryOutpostW > 0.01f)
             {
+                // 02 铸造领地：尖锐黑火山渣脊丘 + 窄曲折谷底氧化铁浅溪 + 清晰 2m 工业梯田 + 外围浅防线壕沟
                 float fBase = math.lerp(h, math.clamp(h, 1.0f, 6.8f), 0.32f);
                 const float stepH = 2.0f;
                 float tf = fBase / stepH;
@@ -1839,6 +2158,15 @@ namespace BinGames.Sim.TerrainGenV6
                 float fDistSq = fdx * fdx + fdz * fdz;
                 float invFD = math.rsqrt(fDistSq + 1e-4f);
                 float fDist = fDistSq * invFD;
+
+                // 火山渣锐利山脊与窄铁锈浅溪
+                float slagRidge = 1.0f - math.abs(FastHummockValueNoise(unchecked((int)(foundryOutpostSeed ^ 0x564F4C43u)), wx * 0.028f, wz * 0.028f));
+                float rustWarp = FastHummockValueNoise(unchecked((int)(foundryOutpostSeed ^ 0x52555354u)), wx * 0.019f, wz * 0.019f) * 18.0f;
+                float rustCreekDist = math.abs((fdx * 0.72f + fdz * 0.69f + rustWarp) - math.floor((fdx * 0.72f + fdz * 0.69f + rustWarp) / 92.0f) * 92.0f - 46.0f);
+                float rustCreekM = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(2.2f, 6.2f, rustCreekDist);
+                float slagHeight = terracedH + slagRidge * slagRidge * 2.1f * (1.0f - rustCreekM);
+                slagHeight = math.lerp(slagHeight, waterY - 0.16f, rustCreekM * 0.92f);
+
                 float trenchW = 0f;
                 float b1 = math.abs(fDist - foundryOutpostRadius * 0.66f);
                 float b2 = math.abs(fDist - foundryOutpostRadius * 0.82f);
@@ -1856,11 +2184,12 @@ namespace BinGames.Sim.TerrainGenV6
                     trenchW = math.max(trenchBand1, trenchBand2 * 0.85f) * trenchCorridorClear;
                 }
 
-                float targetFoundryH = math.max(waterY + 0.25f, terracedH - trenchW * 0.82f);
+                float targetFoundryH = math.max(waterY - 0.22f, slagHeight - trenchW * 0.82f);
                 h = math.lerp(h, targetFoundryH, foundryOutpostW * npEnv * 0.86f);
             }
             else if (heatDeathW > 0.01f)
             {
+                // 04 超频领地（ref_08）：漆黑绳状凝固熔岩原 + Voronoi 晶胞边界深切 2~3.2m 熔岩裂隙 + 六边形量化玄武岩阶梯台地
                 math.sincos((heatDeathSeed & 0xFFu) * (3.14159265f / 256.0f), out float hsa, out float hca);
                 float hdx = wx - heatDeathCenter.x;
                 float hdz = wz - heatDeathCenter.y;
@@ -1868,24 +2197,33 @@ namespace BinGames.Sim.TerrainGenV6
                 float rx = hdx * hca - hdz * hsa;
                 float rz = hdx * hsa + hdz * hca;
 
-                float flatCityBase = math.lerp(h, math.clamp(h, 1.1f, 4.4f), 0.72f);
-                const float pStep = 1.6f;
-                float ptf = flatCityBase / pStep;
-                float pti = math.floor(ptf);
-                float plinthH = (pti + TerrainV6FastNoise.Smoothstep(0.68f, 0.96f, ptf - pti)) * pStep;
+                // 量化玄武岩六棱柱阶梯台地（近似六边形蜂窝高度量化）
+                float qx = rx * (1.0f / 6.4f);
+                float qz = rz * (1.0f / 5.54f);
+                float rowI = math.floor(qz);
+                float colI = math.floor(qx + (math.frac(rowI * 0.5f) > 0.25f ? 0.5f : 0.0f));
+                float cellN = FastHummockValueNoise(unchecked((int)(heatDeathSeed ^ 0x48455831u)), colI * 0.37f, rowI * 0.37f);
+                float plateauBase = 1.6f + math.floor(math.saturate(cellN * 0.5f + 0.5f) * 3.5f) * 1.15f;
 
-                float zMod = rz - math.floor(rz / 22.0f) * 22.0f;
-                float absZ = math.abs(zMod - 11.0f);
-                float trenchMask = 0f;
+                // Voronoi 晶胞边界深切熔岩裂隙（宽 ~2.6m，深 2.2~3.2m）
+                float edgeDist = EvalVoronoiEdgeDist3x3(wx * (1.0f / 32.0f), wz * (1.0f / 32.0f), unchecked((int)(heatDeathSeed ^ 0x4C415641u)));
+                float fissureM = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(0.03f, 0.11f, edgeDist);
+                // 保留每 48m 一条横向可通行冷却桥
+                float xMod = rx - math.floor(rx / 48.0f) * 48.0f;
+                float bridgeDist = math.min(xMod, 48.0f - xMod);
+                float bridgeClear = TerrainV6FastNoise.Smoothstep(4.5f, 7.0f, bridgeDist);
+                float targetHeatH = math.lerp(plateauBase, math.max(waterY + 0.15f, plateauBase - 2.65f), fissureM * bridgeClear);
+
+                // 规则平行散热沟槽（供六足 LowCliff 攀爬）
+                float zMod = rz - math.floor(rz / 26.0f) * 26.0f;
+                float absZ = math.abs(zMod - 13.0f);
                 if (absZ < 3.45f)
                 {
-                    float xMod = rx - math.floor(rx / 48.0f) * 48.0f;
-                    float bridgeDist = math.min(xMod, 48.0f - xMod);
-                    float bridgeClear = TerrainV6FastNoise.Smoothstep(4.5f, 7.0f, bridgeDist);
-                    trenchMask = (1.0f - TerrainV6FastNoise.QuinticSmoothstep(2.65f, 3.45f, absZ)) * bridgeClear;
+                    float trenchMask = (1.0f - TerrainV6FastNoise.QuinticSmoothstep(2.55f, 3.45f, absZ)) * bridgeClear;
+                    targetHeatH -= trenchMask * 0.92f;
                 }
-                float targetHeatH = plinthH - trenchMask * 0.98f;
 
+                // 局部地热/冷却彩池低洼槽（低于 waterY）
                 float poolLimitR = heatDeathRadius * 0.88f;
                 if (hDistSq < poolLimitR * poolLimitR)
                 {
@@ -1900,6 +2238,95 @@ namespace BinGames.Sim.TerrainGenV6
                 }
 
                 h = math.lerp(h, targetHeatH, heatDeathW * npEnv * 0.92f);
+            }
+            else if (polarW > 0.01f)
+            {
+                // 06 极地冰原（ref_06）：风蚀雪脊 + 贯穿中心深邃锯齿冰川裂谷（宽 16m 深 8m）+ 裂谷旁 3~4 级地热硫磺温泉彩池
+                math.sincos((polarSeed & 0xFFu) * (3.14159265f / 256.0f), out float psa, out float pca);
+                float pdx = wx - polarCenter.x;
+                float pdz = wz - polarCenter.y;
+                float rx = pdx * pca - pdz * psa;
+                float rz = pdx * psa + pdz * pca;
+
+                float snowRidge = FastHummockValueNoise(unchecked((int)(polarSeed ^ 0x534E4F57u)), rx * 0.025f, rz * 0.055f) * 1.4f
+                                + FastHummockValueNoise(unchecked((int)(polarSeed ^ 0x534E4F32u)), rx * 0.08f, rz * 0.08f) * 0.45f;
+                float plateauY = 4.2f + snowRidge;
+
+                // 跨裂谷断桥高程平台（rx in [-10..10] 保持平整）
+                float bridgeFlat = 1.0f - TerrainV6FastNoise.Smoothstep(6.0f, 16.0f, math.abs(rx));
+                plateauY = math.lerp(plateauY, 4.4f, bridgeFlat * 0.85f);
+
+                // 贯穿中心锯齿状冰川主裂谷（宽 16m，深 8m 陡壁）
+                float riftWarp = FastHummockValueNoise(unchecked((int)(polarSeed ^ 0x52494654u)), rx * 0.035f, 0.7f) * 7.5f
+                               + FastHummockValueNoise(unchecked((int)(polarSeed ^ 0x52494632u)), rx * 0.11f, 2.3f) * 2.2f;
+                float dRift = math.abs(rz - riftWarp);
+                float riftCarve = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(6.2f, 9.6f, dRift);
+                float riftEndFade = 1.0f - TerrainV6FastNoise.Smoothstep(polarRadius * 0.75f, polarRadius, math.abs(rx));
+                float polarTargetH = math.lerp(plateauY, waterY - 1.25f, riftCarve * riftEndFade);
+
+                // 裂谷旁偏移 (rx=6, rz=30) 挖出同心弧形 3~4 级地热硫磺温泉阶梯池
+                float gx = rx - 6.0f;
+                float gz = rz - 30.0f;
+                float gDist = math.sqrt(gx * gx + gz * gz);
+                if (gDist < 26.0f)
+                {
+                    float gWarp = FastHummockValueNoise(unchecked((int)(polarSeed ^ 0x47454F54u)), rx * 0.08f, rz * 0.08f) * 3.0f;
+                    float gd = math.max(0f, gDist + gWarp);
+                    float tierF = gd * (1.0f / 6.2f);
+                    float tierI = math.floor(tierF);
+                    float tierFrac = tierF - tierI;
+                    float lip = TerrainV6FastNoise.Smoothstep(0.75f, 0.90f, tierFrac) * (1.0f - TerrainV6FastNoise.Smoothstep(0.90f, 1.0f, tierFrac));
+                    float poolY = waterY - 0.30f + tierI * 0.42f + lip * 0.32f;
+                    float geoBlend = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(18.0f, 26.0f, gDist);
+                    polarTargetH = math.lerp(polarTargetH, poolY, geoBlend);
+                }
+
+                h = math.lerp(h, polarTargetH, polarW * npEnv * 0.95f);
+            }
+            else if (redRockW > 0.01f)
+            {
+                // 08 风蚀红岩荒漠（ref_05）：双侧阶梯红砂岩雅丹断崖 + 45°迎风缓背风陡新月沙丘 + 宽 16m 零明水干涸辫状河床
+                math.sincos((redRockSeed & 0xFFu) * (3.14159265f / 256.0f), out float rsa, out float rca);
+                float rdx = wx - redRockCenter.x;
+                float rdz = wz - redRockCenter.y;
+                float rx = rdx * rca - rdz * rsa;
+                float rz = rdx * rsa + rdz * rca;
+
+                float canyonWarp = FastHummockValueNoise(unchecked((int)(redRockSeed ^ 0x43414E59u)), rx * 0.018f, 1.3f) * 16.0f;
+                float dAxis = math.abs(rz - canyonWarp);
+                float floorY = waterY + 1.95f;
+
+                // 宽 16m 下凹干涸辫状河床（严格 >= waterY + 0.65f -> 零明水！）
+                float bedCarve = 1.0f - TerrainV6FastNoise.QuinticSmoothstep(6.0f, 10.5f, dAxis);
+                float bedH = math.lerp(floorY, waterY + 0.85f, bedCarve);
+
+                // 双侧阶梯量化水平层理红砂岩雅丹断崖
+                float cliffNoise = FastHummockValueNoise(unchecked((int)(redRockSeed ^ 0x59414441u)), rx * 0.025f, rz * 0.025f) * 4.5f;
+                float canyonEdge = 24.0f + cliffNoise;
+                float mesaRise = TerrainV6FastNoise.Smoothstep(canyonEdge, canyonEdge + 12.0f, dAxis);
+                float mesaRaw = mesaRise * 9.5f;
+                const float rockStep = 2.6f;
+                float mtf = mesaRaw / rockStep;
+                float mti = math.floor(mtf);
+                float mesaQuant = (mti + TerrainV6FastNoise.Smoothstep(0.66f, 0.90f, mtf - mti)) * rockStep;
+                float canyonTargetH = bedH + mesaQuant;
+
+                // 45° 迎风缓背风陡丝滑新月风积沙丘（仅峡谷平地，向河床与崖脚平滑归 0）
+                float duneMask = TerrainV6FastNoise.Smoothstep(10.0f, 16.0f, dAxis)
+                                 * (1.0f - TerrainV6FastNoise.Smoothstep(canyonEdge - 6.0f, canyonEdge + 1.0f, dAxis));
+                if (duneMask > 0.01f)
+                {
+                    float u45 = (wx * 0.7071f + wz * 0.7071f) * (1.0f / 26.0f);
+                    float v45 = (-wx * 0.7071f + wz * 0.7071f) * (1.0f / 58.0f);
+                    float arc = FastHummockValueNoise(unchecked((int)(redRockSeed ^ 0x44554E45u)), v45, 0.5f) * 0.75f;
+                    float frac = math.frac(u45 + arc);
+                    // 迎风缓坡 [0..0.72]，背风陡落滑坡 [0.72..1.0]
+                    float duneProfile = frac < 0.72f ? (frac / 0.72f) : (1.0f - (frac - 0.72f) / 0.28f);
+                    duneProfile = duneProfile * duneProfile * (3.0f - 2.0f * duneProfile);
+                    canyonTargetH += duneProfile * 1.95f * duneMask;
+                }
+
+                h = math.lerp(h, math.max(waterY + 0.65f, canyonTargetH), redRockW * npEnv * 0.94f);
             }
 
             if (biome == BiomeIdV6.WastelandFringe && distCore > 205.0f && jungleW < 0.05f)
@@ -1921,7 +2348,28 @@ namespace BinGames.Sim.TerrainGenV6
                 float dampN = FastHummockValueNoise(seed ^ 0x4A554E47, wx * (1.0f / 24.0f), wz * (1.0f / 24.0f));
                 float hollow = dampN < -0.10f ? -TerrainV6FastNoise.Smoothstep(-0.10f, -0.75f, dampN) * 0.42f : dampN * 0.16f;
                 float jBlend = TerrainV6FastNoise.Smoothstep(0.05f, 0.35f, jungleW) * npEnv;
-                h = math.max(waterY + 0.12f, h + hollow * jBlend);
+                float jH = math.max(waterY + 0.12f, h + hollow * jBlend);
+                // 07 吞噬丛林（§6.5 最新修订）：核心可通行区平坦开阔 0.2m 浅水漫滩湿地，外缘切出阶梯石灰岩崖/天坑落差
+                if (junglePatchW > 0.01f)
+                {
+                    float jdx = wx - junglePatchCenter.x;
+                    float jdz = wz - junglePatchCenter.y;
+                    float jDist = math.sqrt(jdx * jdx + jdz * jdz);
+                    float rNorm = jDist / junglePatchRadius;
+                    if (rNorm < 0.72f)
+                    {
+                        float wetY = waterY + math.lerp(-0.18f, 0.18f, dampN * 0.5f + 0.5f);
+                        float flatWetW = (1.0f - TerrainV6FastNoise.Smoothstep(0.55f, 0.72f, rNorm)) * junglePatchW * 0.65f;
+                        jH = math.lerp(jH, wetY, flatWetW);
+                    }
+                    else
+                    {
+                        float rimRise = TerrainV6FastNoise.Smoothstep(0.72f, 0.88f, rNorm) * 5.2f;
+                        float stepRim = (math.floor(rimRise / 1.8f) + TerrainV6FastNoise.Smoothstep(0.60f, 0.92f, math.frac(rimRise / 1.8f))) * 1.8f;
+                        jH += stepRim * junglePatchW * 0.75f;
+                    }
+                }
+                h = jH;
             }
 
             return h;
@@ -1950,14 +2398,27 @@ namespace BinGames.Sim.TerrainGenV6
                 if (distSq <= radSq)
                 {
                     biome = ov.BiomeId;
-                    if (ov.BiomeId == BiomeIdV6.WhiteTideBeachhead && h > waterY + 0.35f &&
+                    if (ov.BiomeId == BiomeIdV6.WhiteTideBeachhead && h > waterY - 0.30f &&
                         roadBlendMax < 0.12f && corePadMask < 0.12f && padBlendMax < 0.12f)
                     {
+                        // 05 白潮滩头（ref_09）：阶梯化喀斯特溶蚀灰岩缓丘（2~3 层水平石台 + 锯齿裂缘 + 清冷浅溶坑）
                         float dWt = math.sqrt(distSq);
                         float edgeT = 1.0f - TerrainV6FastNoise.Smoothstep(ov.Radius * 0.72f, ov.Radius, dWt);
-                        float ringWave = math.sin(dWt * 0.14f) * 0.18f;
-                        float smoothBase = math.lerp(h, math.clamp(h, 0.6f, 3.2f) + ringWave, 0.45f * edgeT);
-                        h = math.max(waterY + 0.35f, smoothBase);
+                        float karstN = FastHummockValueNoise(0x57484954, wx * 0.028f, wz * 0.028f) * 2.4f
+                                     + FastHummockValueNoise(0x57483232, wx * 0.09f, wz * 0.09f) * 0.55f;
+                        float shelfRaw = math.clamp(2.4f + karstN, 0.4f, 5.2f);
+                        const float kStep = 1.5f;
+                        float ktf = shelfRaw / kStep;
+                        float kti = math.floor(ktf);
+                        float shelfY = (kti + TerrainV6FastNoise.Smoothstep(0.68f, 0.90f, ktf - kti)) * kStep;
+                        // 锯齿裂缘与清冷浅水溶坑
+                        float pitN = FastHummockValueNoise(0x50495453, wx * 0.052f, wz * 0.052f);
+                        if (pitN < -0.34f)
+                        {
+                            float pitM = TerrainV6FastNoise.Smoothstep(-0.34f, -0.58f, pitN);
+                            shelfY = math.lerp(shelfY, waterY - 0.22f, pitM);
+                        }
+                        h = math.lerp(h, shelfY, 0.78f * edgeT);
                     }
                 }
             }

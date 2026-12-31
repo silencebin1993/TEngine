@@ -24,9 +24,19 @@ namespace BinGames.Sim.TerrainGenV6
         public const int CapRockClusterPerTile = 96;
         public const int CapShrubPerTile = 96;
         public const int CapVinePerTile = 72;
-        public const int CapCragPerTile = 12;
+        public const int CapCragPerTile = 24;
         public const int CapStoryPropPerTile = 16;
-        public const int CountSlots = 29;
+        public const int CapBasaltHexPerTile = 24;
+        public const int CapQuartzPerTile = 24;
+        public const int CapIceCliffPerTile = 24;
+        public const int CapIciclePerTile = 16;
+        public const int CapCommTowerPerTile = 4;
+        public const int CapBrokenViaductPerTile = 8;
+        public const int CapMegapipePerTile = 8;
+        public const int CapSiloBasePerTile = 4;
+        public const int CapShaleOutcropPerTile = 24;
+        public const int CapSulfurVentPerTile = 12;
+        public const int CountSlots = 44;
     }
 
     /// <summary>
@@ -63,6 +73,21 @@ namespace BinGames.Sim.TerrainGenV6
         internal NativeArray<TerrainPropInstance> StoryStoneWall;
         internal NativeArray<TerrainPropInstance> StorySignpost;
         internal NativeArray<TerrainPropInstance> StoryBridgeBollard;
+        internal NativeArray<TerrainPropInstance> BasaltHexCluster;
+        internal NativeArray<TerrainPropInstance> QuartzCrystalCluster;
+        internal NativeArray<TerrainPropInstance> IceCliffWall;
+        internal NativeArray<TerrainPropInstance> IcicleCascade;
+        internal NativeArray<TerrainPropInstance> TiltedCommTower;
+        internal NativeArray<TerrainPropInstance> BrokenViaductSpan;
+        internal NativeArray<TerrainPropInstance> DesertMegapipeSpan;
+        internal NativeArray<TerrainPropInstance> DesertSiloBase;
+        internal NativeArray<TerrainPropInstance> ShaleOutcrop;
+        internal NativeArray<TerrainPropInstance> SulfurVentCone;
+        internal NativeArray<TerrainPropInstance> CragSteppedTerrace;
+        internal NativeArray<TerrainPropInstance> CragTiltedSlab;
+        internal NativeArray<TerrainPropInstance> CragTwinSpire;
+        internal NativeArray<TerrainPropInstance> CragErodedPillar;
+        internal NativeArray<TerrainPropInstance> CragFracturedButtress;
         internal NativeArray<int> Counts;
 
         public TerrainV6EcoPropScratch()
@@ -96,6 +121,21 @@ namespace BinGames.Sim.TerrainGenV6
             StoryStoneWall = new NativeArray<TerrainPropInstance>(TerrainV6EcoPropConst.CapStoryPropPerTile, Allocator.Persistent);
             StorySignpost = new NativeArray<TerrainPropInstance>(TerrainV6EcoPropConst.CapStoryPropPerTile, Allocator.Persistent);
             StoryBridgeBollard = new NativeArray<TerrainPropInstance>(TerrainV6EcoPropConst.CapStoryPropPerTile, Allocator.Persistent);
+            BasaltHexCluster = new NativeArray<TerrainPropInstance>(TerrainV6EcoPropConst.CapBasaltHexPerTile, Allocator.Persistent);
+            QuartzCrystalCluster = new NativeArray<TerrainPropInstance>(TerrainV6EcoPropConst.CapQuartzPerTile, Allocator.Persistent);
+            IceCliffWall = new NativeArray<TerrainPropInstance>(TerrainV6EcoPropConst.CapIceCliffPerTile, Allocator.Persistent);
+            IcicleCascade = new NativeArray<TerrainPropInstance>(TerrainV6EcoPropConst.CapIciclePerTile, Allocator.Persistent);
+            TiltedCommTower = new NativeArray<TerrainPropInstance>(TerrainV6EcoPropConst.CapCommTowerPerTile, Allocator.Persistent);
+            BrokenViaductSpan = new NativeArray<TerrainPropInstance>(TerrainV6EcoPropConst.CapBrokenViaductPerTile, Allocator.Persistent);
+            DesertMegapipeSpan = new NativeArray<TerrainPropInstance>(TerrainV6EcoPropConst.CapMegapipePerTile, Allocator.Persistent);
+            DesertSiloBase = new NativeArray<TerrainPropInstance>(TerrainV6EcoPropConst.CapSiloBasePerTile, Allocator.Persistent);
+            ShaleOutcrop = new NativeArray<TerrainPropInstance>(TerrainV6EcoPropConst.CapShaleOutcropPerTile, Allocator.Persistent);
+            SulfurVentCone = new NativeArray<TerrainPropInstance>(TerrainV6EcoPropConst.CapSulfurVentPerTile, Allocator.Persistent);
+            CragSteppedTerrace = new NativeArray<TerrainPropInstance>(TerrainV6EcoPropConst.CapCragPerTile, Allocator.Persistent);
+            CragTiltedSlab = new NativeArray<TerrainPropInstance>(TerrainV6EcoPropConst.CapCragPerTile, Allocator.Persistent);
+            CragTwinSpire = new NativeArray<TerrainPropInstance>(TerrainV6EcoPropConst.CapCragPerTile, Allocator.Persistent);
+            CragErodedPillar = new NativeArray<TerrainPropInstance>(TerrainV6EcoPropConst.CapCragPerTile, Allocator.Persistent);
+            CragFracturedButtress = new NativeArray<TerrainPropInstance>(TerrainV6EcoPropConst.CapCragPerTile, Allocator.Persistent);
             Counts = new NativeArray<int>(TerrainV6EcoPropConst.CountSlots, Allocator.Persistent);
         }
 
@@ -131,7 +171,22 @@ namespace BinGames.Sim.TerrainGenV6
                 case 25: return StoryWoodFence;
                 case 26: return StoryStoneWall;
                 case 27: return StorySignpost;
-                default: return StoryBridgeBollard;
+                case 28: return StoryBridgeBollard;
+                case 29: return BasaltHexCluster;
+                case 30: return QuartzCrystalCluster;
+                case 31: return IceCliffWall;
+                case 32: return IcicleCascade;
+                case 33: return TiltedCommTower;
+                case 34: return BrokenViaductSpan;
+                case 35: return DesertMegapipeSpan;
+                case 36: return DesertSiloBase;
+                case 37: return ShaleOutcrop;
+                case 38: return SulfurVentCone;
+                case 39: return CragSteppedTerrace;
+                case 40: return CragTiltedSlab;
+                case 41: return CragTwinSpire;
+                case 42: return CragErodedPillar;
+                default: return CragFracturedButtress;
             }
         }
 
@@ -166,6 +221,21 @@ namespace BinGames.Sim.TerrainGenV6
             if (StoryStoneWall.IsCreated) StoryStoneWall.Dispose();
             if (StorySignpost.IsCreated) StorySignpost.Dispose();
             if (StoryBridgeBollard.IsCreated) StoryBridgeBollard.Dispose();
+            if (BasaltHexCluster.IsCreated) BasaltHexCluster.Dispose();
+            if (QuartzCrystalCluster.IsCreated) QuartzCrystalCluster.Dispose();
+            if (IceCliffWall.IsCreated) IceCliffWall.Dispose();
+            if (IcicleCascade.IsCreated) IcicleCascade.Dispose();
+            if (TiltedCommTower.IsCreated) TiltedCommTower.Dispose();
+            if (BrokenViaductSpan.IsCreated) BrokenViaductSpan.Dispose();
+            if (DesertMegapipeSpan.IsCreated) DesertMegapipeSpan.Dispose();
+            if (DesertSiloBase.IsCreated) DesertSiloBase.Dispose();
+            if (ShaleOutcrop.IsCreated) ShaleOutcrop.Dispose();
+            if (SulfurVentCone.IsCreated) SulfurVentCone.Dispose();
+            if (CragSteppedTerrace.IsCreated) CragSteppedTerrace.Dispose();
+            if (CragTiltedSlab.IsCreated) CragTiltedSlab.Dispose();
+            if (CragTwinSpire.IsCreated) CragTwinSpire.Dispose();
+            if (CragErodedPillar.IsCreated) CragErodedPillar.Dispose();
+            if (CragFracturedButtress.IsCreated) CragFracturedButtress.Dispose();
             if (Counts.IsCreated) Counts.Dispose();
         }
     }
@@ -229,12 +299,32 @@ namespace BinGames.Sim.TerrainGenV6
                 scratch.StoryStoneWall,
                 scratch.StorySignpost,
                 scratch.StoryBridgeBollard,
+                scratch.BasaltHexCluster,
+                scratch.QuartzCrystalCluster,
+                scratch.IceCliffWall,
+                scratch.IcicleCascade,
+                scratch.TiltedCommTower,
+                scratch.BrokenViaductSpan,
+                scratch.DesertMegapipeSpan,
+                scratch.DesertSiloBase,
+                scratch.ShaleOutcrop,
+                scratch.SulfurVentCone,
+                scratch.CragSteppedTerrace,
+                scratch.CragTiltedSlab,
+                scratch.CragTwinSpire,
+                scratch.CragErodedPillar,
+                scratch.CragFracturedButtress,
                 scratch.Counts);
 
             int slotCount = math.min(TerrainV6EcoPropConst.CountSlots, math.min(outSlots.Length, outCounts.Length));
             for (int s = 0; s < slotCount; s++)
             {
                 TerrainPropInstance[] dst = outSlots[s];
+                if (dst == null)
+                {
+                    outCounts[s] = 0;
+                    continue;
+                }
                 int len = math.min(scratch.Counts[s], dst.Length);
                 outCounts[s] = len;
                 if (len > 0)
@@ -242,6 +332,75 @@ namespace BinGames.Sim.TerrainGenV6
                     NativeArray<TerrainPropInstance>.Copy(scratch.GetSlot(s), 0, dst, 0, len);
                 }
             }
+        }
+
+        /// <summary>兼容旧 39 槽调用签名，自动安全丢弃新增 5 个复合山体槽位。</summary>
+        public static void RunTile(
+            TerrainV6MacroPlan plan,
+            in TerrainEcologyParamsBlittable eco,
+            UnityEngine.Vector3 originOffset,
+            int tileX,
+            int tileZ,
+            NativeArray<TerrainPropInstance> outOak,
+            NativeArray<TerrainPropInstance> outBirch,
+            NativeArray<TerrainPropInstance> outWillow,
+            NativeArray<TerrainPropInstance> outPine,
+            NativeArray<TerrainPropInstance> outDeadSnag,
+            NativeArray<TerrainPropInstance> outNurseLog,
+            NativeArray<TerrainPropInstance> outStump,
+            NativeArray<TerrainPropInstance> outCutbankStraight,
+            NativeArray<TerrainPropInstance> outCutbankCurveOut,
+            NativeArray<TerrainPropInstance> outCutbankEnd,
+            NativeArray<TerrainPropInstance> outCutbankSlumpFan,
+            NativeArray<TerrainPropInstance> outScreeA,
+            NativeArray<TerrainPropInstance> outScreeB,
+            NativeArray<TerrainPropInstance> outCobbleCoarse,
+            NativeArray<TerrainPropInstance> outCobbleFine,
+            NativeArray<TerrainPropInstance> outTreeUmbrella,
+            NativeArray<TerrainPropInstance> outTreeSlenderTall,
+            NativeArray<TerrainPropInstance> outTreeBlossom,
+            NativeArray<TerrainPropInstance> outTreeHalfDead,
+            NativeArray<TerrainPropInstance> outShrubLush,
+            NativeArray<TerrainPropInstance> outShrubDry,
+            NativeArray<TerrainPropInstance> outVineHanging,
+            NativeArray<TerrainPropInstance> outCragPeakA,
+            NativeArray<TerrainPropInstance> outCragPeakB,
+            NativeArray<TerrainPropInstance> outCragRidgeSpur,
+            NativeArray<TerrainPropInstance> outStoryWoodFence,
+            NativeArray<TerrainPropInstance> outStoryStoneWall,
+            NativeArray<TerrainPropInstance> outStorySignpost,
+            NativeArray<TerrainPropInstance> outStoryBridgeBollard,
+            NativeArray<TerrainPropInstance> outBasaltHexCluster,
+            NativeArray<TerrainPropInstance> outQuartzCrystalCluster,
+            NativeArray<TerrainPropInstance> outIceCliffWall,
+            NativeArray<TerrainPropInstance> outIcicleCascade,
+            NativeArray<TerrainPropInstance> outTiltedCommTower,
+            NativeArray<TerrainPropInstance> outBrokenViaductSpan,
+            NativeArray<TerrainPropInstance> outDesertMegapipeSpan,
+            NativeArray<TerrainPropInstance> outDesertSiloBase,
+            NativeArray<TerrainPropInstance> outShaleOutcrop,
+            NativeArray<TerrainPropInstance> outSulfurVentCone,
+            NativeArray<int> outCounts)
+        {
+            using var tmpTerrace = new NativeArray<TerrainPropInstance>(1, Allocator.TempJob);
+            using var tmpSlab = new NativeArray<TerrainPropInstance>(1, Allocator.TempJob);
+            using var tmpTwin = new NativeArray<TerrainPropInstance>(1, Allocator.TempJob);
+            using var tmpPillar = new NativeArray<TerrainPropInstance>(1, Allocator.TempJob);
+            using var tmpButtress = new NativeArray<TerrainPropInstance>(1, Allocator.TempJob);
+            RunTile(
+                plan, in eco, originOffset, tileX, tileZ,
+                outOak, outBirch, outWillow, outPine, outDeadSnag, outNurseLog, outStump,
+                outCutbankStraight, outCutbankCurveOut, outCutbankEnd, outCutbankSlumpFan,
+                outScreeA, outScreeB, outCobbleCoarse, outCobbleFine,
+                outTreeUmbrella, outTreeSlenderTall, outTreeBlossom, outTreeHalfDead,
+                outShrubLush, outShrubDry, outVineHanging,
+                outCragPeakA, outCragPeakB, outCragRidgeSpur,
+                outStoryWoodFence, outStoryStoneWall, outStorySignpost, outStoryBridgeBollard,
+                outBasaltHexCluster, outQuartzCrystalCluster, outIceCliffWall, outIcicleCascade,
+                outTiltedCommTower, outBrokenViaductSpan, outDesertMegapipeSpan, outDesertSiloBase,
+                outShaleOutcrop, outSulfurVentCone,
+                tmpTerrace, tmpSlab, tmpTwin, tmpPillar, tmpButtress,
+                outCounts);
         }
 
         public static void RunTile(
@@ -279,6 +438,21 @@ namespace BinGames.Sim.TerrainGenV6
             NativeArray<TerrainPropInstance> outStoryStoneWall,
             NativeArray<TerrainPropInstance> outStorySignpost,
             NativeArray<TerrainPropInstance> outStoryBridgeBollard,
+            NativeArray<TerrainPropInstance> outBasaltHexCluster,
+            NativeArray<TerrainPropInstance> outQuartzCrystalCluster,
+            NativeArray<TerrainPropInstance> outIceCliffWall,
+            NativeArray<TerrainPropInstance> outIcicleCascade,
+            NativeArray<TerrainPropInstance> outTiltedCommTower,
+            NativeArray<TerrainPropInstance> outBrokenViaductSpan,
+            NativeArray<TerrainPropInstance> outDesertMegapipeSpan,
+            NativeArray<TerrainPropInstance> outDesertSiloBase,
+            NativeArray<TerrainPropInstance> outShaleOutcrop,
+            NativeArray<TerrainPropInstance> outSulfurVentCone,
+            NativeArray<TerrainPropInstance> outCragSteppedTerrace,
+            NativeArray<TerrainPropInstance> outCragTiltedSlab,
+            NativeArray<TerrainPropInstance> outCragTwinSpire,
+            NativeArray<TerrainPropInstance> outCragErodedPillar,
+            NativeArray<TerrainPropInstance> outCragFracturedButtress,
             NativeArray<int> outCounts)
         {
             if (plan == null || !plan.IsCreated)
@@ -330,6 +504,21 @@ namespace BinGames.Sim.TerrainGenV6
                 OutStoryStoneWall = outStoryStoneWall,
                 OutStorySignpost = outStorySignpost,
                 OutStoryBridgeBollard = outStoryBridgeBollard,
+                OutBasaltHexCluster = outBasaltHexCluster,
+                OutQuartzCrystalCluster = outQuartzCrystalCluster,
+                OutIceCliffWall = outIceCliffWall,
+                OutIcicleCascade = outIcicleCascade,
+                OutTiltedCommTower = outTiltedCommTower,
+                OutBrokenViaductSpan = outBrokenViaductSpan,
+                OutDesertMegapipeSpan = outDesertMegapipeSpan,
+                OutDesertSiloBase = outDesertSiloBase,
+                OutShaleOutcrop = outShaleOutcrop,
+                OutSulfurVentCone = outSulfurVentCone,
+                OutCragSteppedTerrace = outCragSteppedTerrace,
+                OutCragTiltedSlab = outCragTiltedSlab,
+                OutCragTwinSpire = outCragTwinSpire,
+                OutCragErodedPillar = outCragErodedPillar,
+                OutCragFracturedButtress = outCragFracturedButtress,
                 OutCounts = outCounts,
             };
             job.Run();
@@ -390,7 +579,22 @@ namespace BinGames.Sim.TerrainGenV6
         public NativeArray<TerrainPropInstance> OutStoryStoneWall;
         public NativeArray<TerrainPropInstance> OutStorySignpost;
         public NativeArray<TerrainPropInstance> OutStoryBridgeBollard;
-        public NativeArray<int> OutCounts; // 0..3 Trees, 4..6 Deadwood, 7..10 Cutbank, 11..14 Scree/Cobble, 15..18 DiverseTrees, 19..21 Shrubs/Vines, 22..24 CragPeaks, 25..28 StoryProps
+        public NativeArray<TerrainPropInstance> OutBasaltHexCluster;
+        public NativeArray<TerrainPropInstance> OutQuartzCrystalCluster;
+        public NativeArray<TerrainPropInstance> OutIceCliffWall;
+        public NativeArray<TerrainPropInstance> OutIcicleCascade;
+        public NativeArray<TerrainPropInstance> OutTiltedCommTower;
+        public NativeArray<TerrainPropInstance> OutBrokenViaductSpan;
+        public NativeArray<TerrainPropInstance> OutDesertMegapipeSpan;
+        public NativeArray<TerrainPropInstance> OutDesertSiloBase;
+        public NativeArray<TerrainPropInstance> OutShaleOutcrop;
+        public NativeArray<TerrainPropInstance> OutSulfurVentCone;
+        public NativeArray<TerrainPropInstance> OutCragSteppedTerrace;
+        public NativeArray<TerrainPropInstance> OutCragTiltedSlab;
+        public NativeArray<TerrainPropInstance> OutCragTwinSpire;
+        public NativeArray<TerrainPropInstance> OutCragErodedPillar;
+        public NativeArray<TerrainPropInstance> OutCragFracturedButtress;
+        public NativeArray<int> OutCounts; // 0..28 原有, 29..38 生态结构套件, 39..43 多态复合山体岩块套件
 
         public void Execute()
         {
@@ -402,6 +606,7 @@ namespace BinGames.Sim.TerrainGenV6
             int cUmbrella = 0, cSlender = 0, cBlossom = 0, cHalfDead = 0;
             int cShrubLush = 0, cShrubDry = 0, cVine = 0;
             int cCragA = 0, cCragB = 0, cCragSpur = 0;
+            int cCragTerrace = 0, cCragSlab = 0, cCragTwin = 0, cCragPillar = 0, cCragButtress = 0;
             int cStoryFence = 0, cStoryWall = 0, cStorySign = 0, cStoryBollard = 0;
 
             const float TileSize = TerrainV6EcoPropConst.TileSizeM;
@@ -982,28 +1187,31 @@ namespace BinGames.Sim.TerrainGenV6
                 }
             }
 
-            // ── 4. ECO-R16 高山/尖山包三阶棱角岩块叠搭（主峰岩深埋 25%~35% + 侧翼咬合肩岩 0.55~0.75x + 坡脚重力碎石扇） ──
+            // ── 4. ECO-R16 多态复合山体岩群（4 套差异化地质拼搭配方：阶梯断层崖群 / 错落多脊岩峰 / 斜倾层岩叠台 / 荒原风蚀乱石丘）──
+            // 每组 = 1 核 + 3~5 块不同形态/不同倾角/不等比缩放/高低错落的咬合副岩 + 顺坡重力碎石裙，全部做 4 向 minRimH 严格深埋防悬空；
+            // 荒原/红岩中低坡（<21m）严禁放雪山主峰岩，改铺贴合山脊走向的多态风化岩群。
             float cragDens = math.clamp(Eco.CragArmorClusterDensity > 0.01f ? Eco.CragArmorClusterDensity : 1.00f, 0.30f, 1.60f);
             if (cragDens > 0.05f && (TileX & 1) == 0 && (TileZ & 1) == 0)
             {
                 var cragZones = new NativeList<int>(32, Allocator.Temp);
                 TerrainV6ContinuousField.CollectRegionZonesSorted(
                     in Zones, in BucketRanges, in BucketZoneIndices,
-                    (int)math.floor(minWx - 10f), (int)math.floor(minWz - 10f),
-                    (int)math.ceil(minWx + TileSize * 2f + 10f), (int)math.ceil(minWz + TileSize * 2f + 10f),
+                    (int)math.floor(minWx - 26f), (int)math.floor(minWz - 26f),
+                    (int)math.ceil(minWx + TileSize * 2f + 26f), (int)math.ceil(minWz + TileSize * 2f + 26f),
                     ref cragZones);
                 NativeArray<int> cragZonesArr = cragZones.AsArray();
 
                 float bestH = -1e6f;
                 float bestX = 0f, bestZ = 0f;
-                byte bestBiome = BiomeIdV6.TemperateValley;
                 bool foundPeak = false;
-                for (int sz = 0; sz < 4; sz++)
+                const int scanN = 5;
+                float scanStep = (TileSize * 2.0f) / scanN;
+                for (int sz = 0; sz < scanN; sz++)
                 {
-                    for (int sx = 0; sx < 4; sx++)
+                    for (int sx = 0; sx < scanN; sx++)
                     {
-                        float px = minWx + (sx + 0.5f) * (TileSize * 0.5f);
-                        float pz = minWz + (sz + 0.5f) * (TileSize * 0.5f);
+                        float px = minWx + (sx + 0.5f) * scanStep;
+                        float pz = minWz + (sz + 0.5f) * scanStep;
                         float pdx = px - Planet.CoreX;
                         float pdz = pz - Planet.CoreY;
                         if (pdx * pdx + pdz * pdz < 72.0f * 72.0f) continue;
@@ -1011,13 +1219,13 @@ namespace BinGames.Sim.TerrainGenV6
                         float ph = TerrainV6ContinuousField.EvaluatePointCore(
                             in Planet, PlanetSeed, HasOceanZone, in OceanZone, in Zones, in cragZonesArr, in RuntimeOverrides,
                             px, pz, out _, out float pRoad, out _, out float pPad, out byte pBiome, out _, out byte pOc, out _, out _, out _);
-                        if (pOc != 0 || pRoad > 0.04f || pPad > 0.04f || ph < 12.2f) continue;
+                        float minPeakH = (pBiome == BiomeIdV6.WastelandFringe || pBiome == BiomeIdV6.RedRockDesert || pBiome == BiomeIdV6.OvergrownJungle) ? 11.0f : 12.2f;
+                        if (pOc != 0 || pRoad > 0.04f || pPad > 0.04f || ph < minPeakH) continue;
                         if (ph > bestH)
                         {
                             bestH = ph;
                             bestX = px;
                             bestZ = pz;
-                            bestBiome = pBiome;
                             foundPeak = true;
                         }
                     }
@@ -1035,100 +1243,247 @@ namespace BinGames.Sim.TerrainGenV6
                         TerrainV6EcologySampler.EvaluateRoadRiverContext(
                             PlanetSeed, in Zones, in cragZonesArr, bestX, bestZ, cNrmH - WaterY,
                             out float cRoadDist, out float cRoadHW, out _, out _, out float cRiverProx, out _, out _);
-                        if (cRoadDist > cRoadHW + 20.0f && cRiverProx < 0.12f)
+                        if (cRoadDist > cRoadHW + 20.0f && cRiverProx < 0.12f && (cNrmH >= 14.2f || cSlopeDeg >= 15.0f))
                         {
                             uint ch = FastNoiseLite.HashUint(unchecked((uint)TileX), unchecked((uint)TileZ), 0x43524147u, PlanetSeed);
-                            float cYaw = ((ch >> 16) & 0xFFu) * (6.2831853f / 256.0f);
+                            float randYaw = ((ch >> 16) & 0xFFu) * (6.2831853f / 256.0f);
                             float cRoll = ((ch >> 24) & 0xFFu) * (1.0f / 255.0f);
+                            float recipeRoll = ((ch >> 8) & 0xFFu) * (1.0f / 255.0f);
                             byte cWear = (byte)((ch >> 12) & 0xFFu);
 
-                            float hE = TerrainV6ContinuousField.EvaluatePointCore(in Planet, PlanetSeed, HasOceanZone, in OceanZone, in Zones, in cragZonesArr, in RuntimeOverrides, bestX + 12.0f, bestZ, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
-                            float hW = TerrainV6ContinuousField.EvaluatePointCore(in Planet, PlanetSeed, HasOceanZone, in OceanZone, in Zones, in cragZonesArr, in RuntimeOverrides, bestX - 12.0f, bestZ, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
-                            float hN = TerrainV6ContinuousField.EvaluatePointCore(in Planet, PlanetSeed, HasOceanZone, in OceanZone, in Zones, in cragZonesArr, in RuntimeOverrides, bestX, bestZ + 12.0f, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
-                            float hS = TerrainV6ContinuousField.EvaluatePointCore(in Planet, PlanetSeed, HasOceanZone, in OceanZone, in Zones, in cragZonesArr, in RuntimeOverrides, bestX, bestZ - 12.0f, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
-                            float minRimH = math.min(math.min(hE, hW), math.min(hN, hS));
+                            // 顺山脊走向对齐主轴（垂直于坡面梯度），坡缓时自然回退哈希朝向
+                            float nXzSq = cNrm.x * cNrm.x + cNrm.z * cNrm.z;
+                            float ridgeYaw = (nXzSq > 0.015f)
+                                ? (math.atan2(-cNrm.x, cNrm.z) + (cRoll - 0.5f) * 0.55f)
+                                : randYaw;
 
-                            // (1) 主峰棱角岩（深埋 25%~35% 防底缝悬空黑边）
-                            float mainSc = cNrmH >= 15.0f
-                                ? math.lerp(0.88f, 1.18f, ((ch >> 20) & 0x0Fu) * (1.0f / 15.0f))
-                                : math.lerp(0.76f, 1.08f, ((ch >> 20) & 0x0Fu) * (1.0f / 15.0f));
-                            float mainScY = mainSc * math.lerp(0.72f, 0.92f, cRoll);
-                            float baseY = cNrmH >= 15.0f
-                                ? math.min(cNrmH - 3.6f * mainScY, minRimH + 13.0f * mainScY)
-                                : math.min(cNrmH - 3.0f * mainScY, minRimH + 9.5f * mainScY);
-                            if (cNrmH >= 15.0f || cSlopeDeg >= 18.0f)
+                            bool isAridBiome = cBiome == BiomeIdV6.WastelandFringe
+                                               || cBiome == BiomeIdV6.RedRockDesert
+                                               || cBiome == BiomeIdV6.SedimentLake;
+                            bool isAridLowMid = isAridBiome && cNrmH < 21.0f;
+
+                            // 0=阶梯断层崖群, 1=错落多脊岩峰, 2=斜倾层岩叠台, 3=荒原风蚀乱石丘
+                            int recipeId;
+                            if (isAridLowMid)
                             {
-                                var cInst = new TerrainPropInstance
+                                // 荒原/红岩中低坡严禁大号雪山主峰岩：风蚀乱石丘 / 阶梯断层崖 / 斜倾层岩叠台三系轮换
+                                recipeId = recipeRoll < 0.46f ? 3 : (recipeRoll < 0.78f ? 0 : 2);
+                            }
+                            else if (cNrmH >= 15.2f && !isAridBiome)
+                            {
+                                recipeId = recipeRoll < 0.42f ? 1 : (recipeRoll < 0.72f ? 0 : 2);
+                            }
+                            else
+                            {
+                                recipeId = recipeRoll < 0.38f ? 0 : (recipeRoll < 0.72f ? 2 : 3);
+                            }
+
+                            // ── (1) 核心主岩（严格 4 向 minRimH 深埋 + 不等比缩放 + 地质微倾）──
+                            int coreKind;
+                            float coreScX, coreScY, coreScZ, coreFootR;
+                            float corePitchDeg, coreRollDeg;
+                            float scU = ((ch >> 20) & 0x0Fu) * (1.0f / 15.0f);
+                            float scV = ((ch >> 4) & 0x0Fu) * (1.0f / 15.0f);
+
+                            if (recipeId == 0)
+                            {
+                                coreKind = 3; // SteppedTerrace
+                                coreScX = math.lerp(0.84f, 1.12f, scU);
+                                coreScZ = math.lerp(0.78f, 1.04f, scV);
+                                coreScY = math.lerp(0.72f, 0.94f, cRoll);
+                                coreFootR = 9.0f * math.max(coreScX, coreScZ);
+                                corePitchDeg = (scU - 0.5f) * 7.0f;
+                                coreRollDeg = (scV - 0.5f) * 7.0f;
+                            }
+                            else if (recipeId == 1)
+                            {
+                                // 高山多脊配方：优先 TwinSpire，或紧凑化 PeakA/PeakB，不再放巨无霸孤块
+                                if (cRoll < 0.48f || cNrmH < 16.5f)
                                 {
-                                    PositionWS = new float3(OriginOffset.x + bestX, OriginOffset.y + baseY, OriginOffset.z + bestZ),
-                                    RotQuatPacked = TerrainPropPackV6.PackSmallest3(quaternion.RotateY(cYaw)),
-                                    ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(mainSc, mainScY),
-                                    ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(mainSc, 0, TerrainPropPackV6.KindFlagHero),
-                                    VisualPack = TerrainPropPackV6.PackVisual(cBiome, 10, cWear, 255),
-                                    AuxMeta = TerrainPropPackV6.PackAux(10, 0, TerrainPropPackV6.KindFlagHero),
-                                };
-                                if (cNrmH >= 15.0f)
-                                {
-                                    if (cRoll < 0.50f) { if (cCragA < OutCragPeakA.Length) OutCragPeakA[cCragA++] = cInst; }
-                                    else { if (cCragB < OutCragPeakB.Length) OutCragPeakB[cCragB++] = cInst; }
+                                    coreKind = 5; // TwinSpire
+                                    coreScX = math.lerp(0.84f, 1.10f, scU);
+                                    coreScZ = math.lerp(0.78f, 1.02f, scV);
+                                    coreScY = math.lerp(0.78f, 1.00f, cRoll);
+                                    coreFootR = 8.8f * math.max(coreScX, coreScZ);
                                 }
                                 else
                                 {
-                                    if (cCragSpur < OutCragRidgeSpur.Length) OutCragRidgeSpur[cCragSpur++] = cInst;
+                                    coreKind = ((ch & 1u) == 0u) ? 0 : 1; // CragPeakA / CragPeakB（紧凑尺度）
+                                    coreScX = math.lerp(0.62f, 0.80f, scU);
+                                    coreScZ = math.lerp(0.56f, 0.74f, scV);
+                                    coreScY = math.lerp(0.56f, 0.74f, cRoll);
+                                    coreFootR = 11.0f * math.max(coreScX, coreScZ);
+                                }
+                                corePitchDeg = (scU - 0.5f) * 8.0f;
+                                coreRollDeg = (scV - 0.5f) * 8.0f;
+                            }
+                            else if (recipeId == 2)
+                            {
+                                coreKind = 4; // TiltedSlab
+                                coreScX = math.lerp(0.88f, 1.16f, scU);
+                                coreScZ = math.lerp(0.76f, 1.02f, scV);
+                                coreScY = math.lerp(0.76f, 1.00f, cRoll);
+                                coreFootR = 9.0f * math.max(coreScX, coreScZ);
+                                corePitchDeg = math.lerp(-11.0f, 11.0f, scU);
+                                coreRollDeg = (scV - 0.5f) * 9.0f;
+                            }
+                            else
+                            {
+                                coreKind = 6; // ErodedPillar（荒原风蚀乱石丘核心）
+                                coreScX = math.lerp(0.88f, 1.14f, scU);
+                                coreScZ = math.lerp(0.80f, 1.06f, scV);
+                                coreScY = math.lerp(0.74f, 0.96f, cRoll);
+                                coreFootR = 7.8f * math.max(coreScX, coreScZ);
+                                corePitchDeg = (scU - 0.5f) * 8.0f;
+                                coreRollDeg = (scV - 0.5f) * 8.0f;
+                            }
+
+                            float coreBaseY = ComputeSafeCragBaseY(
+                                in cragZonesArr, bestX, bestZ, cNrmH, coreFootR, coreScY, coreKind <= 2);
+                            quaternion qCore = math.mul(
+                                quaternion.RotateY(ridgeYaw),
+                                quaternion.EulerXYZ(math.radians(corePitchDeg), 0f, math.radians(coreRollDeg)));
+
+                            var coreInst = new TerrainPropInstance
+                            {
+                                PositionWS = new float3(OriginOffset.x + bestX, OriginOffset.y + coreBaseY, OriginOffset.z + bestZ),
+                                RotQuatPacked = TerrainPropPackV6.PackSmallest3(qCore),
+                                ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(coreScX, coreScY),
+                                ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(coreScZ, 0, TerrainPropPackV6.KindFlagHero),
+                                VisualPack = TerrainPropPackV6.PackVisual(cBiome, 10, cWear, 255),
+                                AuxMeta = TerrainPropPackV6.PackAux((ushort)(10 + coreKind), 0, TerrainPropPackV6.KindFlagHero),
+                            };
+                            EmitCragSlot(coreKind, in coreInst,
+                                ref cCragA, ref cCragB, ref cCragSpur,
+                                ref cCragTerrace, ref cCragSlab, ref cCragTwin, ref cCragPillar, ref cCragButtress);
+
+                            // ── (2) 3~5 块不同形态/不同倾角/不等比缩放/高低错落的咬合副岩（全部 4 向 minRimH 深埋）──
+                            int subCount = cragDens >= 0.90f ? 5 : (cragDens >= 0.60f ? 4 : 3);
+                            for (int si = 0; si < subCount; si++)
+                            {
+                                uint sh = FastNoiseLite.HashUint(ch, (uint)(si * 37 + recipeId * 13 + 7), 0x53484C44u, PlanetSeed);
+                                float u0 = (sh & 0xFFu) * (1.0f / 255.0f);
+                                float u1 = ((sh >> 8) & 0xFFu) * (1.0f / 255.0f);
+                                float u2 = ((sh >> 16) & 0xFFu) * (1.0f / 255.0f);
+                                byte subWear = (byte)((sh >> 24) & 0xFFu);
+
+                                int subKind;
+                                float relAng;
+                                float distMin, distMax;
+                                float sxMin, sxMax, szMin, szMax, syMin, syMax;
+                                float yawOff;
+                                float tiltMaxDeg = 11.0f;
+
+                                if (recipeId == 0)
+                                {
+                                    // 配方 0：阶梯断层崖群（斜板护翼 + 延展岩棱 + 断裂护肩 + 风蚀墩 + 低阶副台）
+                                    if (si == 0)      { subKind = 4; relAng = 0.25f;  distMin = 6.8f; distMax = 9.8f;  sxMin = 0.64f; sxMax = 0.84f; szMin = 0.56f; szMax = 0.76f; syMin = 0.58f; syMax = 0.78f; yawOff = 0.35f; }
+                                    else if (si == 1) { subKind = 2; relAng = 3.10f;  distMin = 7.4f; distMax = 11.2f; sxMin = 0.54f; sxMax = 0.72f; szMin = 0.46f; szMax = 0.64f; syMin = 0.42f; syMax = 0.58f; yawOff = 0.15f; }
+                                    else if (si == 2) { subKind = 7; relAng = 1.48f;  distMin = 5.4f; distMax = 8.4f;  sxMin = 0.68f; sxMax = 0.94f; szMin = 0.60f; szMax = 0.84f; syMin = 0.56f; syMax = 0.78f; yawOff = 0.85f; }
+                                    else if (si == 3) { subKind = 6; relAng = -1.52f; distMin = 6.2f; distMax = 9.6f;  sxMin = 0.54f; sxMax = 0.74f; szMin = 0.50f; szMax = 0.70f; syMin = 0.50f; syMax = 0.70f; yawOff = -0.60f; }
+                                    else              { subKind = 3; relAng = 2.40f;  distMin = 8.8f; distMax = 12.6f; sxMin = 0.48f; sxMax = 0.66f; szMin = 0.46f; szMax = 0.64f; syMin = 0.42f; syMax = 0.58f; yawOff = 1.10f; }
+                                }
+                                else if (recipeId == 1)
+                                {
+                                    // 配方 1：错落多脊岩峰（次峻峰 + 斜翼岩板 + 阶梯断崖肩 + 山脊岩棱 + 前脚岩垛）
+                                    if (si == 0)      { subKind = 5; relAng = 0.42f;  distMin = 7.4f; distMax = 11.0f; sxMin = 0.62f; sxMax = 0.82f; szMin = 0.56f; szMax = 0.76f; syMin = 0.58f; syMax = 0.78f; yawOff = 0.40f; }
+                                    else if (si == 1) { subKind = 4; relAng = -1.28f; distMin = 6.4f; distMax = 9.8f;  sxMin = 0.64f; sxMax = 0.86f; szMin = 0.56f; szMax = 0.74f; syMin = 0.58f; syMax = 0.80f; yawOff = -0.25f; tiltMaxDeg = 13.0f; }
+                                    else if (si == 2) { subKind = 3; relAng = 2.08f;  distMin = 7.0f; distMax = 10.6f; sxMin = 0.56f; sxMax = 0.76f; szMin = 0.52f; szMax = 0.72f; syMin = 0.50f; syMax = 0.68f; yawOff = 0.90f; }
+                                    else if (si == 3) { subKind = 2; relAng = -2.85f; distMin = 7.8f; distMax = 11.8f; sxMin = 0.52f; sxMax = 0.70f; szMin = 0.44f; szMax = 0.62f; syMin = 0.44f; syMax = 0.60f; yawOff = 0.20f; }
+                                    else              { subKind = 7; relAng = -2.15f; distMin = 5.6f; distMax = 8.8f;  sxMin = 0.64f; sxMax = 0.88f; szMin = 0.56f; szMax = 0.80f; syMin = 0.52f; syMax = 0.72f; yawOff = -1.10f; }
+                                }
+                                else if (recipeId == 2)
+                                {
+                                    // 配方 2：斜倾层岩叠台（二阶叠板 + 阶梯基台 + 断裂护肩 + 山脊岩棱 + 错位侧墩）
+                                    if (si == 0)      { subKind = 4; relAng = 0.58f;  distMin = 6.2f; distMax = 9.4f;  sxMin = 0.64f; sxMax = 0.84f; szMin = 0.56f; szMax = 0.76f; syMin = 0.56f; syMax = 0.76f; yawOff = 0.28f; tiltMaxDeg = 13.0f; }
+                                    else if (si == 1) { subKind = 3; relAng = -1.60f; distMin = 6.8f; distMax = 10.2f; sxMin = 0.60f; sxMax = 0.80f; szMin = 0.54f; szMax = 0.74f; syMin = 0.52f; syMax = 0.70f; yawOff = -0.75f; }
+                                    else if (si == 2) { subKind = 7; relAng = 1.92f;  distMin = 5.4f; distMax = 8.4f;  sxMin = 0.70f; sxMax = 0.94f; szMin = 0.60f; szMax = 0.84f; syMin = 0.54f; syMax = 0.74f; yawOff = 1.25f; }
+                                    else if (si == 3) { subKind = 2; relAng = 3.25f;  distMin = 7.6f; distMax = 11.4f; sxMin = 0.52f; sxMax = 0.70f; szMin = 0.46f; szMax = 0.64f; syMin = 0.42f; syMax = 0.58f; yawOff = -0.18f; }
+                                    else              { subKind = isAridLowMid ? 6 : 5; relAng = -2.48f; distMin = 7.8f; distMax = 11.6f; sxMin = 0.48f; sxMax = 0.66f; szMin = 0.46f; szMax = 0.64f; syMin = 0.46f; syMax = 0.64f; yawOff = 0.70f; }
+                                }
+                                else
+                                {
+                                    // 配方 3：荒原风蚀乱石丘（阶梯风化台 + 斜倾砂岩板 + 断裂护肩垛 + 矮风化岩棱 + 次级风蚀柱）
+                                    if (si == 0)      { subKind = 3; relAng = 0.52f;  distMin = 6.0f; distMax = 9.2f;  sxMin = 0.64f; sxMax = 0.86f; szMin = 0.58f; szMax = 0.78f; syMin = 0.52f; syMax = 0.72f; yawOff = 0.65f; }
+                                    else if (si == 1) { subKind = 4; relAng = -1.32f; distMin = 6.4f; distMax = 9.8f;  sxMin = 0.64f; sxMax = 0.86f; szMin = 0.54f; szMax = 0.74f; syMin = 0.54f; syMax = 0.74f; yawOff = -0.30f; tiltMaxDeg = 12.0f; }
+                                    else if (si == 2) { subKind = 7; relAng = 2.02f;  distMin = 5.0f; distMax = 8.0f;  sxMin = 0.72f; sxMax = 0.98f; szMin = 0.62f; szMax = 0.86f; syMin = 0.54f; syMax = 0.76f; yawOff = 1.40f; }
+                                    else if (si == 3) { subKind = 2; relAng = -2.92f; distMin = 7.2f; distMax = 10.8f; sxMin = 0.50f; sxMax = 0.68f; szMin = 0.44f; szMax = 0.60f; syMin = 0.38f; syMax = 0.54f; yawOff = 0.22f; }
+                                    else              { subKind = 6; relAng = -2.35f; distMin = 7.4f; distMax = 11.2f; sxMin = 0.52f; sxMax = 0.70f; szMin = 0.48f; szMax = 0.66f; syMin = 0.46f; syMax = 0.66f; yawOff = -0.95f; }
                                 }
 
-                                // (2) 侧翼咬合肩岩（1~2 块 0.55~0.75x，同样做 4 向 minRimH 深埋防悬空）
-                                int shoulderCount = cragDens >= 0.85f ? 2 : 1;
-                                for (int shIdx = 0; shIdx < shoulderCount && cCragSpur < OutCragRidgeSpur.Length; shIdx++)
-                                {
-                                    uint sh = FastNoiseLite.HashUint(ch, (uint)(shIdx + 3), 0x53484C44u, PlanetSeed);
-                                    float sAng = cYaw + (shIdx == 0 ? 1.8f : -2.1f) + ((((sh >> 8) & 0xFFu) / 255f) - 0.5f) * 0.6f;
-                                    float sDist = math.lerp(4.8f, 9.2f, ((sh >> 16) & 0xFFu) * (1.0f / 255.0f));
-                                    math.sincos(sAng, out float sa, out float ca);
-                                    float sx = bestX + ca * sDist;
-                                    float sz = bestZ + sa * sDist;
-                                    float sH = TerrainV6ContinuousField.EvaluatePointCore(in Planet, PlanetSeed, HasOceanZone, in OceanZone, in Zones, in cragZonesArr, in RuntimeOverrides, sx, sz, out _, out float sRd, out _, out float sPd, out byte sBi, out _, out byte sOc, out _, out _, out _);
-                                    if (sOc != 0 || sRd > 0.06f || sPd > 0.06f || sH < 10.5f) continue;
-                                    float shSc = mainSc * math.lerp(0.55f, 0.75f, ((sh >> 20) & 0x0Fu) * (1.0f / 15.0f));
-                                    float shScY = shSc * 0.84f;
-                                    OutCragRidgeSpur[cCragSpur++] = new TerrainPropInstance
-                                    {
-                                        PositionWS = new float3(OriginOffset.x + sx, OriginOffset.y + sH - 2.8f * shScY, OriginOffset.z + sz),
-                                        RotQuatPacked = TerrainPropPackV6.PackSmallest3(quaternion.RotateY(sAng + 0.5f)),
-                                        ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(shSc, shScY),
-                                        ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(shSc, 0, TerrainPropPackV6.KindFlagHero),
-                                        VisualPack = TerrainPropPackV6.PackVisual(sBi, 10, (byte)((sh >> 24) & 0xFFu), 255),
-                                        AuxMeta = TerrainPropPackV6.PackAux(10, 0, TerrainPropPackV6.KindFlagHero),
-                                    };
-                                }
+                                float sAng = ridgeYaw + relAng + (u0 - 0.5f) * 0.46f;
+                                float sDist = math.lerp(distMin, distMax, u1);
+                                math.sincos(sAng, out float sa, out float ca);
+                                float sx = bestX + ca * sDist;
+                                float sz = bestZ + sa * sDist;
 
-                                // (3) 坡脚重力碎石扇（沿下坡方向 8~16m 散落大号角砾）
-                                float2 downPeak = math.normalizesafe(new float2(cNrm.x, cNrm.z), new float2(1f, 0f));
-                                float downPeakYaw = math.atan2(downPeak.y, downPeak.x);
-                                int fanRocks = math.clamp((int)math.round(3.5f * cragDens), 2, 6);
-                                for (int fi = 0; fi < fanRocks; fi++)
+                                float sH = TerrainV6ContinuousField.EvaluatePointCore(
+                                    in Planet, PlanetSeed, HasOceanZone, in OceanZone, in Zones, in cragZonesArr, in RuntimeOverrides,
+                                    sx, sz, out _, out float sRd, out _, out float sPd, out byte sBi, out _, out byte sOc, out _, out _, out _);
+                                if (sOc != 0 || sRd > 0.06f || sPd > 0.06f || sH < 8.0f) continue;
+
+                                float subScX = math.lerp(sxMin, sxMax, u2);
+                                float subScZ = math.lerp(szMin, szMax, u0);
+                                float subScY = math.lerp(syMin, syMax, u1);
+                                float subBaseFoot = (subKind <= 2) ? 9.5f : ((subKind == 7) ? 6.5f : 7.8f);
+                                float subFootR = subBaseFoot * math.max(subScX, subScZ);
+
+                                float subBaseY = ComputeSafeCragBaseY(
+                                    in cragZonesArr, sx, sz, sH, subFootR, subScY, subKind <= 2);
+
+                                float subYaw = ridgeYaw + yawOff + (u2 - 0.5f) * 0.75f;
+                                float subPitch = (u0 - 0.5f) * 2.0f * tiltMaxDeg;
+                                float subRoll = (u1 - 0.5f) * 2.0f * tiltMaxDeg;
+                                quaternion qSub = math.mul(
+                                    quaternion.RotateY(subYaw),
+                                    quaternion.EulerXYZ(math.radians(subPitch), 0f, math.radians(subRoll)));
+
+                                var subInst = new TerrainPropInstance
                                 {
-                                    uint fh = FastNoiseLite.HashUint(ch, (uint)(fi + 11), 0x4352464Eu, PlanetSeed);
-                                    float fAng = downPeakYaw + ((((fh >> 8) & 0xFFu) / 255f) - 0.5f) * 1.6f;
-                                    float fDist = math.lerp(8.0f, 16.0f, ((fh >> 16) & 0xFFu) * (1.0f / 255.0f));
-                                    math.sincos(fAng, out float fsa, out float fca);
-                                    float fx = bestX + fca * fDist;
-                                    float fz = bestZ + fsa * fDist;
-                                    float fH = TerrainV6ContinuousField.EvaluatePointCore(in Planet, PlanetSeed, HasOceanZone, in OceanZone, in Zones, in cragZonesArr, in RuntimeOverrides, fx, fz, out _, out float fRd, out _, out _, out byte fBi, out _, out byte fOc, out _, out _, out _);
-                                    if (fOc != 0 || fRd > 0.08f) continue;
-                                    float fSc = math.lerp(1.15f, 1.85f, ((fh >> 20) & 0x0Fu) * (1.0f / 15.0f));
-                                    var fInst = new TerrainPropInstance
-                                    {
-                                        PositionWS = new float3(OriginOffset.x + fx, OriginOffset.y + fH - 0.16f * fSc, OriginOffset.z + fz),
-                                        RotQuatPacked = TerrainPropPackV6.PackSmallest3(quaternion.RotateY(fAng)),
-                                        ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(fSc, fSc * 0.85f),
-                                        ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(fSc, 0, TerrainPropPackV6.KindFlagHero),
-                                        VisualPack = TerrainPropPackV6.PackVisual(fBi, (byte)(fi & 1), (byte)((fh >> 24) & 0xFFu), 255),
-                                        AuxMeta = TerrainPropPackV6.PackAux((ushort)(fi & 1), 0, TerrainPropPackV6.KindFlagHero),
-                                    };
-                                    if ((fi & 1) == 0) { if (cScreeA < OutScreeA.Length) OutScreeA[cScreeA++] = fInst; }
-                                    else { if (cScreeB < OutScreeB.Length) OutScreeB[cScreeB++] = fInst; }
-                                }
+                                    PositionWS = new float3(OriginOffset.x + sx, OriginOffset.y + subBaseY, OriginOffset.z + sz),
+                                    RotQuatPacked = TerrainPropPackV6.PackSmallest3(qSub),
+                                    ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(subScX, subScY),
+                                    ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(subScZ, 0, TerrainPropPackV6.KindFlagHero),
+                                    VisualPack = TerrainPropPackV6.PackVisual(sBi, 10, subWear, 255),
+                                    AuxMeta = TerrainPropPackV6.PackAux((ushort)(10 + subKind), 0, TerrainPropPackV6.KindFlagHero),
+                                };
+                                EmitCragSlot(subKind, in subInst,
+                                    ref cCragA, ref cCragB, ref cCragSpur,
+                                    ref cCragTerrace, ref cCragSlab, ref cCragTwin, ref cCragPillar, ref cCragButtress);
+                            }
+
+                            // ── (3) 顺坡重力碎石裙（沿下坡与侧翼 7~17m 反粒序散落角砾岩簇，让山体自然过渡到地表）──
+                            float2 downPeak = math.normalizesafe(new float2(cNrm.x, cNrm.z), new float2(1f, 0f));
+                            float downPeakYaw = math.atan2(downPeak.y, downPeak.x);
+                            int fanRocks = math.clamp((int)math.round(6.5f * cragDens), 4, 8);
+                            for (int fi = 0; fi < fanRocks; fi++)
+                            {
+                                uint fh = FastNoiseLite.HashUint(ch, (uint)(fi * 19 + 11), 0x4352464Eu, PlanetSeed);
+                                float fu = ((fh >> 16) & 0xFFu) * (1.0f / 255.0f);
+                                // 前 60% 聚焦顺坡重力扇区，后 40% 绕侧翼坡脚收边
+                                float spread = (fi < 4) ? 1.85f : 5.40f;
+                                float fAng = downPeakYaw + ((((fh >> 8) & 0xFFu) * (1.0f / 255.0f)) - 0.5f) * spread;
+                                float fDist = math.lerp(7.2f, 17.5f, fu);
+                                math.sincos(fAng, out float fsa, out float fca);
+                                float fx = bestX + fca * fDist;
+                                float fz = bestZ + fsa * fDist;
+                                float fH = TerrainV6ContinuousField.EvaluatePointCore(
+                                    in Planet, PlanetSeed, HasOceanZone, in OceanZone, in Zones, in cragZonesArr, in RuntimeOverrides,
+                                    fx, fz, out _, out float fRd, out _, out float fPd, out byte fBi, out _, out byte fOc, out _, out _, out _);
+                                if (fOc != 0 || fRd > 0.08f || fPd > 0.08f) continue;
+                                // 反粒序：远离峰核坡脚处石块略大
+                                float fSc = math.lerp(1.05f, 1.95f, math.saturate(fu * 0.65f + (((fh >> 20) & 0x0Fu) * (0.35f / 15.0f))));
+                                var fInst = new TerrainPropInstance
+                                {
+                                    PositionWS = new float3(OriginOffset.x + fx, OriginOffset.y + fH - 0.18f * fSc, OriginOffset.z + fz),
+                                    RotQuatPacked = TerrainPropPackV6.PackSmallest3(quaternion.RotateY(fAng + fu * 2.1f)),
+                                    ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(fSc, fSc * math.lerp(0.75f, 0.96f, fu)),
+                                    ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(fSc * math.lerp(0.85f, 1.15f, fu), 0, TerrainPropPackV6.KindFlagHero),
+                                    VisualPack = TerrainPropPackV6.PackVisual(fBi, (byte)(fi & 1), (byte)((fh >> 24) & 0xFFu), 255),
+                                    AuxMeta = TerrainPropPackV6.PackAux((ushort)(fi & 1), 0, TerrainPropPackV6.KindFlagHero),
+                                };
+                                if ((fi & 1) == 0) { if (cScreeA < OutScreeA.Length) OutScreeA[cScreeA++] = fInst; }
+                                else { if (cScreeB < OutScreeB.Length) OutScreeB[cScreeB++] = fInst; }
                             }
                         }
                     }
@@ -1166,12 +1521,16 @@ namespace BinGames.Sim.TerrainGenV6
                 stories.Dispose();
             }
 
-            // ── 6. 独立后置非草原多生态 3D 植被与废土碎石扩展（严格隔离，0 影响 Biome 0/9 与 meadowW>=0.16f 草原） ──
+            // ── 6. 独立后置非草原多生态 3D 植被、专属结构件与废土碎石扩展（严格隔离，0 影响 Biome 0/9 与 meadowW>=0.16f 草原） ──
+            int cBasalt = 0, cQuartz = 0, cIceCliff = 0, cIcicle = 0, cCommTower = 0;
+            int cViaduct = 0, cMegapipe = 0, cSilo = 0, cShale = 0, cSulfur = 0;
             EmitNonPrairieBiomeEcoProps(
                 minWx, minWz, maxWx, maxWz, iSeed, windDir, in sortedArr,
                 ref cOak, ref cPine, ref cSnag, ref cLog, ref cStump,
                 ref cScreeA, ref cScreeB, ref cUmbrella, ref cSlender,
-                ref cShrubLush, ref cShrubDry, ref cVine);
+                ref cShrubLush, ref cShrubDry, ref cVine,
+                ref cBasalt, ref cQuartz, ref cIceCliff, ref cIcicle, ref cCommTower,
+                ref cViaduct, ref cMegapipe, ref cSilo, ref cShale, ref cSulfur);
 
             OutCounts[0] = cOak;
             OutCounts[1] = cBirch;
@@ -1202,18 +1561,79 @@ namespace BinGames.Sim.TerrainGenV6
             OutCounts[26] = cStoryWall;
             OutCounts[27] = cStorySign;
             OutCounts[28] = cStoryBollard;
+            if (OutCounts.Length >= 39)
+            {
+                OutCounts[29] = cBasalt;
+                OutCounts[30] = cQuartz;
+                OutCounts[31] = cIceCliff;
+                OutCounts[32] = cIcicle;
+                OutCounts[33] = cCommTower;
+                OutCounts[34] = cViaduct;
+                OutCounts[35] = cMegapipe;
+                OutCounts[36] = cSilo;
+                OutCounts[37] = cShale;
+                OutCounts[38] = cSulfur;
+            }
+            if (OutCounts.Length >= 44)
+            {
+                OutCounts[39] = cCragTerrace;
+                OutCounts[40] = cCragSlab;
+                OutCounts[41] = cCragTwin;
+                OutCounts[42] = cCragPillar;
+                OutCounts[43] = cCragButtress;
+            }
 
             localZones.Dispose();
         }
 
-        /// <summary>
-        /// 独立后置非草原多生态 EcoProp 分布器：
-        /// - 严格仅在 biome != 0 && biome != 9 && meadowW < 0.16f 单元格触发，0 影响原有草原任何哈希流、数量与顺序；
-        /// - Biome 8 (OvergrownJungle)：高密多形态丛林（TreeUmbrella/Oak/TreeSlenderTall/NurseLog/Stump + ShrubLush + VineHanging，显式打包 BiomeIdV6.OvergrownJungle）；
-        /// - Biome 6 (WastelandFringe) 及 Biome 1/2/3/4 外围荒地：仅稀疏枯立木 DeadSnag、残桩 Stump、枯枝灌木 ShrubDry 与风化碎石 ScreeA/B（严禁任何绿叶树/花树/绿灌木）；
-        /// - Biome 5 (WhiteTideBeachhead)：严格 0 植物；
-        /// - Biome 7 (OceanShelf)：高于水面 +2.2m 的海岬岩脊投放风化碎石 ScreeA/B 与少量抗风 UplandPine。
-        /// </summary>
+        private float ComputeSafeCragBaseY(
+            in NativeArray<int> cragZonesArr,
+            float px,
+            float pz,
+            float centerH,
+            float footR,
+            float scY,
+            bool isLegacyLargeCrag)
+        {
+            float r = math.clamp(footR, 4.0f, 13.0f);
+            float hE = TerrainV6ContinuousField.EvaluatePointCore(in Planet, PlanetSeed, HasOceanZone, in OceanZone, in Zones, in cragZonesArr, in RuntimeOverrides, px + r, pz, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
+            float hW = TerrainV6ContinuousField.EvaluatePointCore(in Planet, PlanetSeed, HasOceanZone, in OceanZone, in Zones, in cragZonesArr, in RuntimeOverrides, px - r, pz, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
+            float hN = TerrainV6ContinuousField.EvaluatePointCore(in Planet, PlanetSeed, HasOceanZone, in OceanZone, in Zones, in cragZonesArr, in RuntimeOverrides, px, pz + r, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
+            float hS = TerrainV6ContinuousField.EvaluatePointCore(in Planet, PlanetSeed, HasOceanZone, in OceanZone, in Zones, in cragZonesArr, in RuntimeOverrides, px, pz - r, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
+            float minRimH = math.min(math.min(hE, hW), math.min(hN, hS));
+            float rimDrop = math.max(0f, centerH - minRimH);
+            if (isLegacyLargeCrag)
+            {
+                return math.min(centerH - 2.6f * scY, minRimH + math.min(5.2f * scY, 0.35f * rimDrop + 2.4f * scY));
+            }
+            return math.min(centerH - 0.85f * scY, minRimH + math.min(2.8f * scY, 0.42f * rimDrop + 1.35f * scY));
+        }
+
+        private void EmitCragSlot(
+            int kind,
+            in TerrainPropInstance inst,
+            ref int cPeakA,
+            ref int cPeakB,
+            ref int cSpur,
+            ref int cTerrace,
+            ref int cSlab,
+            ref int cTwin,
+            ref int cPillar,
+            ref int cButtress)
+        {
+            switch (kind)
+            {
+                case 0: if (cPeakA < OutCragPeakA.Length) OutCragPeakA[cPeakA++] = inst; break;
+                case 1: if (cPeakB < OutCragPeakB.Length) OutCragPeakB[cPeakB++] = inst; break;
+                case 2: if (cSpur < OutCragRidgeSpur.Length) OutCragRidgeSpur[cSpur++] = inst; break;
+                case 3: if (cTerrace < OutCragSteppedTerrace.Length) OutCragSteppedTerrace[cTerrace++] = inst; break;
+                case 4: if (cSlab < OutCragTiltedSlab.Length) OutCragTiltedSlab[cSlab++] = inst; break;
+                case 5: if (cTwin < OutCragTwinSpire.Length) OutCragTwinSpire[cTwin++] = inst; break;
+                case 6: if (cPillar < OutCragErodedPillar.Length) OutCragErodedPillar[cPillar++] = inst; break;
+                default: if (cButtress < OutCragFracturedButtress.Length) OutCragFracturedButtress[cButtress++] = inst; break;
+            }
+        }
+
         private void EmitNonPrairieBiomeEcoProps(
             float minWx,
             float minWz,
@@ -1233,12 +1653,179 @@ namespace BinGames.Sim.TerrainGenV6
             ref int cSlender,
             ref int cShrubLush,
             ref int cShrubDry,
-            ref int cVine)
+            ref int cVine,
+            ref int cBasalt,
+            ref int cQuartz,
+            ref int cIceCliff,
+            ref int cIcicle,
+            ref int cCommTower,
+            ref int cViaduct,
+            ref int cMegapipe,
+            ref int cSilo,
+            ref int cShale,
+            ref int cSulfur)
         {
             const float StepM = 4.0f;
             const int Cells = 8; // 32m / 4m = 8
             const float WaterY = TerrainV6Const.DefaultWaterLevelY;
 
+            // ── 0. 宏观奇观骨架精准落位（对齐 biome-sim #37：PolarIcefield=10 冰川裂谷断桥铁塔 / RedRockDesert=11 巨型管线与圆形基座）──
+            for (int zi = 0; zi < sortedArr.Length; zi++)
+            {
+                MacroZoneV6 z = Zones[sortedArr[zi]];
+                if (z.Kind != MacroZoneKind.NaturalBiomePatch) continue;
+
+                if (z.BiomeId == BiomeIdV6.PolarIcefield)
+                {
+                    float ang = (z.SubSeed & 0xFFu) * (math.PI / 256.0f);
+                    math.sincos(ang, out float sa, out float ca);
+                    float2 axX = new float2(ca, sa);
+                    float2 axZ = new float2(-sa, ca);
+                    float2 center = new float2(z.Ax, z.Ay);
+                    float maxSpan = math.max(24.0f, z.Radius * 0.76f);
+
+                    for (float rx = -maxSpan; rx <= maxSpan; rx += 5.6f)
+                    {
+                        for (int side = -1; side <= 1; side += 2)
+                        {
+                            float rz = side * 8.2f;
+                            float2 wp = center + axX * rx + axZ * rz;
+                            if (wp.x < minWx || wp.x >= maxWx || wp.y < minWz || wp.y >= maxWz) continue;
+
+                            float rimH = TerrainV6ContinuousField.EvaluatePointCore(
+                                in Planet, PlanetSeed, HasOceanZone, in OceanZone, in Zones, in sortedArr, in RuntimeOverrides, in Eco,
+                                wp.x, wp.y, out _, out _, out _, out _, out byte bChk, out _, out _, out _, out _, out _);
+                            if (bChk != BiomeIdV6.PolarIcefield) continue;
+
+                            uint ih = FastNoiseLite.HashUint(unchecked((uint)(int)math.round(rx * 10f)), unchecked((uint)(side + 2)), 0x49434543u, PlanetSeed);
+                            float2 toRift = -axZ * side;
+                            quaternion qCliff = quaternion.LookRotationSafe(new float3(-toRift.x, 0f, -toRift.y), new float3(0f, 1f, 0f));
+                            if (cIceCliff < OutIceCliffWall.Length)
+                            {
+                                OutIceCliffWall[cIceCliff++] = new TerrainPropInstance
+                                {
+                                    PositionWS = new float3(OriginOffset.x + wp.x, OriginOffset.y + rimH + 0.35f, OriginOffset.z + wp.y),
+                                    RotQuatPacked = TerrainPropPackV6.PackSmallest3(qCliff),
+                                    ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(1.05f, 1.08f),
+                                    ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(1.05f, 0, TerrainPropPackV6.KindFlagHero),
+                                    VisualPack = TerrainPropPackV6.PackVisual(BiomeIdV6.PolarIcefield, 1, (byte)(ih & 0xFFu), 255),
+                                    AuxMeta = TerrainPropPackV6.PackAux(31, 0, TerrainPropPackV6.KindFlagHero),
+                                };
+                            }
+                            if (cIcicle < OutIcicleCascade.Length && ((ih >> 8) & 0xFFu) < 96u)
+                            {
+                                float2 icp = wp + toRift * 0.85f;
+                                OutIcicleCascade[cIcicle++] = new TerrainPropInstance
+                                {
+                                    PositionWS = new float3(OriginOffset.x + icp.x, OriginOffset.y + rimH + 0.25f, OriginOffset.z + icp.y),
+                                    RotQuatPacked = TerrainPropPackV6.PackSmallest3(qCliff),
+                                    ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(1.0f, math.lerp(0.85f, 1.15f, ((ih >> 16) & 0xFFu) / 255f)),
+                                    ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(1.0f, 0, TerrainPropPackV6.KindFlagHero),
+                                    VisualPack = TerrainPropPackV6.PackVisual(BiomeIdV6.PolarIcefield, 2, (byte)((ih >> 12) & 0xFFu), 255),
+                                    AuxMeta = TerrainPropPackV6.PackAux(32, 0, TerrainPropPackV6.KindFlagHero),
+                                };
+                            }
+                        }
+                    }
+
+                    quaternion qBridge = quaternion.LookRotationSafe(new float3(axZ.x, 0f, axZ.y), new float3(0f, 1f, 0f));
+                    for (int bi = 0; bi < 3; bi++)
+                    {
+                        float bRz = bi == 0 ? -17.0f : (bi == 1 ? 17.0f : -2.0f);
+                        float bRx = bi == 2 ? 2.0f : 0.0f;
+                        float2 bp = center + axX * bRx + axZ * bRz;
+                        if (bp.x < minWx || bp.x >= maxWx || bp.y < minWz || bp.y >= maxWz) continue;
+                        if (cViaduct >= OutBrokenViaductSpan.Length) continue;
+                        float bh = TerrainV6ContinuousField.EvaluatePointCore(
+                            in Planet, PlanetSeed, HasOceanZone, in OceanZone, in Zones, in sortedArr, in RuntimeOverrides, in Eco,
+                            bp.x, bp.y, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
+                        quaternion qb = bi == 2 ? math.mul(qBridge, quaternion.EulerXYZ(0.28f, 0.14f, -0.18f)) : qBridge;
+                        float yOff = bi == 2 ? -0.4f : -0.6f;
+                        OutBrokenViaductSpan[cViaduct++] = new TerrainPropInstance
+                        {
+                            PositionWS = new float3(OriginOffset.x + bp.x, OriginOffset.y + bh + yOff, OriginOffset.z + bp.y),
+                            RotQuatPacked = TerrainPropPackV6.PackSmallest3(qb),
+                            ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(1.0f, 1.0f),
+                            ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(1.0f, 0, TerrainPropPackV6.KindFlagHero),
+                            VisualPack = TerrainPropPackV6.PackVisual(BiomeIdV6.PolarIcefield, 3, (byte)(bi * 57), 255),
+                            AuxMeta = TerrainPropPackV6.PackAux(34, 0, TerrainPropPackV6.KindFlagHero),
+                        };
+                    }
+
+                    float2 tp = center + axX * 12.5f - axZ * 15.5f;
+                    if (tp.x >= minWx && tp.x < maxWx && tp.y >= minWz && tp.y < maxWz && cCommTower < OutTiltedCommTower.Length)
+                    {
+                        float th = TerrainV6ContinuousField.EvaluatePointCore(
+                            in Planet, PlanetSeed, HasOceanZone, in OceanZone, in Zones, in sortedArr, in RuntimeOverrides, in Eco,
+                            tp.x, tp.y, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
+                        OutTiltedCommTower[cCommTower++] = new TerrainPropInstance
+                        {
+                            PositionWS = new float3(OriginOffset.x + tp.x, OriginOffset.y + th - 0.85f, OriginOffset.z + tp.y),
+                            RotQuatPacked = TerrainPropPackV6.PackSmallest3(quaternion.RotateY(ang + 0.6f)),
+                            ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(1.0f, 1.0f),
+                            ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(1.0f, 0, TerrainPropPackV6.KindFlagHero),
+                            VisualPack = TerrainPropPackV6.PackVisual(BiomeIdV6.PolarIcefield, 4, 88, 255),
+                            AuxMeta = TerrainPropPackV6.PackAux(33, 0, TerrainPropPackV6.KindFlagHero),
+                        };
+                    }
+                }
+                else if (z.BiomeId == BiomeIdV6.RedRockDesert)
+                {
+                    float ang = (z.SubSeed & 0xFFu) * (math.PI / 256.0f);
+                    math.sincos(ang, out float sa, out float ca);
+                    float2 axX = new float2(ca, sa);
+                    float2 axZ = new float2(-sa, ca);
+                    float2 center = new float2(z.Ax, z.Ay);
+                    float maxPipe = math.min(54.0f, z.Radius * 0.72f);
+
+                    quaternion qPipe = quaternion.LookRotationSafe(new float3(axX.x, 0f, axX.y), new float3(0f, 1f, 0f));
+                    quaternion qPipeRev = quaternion.LookRotationSafe(new float3(-axX.x, 0f, -axX.y), new float3(0f, 1f, 0f));
+                    for (int side = -1; side <= 1; side += 2)
+                    {
+                        for (float d = 11.2f; d <= maxPipe; d += 10.2f)
+                        {
+                            float rz = side * d;
+                            float2 pp = center + axZ * rz;
+                            if (pp.x < minWx || pp.x >= maxWx || pp.y < minWz || pp.y >= maxWz) continue;
+                            if (cMegapipe >= OutDesertMegapipeSpan.Length) continue;
+                            float ph = TerrainV6ContinuousField.EvaluatePointCore(
+                                in Planet, PlanetSeed, HasOceanZone, in OceanZone, in Zones, in sortedArr, in RuntimeOverrides, in Eco,
+                                pp.x, pp.y, out _, out _, out _, out _, out byte pb, out _, out _, out _, out _, out _);
+                            if (pb != BiomeIdV6.RedRockDesert) continue;
+                            OutDesertMegapipeSpan[cMegapipe++] = new TerrainPropInstance
+                            {
+                                PositionWS = new float3(OriginOffset.x + pp.x, OriginOffset.y + ph - 0.35f, OriginOffset.z + pp.y),
+                                RotQuatPacked = TerrainPropPackV6.PackSmallest3(side < 0 ? qPipe : qPipeRev),
+                                ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(1.0f, 1.0f),
+                                ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(1.0f, 0, TerrainPropPackV6.KindFlagHero),
+                                VisualPack = TerrainPropPackV6.PackVisual(BiomeIdV6.RedRockDesert, 1, (byte)(d * 3f), 255),
+                                AuxMeta = TerrainPropPackV6.PackAux(35, 0, TerrainPropPackV6.KindFlagHero),
+                            };
+                        }
+                    }
+
+                    for (int si = 0; si < 2; si++)
+                    {
+                        float2 sp = center + axX * (si == 0 ? -18.0f : 20.0f) + axZ * (si == 0 ? 16.0f : -18.0f);
+                        if (sp.x < minWx || sp.x >= maxWx || sp.y < minWz || sp.y >= maxWz) continue;
+                        if (cSilo >= OutDesertSiloBase.Length) continue;
+                        float sh = TerrainV6ContinuousField.EvaluatePointCore(
+                            in Planet, PlanetSeed, HasOceanZone, in OceanZone, in Zones, in sortedArr, in RuntimeOverrides, in Eco,
+                            sp.x, sp.y, out _, out _, out _, out _, out _, out _, out _, out _, out _, out _);
+                        OutDesertSiloBase[cSilo++] = new TerrainPropInstance
+                        {
+                            PositionWS = new float3(OriginOffset.x + sp.x, OriginOffset.y + sh - 0.65f, OriginOffset.z + sp.y),
+                            RotQuatPacked = TerrainPropPackV6.PackSmallest3(quaternion.RotateY(ang + si * 1.4f)),
+                            ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(1.0f, 1.0f),
+                            ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(1.0f, 0, TerrainPropPackV6.KindFlagHero),
+                            VisualPack = TerrainPropPackV6.PackVisual(BiomeIdV6.RedRockDesert, 2, (byte)(si * 97 + 19), 255),
+                            AuxMeta = TerrainPropPackV6.PackAux(36, 0, TerrainPropPackV6.KindFlagHero),
+                        };
+                    }
+                }
+            }
+
+            // ── 1. 逐格非草原生态散布（严格排除 0/9 草原与 meadowW>=0.16f）──
             for (int cz = 0; cz < Cells; cz++)
             {
                 int gz = TileZ * Cells + cz;
@@ -1259,21 +1846,23 @@ namespace BinGames.Sim.TerrainGenV6
                         out _, out float roadMask, out _, out float padMask, out byte biome, out _, out byte isOc,
                         out float jungleW, out float meadowW, out _);
 
-                    // 严格草原零回归门禁 & 海水/白潮/道路/核心垫片短路（放行 OceanShelf 高地海岬，随后在 B 段按 hC>=WaterY+2.2f 筛除海域与沙滩）
                     if (biome == BiomeIdV6.ReturnValley || biome == BiomeIdV6.TemperateValley || meadowW >= 0.16f) continue;
-                    if (biome == BiomeIdV6.WhiteTideBeachhead) continue;
                     if ((isOc != 0 && biome != BiomeIdV6.OceanShelf) || roadMask > 0.14f || padMask > 0.16f) continue;
-                    if (hC < WaterY + 0.35f) continue;
+                    if (hC < WaterY + 0.25f && biome != BiomeIdV6.SedimentLake && biome != BiomeIdV6.WhiteTideBeachhead) continue;
 
                     float hE = TerrainV6EcologySampler.EvaluateWithNormalAndCurv(
                         in Planet, PlanetSeed, HasOceanZone, in OceanZone, in Zones, in sortedArr, in RuntimeOverrides,
                         wx, wz, 1.0f,
                         out float3 nrm, out _, out _, out _, out _, out _, out _, out _, out _);
                     TerrainEcologyField.ComputeSlopeAndAspect(nrm, out float slopeDeg, out _, out _);
-                    if (slopeDeg > 34.0f) continue;
+                    if (slopeDeg > 48.0f) continue;
 
-                    float snowW = TerrainEcologyField.EstimateSceneSnowWeight01(new float2(wx, wz), hE, nrm.y, in Eco);
-                    if (TerrainEcologyField.IsInSnowOrSteepNoFloraZone(hE, slopeDeg, snowW, in Eco)) continue;
+                    if (biome != BiomeIdV6.PolarIcefield && biome != BiomeIdV6.RedRockDesert)
+                    {
+                        if (slopeDeg > 34.0f) continue;
+                        float snowW = TerrainEcologyField.EstimateSceneSnowWeight01(new float2(wx, wz), hE, nrm.y, in Eco);
+                        if (TerrainEcologyField.IsInSnowOrSteepNoFloraZone(hE, slopeDeg, snowW, in Eco)) continue;
+                    }
 
                     TerrainV6EcologySampler.EvaluateRoadRiverContext(
                         PlanetSeed, in Zones, in sortedArr, wx, wz, hC - WaterY,
@@ -1285,17 +1874,94 @@ namespace BinGames.Sim.TerrainGenV6
                     float yawDeg = ((h >> 12) & 0xFFu) * (360.0f / 256.0f);
                     byte wear = (byte)((h >> 20) & 0xFFu);
 
-                    // ── A. Biome 8 · 蔓生丛林（高密多形态密林 + 浓密灌木裙 + 攀垂藤蔓） ──
+                    // ── 05 白潮滩头（仅揭示后命中）：霜白石英晶簇 + 苍白圆石（0 植被 0 锈 0 杂物）──
+                    if (biome == BiomeIdV6.WhiteTideBeachhead)
+                    {
+                        if (cQuartz < OutQuartzCrystalCluster.Length && (slopeDeg > 9.0f || hC < WaterY + 1.35f) && roll0 < 0.24f)
+                        {
+                            float qSc = math.lerp(0.68f, 1.36f, roll1);
+                            OutQuartzCrystalCluster[cQuartz++] = new TerrainPropInstance
+                            {
+                                PositionWS = new float3(OriginOffset.x + wx, OriginOffset.y + hC - 0.14f, OriginOffset.z + wz),
+                                RotQuatPacked = TerrainPropPackV6.PackSmallest3(quaternion.RotateY(math.radians(yawDeg))),
+                                ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(qSc, qSc * math.lerp(0.85f, 1.25f, roll0)),
+                                ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(qSc, 0, TerrainPropPackV6.KindFlagHero),
+                                VisualPack = TerrainPropPackV6.PackVisual(BiomeIdV6.WhiteTideBeachhead, 1, wear, 255),
+                                AuxMeta = TerrainPropPackV6.PackAux(30, 0, TerrainPropPackV6.KindFlagHero),
+                            };
+                        }
+                        else if (roll0 > 0.78f)
+                        {
+                            float rSc = math.lerp(0.65f, 1.18f, roll1);
+                            var rInst = new TerrainPropInstance
+                            {
+                                PositionWS = new float3(OriginOffset.x + wx, OriginOffset.y + hC - 0.09f, OriginOffset.z + wz),
+                                RotQuatPacked = TerrainPropPackV6.PackSmallest3(quaternion.RotateY(math.radians(yawDeg))),
+                                ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(rSc, rSc * 0.85f),
+                                ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(rSc, 0, TerrainPropPackV6.KindFlagHero),
+                                VisualPack = TerrainPropPackV6.PackVisual(BiomeIdV6.WhiteTideBeachhead, (byte)(h & 1u), wear, 255),
+                                AuxMeta = TerrainPropPackV6.PackAux((ushort)(h & 1u), 0, TerrainPropPackV6.KindFlagHero),
+                            };
+                            if ((h & 1u) == 0u) { if (cScreeA < OutScreeA.Length) OutScreeA[cScreeA++] = rInst; }
+                            else { if (cScreeB < OutScreeB.Length) OutScreeB[cScreeB++] = rInst; }
+                        }
+                        continue;
+                    }
+
+                    // ── 06 极地冰原：温泉融雪岩碎石（0 植被）──
+                    if (biome == BiomeIdV6.PolarIcefield)
+                    {
+                        if (slopeDeg > 14.0f && slopeDeg < 38.0f && roll0 < 0.22f)
+                        {
+                            float rSc = math.lerp(0.76f, 1.38f, roll1);
+                            var rInst = new TerrainPropInstance
+                            {
+                                PositionWS = new float3(OriginOffset.x + wx, OriginOffset.y + hC - 0.14f, OriginOffset.z + wz),
+                                RotQuatPacked = TerrainPropPackV6.PackSmallest3(quaternion.RotateY(math.radians(yawDeg))),
+                                ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(rSc, rSc * 0.86f),
+                                ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(rSc, 0, TerrainPropPackV6.KindFlagHero),
+                                VisualPack = TerrainPropPackV6.PackVisual(BiomeIdV6.PolarIcefield, (byte)(h & 1u), wear, 255),
+                                AuxMeta = TerrainPropPackV6.PackAux((ushort)(h & 1u), 0, TerrainPropPackV6.KindFlagHero),
+                            };
+                            if ((h & 1u) == 0u) { if (cScreeA < OutScreeA.Length) OutScreeA[cScreeA++] = rInst; }
+                            else { if (cScreeB < OutScreeB.Length) OutScreeB[cScreeB++] = rInst; }
+                        }
+                        continue;
+                    }
+
+                    // ── 08 风蚀红岩荒漠：红岩崖脚重力崩落碎石扇（0 植被 0 水）──
+                    if (biome == BiomeIdV6.RedRockDesert)
+                    {
+                        if (slopeDeg > 14.0f && slopeDeg < 42.0f && roll0 < 0.36f)
+                        {
+                            float rSc = math.lerp(0.82f, 1.56f, roll1);
+                            var rInst = new TerrainPropInstance
+                            {
+                                PositionWS = new float3(OriginOffset.x + wx, OriginOffset.y + hC - 0.12f, OriginOffset.z + wz),
+                                RotQuatPacked = TerrainPropPackV6.PackSmallest3(quaternion.RotateY(math.radians(yawDeg))),
+                                ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(rSc, rSc * 0.86f),
+                                ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(rSc, 0, TerrainPropPackV6.KindFlagHero),
+                                VisualPack = TerrainPropPackV6.PackVisual(BiomeIdV6.RedRockDesert, (byte)(h & 1u), wear, 255),
+                                AuxMeta = TerrainPropPackV6.PackAux((ushort)(h & 1u), 0, TerrainPropPackV6.KindFlagHero),
+                            };
+                            if ((h & 1u) == 0u) { if (cScreeA < OutScreeA.Length) OutScreeA[cScreeA++] = rInst; }
+                            else { if (cScreeB < OutScreeB.Length) OutScreeB[cScreeB++] = rInst; }
+                        }
+                        continue;
+                    }
+
+                    // ── A. Biome 8 · 吞噬丛林（§6.5 高挑空稀疏巨木：16m 间距不堵主路，低矮蕨灌木与垂藤退守边缘） ──
                     if (biome == BiomeIdV6.OvergrownJungle)
                     {
-                        float clump = TerrainV6FastNoise.OpenSimplex2S(iSeed ^ 0x4A47434C, wx * 0.045f, wz * 0.045f) * 0.5f + 0.5f;
                         float densBoost = math.saturate(0.45f + jungleW * 0.55f);
+                        bool sparseGridHit = ((gx & 3) == 1) && ((gz & 3) == 1);
+                        bool isEdgeOrHigh = slopeDeg >= 5.5f || hC >= WaterY + 0.90f;
 
-                        if (clearForTree && slopeDeg < 26.0f && hC >= WaterY + 0.55f && clump > 0.24f && roll0 < 0.36f * densBoost)
+                        if (clearForTree && sparseGridHit && (isEdgeOrHigh || roll0 < 0.35f) && slopeDeg < 28.0f && hC >= WaterY + 0.38f)
                         {
-                            uint pick = (h >> 4) % 10u;
-                            float scXZ = math.lerp(0.84f, 1.30f, roll1);
-                            float scY = math.lerp(0.90f, 1.38f, ((h >> 10) & 0x0Fu) * (1.0f / 15.0f));
+                            uint pick = (h >> 4) % 8u;
+                            float scXZ = math.lerp(1.08f, 1.48f, roll1);
+                            float scY = math.lerp(1.18f, 1.62f, ((h >> 10) & 0x0Fu) * (1.0f / 15.0f));
                             quaternion qRot = quaternion.RotateY(math.radians(yawDeg));
 
                             if (pick == 0u && cLog < OutNurseLog.Length)
@@ -1306,29 +1972,17 @@ namespace BinGames.Sim.TerrainGenV6
                                 {
                                     PositionWS = new float3(OriginOffset.x + wx, OriginOffset.y + hC - 0.06f, OriginOffset.z + wz),
                                     RotQuatPacked = TerrainPropPackV6.PackSmallest3(quaternion.RotateY(logYaw)),
-                                    ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(scXZ * 0.95f, scXZ * 0.95f),
-                                    ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(scXZ * 0.95f, 0, TerrainPropPackV6.KindFlagScatter),
+                                    ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(scXZ * 0.85f, scXZ * 0.85f),
+                                    ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(scXZ * 0.85f, 0, TerrainPropPackV6.KindFlagScatter),
                                     VisualPack = TerrainPropPackV6.PackVisual(BiomeIdV6.OvergrownJungle, 4, wear, 255),
                                     AuxMeta = TerrainPropPackV6.PackAux(4, 0, TerrainPropPackV6.KindFlagScatter),
                                 };
                             }
-                            else if (pick == 1u && cStump < OutStump.Length)
-                            {
-                                OutStump[cStump++] = new TerrainPropInstance
-                                {
-                                    PositionWS = new float3(OriginOffset.x + wx, OriginOffset.y + hC - 0.12f, OriginOffset.z + wz),
-                                    RotQuatPacked = TerrainPropPackV6.PackSmallest3(qRot),
-                                    ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(scXZ * 0.92f, scXZ * 0.92f),
-                                    ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(scXZ * 0.92f, 0, TerrainPropPackV6.KindFlagScatter),
-                                    VisualPack = TerrainPropPackV6.PackVisual(BiomeIdV6.OvergrownJungle, 4, wear, 255),
-                                    AuxMeta = TerrainPropPackV6.PackAux(4, 0, TerrainPropPackV6.KindFlagScatter),
-                                };
-                            }
-                            else if (pick <= 4u && cUmbrella < OutTreeUmbrella.Length)
+                            else if (pick <= 3u && cUmbrella < OutTreeUmbrella.Length)
                             {
                                 OutTreeUmbrella[cUmbrella++] = new TerrainPropInstance
                                 {
-                                    PositionWS = new float3(OriginOffset.x + wx, OriginOffset.y + hC - 0.14f, OriginOffset.z + wz),
+                                    PositionWS = new float3(OriginOffset.x + wx, OriginOffset.y + hC - 0.16f, OriginOffset.z + wz),
                                     RotQuatPacked = TerrainPropPackV6.PackSmallest3(qRot),
                                     ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(scXZ, scY),
                                     ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(scXZ, 0, TerrainPropPackV6.KindFlagScatter),
@@ -1336,11 +1990,11 @@ namespace BinGames.Sim.TerrainGenV6
                                     AuxMeta = TerrainPropPackV6.PackAux(0, 0, TerrainPropPackV6.KindFlagScatter),
                                 };
                             }
-                            else if (pick <= 7u && cOak < OutOak.Length)
+                            else if (pick <= 5u && cOak < OutOak.Length)
                             {
                                 OutOak[cOak++] = new TerrainPropInstance
                                 {
-                                    PositionWS = new float3(OriginOffset.x + wx, OriginOffset.y + hC - 0.14f, OriginOffset.z + wz),
+                                    PositionWS = new float3(OriginOffset.x + wx, OriginOffset.y + hC - 0.16f, OriginOffset.z + wz),
                                     RotQuatPacked = TerrainPropPackV6.PackSmallest3(qRot),
                                     ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(scXZ, scY),
                                     ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(scXZ, 0, TerrainPropPackV6.KindFlagScatter),
@@ -1352,53 +2006,61 @@ namespace BinGames.Sim.TerrainGenV6
                             {
                                 OutTreeSlenderTall[cSlender++] = new TerrainPropInstance
                                 {
-                                    PositionWS = new float3(OriginOffset.x + wx, OriginOffset.y + hC - 0.14f, OriginOffset.z + wz),
+                                    PositionWS = new float3(OriginOffset.x + wx, OriginOffset.y + hC - 0.16f, OriginOffset.z + wz),
                                     RotQuatPacked = TerrainPropPackV6.PackSmallest3(qRot),
-                                    ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(scXZ * 0.90f, scY * 1.08f),
+                                    ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(scXZ * 0.90f, scY * 1.12f),
                                     ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(scXZ * 0.90f, 0, TerrainPropPackV6.KindFlagScatter),
                                     VisualPack = TerrainPropPackV6.PackVisual(BiomeIdV6.OvergrownJungle, 1, wear, 255),
                                     AuxMeta = TerrainPropPackV6.PackAux(1, 0, TerrainPropPackV6.KindFlagScatter),
                                 };
                             }
 
-                            // 树干侧攀垂藤蔓
-                            if (pick >= 2u && cVine < OutVineHanging.Length && roll1 < 0.58f)
+                            if (cVine < OutVineHanging.Length && roll1 < 0.72f)
                             {
                                 float vAng = ((h >> 18) & 0xFFu) * (6.2831853f / 256.0f);
                                 math.sincos(vAng, out float vsa, out float vca);
-                                float vSc = math.lerp(0.80f, 1.32f, roll0);
+                                float vSc = math.lerp(0.88f, 1.40f, roll0);
                                 OutVineHanging[cVine++] = new TerrainPropInstance
                                 {
-                                    PositionWS = new float3(OriginOffset.x + wx + vca * 0.36f * scXZ, OriginOffset.y + hC + math.lerp(0.18f, 1.05f, roll1), OriginOffset.z + wz + vsa * 0.36f * scXZ),
+                                    PositionWS = new float3(OriginOffset.x + wx + vca * 0.42f * scXZ, OriginOffset.y + hC + math.lerp(0.35f, 1.35f, roll1), OriginOffset.z + wz + vsa * 0.42f * scXZ),
                                     RotQuatPacked = TerrainPropPackV6.PackSmallest3(quaternion.RotateY(vAng + math.PI * 0.5f)),
-                                    ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(vSc * 0.78f, vSc),
-                                    ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(vSc * 0.78f, 0, TerrainPropPackV6.KindFlagScatter),
+                                    ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(vSc * 0.80f, vSc),
+                                    ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(vSc * 0.80f, 0, TerrainPropPackV6.KindFlagScatter),
                                     VisualPack = TerrainPropPackV6.PackVisual(BiomeIdV6.OvergrownJungle, 8, wear, 255),
                                     AuxMeta = TerrainPropPackV6.PackAux(8, 0, TerrainPropPackV6.KindFlagScatter),
                                 };
                             }
                         }
 
-                        // 浓密丛林灌木裙
-                        if (cShrubLush < OutShrubLush.Length && slopeDeg < 29.0f && roll0 < 0.54f * densBoost)
+                        if (cShrubLush < OutShrubLush.Length && (isEdgeOrHigh ? roll0 < 0.46f * densBoost : roll0 < 0.16f * densBoost))
                         {
-                            float sSc = math.lerp(0.76f, 1.36f, roll1);
-                            float sOffX = ((((h >> 5) & 0x0Fu) / 15f) - 0.5f) * 1.4f;
-                            float sOffZ = ((((h >> 9) & 0x0Fu) / 15f) - 0.5f) * 1.4f;
+                            float sSc = math.lerp(0.72f, 1.28f, roll1);
                             OutShrubLush[cShrubLush++] = new TerrainPropInstance
                             {
-                                PositionWS = new float3(OriginOffset.x + wx + sOffX, OriginOffset.y + hC - 0.06f, OriginOffset.z + wz + sOffZ),
+                                PositionWS = new float3(OriginOffset.x + wx, OriginOffset.y + hC - 0.06f, OriginOffset.z + wz),
                                 RotQuatPacked = TerrainPropPackV6.PackSmallest3(quaternion.RotateY(math.radians(yawDeg))),
-                                ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(sSc, sSc * math.lerp(0.82f, 1.15f, roll0)),
+                                ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(sSc, sSc * math.lerp(0.76f, 1.08f, roll0)),
                                 ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(sSc, 0, TerrainPropPackV6.KindFlagScatter),
                                 VisualPack = TerrainPropPackV6.PackVisual(BiomeIdV6.OvergrownJungle, 6, wear, 255),
                                 AuxMeta = TerrainPropPackV6.PackAux(6, 0, TerrainPropPackV6.KindFlagScatter),
                             };
                         }
+                        if (cVine < OutVineHanging.Length && slopeDeg > 20.0f && roll0 < 0.45f)
+                        {
+                            OutVineHanging[cVine++] = new TerrainPropInstance
+                            {
+                                PositionWS = new float3(OriginOffset.x + wx, OriginOffset.y + hC + 0.65f, OriginOffset.z + wz),
+                                RotQuatPacked = TerrainPropPackV6.PackSmallest3(quaternion.RotateY(math.atan2(nrm.x, nrm.z))),
+                                ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(0.88f, 1.22f),
+                                ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(0.88f, 0, TerrainPropPackV6.KindFlagScatter),
+                                VisualPack = TerrainPropPackV6.PackVisual(BiomeIdV6.OvergrownJungle, 8, wear, 255),
+                                AuxMeta = TerrainPropPackV6.PackAux(8, 0, TerrainPropPackV6.KindFlagScatter),
+                            };
+                        }
                         continue;
                     }
 
-                    // ── B. Biome 7 · 外海陆架高地海岬（仅 +2.2m 以上岩脊投放碎石与少量抗风 UplandPine） ──
+                    // ── B. Biome 7 · 外海陆架高地海岬 ──
                     if (biome == BiomeIdV6.OceanShelf)
                     {
                         if (hC < WaterY + 2.2f) continue;
@@ -1437,18 +2099,115 @@ namespace BinGames.Sim.TerrainGenV6
                         continue;
                     }
 
-                    // ── C. Biome 6 (荒原外延带) & Biome 1/2/3/4 (未净化战区/外围荒地)：严禁绿树/花树/绿灌木，仅枯立木/残桩/枯枝灌木/碎石 ──
-                    bool isWasteland = biome == BiomeIdV6.WastelandFringe;
-                    bool isUnpurifiedOutskirt = biome == BiomeIdV6.ShatteredCity ||
-                                                biome == BiomeIdV6.FoundryOutpost ||
-                                                biome == BiomeIdV6.SedimentLake ||
-                                                biome == BiomeIdV6.HeatDeathDatacity;
-                    if (!isWasteland && !isUnpurifiedOutskirt) continue;
+                    // ── C. 04 超频领地：玄武岩六棱柱簇紧贴陡峭裂隙 + 硫磺喷气锥（0 植被）──
+                    if (biome == BiomeIdV6.HeatDeathDatacity)
+                    {
+                        if (slopeDeg >= 16.0f && cBasalt < OutBasaltHexCluster.Length && roll0 < 0.44f)
+                        {
+                            float bSc = math.lerp(0.82f, 1.38f, roll1);
+                            OutBasaltHexCluster[cBasalt++] = new TerrainPropInstance
+                            {
+                                PositionWS = new float3(OriginOffset.x + wx, OriginOffset.y + hC - 0.45f, OriginOffset.z + wz),
+                                RotQuatPacked = TerrainPropPackV6.PackSmallest3(quaternion.RotateY(math.radians(yawDeg))),
+                                ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(bSc, bSc * math.lerp(0.82f, 1.25f, roll0)),
+                                ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(bSc, 0, TerrainPropPackV6.KindFlagHero),
+                                VisualPack = TerrainPropPackV6.PackVisual(BiomeIdV6.HeatDeathDatacity, 1, wear, 255),
+                                AuxMeta = TerrainPropPackV6.PackAux(29, 0, TerrainPropPackV6.KindFlagHero),
+                            };
+                        }
+                        else if (slopeDeg < 14.0f && ((gx % 5) == 2) && ((gz % 5) == 2) && cSulfur < OutSulfurVentCone.Length && roll0 < 0.58f)
+                        {
+                            float sSc = math.lerp(0.76f, 1.22f, roll1);
+                            OutSulfurVentCone[cSulfur++] = new TerrainPropInstance
+                            {
+                                PositionWS = new float3(OriginOffset.x + wx, OriginOffset.y + hC - 0.25f, OriginOffset.z + wz),
+                                RotQuatPacked = TerrainPropPackV6.PackSmallest3(quaternion.RotateY(math.radians(yawDeg))),
+                                ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(sSc, sSc * math.lerp(0.88f, 1.20f, roll0)),
+                                ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(sSc, 0, TerrainPropPackV6.KindFlagHero),
+                                VisualPack = TerrainPropPackV6.PackVisual(BiomeIdV6.HeatDeathDatacity, 3, wear, 255),
+                                AuxMeta = TerrainPropPackV6.PackAux(38, 0, TerrainPropPackV6.KindFlagHero),
+                            };
+                        }
+                        continue;
+                    }
 
-                    float snagProb = isWasteland ? 0.14f : (biome == BiomeIdV6.SedimentLake ? 0.10f : 0.06f);
-                    float stumpProb = isWasteland ? 0.10f : 0.06f;
-                    float shrubDryProb = isWasteland ? 0.30f : (biome == BiomeIdV6.SedimentLake ? 0.22f : 0.14f);
-                    float screeProb = isWasteland ? 0.34f : (biome == BiomeIdV6.FoundryOutpost ? 0.28f : 0.20f);
+                    // ── D. 02 铸造领地：山脊与 20°~35° 岩肩吸附黑铁矿岩柱 + 山脚黑碎石扇（0 植被）──
+                    if (biome == BiomeIdV6.FoundryOutpost)
+                    {
+                        if (slopeDeg >= 18.0f && slopeDeg <= 38.0f && cBasalt < OutBasaltHexCluster.Length && roll0 < 0.42f)
+                        {
+                            float bSc = math.lerp(0.78f, 1.32f, roll1);
+                            OutBasaltHexCluster[cBasalt++] = new TerrainPropInstance
+                            {
+                                PositionWS = new float3(OriginOffset.x + wx, OriginOffset.y + hC - 0.42f, OriginOffset.z + wz),
+                                RotQuatPacked = TerrainPropPackV6.PackSmallest3(quaternion.RotateY(math.radians(yawDeg))),
+                                ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(bSc * 0.90f, bSc * math.lerp(1.05f, 1.48f, roll0)),
+                                ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(bSc * 0.90f, 0, TerrainPropPackV6.KindFlagHero),
+                                VisualPack = TerrainPropPackV6.PackVisual(BiomeIdV6.FoundryOutpost, 2, wear, 255),
+                                AuxMeta = TerrainPropPackV6.PackAux(29, 0, TerrainPropPackV6.KindFlagHero),
+                            };
+                        }
+                        else if (slopeDeg >= 8.0f && roll0 > 0.68f)
+                        {
+                            float rSc = math.lerp(0.76f, 1.38f, roll1);
+                            var rInst = new TerrainPropInstance
+                            {
+                                PositionWS = new float3(OriginOffset.x + wx, OriginOffset.y + hC - 0.08f, OriginOffset.z + wz),
+                                RotQuatPacked = TerrainPropPackV6.PackSmallest3(quaternion.RotateY(math.radians(yawDeg))),
+                                ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(rSc, rSc * 0.88f),
+                                ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(rSc, 0, TerrainPropPackV6.KindFlagHero),
+                                VisualPack = TerrainPropPackV6.PackVisual(BiomeIdV6.FoundryOutpost, (byte)(h & 1u), wear, 255),
+                                AuxMeta = TerrainPropPackV6.PackAux((ushort)(h & 1u), 0, TerrainPropPackV6.KindFlagHero),
+                            };
+                            if ((h & 1u) == 0u) { if (cScreeA < OutScreeA.Length) OutScreeA[cScreeA++] = rInst; }
+                            else { if (cScreeB < OutScreeB.Length) OutScreeB[cScreeB++] = rInst; }
+                        }
+                        continue;
+                    }
+
+                    // ── E. 01 静默领地：城镇外统一地质倾角（~32°）倾斜片状黑页岩露头 + 极稀疏暗湿地莎草 ──
+                    if (biome == BiomeIdV6.ShatteredCity)
+                    {
+                        if (padMask < 0.08f && roadMask < 0.08f && cShale < OutShaleOutcrop.Length && roll0 < 0.24f)
+                        {
+                            float sSc = math.lerp(0.76f, 1.34f, roll1);
+                            float dipYaw = 32.0f + (roll0 - 0.12f) * 60.0f;
+                            OutShaleOutcrop[cShale++] = new TerrainPropInstance
+                            {
+                                PositionWS = new float3(OriginOffset.x + wx, OriginOffset.y + hC - 0.36f, OriginOffset.z + wz),
+                                RotQuatPacked = TerrainPropPackV6.PackSmallest3(quaternion.RotateY(math.radians(dipYaw))),
+                                ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(sSc, sSc * math.lerp(0.78f, 1.12f, roll0)),
+                                ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(sSc, 0, TerrainPropPackV6.KindFlagHero),
+                                VisualPack = TerrainPropPackV6.PackVisual(BiomeIdV6.ShatteredCity, 1, wear, 255),
+                                AuxMeta = TerrainPropPackV6.PackAux(37, 0, TerrainPropPackV6.KindFlagHero),
+                            };
+                        }
+                        else if (roll0 > 0.80f && cShrubDry < OutShrubDry.Length)
+                        {
+                            float sdSc = math.lerp(0.62f, 1.04f, roll1);
+                            OutShrubDry[cShrubDry++] = new TerrainPropInstance
+                            {
+                                PositionWS = new float3(OriginOffset.x + wx, OriginOffset.y + hC - 0.05f, OriginOffset.z + wz),
+                                RotQuatPacked = TerrainPropPackV6.PackSmallest3(quaternion.RotateY(math.radians(yawDeg))),
+                                ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(sdSc, sdSc * 0.82f),
+                                ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(sdSc, 0, TerrainPropPackV6.KindFlagScatter),
+                                VisualPack = TerrainPropPackV6.PackVisual(BiomeIdV6.ShatteredCity, 7, wear, 255),
+                                AuxMeta = TerrainPropPackV6.PackAux(7, 0, TerrainPropPackV6.KindFlagScatter),
+                            };
+                        }
+                        continue;
+                    }
+
+                    // ── F. 03 澄净领地（盐化惨白枯木残桩与倒木） & Biome 6（荒原外延带）：严格 0 绿树/花树/绿灌木 ──
+                    bool isWasteland = biome == BiomeIdV6.WastelandFringe;
+                    bool isSediment = biome == BiomeIdV6.SedimentLake;
+                    if (!isWasteland && !isSediment) continue;
+
+                    float snagProb = isWasteland ? 0.14f : 0.16f;
+                    float stumpProb = isWasteland ? 0.10f : 0.12f;
+                    float logProb = isSediment ? 0.08f : 0.0f;
+                    float shrubDryProb = isWasteland ? 0.30f : 0.12f;
+                    float screeProb = isWasteland ? 0.34f : 0.18f;
                     bool clearForDryWood = clearForTree && (!isWasteland || hC >= WaterY + 1.80f);
 
                     if (clearForDryWood && slopeDeg < 26.0f && roll0 < snagProb && cSnag < OutDeadSnag.Length)
@@ -1464,7 +2223,7 @@ namespace BinGames.Sim.TerrainGenV6
                             AuxMeta = TerrainPropPackV6.PackAux(4, 0, TerrainPropPackV6.KindFlagScatter),
                         };
                     }
-                    else if (clearForTree && slopeDeg < 28.0f && roll0 >= snagProb && roll0 < snagProb + stumpProb && cStump < OutStump.Length)
+                    else if (clearForDryWood && slopeDeg < 28.0f && roll0 >= snagProb && roll0 < snagProb + stumpProb && cStump < OutStump.Length)
                     {
                         float sSc = math.lerp(0.74f, 1.18f, roll1);
                         OutStump[cStump++] = new TerrainPropInstance
@@ -1473,6 +2232,19 @@ namespace BinGames.Sim.TerrainGenV6
                             RotQuatPacked = TerrainPropPackV6.PackSmallest3(quaternion.RotateY(math.radians(yawDeg))),
                             ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(sSc, sSc * 0.92f),
                             ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(sSc, 0, TerrainPropPackV6.KindFlagScatter),
+                            VisualPack = TerrainPropPackV6.PackVisual(biome, 4, wear, 255),
+                            AuxMeta = TerrainPropPackV6.PackAux(4, 0, TerrainPropPackV6.KindFlagScatter),
+                        };
+                    }
+                    else if (isSediment && clearForDryWood && roll0 >= snagProb + stumpProb && roll0 < snagProb + stumpProb + logProb && cLog < OutNurseLog.Length)
+                    {
+                        float lSc = math.lerp(0.72f, 1.12f, roll1);
+                        OutNurseLog[cLog++] = new TerrainPropInstance
+                        {
+                            PositionWS = new float3(OriginOffset.x + wx, OriginOffset.y + hC - 0.06f, OriginOffset.z + wz),
+                            RotQuatPacked = TerrainPropPackV6.PackSmallest3(quaternion.RotateY(math.radians(yawDeg))),
+                            ScaleXY_F16x2 = TerrainPropPackV6.PackScaleXY(lSc, lSc * 0.92f),
+                            ScaleZ_SliceFlags = TerrainPropPackV6.PackScaleZSliceFlags(lSc, 0, TerrainPropPackV6.KindFlagScatter),
                             VisualPack = TerrainPropPackV6.PackVisual(biome, 4, wear, 255),
                             AuxMeta = TerrainPropPackV6.PackAux(4, 0, TerrainPropPackV6.KindFlagScatter),
                         };

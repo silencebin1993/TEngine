@@ -107,8 +107,8 @@ namespace BinGames.Sim.TerrainEcologyKit
 
         // ── 组 8：动态自然氛围与盛行风微气候（5 项 · ECO-R04 / R09 / R10） ──
         public float PrevailingWindYawDeg;   // #56 default 35.0  [0.0, 360.0]
-        public float CloudShadowStrength;    // #57 default 0.38  [0.00, 0.65]
-        public float CloudScaleM;            // #58 default 260.0 [120.0, 450.0]
+        public float CloudShadowStrength;    // #57 default 0.28  [0.00, 0.65]
+        public float CloudScaleM;            // #58 default 340.0 [120.0, 450.0]
         public float GrassWaveSSS;           // #59 default 0.38  [0.00, 0.80]
         public float WaterCausticsIntensity; // #60 default 0.42  [0.00, 0.90]
 
@@ -245,8 +245,8 @@ namespace BinGames.Sim.TerrainEcologyKit
 
                 // 组 8
                 PrevailingWindYawDeg = 35.0f,
-                CloudShadowStrength = 0.38f,
-                CloudScaleM = 260.0f,
+                CloudShadowStrength = 0.28f,
+                CloudScaleM = 340.0f,
                 GrassWaveSSS = 0.38f,
                 WaterCausticsIntensity = 0.42f,
 
@@ -380,7 +380,7 @@ namespace BinGames.Sim.TerrainEcologyKit
             p.PostContrast = 10.0f;
             p.SunIntensity = 2.95f;
             p.ShadowBlueShift = 0.38f;
-            p.CloudShadowStrength = 0.32f;
+            p.CloudShadowStrength = 0.24f;
             p.GrassWaveSSS = 0.24f;
             p.WaterCausticsIntensity = 0.35f;
             p.WindGustStrength = 0.58f;
@@ -425,7 +425,7 @@ namespace BinGames.Sim.TerrainEcologyKit
             p.PostContrast = 10.2f;
             p.SunIntensity = 3.00f;
             p.ShadowBlueShift = 0.26f;
-            p.CloudShadowStrength = 0.44f;
+            p.CloudShadowStrength = 0.32f;
             p.GrassWaveSSS = 0.22f;
             p.WaterCausticsIntensity = 0.62f;
             p.WindGustStrength = 0.95f;
@@ -470,7 +470,7 @@ namespace BinGames.Sim.TerrainEcologyKit
             p.PostContrast = 9.2f;
             p.SunIntensity = 3.10f;
             p.ShadowBlueShift = 0.34f;
-            p.CloudShadowStrength = 0.40f;
+            p.CloudShadowStrength = 0.28f;
             p.GrassWaveSSS = 0.36f;
             p.WaterCausticsIntensity = 0.40f;
             p.WindGustStrength = 0.92f;

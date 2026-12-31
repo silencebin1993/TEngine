@@ -221,9 +221,9 @@ namespace BinGames.TerrainVisual.GenV6
         [Tooltip("区域盛行风向角(度，统一联动草浪/云影/旗形树/风倒木) [LiveShader + RegenTerrain]")]
         [Range(0.0f, 360.0f)] public float PrevailingWindYawDeg = 35.0f;
         [Tooltip("大尺度流动云影白天压暗强度（夜间自动归零）[LiveShader]")]
-        [Range(0.00f, 0.65f)] public float CloudShadowStrength = 0.38f;
+        [Range(0.00f, 0.65f)] public float CloudShadowStrength = 0.28f;
         [Tooltip("大尺度流动云影单云团直径(m) [LiveShader]")]
-        [Range(120.0f, 450.0f)] public float CloudScaleM = 260.0f;
+        [Range(120.0f, 450.0f)] public float CloudScaleM = 340.0f;
         [Tooltip("35~65m 风吹麦浪波峰暖柠金 SSS 透光强度 [LiveShader]")]
         [Range(0.00f, 0.80f)] public float GrassWaveSSS = 0.38f;
         [Tooltip("浅滩水底双层实时焦散强度（夜间自动归零）[LiveShader]")]
@@ -376,8 +376,8 @@ namespace BinGames.TerrainVisual.GenV6
             CanopyNormalSmooth = 0.18f;
             CanopySSSStrength = 0.36f;
             PrevailingWindYawDeg = 35.0f;
-            CloudShadowStrength = 0.38f;
-            CloudScaleM = 260.0f;
+            CloudShadowStrength = 0.28f;
+            CloudScaleM = 340.0f;
             GrassWaveSSS = 0.38f;
             WaterCausticsIntensity = 0.42f;
             WindBaseLean = 0.22f;
@@ -494,7 +494,7 @@ namespace BinGames.TerrainVisual.GenV6
                     PostContrast = 10.0f;
                     SunIntensity = 2.95f;
                     ShadowBlueShift = 0.38f;
-                    CloudShadowStrength = 0.32f;
+                    CloudShadowStrength = 0.24f;
                     GrassWaveSSS = 0.24f;
                     WaterCausticsIntensity = 0.35f;
                     WindGustStrength = 0.58f;
@@ -535,7 +535,7 @@ namespace BinGames.TerrainVisual.GenV6
                     PostContrast = 10.2f;
                     SunIntensity = 3.00f;
                     ShadowBlueShift = 0.26f;
-                    CloudShadowStrength = 0.44f;
+                    CloudShadowStrength = 0.32f;
                     GrassWaveSSS = 0.22f;
                     WaterCausticsIntensity = 0.62f;
                     WindGustStrength = 0.95f;
@@ -576,7 +576,7 @@ namespace BinGames.TerrainVisual.GenV6
                     PostContrast = 9.2f;
                     SunIntensity = 3.10f;
                     ShadowBlueShift = 0.34f;
-                    CloudShadowStrength = 0.40f;
+                    CloudShadowStrength = 0.28f;
                     GrassWaveSSS = 0.36f;
                     WaterCausticsIntensity = 0.40f;
                     WindGustStrength = 0.92f;

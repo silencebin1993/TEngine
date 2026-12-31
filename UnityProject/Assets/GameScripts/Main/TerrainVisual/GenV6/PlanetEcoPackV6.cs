@@ -120,6 +120,13 @@ namespace BinGames.TerrainVisual.GenV6
         public Mesh CragPeakB;
         public Mesh CragRidgeSpur;
 
+        [Header("场景内多态复合山体岩块套件（5套差异化地质形态，缺省安全降级）")]
+        public Mesh CragSteppedTerrace;
+        public Mesh CragTiltedSlab;
+        public Mesh CragTwinSpire;
+        public Mesh CragErodedPillar;
+        public Mesh CragFracturedButtress;
+
         [Header("老林 5%~10% 倒木 / 枯立木 / 残桩（可选，缺失安全跳过）")]
         public Material DeadwoodMaterial;
         public Mesh DeadSnagMesh;

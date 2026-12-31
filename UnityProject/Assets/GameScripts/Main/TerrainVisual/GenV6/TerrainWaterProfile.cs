@@ -38,12 +38,12 @@ namespace BinGames.TerrainVisual.GenV6
         [Header("水波起伏与波纹")]
         [Range(0f, 2f)] public float WaveAmplitudeMul = 1f;
         [Range(0f, 2f)] public float WaveNormalMul = 1f;
-        [Range(0f, 0.35f)] public float GerstnerAmplitude = 0.095f;
-        [Range(0f, 0.8f)] public float GerstnerSteepness = 0.40f;
-        [Range(1.5f, 16f)] public float GerstnerWavelength = 4.8f;
-        [Range(0f, 3f)] public float GerstnerSpeed = 1.25f;
-        [Range(0f, 2f)] public float WaveNormalStrengthA = 1.05f;
-        [Range(0f, 2f)] public float WaveNormalStrengthB = 0.82f;
+        [Range(0f, 0.35f)] public float GerstnerAmplitude = 0.135f;
+        [Range(0f, 0.8f)] public float GerstnerSteepness = 0.56f;
+        [Range(1.5f, 16f)] public float GerstnerWavelength = 5.8f;
+        [Range(0f, 3f)] public float GerstnerSpeed = 1.32f;
+        [Range(0f, 2f)] public float WaveNormalStrengthA = 1.12f;
+        [Range(0f, 2f)] public float WaveNormalStrengthB = 0.88f;
         [Range(0.02f, 1f)] public float WaveNormalTilingA = 0.20f;
         [Range(0.05f, 2f)] public float WaveNormalTilingB = 0.52f;
         [Range(0.1f, 3f)] public float WaveScale = 0.78f;
@@ -56,19 +56,19 @@ namespace BinGames.TerrainVisual.GenV6
         [Range(0f, 2.5f)] public float FlowSpeedMul = 1f;
         [Range(0f, 3f)] public float WaveSpeed = 0.96f;
         [Range(0.5f, 5f)] public float FlowNormalScale = 2.65f;
-        [Range(0f, 1.5f)] public float FlowStreakStrength = 0.92f;
+        [Range(0f, 1.5f)] public float FlowStreakStrength = 0.85f;
 
         [Header("岸沫与拍岸尾迹")]
-        [Range(0.05f, 1.2f)] public float ShoreFoamWidth = 0.44f;
-        [Range(0f, 1.5f)] public float ShoreFoamStrength = 0.92f;
-        [Range(0.2f, 4f)] public float SwashWaveSpeed = 1.85f;
-        [Range(0f, 1.5f)] public float SwashFoamIntensity = 0.88f;
+        [Range(0.05f, 1.2f)] public float ShoreFoamWidth = 0.52f;
+        [Range(0f, 1.5f)] public float ShoreFoamStrength = 1.00f;
+        [Range(0.2f, 4f)] public float SwashWaveSpeed = 1.95f;
+        [Range(0f, 1.5f)] public float SwashFoamIntensity = 0.95f;
         [Range(0f, 1.8f)] public float ObstacleWakeStrength = 1.12f;
-        public Color ShoreFoamColor = new Color(0.91f, 0.95f, 0.98f, 0.88f);
+        public Color ShoreFoamColor = new Color(0.96f, 0.98f, 1.00f, 0.95f);
         [Range(0f, 1.2f)] public float WetBandWidth = 0.45f;
         [Range(0f, 0.6f)] public float WetBandDarken = 0.18f;
-        [Range(0f, 1f)] public float CrestFoamThreshold = 0.50f;
-        [Range(0f, 1.2f)] public float CrestFoamStrength = 0.48f;
+        [Range(0f, 1f)] public float CrestFoamThreshold = 0.48f;
+        [Range(0f, 1.2f)] public float CrestFoamStrength = 0.68f;
 
         [Header("清澈度与自然生态")]
         public Color ShallowColor = new Color(0.31f, 0.52f, 0.60f, 0.42f);
@@ -84,8 +84,8 @@ namespace BinGames.TerrainVisual.GenV6
         [Range(0f, 1f)] public float AlgaeStrength = 0.56f;
         [Range(0f, 1.8f)] public float CausticsIntensity = 0.46f;
         [Range(0f, 0.04f)] public float CausticsChromatic = 0.004f;
-        [Range(0.01f, 0.25f)] public float SpecRoughness = 0.036f;
-        [Range(0f, 4f)] public float SpecIntensity = 1.85f;
+        [Range(0.01f, 0.25f)] public float SpecRoughness = 0.030f;
+        [Range(0f, 4f)] public float SpecIntensity = 2.05f;
         [Range(0f, 0.06f)] public float RefractionStrength = 0.016f;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -233,35 +233,35 @@ namespace BinGames.TerrainVisual.GenV6
                     CausticsChromatic = 0.004f;
                     RefractionStrength = 0.016f;
 
-                    GerstnerAmplitude = 0.095f;
-                    GerstnerSteepness = 0.40f;
-                    GerstnerWavelength = 4.8f;
-                    GerstnerSpeed = 1.25f;
+                    GerstnerAmplitude = 0.135f;
+                    GerstnerSteepness = 0.56f;
+                    GerstnerWavelength = 5.8f;
+                    GerstnerSpeed = 1.32f;
                     WaveNormalTilingA = 0.20f;
                     WaveNormalTilingB = 0.52f;
-                    WaveNormalStrengthA = 1.05f;
-                    WaveNormalStrengthB = 0.82f;
+                    WaveNormalStrengthA = 1.12f;
+                    WaveNormalStrengthB = 0.88f;
                     WaveScale = 0.78f;
                     WaveNormalStrength = 0.52f;
                     WaveMicroScale = 3.6f;
                     WaveMicroStrength = 0.56f;
-                    SpecRoughness = 0.036f;
-                    SpecIntensity = 1.85f;
+                    SpecRoughness = 0.030f;
+                    SpecIntensity = 2.05f;
                     CrestSSSColor = new Color(0.18f, 0.52f, 0.54f, 1f);
-                    CrestSSSStrength = 0.28f;
-                    CrestFoamThreshold = 0.50f;
-                    CrestFoamStrength = 0.48f;
+                    CrestSSSStrength = 0.32f;
+                    CrestFoamThreshold = 0.48f;
+                    CrestFoamStrength = 0.68f;
 
                     WaveSpeed = 0.96f;
                     FlowNormalScale = 2.65f;
-                    FlowStreakStrength = 0.92f;
+                    FlowStreakStrength = 0.85f;
 
-                    ShoreFoamWidth = 0.44f;
-                    ShoreFoamStrength = 0.92f;
-                    SwashWaveSpeed = 1.85f;
-                    SwashFoamIntensity = 0.88f;
+                    ShoreFoamWidth = 0.52f;
+                    ShoreFoamStrength = 1.00f;
+                    SwashWaveSpeed = 1.95f;
+                    SwashFoamIntensity = 0.95f;
                     ObstacleWakeStrength = 1.12f;
-                    ShoreFoamColor = new Color(0.91f, 0.95f, 0.98f, 0.88f);
+                    ShoreFoamColor = new Color(0.96f, 0.98f, 1.00f, 0.95f);
                     WetBandWidth = 0.45f;
                     WetBandDarken = 0.18f;
                     break;
@@ -322,10 +322,12 @@ namespace BinGames.TerrainVisual.GenV6
             SetFloat(mat, "_GerstnerSteepness", GerstnerSteepness);
             SetFloat(mat, "_GerstnerWavelength", GerstnerWavelength);
             SetFloat(mat, "_GerstnerSpeed", gerstnerSpeedEff);
-            SetVector(mat, "_WaveA", new Vector4(0.86f, 0.51f, 1.0f, 1.0f));
-            SetVector(mat, "_WaveB", new Vector4(0.35f, -0.94f, 0.78f, 0.67f));
-            SetVector(mat, "_WaveC", new Vector4(-0.64f, 0.77f, 0.58f, 0.43f));
-            SetVector(mat, "_WaveD", new Vector4(0.95f, -0.31f, 0.42f, 0.29f));
+            SetVector(mat, "_WaveA", new Vector4(0.84f, 0.54f, 1.00f, 1.00f));
+            SetVector(mat, "_WaveB", new Vector4(0.29f, -0.96f, 0.72f, 0.713f));
+            SetVector(mat, "_WaveC", new Vector4(-0.73f, 0.68f, 0.56f, 0.447f));
+            SetVector(mat, "_WaveD", new Vector4(0.97f, -0.24f, 0.44f, 0.289f));
+            SetVector(mat, "_WaveE", new Vector4(-0.41f, -0.91f, 0.34f, 0.193f));
+            SetVector(mat, "_WaveF", new Vector4(-0.92f, -0.39f, 0.26f, 0.137f));
 
             SetFloat(mat, "_UseWaveNormalMap", EnableWaveNormalMap ? 1f : 0f);
             SetFloat(mat, "_WaveNormalTilingA", WaveNormalTilingA);

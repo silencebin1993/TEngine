@@ -16,6 +16,8 @@ namespace BinGames.TerrainVisual.GenV6
     {
         private static readonly int PropPropInstances = Shader.PropertyToID("_TerrainPropInstances");
         private static readonly int PropViewOriginOffset = Shader.PropertyToID("_TerrainViewOriginOffset");
+        private static readonly int PropCloudNoiseTex = Shader.PropertyToID("_TerrainCloudNoiseTex");
+        private static readonly int PropCloudNoiseReady = Shader.PropertyToID("_TerrainCloudNoiseReady");
         private const string IndirectKeyword = "_TERRAIN_INDIRECT_BUFFER";
 
         public const string GroundShaderName = "BinGames/Terrain/PlanetGroundV6";
@@ -107,6 +109,7 @@ namespace BinGames.TerrainVisual.GenV6
         private Material _ownedWaterMat;
         private Material _activeGroundMat;
         private Material _activeWaterMat;
+        private Texture2D _cloudNoiseTex;
         private ITerrainVisualTheme _theme;
         private string _planetId = "earth";
         private bool _whiteTideRevealed;
@@ -165,7 +168,124 @@ namespace BinGames.TerrainVisual.GenV6
                 _buckets[i] = new IndirectMeshBucket();
             }
             Shader.SetGlobalVector(PropViewOriginOffset, Vector4.zero);
+            EnsureSharedCloudNoiseTexture();
             EnsureSharedMaterials();
+        }
+
+        private void EnsureSharedCloudNoiseTexture()
+        {
+            if (_cloudNoiseTex != null) return;
+            const int size = 256;
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false, true)
+            {
+                name = "TerrainV6_SharedCloudNoise",
+                wrapMode = TextureWrapMode.Repeat,
+                filterMode = FilterMode.Bilinear,
+                anisoLevel = 0,
+                hideFlags = HideFlags.DontSave,
+            };
+
+            int total = size * size;
+            var rawR = new float[total];
+            var rawG = new float[total];
+            var rawB = new float[total];
+            float minR = float.MaxValue, maxR = float.MinValue;
+            float minG = float.MaxValue, maxG = float.MinValue;
+            float minB = float.MaxValue, maxB = float.MinValue;
+
+            for (int y = 0; y < size; y++)
+            {
+                float v = y / (float)size;
+                int row = y * size;
+                for (int x = 0; x < size; x++)
+                {
+                    float u = x / (float)size;
+                    int idx = row + x;
+
+                    // R: 4 八度域扭曲不规则絮状积云主体
+                    float wx = SamplePeriodicFbm(u, v, 4, 2, 11) - 0.5f;
+                    float wy = SamplePeriodicFbm(u, v, 4, 2, 23) - 0.5f;
+                    float rVal = SamplePeriodicFbm(u + wx * 0.26f, v + wy * 0.22f, 4, 4, 37);
+
+                    // G: 3 八度正交域扭曲撕裂边缘细节
+                    float gx = SamplePeriodicFbm(u, v, 4, 2, 71) - 0.5f;
+                    float gy = SamplePeriodicFbm(u, v, 4, 2, 97) - 0.5f;
+                    float gVal = SamplePeriodicFbm(u + gx * 0.24f, v - gy * 0.16f, 8, 3, 113);
+
+                    // B: 2 八度大尺度稀疏晴空包络
+                    float bVal = SamplePeriodicFbm(u + wy * 0.18f, v - wx * 0.14f, 2, 2, 151);
+
+                    rawR[idx] = rVal;
+                    rawG[idx] = gVal;
+                    rawB[idx] = bVal;
+                    if (rVal < minR) minR = rVal; if (rVal > maxR) maxR = rVal;
+                    if (gVal < minG) minG = gVal; if (gVal > maxG) maxG = gVal;
+                    if (bVal < minB) minB = bVal; if (bVal > maxB) maxB = bVal;
+                }
+            }
+
+            float invR = 1f / Mathf.Max(maxR - minR, 1e-5f);
+            float invG = 1f / Mathf.Max(maxG - minG, 1e-5f);
+            float invB = 1f / Mathf.Max(maxB - minB, 1e-5f);
+            var px = new Color32[total];
+            for (int i = 0; i < total; i++)
+            {
+                byte r = (byte)Mathf.Clamp(Mathf.RoundToInt((rawR[i] - minR) * invR * 255f), 0, 255);
+                byte g = (byte)Mathf.Clamp(Mathf.RoundToInt((rawG[i] - minG) * invG * 255f), 0, 255);
+                byte b = (byte)Mathf.Clamp(Mathf.RoundToInt((rawB[i] - minB) * invB * 255f), 0, 255);
+                px[i] = new Color32(r, g, b, 255);
+            }
+            tex.SetPixels32(px);
+            tex.Apply(false, true);
+            _cloudNoiseTex = tex;
+            Shader.SetGlobalTexture(PropCloudNoiseTex, _cloudNoiseTex);
+            Shader.SetGlobalFloat(PropCloudNoiseReady, 1.0f);
+        }
+
+        private static float SamplePeriodicFbm(float u, float v, int basePeriod, int octaves, int seed)
+        {
+            float amp = 0.5f;
+            int freq = basePeriod;
+            float sum = 0f;
+            float weightSum = 0f;
+            for (int i = 0; i < octaves; i++)
+            {
+                sum += SamplePeriodicValueNoise(u * freq, v * freq, freq, seed + i * 31) * amp;
+                weightSum += amp;
+                amp *= 0.5f;
+                freq *= 2;
+            }
+            return sum / weightSum;
+        }
+
+        private static float SamplePeriodicValueNoise(float x, float y, int period, int seed)
+        {
+            int ix = Mathf.FloorToInt(x);
+            int iy = Mathf.FloorToInt(y);
+            float fx = x - ix;
+            float fy = y - iy;
+            float ux = fx * fx * (3f - 2f * fx);
+            float uy = fy * fy * (3f - 2f * fy);
+            int x0 = ((ix % period) + period) % period;
+            int y0 = ((iy % period) + period) % period;
+            int x1 = (x0 + 1) % period;
+            int y1 = (y0 + 1) % period;
+            float a = PeriodicIntHash(x0, y0, seed);
+            float b = PeriodicIntHash(x1, y0, seed);
+            float c = PeriodicIntHash(x0, y1, seed);
+            float d = PeriodicIntHash(x1, y1, seed);
+            return Mathf.Lerp(Mathf.Lerp(a, b, ux), Mathf.Lerp(c, d, ux), uy);
+        }
+
+        private static float PeriodicIntHash(int x, int y, int seed)
+        {
+            unchecked
+            {
+                uint h = (uint)(x * 374761393 + y * 668265263 + seed * 1442695041);
+                h = (h ^ (h >> 13)) * 1274126177u;
+                h = h ^ (h >> 16);
+                return (h & 0x00FFFFFFu) * (1f / 16777215f);
+            }
         }
 
         public void ApplyVisualTheme(string planetId, ITerrainVisualTheme theme, bool whiteTideRevealed)
@@ -400,6 +520,90 @@ namespace BinGames.TerrainVisual.GenV6
             b.IndirectArgsBuffer.SetData(b.IndirectArgs);
         }
 
+        /// <summary>确保指定间接桶已扩容至 requiredCapacity（增量拷贝前调用，避免扩容丢旧槽位）。</summary>
+        public bool EnsureBucketCapacity(int bucketIndex, int requiredCapacity, Mesh mesh, Material material, Bounds bounds, ShadowCastingMode shadowMode, bool receiveShadows, out int currentCapacity)
+        {
+            currentCapacity = 0;
+            if (_disposed || bucketIndex < 0 || bucketIndex >= MaxIndirectBuckets || mesh == null || material == null) return false;
+            IndirectMeshBucket b = _buckets[bucketIndex];
+            bool reallocated = b.InstanceBuffer == null || b.InstanceCapacity < Mathf.Min(requiredCapacity, MaxIndirectInstances);
+            if (!material.IsKeywordEnabled(IndirectKeyword))
+            {
+                material.EnableKeyword(IndirectKeyword);
+            }
+            b.Mesh = mesh;
+            b.Material = material;
+            b.Bounds = bounds;
+            b.ShadowMode = shadowMode;
+            b.ReceiveShadows = receiveShadows;
+            b.EnsureBuffers(requiredCapacity);
+            currentCapacity = b.InstanceCapacity;
+            return reallocated;
+        }
+
+        /// <summary>向指定池化间接桶增量写入一段 32B 实例子区间（消除单块变动重传整块 1MB 缓冲尖刺）。</summary>
+        public void UploadBucketSubRange(
+            int bucketIndex,
+            byte[] srcBuffer,
+            int srcByteOffset,
+            int dstByteOffset,
+            int byteCount,
+            int highWaterInstanceCount,
+            Mesh mesh,
+            Material material,
+            Bounds bounds,
+            ShadowCastingMode shadowMode,
+            bool receiveShadows,
+            bool updateArgs = true)
+        {
+            if (_disposed || bucketIndex < 0 || bucketIndex >= MaxIndirectBuckets || mesh == null || material == null) return;
+            IndirectMeshBucket b = _buckets[bucketIndex];
+            b.Mesh = mesh;
+            b.Material = material;
+            b.Bounds = bounds;
+            b.ShadowMode = shadowMode;
+            b.ReceiveShadows = receiveShadows;
+
+            if (byteCount > 0 && srcBuffer != null && b.InstanceBuffer != null)
+            {
+                b.InstanceBuffer.SetData(srcBuffer, srcByteOffset, dstByteOffset, byteCount);
+            }
+
+            if (updateArgs)
+            {
+                int clamped = Mathf.Clamp(highWaterInstanceCount, 0, b.InstanceCapacity);
+                b.ActiveCount = clamped;
+                if (clamped > 0 && b.IndirectArgsBuffer != null)
+                {
+                    b.IndirectArgs[0] = mesh.GetIndexCount(0);
+                    b.IndirectArgs[1] = (uint)clamped;
+                    b.IndirectArgs[2] = mesh.GetIndexStart(0);
+                    b.IndirectArgs[3] = mesh.GetBaseVertex(0);
+                    b.IndirectArgs[4] = 0u;
+                    b.IndirectArgsBuffer.SetData(b.IndirectArgs);
+                }
+            }
+        }
+
+        public void SetBucketActiveInstanceCount(int bucketIndex, int highWaterInstanceCount, bool forceUploadArgs = false)
+        {
+            if (_disposed || bucketIndex < 0 || bucketIndex >= MaxIndirectBuckets) return;
+            IndirectMeshBucket b = _buckets[bucketIndex];
+            if (b.Mesh == null || b.IndirectArgsBuffer == null) return;
+            int clamped = Mathf.Clamp(highWaterInstanceCount, 0, b.InstanceCapacity);
+            if (!forceUploadArgs && b.ActiveCount == clamped) return;
+            b.ActiveCount = clamped;
+            if (clamped > 0)
+            {
+                b.IndirectArgs[0] = b.Mesh.GetIndexCount(0);
+                b.IndirectArgs[1] = (uint)clamped;
+                b.IndirectArgs[2] = b.Mesh.GetIndexStart(0);
+                b.IndirectArgs[3] = b.Mesh.GetBaseVertex(0);
+                b.IndirectArgs[4] = 0u;
+                b.IndirectArgsBuffer.SetData(b.IndirectArgs);
+            }
+        }
+
         public void ClearBucket(int bucketIndex)
         {
             if (bucketIndex < 0 || bucketIndex >= MaxIndirectBuckets) return;
@@ -570,6 +774,13 @@ namespace BinGames.TerrainVisual.GenV6
             DestroyObj(_ownedWaterMat);
             _ownedGroundMat = null;
             _ownedWaterMat = null;
+            if (_cloudNoiseTex != null)
+            {
+                Shader.SetGlobalFloat(PropCloudNoiseReady, 0.0f);
+                Shader.SetGlobalTexture(PropCloudNoiseTex, null);
+                DestroyObj(_cloudNoiseTex);
+                _cloudNoiseTex = null;
+            }
 
             _controlPool.Dispose();
             _paletteBinder.Dispose();

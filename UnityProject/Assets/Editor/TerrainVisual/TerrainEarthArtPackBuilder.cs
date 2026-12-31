@@ -113,6 +113,18 @@ namespace BinGames.Editor.TerrainVisual
             EarthRoot + "/Props/env_earth_prop_wildflower_herb.fbx",
         };
 
+        private static readonly string[] MountainCragFbxRelativePaths =
+        {
+            EarthRoot + "/Props/env_earth_crag_peak_a.fbx",
+            EarthRoot + "/Props/env_earth_crag_peak_b.fbx",
+            EarthRoot + "/Props/env_earth_crag_ridge_spur.fbx",
+            EarthRoot + "/Props/env_earth_crag_stepped_terrace.fbx",
+            EarthRoot + "/Props/env_earth_crag_tilted_slab.fbx",
+            EarthRoot + "/Props/env_earth_crag_twin_spire.fbx",
+            EarthRoot + "/Props/env_earth_crag_eroded_pillar.fbx",
+            EarthRoot + "/Props/env_earth_crag_fractured_buttress.fbx",
+        };
+
         private static readonly string[] LinearFiles =
         {
             "env_earth_prop_road_barrier.fbx",
@@ -145,6 +157,52 @@ namespace BinGames.Editor.TerrainVisual
             bool ok = Build(out string summary);
             Debug.Log(summary);
             if (!ok) EditorApplication.Exit(1);
+        }
+
+        private static readonly string[] BiomeKitFbxFiles =
+        {
+            "env_earth_basalt_hex_cluster.fbx",
+            "env_earth_quartz_crystal_cluster.fbx",
+            "env_earth_ice_cliff_wall.fbx",
+            "env_earth_icicle_cascade.fbx",
+            "env_earth_tilted_comm_tower.fbx",
+            "env_earth_desert_megapipe_span.fbx",
+            "env_earth_desert_silo_base.fbx",
+            "env_earth_shale_outcrop.fbx",
+            "env_earth_sulfur_vent_cone.fbx",
+        };
+
+        /// <summary>批量导入并锁定 9 套专属生态低模 FBX 的 ModelImporter（无动画/无骨骼/无碰撞/生成 .meta）。</summary>
+        public static void EnsureBiomeKitFbxsBatch()
+        {
+            EnsureBiomeKitFbxsImported(out string summary);
+            Debug.Log(summary);
+        }
+
+        public static bool EnsureBiomeKitFbxsImported(out string summary)
+        {
+            int count = 0;
+            for (int i = 0; i < BiomeKitFbxFiles.Length; i++)
+            {
+                string path = EarthRoot + "/Biomes/" + BiomeKitFbxFiles[i];
+                if (!File.Exists(path)) continue;
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+                var imp = AssetImporter.GetAtPath(path) as ModelImporter;
+                if (imp != null)
+                {
+                    imp.isReadable = false;
+                    imp.importAnimation = false;
+                    imp.animationType = ModelImporterAnimationType.None;
+                    imp.addCollider = false;
+                    imp.generateSecondaryUV = false;
+                    imp.materialImportMode = ModelImporterMaterialImportMode.None;
+                    imp.SaveAndReimport();
+                }
+                count++;
+            }
+            AssetDatabase.SaveAssets();
+            summary = $"[TerrainEarthArtPackBuilder.EnsureBiomeKitFbxsImported] OK | imported={count}/{BiomeKitFbxFiles.Length}";
+            return count == BiomeKitFbxFiles.Length;
         }
 
         /// <summary>
@@ -278,6 +336,88 @@ namespace BinGames.Editor.TerrainVisual
             summary = $"[TerrainEarthArtPackBuilder.SyncCompositionStoryAssetsOnly] {(bound == 4 && storyMat != null ? "PASS" : "WARN")} | " +
                       $"storyBound={bound}/4 | storyMat={(storyMat != null ? storyMat.name : "NULL")} | profileUpdated={profileUpdated}";
             return bound == 4 && storyMat != null;
+        }
+
+        /// <summary>
+        /// 山体岩群专项轻量同步：仅导入并配置 8 套山体岩块 FBX（3 旧 + 5 新增多态地质岩块）的 ModelImporter，
+        /// 并更新 planet_earth_eco_pack.asset 的 8 个 Crag 槽位（绝不触碰地表、水体或草地资产）。
+        /// </summary>
+        public static string SyncMountainCragAssetsOnly()
+        {
+            SyncMountainCragAssetsOnly(out string summary);
+            Debug.Log(summary);
+            return summary;
+        }
+
+        public static bool SyncMountainCragAssetsOnly(out string summary)
+        {
+            int importedCount = 0;
+            int updatedImporters = 0;
+            var missing = new List<string>();
+
+            for (int i = 0; i < MountainCragFbxRelativePaths.Length; i++)
+            {
+                string assetPath = MountainCragFbxRelativePaths[i];
+                if (!File.Exists(assetPath))
+                {
+                    missing.Add(assetPath);
+                    continue;
+                }
+                AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceSynchronousImport);
+                importedCount++;
+                var mi = AssetImporter.GetAtPath(assetPath) as ModelImporter;
+                if (mi != null)
+                {
+                    bool dirty = false;
+                    if (mi.addCollider) { mi.addCollider = false; dirty = true; }
+                    if (mi.importAnimation) { mi.importAnimation = false; dirty = true; }
+                    if (mi.importNormals != ModelImporterNormals.Import) { mi.importNormals = ModelImporterNormals.Import; dirty = true; }
+                    if (mi.generateSecondaryUV) { mi.generateSecondaryUV = false; dirty = true; }
+                    if (mi.materialImportMode != ModelImporterMaterialImportMode.None)
+                    {
+                        mi.materialImportMode = ModelImporterMaterialImportMode.None;
+                        dirty = true;
+                    }
+                    if (dirty)
+                    {
+                        mi.SaveAndReimport();
+                        updatedImporters++;
+                    }
+                }
+            }
+
+            var ecoPack = AssetDatabase.LoadAssetAtPath<PlanetEcoPackV6>(PlanetEcoPackV6.DefaultAssetPath);
+            if (ecoPack == null)
+            {
+                summary = $"[TerrainEarthArtPackBuilder.SyncMountainCragAssetsOnly] FAIL | 未找到 {PlanetEcoPackV6.DefaultAssetPath}";
+                return false;
+            }
+
+            ecoPack.CragPeakA = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_crag_peak_a.fbx" });
+            ecoPack.CragPeakB = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_crag_peak_b.fbx" });
+            ecoPack.CragRidgeSpur = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_crag_ridge_spur.fbx" });
+            ecoPack.CragSteppedTerrace = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_crag_stepped_terrace.fbx" });
+            ecoPack.CragTiltedSlab = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_crag_tilted_slab.fbx" });
+            ecoPack.CragTwinSpire = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_crag_twin_spire.fbx" });
+            ecoPack.CragErodedPillar = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_crag_eroded_pillar.fbx" });
+            ecoPack.CragFracturedButtress = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_crag_fractured_buttress.fbx" });
+
+            EditorUtility.SetDirty(ecoPack);
+            AssetDatabase.SaveAssetIfDirty(ecoPack);
+
+            int bound = (ecoPack.CragPeakA != null ? 1 : 0)
+                        + (ecoPack.CragPeakB != null ? 1 : 0)
+                        + (ecoPack.CragRidgeSpur != null ? 1 : 0)
+                        + (ecoPack.CragSteppedTerrace != null ? 1 : 0)
+                        + (ecoPack.CragTiltedSlab != null ? 1 : 0)
+                        + (ecoPack.CragTwinSpire != null ? 1 : 0)
+                        + (ecoPack.CragErodedPillar != null ? 1 : 0)
+                        + (ecoPack.CragFracturedButtress != null ? 1 : 0);
+
+            summary = $"[TerrainEarthArtPackBuilder.SyncMountainCragAssetsOnly] {(missing.Count == 0 && bound == 8 ? "PASS" : "WARN")} | " +
+                      $"imported={importedCount}/8 | importersUpdated={updatedImporters} | bound={bound}/8" +
+                      (missing.Count > 0 ? " | missing=" + string.Join(", ", missing) : string.Empty);
+            return missing.Count == 0 && bound == 8;
         }
 
         private static bool IsGrassFbxPath(string path)
@@ -871,10 +1011,15 @@ namespace BinGames.Editor.TerrainVisual
             ecoPack.AquaticTallReed = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_aquatic_tall_reed.fbx" });
             ecoPack.AquaticCattail = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_aquatic_cattail.fbx" });
             ecoPack.AmbientTumbleweed = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_prop_ambient_tumbleweed.fbx" });
-            // 高面数硬朗棱角岩雪山峰套件（直接嵌入活跃场景山地高脊）
+            // 高面数硬朗棱角岩雪山峰与多态复合地质山体套件（3 旧 + 5 新增）
             ecoPack.CragPeakA = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_crag_peak_a.fbx" });
             ecoPack.CragPeakB = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_crag_peak_b.fbx" });
             ecoPack.CragRidgeSpur = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_crag_ridge_spur.fbx" });
+            ecoPack.CragSteppedTerrace = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_crag_stepped_terrace.fbx" });
+            ecoPack.CragTiltedSlab = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_crag_tilted_slab.fbx" });
+            ecoPack.CragTwinSpire = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_crag_twin_spire.fbx" });
+            ecoPack.CragErodedPillar = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_crag_eroded_pillar.fbx" });
+            ecoPack.CragFracturedButtress = LoadFirstMeshOptional(new[] { EarthRoot + "/Props/env_earth_crag_fractured_buttress.fbx" });
 
             // 倒木/枯立木/残桩随树图集自动对齐（独立 env_earth_trees_atlas 或回退 env_earth_foliage_atlas Q2 树皮 UV + PlanetFoliageV6 variant==4 刚体青苔）
             ecoPack.DeadwoodMaterial = ecoPack.SharedTreeMaterial;
@@ -932,8 +1077,10 @@ namespace BinGames.Editor.TerrainVisual
                              (ecoPack.RiparianSedgeMesh != null ? 1 : 0) + (ecoPack.WildflowerHerbMesh != null ? 1 : 0);
             int ecoRocksOk = (ecoPack.ScreeClusterAMesh != null ? 1 : 0) + (ecoPack.ScreeClusterBMesh != null ? 1 : 0) +
                              (ecoPack.CobbleClusterCoarseMesh != null ? 1 : 0) + (ecoPack.CobbleClusterFineMesh != null ? 1 : 0);
-            int ecoCragsOk = (ecoPack.CragPeakA != null ? 1 : 0) + (ecoPack.CragPeakB != null ? 1 : 0) + (ecoPack.CragRidgeSpur != null ? 1 : 0);
-            summary = $"[TerrainEarthArtPackBuilder] PASS | slices={builtA}/{builtN} | detail={builtDA}/{builtDN} | macro={(hasMacroGeo ? "OK" : "MISSING")} | cliffs={CountNonNull(cliffMeshes)}/7 | ruins={CountNonNull(ruinMeshes)}/4 | props={CountNonNull(propMeshes)}/8 | grass={CountNonNull(grassMeshes)}/2 | linear={CountNonNull(linearMeshes)}/4 | hero={heroOkCount}/8 | ecoPack(trees={ecoTreesOk}/4,diverse={ecoDiverseOk}/4,flora={ecoExtraFloraOk}/8,crags={ecoCragsOk}/3,cutbank={ecoCutbanksOk}/4,grass={ecoGrassOk}/4,rocks={ecoRocksOk}/4,cutTrim={(cutAlb != null ? "OK" : "FALLBACK")}) | artPack={ArtPackPath}" +
+            int ecoCragsOk = (ecoPack.CragPeakA != null ? 1 : 0) + (ecoPack.CragPeakB != null ? 1 : 0) + (ecoPack.CragRidgeSpur != null ? 1 : 0) +
+                             (ecoPack.CragSteppedTerrace != null ? 1 : 0) + (ecoPack.CragTiltedSlab != null ? 1 : 0) +
+                             (ecoPack.CragTwinSpire != null ? 1 : 0) + (ecoPack.CragErodedPillar != null ? 1 : 0) + (ecoPack.CragFracturedButtress != null ? 1 : 0);
+            summary = $"[TerrainEarthArtPackBuilder] PASS | slices={builtA}/{builtN} | detail={builtDA}/{builtDN} | macro={(hasMacroGeo ? "OK" : "MISSING")} | cliffs={CountNonNull(cliffMeshes)}/7 | ruins={CountNonNull(ruinMeshes)}/4 | props={CountNonNull(propMeshes)}/8 | grass={CountNonNull(grassMeshes)}/2 | linear={CountNonNull(linearMeshes)}/4 | hero={heroOkCount}/8 | ecoPack(trees={ecoTreesOk}/4,diverse={ecoDiverseOk}/4,flora={ecoExtraFloraOk}/8,crags={ecoCragsOk}/8,cutbank={ecoCutbanksOk}/4,grass={ecoGrassOk}/4,rocks={ecoRocksOk}/4,cutTrim={(cutAlb != null ? "OK" : "FALLBACK")}) | artPack={ArtPackPath}" +
                       (log.Count > 0 ? "\nWarnings:\n - " + string.Join("\n - ", log) : string.Empty);
             return true;
         }
