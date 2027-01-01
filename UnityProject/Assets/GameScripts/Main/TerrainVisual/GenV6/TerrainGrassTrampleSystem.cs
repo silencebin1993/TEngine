@@ -39,8 +39,27 @@ namespace BinGames.TerrainVisual.GenV6
         private static int _pendingCount;
 
         public static bool GlobalEnabled = true;
+        private static TerrainSuspendReason _externalSuspendMask;
+        public static TerrainSuspendReason ExternalSuspendedMask => _externalSuspendMask;
+
+        /// <summary>按原因独立设置/清除外部挂起位（多源合成，互不踩踏）。</summary>
+        public static void SetExternalSuspended(TerrainSuspendReason reason, bool suspended)
+        {
+            if (suspended) _externalSuspendMask |= reason;
+            else _externalSuspendMask &= ~reason;
+        }
+
+        public static void ClearAllExternalSuspends()
+        {
+            _externalSuspendMask = TerrainSuspendReason.None;
+        }
+
         /// <summary>外部高空/穿云/战略地图挂起开关（true 时跳过 LateUpdate Blit，零 GPU 开销）。</summary>
-        public static bool ExternalSuspended { get; set; }
+        public static bool ExternalSuspended
+        {
+            get => _externalSuspendMask != TerrainSuspendReason.None;
+            set => SetExternalSuspended(TerrainSuspendReason.LegacyExternal, value);
+        }
 
         public float AreaSize { get; set; } = DefaultAreaSize;
         public float RecoverySeconds { get; set; } = DefaultRecoverySeconds;

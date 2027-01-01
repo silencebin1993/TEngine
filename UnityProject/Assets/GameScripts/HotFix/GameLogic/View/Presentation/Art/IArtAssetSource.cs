@@ -29,6 +29,7 @@ namespace GameLogic.View.Presentation.Art
         private readonly Dictionary<string, int> _refCounts = new Dictionary<string, int>(StringComparer.Ordinal);
         private readonly Dictionary<string, UnityEngine.Object> _cachedAssets = new Dictionary<string, UnityEngine.Object>(StringComparer.Ordinal);
         private readonly Dictionary<int, string> _instanceToLocation = new Dictionary<int, string>();
+        private readonly HashSet<string> _loggedFailures = new HashSet<string>(StringComparer.Ordinal);
         private int _activeHandleCount;
 #if UNITY_EDITOR
         private EditorArtAssetSource _editorFallback;
@@ -90,8 +91,12 @@ namespace GameLogic.View.Presentation.Art
                     loaded = await resource.LoadAssetAsync<T>(location);
                 }
             }
-            catch (Exception)
+            catch (Exception ex)
             {
+                if (_loggedFailures.Add(location))
+                {
+                    Debug.LogError($"[YooArtAssetSource] 资源加载异常 location='{location}' type={typeof(T).Name}: {ex.Message}");
+                }
                 loaded = null;
             }
 
@@ -125,8 +130,14 @@ namespace GameLogic.View.Presentation.Art
 
             if (loaded == null)
             {
+                if (_loggedFailures.Add(location))
+                {
+                    Debug.LogWarning($"[YooArtAssetSource] 资源未找到或返回空 location='{location}' type={typeof(T).Name} resourceNull={resource == null} isPlaying={Application.isPlaying}");
+                }
                 return null;
             }
+
+            _loggedFailures.Remove(location);
 
             // 并发加载同地址：若先到者已入缓存，立即退回重复引用并复用缓存对象。
             if (_cachedAssets.TryGetValue(location, out UnityEngine.Object raced) && raced is T racedTyped && raced != null)

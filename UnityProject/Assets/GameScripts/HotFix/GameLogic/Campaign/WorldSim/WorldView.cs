@@ -5,9 +5,11 @@ using GameLogic.Campaign.Grid;
 using GameLogic.Campaign.Regions;
 using GameLogic.Core;
 using GameLogic.Localization;
+using GameLogic.Settings;
 using GameLogic.View;
 using Unity.Mathematics;
 using UnityEngine;
+using UnityEngine.Rendering.Universal;
 
 namespace GameLogic.Campaign.WorldSim
 {
@@ -73,8 +75,19 @@ namespace GameLogic.Campaign.WorldSim
         /// <summary>全灭后镜头的处理（自检用）：最近一次因地点卸载而自动回到家园的次数。</summary>
         public static int FallbackToHomeCount { get; private set; }
 
-        /// <summary>星球镜头焦点所在的格（活跃区块、流式加载、地貌窗口都跟它走）。</summary>
-        public static GridCell PlanetFocusCell => CameraFocusCell(_camera);
+        /// <summary>星球镜头焦点所在的格（活跃区块、流式加载、地貌窗口都跟它走）。真球模式下直接读逻辑 2D 焦点，避免倾斜射线与 y=0 平面求交失真。</summary>
+        public static GridCell PlanetFocusCell
+        {
+            get
+            {
+                if (DirectorInstance.IsBound && DirectorInstance.IsUsingPlanetCameraRig && WorldPlanetView.IsRealSphereActive)
+                {
+                    float2 f = DirectorInstance.ActiveLogicalFocus;
+                    return GridCell.FromWorld(new Vector2(f.x, f.y));
+                }
+                return CameraFocusCell(_camera);
+            }
+        }
 
         /// <summary>相机中心射线在地面上的焦点，适用于倾斜的正交与透视镜头。</summary>
         public static GridCell CameraFocusCell(Camera camera)
@@ -128,37 +141,85 @@ namespace GameLogic.Campaign.WorldSim
             {
                 Memory[_observedId] = new CameraMemory { Focus = DirectorInstance.StrategyFocus, Ortho = DirectorInstance.StrategyOrthographicSize };
                 prev.SetObserved(false); // 释放接入、收起本地点面板与建造模式（在镜头解绑之前做，接入释放还要用镜头）。
+                if (prev.SurfaceKind == WorldSurfaceKind.Planet && next.SurfaceKind != WorldSurfaceKind.Planet)
+                {
+                    WorldPlanetView.OnExitPlanetView();
+                }
             }
             DirectorInstance.Unbind(resetInput: false);
             _observedId = siteId;
 
             WorldCameraProfile profile = next.CameraProfile ?? new WorldCameraProfile();
             Camera cam = EnsureCamera();
+            bool useTrueAlt = profile.UseTrueAltitudeZoom;
             cam.orthographic = false;
-            cam.fieldOfView = 35f;
-            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.fieldOfView = useTrueAlt ? 40f : 35f;
+            cam.clearFlags = useTrueAlt ? CameraClearFlags.Skybox : CameraClearFlags.SolidColor;
             cam.backgroundColor = profile.Background;
-            cam.nearClipPlane = 0.1f;
-            cam.farClipPlane = 200f;
-            // 仅偏离垂直俯视 12°，露出模型侧面，同时保留俯视操作的可读性。
-            cam.transform.rotation = Quaternion.Euler(78f, 0f, 0f);
+            cam.nearClipPlane = useTrueAlt ? 0.5f : 0.1f;
+            cam.farClipPlane = profile.InitialFarClip > 0f ? profile.InitialFarClip : 200f;
+            // 仅偏离垂直俯视 12°，露出模型侧面，同时保留俯视操作的可读性；真高度模式下由 EvaluateTrueAltitudeRig 动态接管俯仰。
+            cam.transform.rotation = Quaternion.Euler(useTrueAlt ? 56f : 78f, 0f, 0f);
+            if (useTrueAlt)
+            {
+                UniversalAdditionalCameraData uacd = cam.GetUniversalAdditionalCameraData();
+                if (uacd != null)
+                {
+                    uacd.renderShadows = true;
+                    uacd.renderPostProcessing = GameSettings.PostProcessEnabled;
+                    uacd.requiresDepthOption = CameraOverrideOption.On;
+                    uacd.requiresColorOption = CameraOverrideOption.On;
+                    uacd.antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
+                    uacd.antialiasingQuality = AntialiasingQuality.Medium;
+                }
+            }
+
             bool remembered = Memory.TryGetValue(siteId, out CameraMemory mem);
-            cam.orthographicSize = remembered ? mem.Ortho : profile.InitialStrategyOrthographicSize;
+            float initialHalfView = remembered
+                ? mem.Ortho
+                : (useTrueAlt && profile.DefaultAltitudeAgl > 0f
+                    ? CameraDirector.EvaluateHalfViewForAltitude(profile.DefaultAltitudeAgl)
+                    : profile.InitialStrategyOrthographicSize);
+            cam.orthographicSize = initialHalfView;
+
+            DirectorInstance.TrueAltitudeZoom = useTrueAlt;
+            DirectorInstance.EnableOrbitalZoom = useTrueAlt && profile.EnableOrbitalZoom;
+            DirectorInstance.MinFarClipPlane = useTrueAlt ? (profile.InitialFarClip > 0f ? profile.InitialFarClip : 1250f) : 0f;
+            DirectorInstance.GroundHeightProvider = useTrueAlt ? (Func<float, float, float>)WorldPlanetView.SampleGroundY : null;
+            bool isPlanetOrbital = useTrueAlt && profile.EnableOrbitalZoom && next.SurfaceKind == WorldSurfaceKind.Planet;
+            DirectorInstance.PlanetCameraRigProvider = isPlanetOrbital
+                ? (CameraDirector.PlanetCameraRigProviderDelegate)WorldPlanetView.TryEvaluateCameraRig
+                : null;
+            DirectorInstance.IsPlanetOrbitActiveProvider = isPlanetOrbital
+                ? (Func<bool>)(() => WorldPlanetView.IsSphereOrbitActive)
+                : null;
+
             DirectorInstance.Bind(cam, profile.DirectAnchor, profile.FollowOffset, profile.ArenaHalfExtent,
                 startInStrategy: true, initialDirectOrthographicSize: profile.InitialDirectOrthographicSize);
             DirectorInstance.EnsureDirectTarget = profile.EnsureDirectTarget;
             ApplyBounds(profile);
             float2 focus = remembered ? mem.Focus : new float2(profile.StartFocus.x, profile.StartFocus.y);
-            DirectorInstance.SetStrategyView(focus, remembered ? mem.Ortho : profile.InitialStrategyOrthographicSize);
+            DirectorInstance.SetStrategyView(focus, initialHalfView);
 
-            next.SetObserved(true);
+            // 先同步星球层可见性，确保 next.SetObserved(true) -> BuildVisuals() 读到准确的 WorldPlanetView.GenV6Active
             WorldPlanetView.SetVisible(next.SurfaceKind == WorldSurfaceKind.Planet);
+            next.SetObserved(true);
             if (hadPrev)
             {
                 ObserveSwitchCount++;
                 GuidanceHooks.Raise(GuidanceHooks.WorldFirstFocusSwitch);
             }
             return true;
+        }
+
+        /// <summary>契约 C：供 GM 工具一键将主相机切换到指定离地高度预设（6m 贴地 / 34m 战术 / 130m 高空 / 320m 穿云 / 680m+ 3D 星球）。</summary>
+        public static bool SetCameraAltitudePresetForGm(float targetAglMeters, float? targetPitchDeg = null)
+        {
+            if (!DirectorInstance.IsBound)
+            {
+                return false;
+            }
+            return DirectorInstance.SetStrategyAltitude(targetAglMeters, targetPitchDeg);
         }
 
         /// <summary>镜头飞到 <paramref name="siteId"/> 的 <paramref name="position"/>（地面 XZ）。换表面时先切表面。</summary>
@@ -679,6 +740,10 @@ namespace GameLogic.Campaign.WorldSim
             {
                 DirectorInstance.Unbind(resetInput: true);
             }
+            DirectorInstance.TrueAltitudeZoom = false;
+            DirectorInstance.EnableOrbitalZoom = false;
+            DirectorInstance.MinFarClipPlane = 0f;
+            DirectorInstance.GroundHeightProvider = null;
             Memory.Clear();
             _observedId = null;
             _lastFocusTargetId = null;

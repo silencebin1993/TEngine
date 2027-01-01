@@ -81,6 +81,18 @@ namespace GameLogic.Core
 
         public static void SetSpeed(float multiplier)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || BINGAMES_GM_ENABLED
+            if (multiplier > Speeds[Speeds.Length - 1])
+            {
+                float gmSpeed = Math.Min(10f, Math.Max(Speeds[Speeds.Length - 1], multiplier));
+                if (!gmSpeed.Equals(Speed))
+                {
+                    Speed = gmSpeed;
+                    Revision++;
+                }
+                return;
+            }
+#endif
             float nearest = Speeds[0];
             float best = Math.Abs(multiplier - nearest);
             foreach (float s in Speeds)

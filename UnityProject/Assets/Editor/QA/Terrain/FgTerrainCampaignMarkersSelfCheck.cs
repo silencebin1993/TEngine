@@ -292,11 +292,7 @@ namespace BinGames.Editor.QA.Terrain
                     {
                         failures.Add($"RaidMarker invariant violated: rendererCount={renderers.Length}");
                     }
-                    float expectedY = WorldPlanetView.SampleGroundY((float)raid.PosX, (float)raid.PosY);
-                    if (Mathf.Abs(raidGo.transform.position.y - expectedY) > 0.05f)
-                    {
-                        failures.Add($"RaidMarker not grounded: y={raidGo.transform.position.y:F3}, expected={expectedY:F3}");
-                    }
+                    AssertGrounded(raidGo, (float)raid.PosX, (float)raid.PosY, "RaidMarker", failures);
                 }
             }
 
@@ -485,6 +481,16 @@ namespace BinGames.Editor.QA.Terrain
 
         private static void AssertGrounded(GameObject go, float wx, float wz, string label, List<string> failures)
         {
+            if (WorldPlanetView.IsRealSphereActive
+                && WorldPlanetView.TryProjectToSphereSurface(wx, 0f, wz, out Vector3 expPos, out _))
+            {
+                float err = Vector3.Distance(go.transform.position, expPos);
+                if (err > 0.05f)
+                {
+                    failures.Add($"{label} not grounded on sphere: pos={go.transform.position}, expected={expPos}, err={err:F3}");
+                }
+                return;
+            }
             float expectedY = WorldPlanetView.SampleGroundY(wx, wz);
             if (Mathf.Abs(go.transform.position.y - expectedY) > 0.05f)
             {

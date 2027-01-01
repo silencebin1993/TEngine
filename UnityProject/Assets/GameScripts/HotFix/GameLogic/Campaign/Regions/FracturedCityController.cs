@@ -64,6 +64,8 @@ namespace GameLogic.Campaign.Regions
         private readonly List<HomeValleyMachineMarker> _machineMarkers = new List<HomeValleyMachineMarker>(5);
         /// <summary>FG0-ARCH-03：本地点的战斗内核（机器、敌人的逐单位逻辑都在里面）。</summary>
         private CombatSite _combat;
+        private Nav.LocalSiteNavAdapter _localNav;
+        private readonly List<(Vector2 Position, float Radius)> _baseObstacles = new List<(Vector2, float)>(64);
         private FracturedCityCombatRules _combatRules;
         private RegionSquadCommandContext _squadCtx;
         /// <summary>敌人表现对象（被观察时才有），按实例 ID。</summary>
@@ -158,11 +160,13 @@ namespace GameLogic.Campaign.Regions
             RegisterAllRegionMachineLoadouts(state);
             state.CurrentRegionId = FracturedCityLayout.RegionId;
 
-            _obstacles = new List<(Vector2 Position, float Radius)>();
+            _baseObstacles.Clear();
             foreach (FracturedCityLayout.Anchor anchor in FracturedCityLayout.AllAnchors())
             {
-                _obstacles.Add((anchor.Position, anchor.ClearanceRadius));
+                if (!IsSolidObstacleAnchor(anchor.Id)) continue;
+                _baseObstacles.Add((anchor.Position, anchor.ClearanceRadius));
             }
+            _obstacles = new List<(Vector2 Position, float Radius)>(_baseObstacles);
             // FG9-ACT1-01：地点外圈是星球上这片领地的真实地形——悬崖 / 水面成为障碍（挡路、挡视线，与 Demo 锚点的净空同一套避障）。
             _siteGen = SiteGenLayout.For(state, FracturedCityLayout.RegionId);
             if (_siteGen != null)
@@ -321,6 +325,7 @@ namespace GameLogic.Campaign.Regions
             // FG0-ARCH-03：表现对象按内核位置插值（一次 Burst 作业）+ 实例化绘制（常数次调用，与单位数无关）。
             GameLogic.View.SeizeViews.FrameUpdate(_combat, _root != null ? _root.transform : null); // FG12-EVT-03：被夺控机器的故障特效与红色信号标记（O(夺控数)）
             _combat?.FrameRender(_camera, GameClock.StepAlpha);
+            ApplyPlanetGroundPostRender();
             SyncWorldVisuals(state);
         }
 
@@ -339,6 +344,7 @@ namespace GameLogic.Campaign.Regions
             }
             SquadCommands.TickSim(dt);
             FracturedCityRegion.TickEnemies(state, dt); // 警戒值衰减（O(1)）。
+            _localNav?.Step(_combat);
             // FG0-ARCH-03：机器移动与编队命令、重炮散热、侦察 / 干扰机 AI、攻击、标记、兴趣点发现——全部在战斗内核的一步里（Burst）；
             // 需要玩法层结算的（敌人阵亡掉落、对机器的伤害、标记记录、发现）作为事件交回，每步有上限。
             _combat?.Step(dt, GameClock.GameSeconds);
@@ -398,6 +404,8 @@ namespace GameLogic.Campaign.Regions
             {
                 return;
             }
+            _localNav?.Dispose();
+            _localNav = null;
 
             CampaignState state = CampaignSession.Current;
             if (state != null)
@@ -667,12 +675,10 @@ namespace GameLogic.Campaign.Regions
             }
 
             Ray ray = BinGames.Sim.ViewOrigin.WorldRay(_camera, screenPointer);
-            var groundPlane = new Plane(Vector3.up, Vector3.zero);
-            if (!groundPlane.Raycast(ray, out float enter))
+            if (!GameLogic.View.Presentation.Art.PlanetGroundSampler.TryWorldRayToPlanetGround(ray, out Vector3 worldPoint))
             {
                 return;
             }
-            Vector3 worldPoint = ray.GetPoint(enter);
 
             Vector3 originV3 = _possessed.Position3;
             Vector2 origin = new Vector2(originV3.x, originV3.z);
@@ -1213,7 +1219,8 @@ namespace GameLogic.Campaign.Regions
                 GameObject go = GameObject.CreatePrimitive(PrimitiveType.Capsule);
                 go.name = "Enemy_" + enemy.EnemyInstanceId;
                 go.transform.SetParent(_root.transform, false);
-                go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(at.x, 1f, at.y));
+                float gy = PlanetGroundSampler.IsActiveForSite(SiteId) ? PlanetGroundSampler.SampleY(at.x, at.y) : 0f;
+                go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(at.x, gy + 1f, at.y));
                 _enemyViews[enemy.EnemyInstanceId] = go;
                 if (_combat != null && _combat.TryGetEnemyUnit(enemy.EnemyInstanceId, out int enemyUnit))
                 {
@@ -1278,7 +1285,8 @@ namespace GameLogic.Campaign.Regions
             GameObject go = GameObject.CreatePrimitive(PrimitiveType.Capsule);
             go.name = "Machine_" + machine.ChassisId + "_" + machine.LogicId;
             go.transform.SetParent(_root.transform, false);
-            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(at.x, 1f, at.y));
+            float gy = PlanetGroundSampler.IsActiveForSite(SiteId) ? PlanetGroundSampler.SampleY(at.x, at.y) : 0f;
+            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(at.x, gy + 1f, at.y));
             Renderer renderer = go.GetComponent<Renderer>();
             Color baseColor = new Color(0.7f, 0.85f, 0.75f); // 与归还谷地机器配色区分（略带绿，"出征中"）。
             renderer.sharedMaterial = ViewMaterials.Standard(baseColor);
@@ -1291,14 +1299,83 @@ namespace GameLogic.Campaign.Regions
             _combat?.BindView(marker.UnitId, go.transform, 1f);
         }
 
+        private static bool IsSolidObstacleAnchor(string id)
+        {
+            return id != FracturedCityLayout.EntryEvacId
+                && id != FracturedCityLayout.Scout1SpawnId
+                && id != FracturedCityLayout.Scout2SpawnId
+                && id != FracturedCityLayout.JammerSpawnId;
+        }
+
         /// <summary>FG0-ARCH-03：进场 / 读档时建立本地点的战斗内核：障碍、兴趣点、机器、敌人、标记。</summary>
         private void OpenCombat(CampaignState state, bool resume)
         {
             _combatRules = new FracturedCityCombatRules { OnScanPulse = TriggerScanPulse, OnEnemyVisualChanged = RefreshEnemyView };
             _combat = CombatSites.Open(SiteId, state, resume, _combatRules, out bool restored);
             _combat.Squad = SquadCommands;
+            _obstacles.Clear();
+            _obstacles.AddRange(_baseObstacles);
+            // 人造障碍（实体锚点、驻军据点、>=0.7m 废墟桩）与自然障碍（悬崖/水域）分层传入，保留 FlagNaturalObstacle 语义
+            var artificialBlockers = new List<float4>(_baseObstacles.Count + 64);
+            for (int i = 0; i < _baseObstacles.Count; i++)
+            {
+                if (_baseObstacles[i].Radius > 0.01f)
+                    artificialBlockers.Add(new float4(_baseObstacles[i].Position.x, _baseObstacles[i].Position.y, _baseObstacles[i].Radius, 0f));
+            }
+            var physicsBlockers = new List<float4>(artificialBlockers);
+            var naturalCircles = new List<float3>(_siteGen != null ? _siteGen.Obstacles.Count : 0);
+            if (_siteGen != null)
+            {
+                for (int i = 0; i < _siteGen.Obstacles.Count; i++)
+                {
+                    Vector3 o = _siteGen.Obstacles[i];
+                    naturalCircles.Add(new float3(o.x, o.y, o.z));
+                    physicsBlockers.Add(new float4(o.x, o.y, o.z, 0f));
+                    _obstacles.Add((new Vector2(o.x, o.y), o.z));
+                }
+                // 3D 驻军据点（r=1.8m）
+                for (int i = 0; i < _siteGen.Garrisons.Count; i++)
+                {
+                    SiteGarrisonPoint g = _siteGen.Garrisons[i];
+                    OutpostRecord outpost = WorldOutpostSystem.Find(state, g.OutpostId);
+                    if (outpost != null && outpost.Destroyed) continue;
+                    artificialBlockers.Add(new float4(g.Local.x, g.Local.y, SiteGenLayout.GarrisonColliderRadius, 0f));
+                    physicsBlockers.Add(new float4(g.Local.x, g.Local.y, SiteGenLayout.GarrisonColliderRadius, 0f));
+                    _obstacles.Add((g.Local, SiteGenLayout.GarrisonColliderRadius));
+                }
+                // >= 0.7m 3D 废墟桩（跳过出口出生点净空）
+                Vector2 evac = FracturedCityLayout.EntryEvac.Position;
+                for (int i = 0; i < _siteGen.Rubble.Count; i++)
+                {
+                    Vector2 rPos = _siteGen.Rubble[i];
+                    if ((rPos - evac).sqrMagnitude < 4.5f * 4.5f) continue;
+                    artificialBlockers.Add(new float4(rPos.x, rPos.y, SiteGenLayout.RubbleColliderRadius, 0f));
+                    physicsBlockers.Add(new float4(rPos.x, rPos.y, SiteGenLayout.RubbleColliderRadius, 0f));
+                    _obstacles.Add((rPos, SiteGenLayout.RubbleColliderRadius));
+                }
+            }
             _combat.SetObstacles(CombatDemoContent.Obstacles(_obstacles));
+            _combat.SetStaticBlockers(physicsBlockers);
             _combat.SetMeltGround(_siteGen?.MeltCircles()); // EMG4-TER-01：可熔地面（派生量，进场 / 读档都重写一次）
+
+            _localNav?.Dispose();
+            int minX = -(int)Math.Ceiling(FracturedCityLayout.CameraBoundsHalfExtentX) - 16;
+            int maxX = (int)Math.Ceiling(FracturedCityLayout.CameraBoundsHalfExtentX) + 16;
+            int minY = -(int)Math.Ceiling(FracturedCityLayout.CameraBoundsHalfExtentZ) - 16;
+            int maxY = (int)Math.Ceiling(FracturedCityLayout.CameraBoundsHalfExtentZ) + 16;
+            if (_siteGen != null)
+            {
+                minX = Math.Min(minX, (int)Math.Floor(_siteGen.Center.x - _siteGen.HalfX) - 8);
+                maxX = Math.Max(maxX, (int)Math.Ceiling(_siteGen.Center.x + _siteGen.HalfX) + 8);
+                minY = Math.Min(minY, (int)Math.Floor(_siteGen.Center.y - _siteGen.HalfY) - 8);
+                maxY = Math.Max(maxY, (int)Math.Ceiling(_siteGen.Center.y + _siteGen.HalfY) + 8);
+            }
+            _localNav = new Nav.LocalSiteNavAdapter(minX, minY, maxX, maxY);
+            _localNav.BakeAndBind(
+                _combat,
+                artificialBlockers,
+                naturalCircles,
+                new[] { new float3(FracturedCityLayout.EntryEvac.Position.x, FracturedCityLayout.EntryEvac.Position.y, 3.0f) });
             RegionRecord region = FracturedCityRegion.Find(state);
             if (!restored)
             {
@@ -1433,6 +1510,67 @@ namespace GameLogic.Campaign.Regions
 
         /// <summary>ER8-CONTENT-01：敌人头顶标记，按 EnemyInstanceId 索引。</summary>
         private readonly Dictionary<string, WorldBadge> _enemyBadges = new Dictionary<string, WorldBadge>();
+        private readonly Dictionary<string, float> _enemyYawDeg = new Dictionary<string, float>();
+        private readonly Dictionary<string, Vector2> _enemyPrevXZ = new Dictionary<string, Vector2>();
+
+        private void ApplyPlanetGroundPostRender()
+        {
+            if (!PlanetGroundSampler.IsActiveForSite(SiteId))
+            {
+                return;
+            }
+            for (int i = 0; i < _machineMarkers.Count; i++)
+            {
+                HomeValleyMachineMarker m = _machineMarkers[i];
+                if (m?.View == null || !m.View.gameObject.activeInHierarchy)
+                {
+                    continue;
+                }
+                Vector3 vp = m.View.transform.position;
+                Vector3 wp = BinGames.Sim.ViewOrigin.ToWorld(vp);
+                if (PlanetGroundSampler.SampleHeightAndNormal(wp.x, wp.z, out float gy, out _))
+                {
+                    vp.y = gy + 1.0f;
+                    m.View.transform.position = vp;
+                }
+                // 契约 F：玩家机器父根严禁写倾斜旋转
+                if (m.View.transform.rotation != Quaternion.identity)
+                {
+                    m.View.transform.rotation = Quaternion.identity;
+                }
+            }
+            float maxTurn = 360f * Mathf.Max(0.001f, Time.deltaTime);
+            foreach (KeyValuePair<string, GameObject> kv in _enemyViews)
+            {
+                GameObject ego = kv.Value;
+                if (ego == null || !ego.activeInHierarchy)
+                {
+                    continue;
+                }
+                Vector3 vp = ego.transform.position;
+                Vector3 wp = BinGames.Sim.ViewOrigin.ToWorld(vp);
+                Vector2 curXZ = new Vector2(wp.x, wp.z);
+                float yawDeg = _enemyYawDeg.TryGetValue(kv.Key, out float prevYaw) ? prevYaw : 0f;
+                if (_enemyPrevXZ.TryGetValue(kv.Key, out Vector2 prevXZ))
+                {
+                    float dx = curXZ.x - prevXZ.x;
+                    float dz = curXZ.y - prevXZ.y;
+                    if (dx * dx + dz * dz > 1e-4f)
+                    {
+                        float targetYaw = Mathf.Atan2(dx, dz) * Mathf.Rad2Deg;
+                        yawDeg = Mathf.MoveTowardsAngle(yawDeg, targetYaw, maxTurn);
+                    }
+                }
+                _enemyPrevXZ[kv.Key] = curXZ;
+                _enemyYawDeg[kv.Key] = yawDeg;
+                if (PlanetGroundSampler.SampleHeightAndNormal(wp.x, wp.z, out float gy, out Vector3 normal))
+                {
+                    vp.y = gy + 1.0f;
+                    ego.transform.position = vp;
+                    ego.transform.rotation = PlanetGroundSampler.AlignYawToNormal(yawDeg, normal, 20f);
+                }
+            }
+        }
 
         private void RefreshColor(string childName, Color color)
         {
@@ -1453,6 +1591,8 @@ namespace GameLogic.Campaign.Regions
             _combat?.ClearViews();
             _enemyViews.Clear();
             _enemyBadges.Clear();
+            _enemyYawDeg.Clear();
+            _enemyPrevXZ.Clear();
             _scanPulseExpireRealtime.Clear();
             if (_squadCtx != null)
             {

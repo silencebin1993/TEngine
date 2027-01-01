@@ -115,12 +115,31 @@ namespace GameLogic.View
                     continue;
                 }
                 Vector3 worldPos = BinGames.Sim.ViewOrigin.ToWorld(h.Root.position);
-                float targetY = PlanetGroundSampler.SampleY(worldPos.x, worldPos.z, true) + ResolveHeadHeight(h);
-                Vector3 viewPos = h.Root.position;
-                if (Mathf.Abs(viewPos.y - targetY) > 1e-4f)
+                float hh = ResolveHeadHeight(h);
+                if (PlanetGroundSampler.IsRealSphereActive
+                    && PlanetGroundSampler.TryProjectToPlanetSurface(worldPos.x, hh, worldPos.z, out Vector3 spherePos, out Quaternion sphereUp))
                 {
-                    viewPos.y = targetY;
-                    h.Root.position = viewPos;
+                    if ((h.Root.position - spherePos).sqrMagnitude > 1e-6f)
+                    {
+                        h.Root.position = spherePos;
+                    }
+                    Vector3 curFwd = h.Root.forward;
+                    Vector3 up = sphereUp * Vector3.up;
+                    Vector3 projFwd = Vector3.ProjectOnPlane(curFwd, up);
+                    if (projFwd.sqrMagnitude > 1e-4f)
+                    {
+                        h.Root.rotation = Quaternion.LookRotation(projFwd.normalized, up);
+                    }
+                }
+                else
+                {
+                    float targetY = PlanetGroundSampler.SampleY(worldPos.x, worldPos.z, true) + hh;
+                    Vector3 viewPos = h.Root.position;
+                    if (Mathf.Abs(viewPos.y - targetY) > 1e-4f)
+                    {
+                        viewPos.y = targetY;
+                        h.Root.position = viewPos;
+                    }
                 }
             }
         }
@@ -162,30 +181,21 @@ namespace GameLogic.View
                 _ring.loop = true;
                 _ring.widthMultiplier = 0.25f;
                 _ring.numCapVertices = 0;
-                _ring.alignment = LineAlignment.TransformZ;
+                _ring.alignment = LineAlignment.View;
                 go.transform.rotation = Quaternion.Euler(90f, 0f, 0f); // 平铺在地面上（与信号覆盖预警圈同一做法）
                 _ring.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 _ring.receiveShadows = false;
                 _ring.sharedMaterial = ViewMaterials.Get("Sprites/Default", new Color(0.47f, 0.86f, 0.94f, 0.85f));
                 _ringRadius = -1f;
-            _ringGenV6Active = false;
+                _ringGenV6Active = false;
             }
-            bool genV6Now = GameLogic.Campaign.WorldSim.WorldPlanetView.GenV6Active;
+            bool genV6Now = PlanetGroundSampler.IsActiveForObserved();
             if (genV6Now != _ringGenV6Active || !Mathf.Approximately(radius, _ringRadius) || (center - _ringCenter).sqrMagnitude > 1e-4f)
             {
                 _ringGenV6Active = genV6Now;
                 _ringCenter = center;
                 _ringRadius = radius;
-                int n = TurretCatalog.RingSegments;
-                _ring.positionCount = n;
-                for (int i = 0; i < n; i++)
-                {
-                    float a = i * Mathf.PI * 2f / n;
-                    float vx = center.x + Mathf.Cos(a) * radius;
-                    float vz = center.y + Mathf.Sin(a) * radius;
-                    float vy = PlanetGroundSampler.SampleY(vx, vz, true) + RingHeight;
-                    _ring.SetPosition(i, BinGames.Sim.ViewOrigin.ToView(new Vector3(vx, vy, vz)));
-                }
+                TerrainLineConform.SetCircle(_ring, center, radius, TurretCatalog.RingSegments, RingHeight);
             }
             _ring.enabled = true;
         }
@@ -264,11 +274,20 @@ namespace GameLogic.View
                             PresentationCombatBridge.UnregisterTurretView(h.Unit);
                         }
                         // 先摆到当前位置 / 朝向（本帧画面同步之前不在原点闪一下），之后每帧由画面同步写入。
-                        float headY = PlanetGroundSampler.SampleY(us.Position.x, us.Position.y, true) + ResolveHeadHeight(h);
-                        h.Root.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(us.Position.x, headY, us.Position.y));
-                        if (us.Facing.sqrMagnitude > 1e-6f)
+                        float hh = ResolveHeadHeight(h);
+                        if (PlanetGroundSampler.TryProjectToPlanetSurface(us.Position.x, hh, us.Position.y, out Vector3 vp, out Quaternion upRot))
                         {
-                            h.Root.rotation = Quaternion.LookRotation(new Vector3(us.Facing.x, 0f, us.Facing.y), Vector3.up);
+                            h.Root.position = vp;
+                            float yawDeg = us.Facing.sqrMagnitude > 1e-6f ? Mathf.Atan2(us.Facing.x, us.Facing.y) * Mathf.Rad2Deg : 0f;
+                            h.Root.rotation = upRot * Quaternion.Euler(0f, yawDeg, 0f);
+                        }
+                        else
+                        {
+                            h.Root.position = vp;
+                            if (us.Facing.sqrMagnitude > 1e-6f)
+                            {
+                                h.Root.rotation = Quaternion.LookRotation(new Vector3(us.Facing.x, 0f, us.Facing.y), Vector3.up);
+                            }
                         }
                         site.BindOrientedView(unit, h.Root, HeadHeight);
                         PresentationCombatBridge.RegisterTurretView(unit, h.Root);
@@ -343,7 +362,8 @@ namespace GameLogic.View
                 DomeRenderer = domeRenderer,
                 BarrelRenderer = barrelRenderer,
             };
-            if (PresentationArt.IsEnabled)
+            // 防永久隐身（与 @audit-models #15 约定一致）：仅当真模实际已激活时才隐藏占位，避免异步加载中断期间隐身
+            if (PresentationArt.HasActiveVisual(go))
             {
                 ApplyPlaceholderVisibility(head, hidePlaceholder: true);
             }
@@ -375,8 +395,9 @@ namespace GameLogic.View
             if (hitbox == null) return;
             if (HeadsByTargetId.TryGetValue(hitbox.GetInstanceID(), out Head h))
             {
-                // pl.art 关闭时恢复旧占位 Dome/Barrel 与 h.Rig；若仍开启（如空武器槽卸旧武器），继续保持隐藏避免叠放占位盒
-                ApplyPlaceholderVisibility(h, hidePlaceholder: PresentationArt.IsEnabled);
+                // 空武器槽保持隐藏（避免叠第二个底座）；有武器槽但真模被卸除/中断时允许占位体可见，待重试完成后由 OnArtDressed 无缝切换
+                bool keepHidden = string.IsNullOrEmpty(h.Primary);
+                ApplyPlaceholderVisibility(h, hidePlaceholder: keepHidden);
             }
         }
 
@@ -432,7 +453,8 @@ namespace GameLogic.View
             {
                 BuildingRecord tb = r != null ? HomeGridService.FindBuilding(state, r.BuildingId) : null;
                 PresentationArt.DressTurret(h.Root.gameObject, r.BuildingId, primary, tb != null && TurretCatalog.SizeOfType(tb.BuildingTypeId) == TurretCatalog.SizeHeavy);
-                ApplyPlaceholderVisibility(h, PresentationArt.IsEnabled || PresentationArt.HasActiveVisual(h.Root.gameObject));
+                bool hidePlaceholder = string.IsNullOrEmpty(primary) || PresentationArt.HasActiveVisual(h.Root.gameObject);
+                ApplyPlaceholderVisibility(h, hidePlaceholder);
             }
             if (h.Mask == mask)
             {

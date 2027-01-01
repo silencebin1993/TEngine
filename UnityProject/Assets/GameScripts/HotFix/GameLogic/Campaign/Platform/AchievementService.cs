@@ -197,7 +197,13 @@ namespace GameLogic.Campaign.Platform
         // ── 判定 ──────────────────────────────────────────────────────────────
 
         /// <summary>沙盒存档里剧情类成就不计入。</summary>
-        public static bool Counts(Achievement a, CampaignState s) => a != null && (!a.Story || SandboxService.StoryAchievementsAllowed(s));
+        public static bool Counts(Achievement a, CampaignState s) =>
+            a != null
+            && (!a.Story || SandboxService.StoryAchievementsAllowed(s))
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || BINGAMES_GM_ENABLED
+            && !GM.GmSessionService.DirtyThisSession
+#endif
+            ;
 
         /// <summary>一条成就在这个战役里的进度（当前值 / 目标）。O(1)，个别规则 O(芯片数 / 机器数 / 图鉴条目)。</summary>
         public static int Progress(Achievement a, CampaignState s, out int target)

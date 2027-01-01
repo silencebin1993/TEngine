@@ -34,12 +34,31 @@ namespace GameLogic.Terrain
         private readonly Mesh _atmoMesh;
         private readonly Material _cloudMat;
         private readonly Material _atmoMat;
+        private Vector3 _viewOriginOffset;
+        private bool _userVisible = true;
         private bool _disposed;
 
         public GameObject CloudShellGo => _cloudGo;
         public GameObject AtmosphereShellGo => _atmoGo;
         public float EffectiveCloudAltitudeM { get; private set; } = 190f;
+        public Vector3 ViewOriginOffset => _viewOriginOffset;
         public bool IsValid => !_disposed && _cloudMat != null && _atmoMat != null;
+
+        /// <summary>同步浮动原点偏移（WorldPlanetView._root 重设 ViewOrigin 后调用）。</summary>
+        public void SetViewOriginOffset(Vector3 viewOriginOffset)
+        {
+            _viewOriginOffset = viewOriginOffset;
+        }
+
+        /// <summary>显式控制云壳与瑞利大气壳整体可见性。</summary>
+        public void SetVisible(bool visible)
+        {
+            _userVisible = visible;
+            if (_rootGo != null && !visible && _rootGo.activeSelf)
+            {
+                _rootGo.SetActive(false);
+            }
+        }
 
         public PlanetRealSphereAtmoCloudRig(Transform parent)
         {
@@ -112,7 +131,7 @@ namespace GameLogic.Terrain
             if (_disposed || _rootGo == null) return;
 
             float vis = Mathf.Clamp01(visibility01);
-            bool active = vis > 0.002f;
+            bool active = _userVisible && vis > 0.002f;
             if (_rootGo.activeSelf != active)
             {
                 _rootGo.SetActive(active);
@@ -146,10 +165,22 @@ namespace GameLogic.Terrain
             float cloudR = safeR + effCloudAlt;
             float atmoOuterR = Mathf.Max(safeR * (1f + atmoThick), cloudR + safeR * 0.052f);
 
-            _rootGo.transform.position = sphereCenterWS;
+            // 若挂于 WorldPlanetView._root 下，写入 localPosition 以严格随 ViewOrigin 平移零漂移
+            if (_rootGo.transform.parent != null)
+            {
+                _rootGo.transform.localPosition = sphereCenterWS - _viewOriginOffset;
+            }
+            else
+            {
+                _rootGo.transform.position = sphereCenterWS;
+            }
             _cloudGo.transform.localScale = Vector3.one * cloudR;
             _atmoGo.transform.localScale = Vector3.one * atmoOuterR;
             Shader.SetGlobalFloat(PropCloudAltM, effCloudAlt);
+
+            // 中空 AGL 150..500m 保持绝对透明清澈不糊屏，升入高空 (>500m) 平滑浮现真实 3D 云壳与瑞利大气
+            float cloudAltGate = SmoothStep01(500f, 920f, camAlt);
+            float atmoAltGate = SmoothStep01(420f, 960f, camAlt);
 
             Vector3 nSunDir = sunDir.sqrMagnitude > 1e-6f ? sunDir.normalized : new Vector3(-0.42f, 0.62f, 0.66f).normalized;
             Vector4 sunVec = new Vector4(nSunDir.x, nSunDir.y, nSunDir.z, 0f);
@@ -160,14 +191,14 @@ namespace GameLogic.Terrain
                 _cloudMat.SetVector(PropSunDir, sunVec);
                 _cloudMat.SetColor(PropSunColor, sunColor);
                 _cloudMat.SetFloat(PropDayFactor, day);
-                _cloudMat.SetFloat(PropCloudOpacity, 0.88f * vis);
+                _cloudMat.SetFloat(PropCloudOpacity, 0.88f * vis * cloudAltGate);
             }
             if (_atmoMat != null)
             {
                 _atmoMat.SetVector(PropSunDir, sunVec);
                 _atmoMat.SetColor(PropSunColor, sunColor);
                 _atmoMat.SetFloat(PropDayFactor, day);
-                _atmoMat.SetFloat(PropAtmoIntensity, atmoInt * vis);
+                _atmoMat.SetFloat(PropAtmoIntensity, atmoInt * vis * atmoAltGate);
                 _atmoMat.SetFloat(PropAtmoPower, atmoPow);
             }
         }

@@ -172,6 +172,11 @@ namespace GameLogic.UI.Kit
             {
                 return;
             }
+            if (Application.isPlaying && !Stage.WorldLoadingPipeline.IsLoading)
+            {
+                OnGoAsync(s, _panelTarget, _panelExit).Forget();
+                return;
+            }
             string reason;
             bool ok = _panelExit ? InteriorSiteService.TryExit(s, _panelTarget, out reason) : InteriorSiteService.TryEnter(s, _panelTarget, out reason);
             if (ok)
@@ -181,6 +186,27 @@ namespace GameLogic.UI.Kit
             }
             Campaign.Feedback.FeedbackCues.Raise(Campaign.Feedback.FeedbackCueId.Denied);
             ShowReason(reason);
+        }
+
+        private async Cysharp.Threading.Tasks.UniTaskVoid OnGoAsync(CampaignState s, string target, bool isExit)
+        {
+            string siteId = isExit ? HomeValleyLayout.RegionId : (WorldGenService.PlanFor(s)?.FindAnchor(target)?.SurfaceId ?? target);
+            string title = Stage.WorldLoadingPipeline.TitleForSite(siteId);
+            string reason = null;
+            bool ok = await Stage.WorldLoadingPipeline.TransitionWithActionAsync(title, () =>
+            {
+                bool entered = isExit ? InteriorSiteService.TryExit(s, target, out reason) : InteriorSiteService.TryEnter(s, target, out reason);
+                if (entered)
+                {
+                    SetPanel(null, false);
+                }
+                return entered;
+            });
+            if (!ok)
+            {
+                Campaign.Feedback.FeedbackCues.Raise(Campaign.Feedback.FeedbackCueId.Denied);
+                ShowReason(reason);
+            }
         }
 
         private void ShowReason(string reason)
@@ -270,7 +296,8 @@ namespace GameLogic.UI.Kit
             {
                 return;
             }
-            bool on = InteriorSiteService.TransitionActive && InWorld();
+            // 新版直角玻璃加载进度屏激活时由其接管过渡表现，不再叠放旧 0.6s 黑字条
+            bool on = InteriorSiteService.TransitionActive && InWorld() && !SceneLoadingScreenUIToolkit.IsShowing;
             if (on)
             {
                 _fadeText.text = InteriorSiteService.TransitionText;

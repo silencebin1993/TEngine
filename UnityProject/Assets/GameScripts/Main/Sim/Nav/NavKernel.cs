@@ -108,6 +108,7 @@ namespace BinGames.Sim.Nav
         private NativeArray<byte> _tmpTerrain;
         private NativeArray<int> _tmpOcc;
         private NativeArray<byte> _tmpOccBlock;
+        private NativeArray<byte> _tmpPropMask;
         private NativeArray<ushort> _tmpCells;
         private NavCounters _counters;
         private readonly System.Diagnostics.Stopwatch _watch = new System.Diagnostics.Stopwatch();
@@ -178,6 +179,7 @@ namespace BinGames.Sim.Nav
             _tmpTerrain = new NativeArray<byte>(n, Allocator.Persistent);
             _tmpOcc = new NativeArray<int>(n, Allocator.Persistent);
             _tmpOccBlock = new NativeArray<byte>(64, Allocator.Persistent);
+            _tmpPropMask = new NativeArray<byte>(n, Allocator.Persistent);
             _tmpCells = new NativeArray<ushort>(n, Allocator.Persistent);
             _bg = NavWork.Create(NavGrid.Create(c.ChunkSize, terrainCell, hasGen, gen, rects, zones, c.CoordLimit, 64));
             _bgReq = new NativeArray<NavRequest>(1, Allocator.Persistent);
@@ -243,6 +245,7 @@ namespace BinGames.Sim.Nav
             _tmpTerrain.Dispose();
             _tmpOcc.Dispose();
             _tmpOccBlock.Dispose();
+            _tmpPropMask.Dispose();
             _tmpCells.Dispose();
             _queue.Clear();
             LiveKernels--;
@@ -256,6 +259,15 @@ namespace BinGames.Sim.Nav
         /// </summary>
         public bool PushChunk(int cx, int cy, byte[] terrain, int[] occupancy, byte[] occupantBlock, int occupantCount, bool asChange)
         {
+            return PushChunk(cx, cy, terrain, occupancy, occupantBlock, occupantCount, asChange, staticPropMask: null);
+        }
+
+        /// <summary>
+        /// 推送一个区块（地形层 + 占用层 + 可选静态自然/人造摆件掩码；<paramref name="occupantBlock"/>[k] = 第 k+1 个占用者挡哪些移动类别）。
+        /// 内容真的变了（或镜像里原来没有）才记为待复制进工作副本；<paramref name="asChange"/> 时同时记为“上次同步后变化的区块”（触发路线失效检查）。
+        /// </summary>
+        public bool PushChunk(int cx, int cy, byte[] terrain, int[] occupancy, byte[] occupantBlock, int occupantCount, bool asChange, byte[] staticPropMask)
+        {
             int n = Config.ChunkSize * Config.ChunkSize;
             if (terrain == null || occupancy == null || terrain.Length < n || occupancy.Length < n)
             {
@@ -263,6 +275,11 @@ namespace BinGames.Sim.Nav
             }
             NativeArray<byte>.Copy(terrain, _tmpTerrain, n);
             NativeArray<int>.Copy(occupancy, _tmpOcc, n);
+            int hasPropMask = (staticPropMask != null && staticPropMask.Length >= n) ? 1 : 0;
+            if (hasPropMask != 0)
+            {
+                NativeArray<byte>.Copy(staticPropMask, _tmpPropMask, n);
+            }
             int oc = math.max(0, occupantCount);
             if (_tmpOccBlock.Length < math.max(1, oc))
             {
@@ -279,6 +296,8 @@ namespace BinGames.Sim.Nav
                 Terrain = _tmpTerrain,
                 Occupancy = _tmpOcc,
                 OccupantBlock = _tmpOccBlock,
+                StaticPropMask = _tmpPropMask,
+                HasStaticPropMask = hasPropMask,
                 OccupantCount = oc,
                 ChunkSize = Config.ChunkSize,
                 ChunkX = cx,
@@ -287,6 +306,14 @@ namespace BinGames.Sim.Nav
                 Out = _tmpCells,
             }.Run();
             long key = NavGridOps.Key(cx, cy);
+            // 静态世界物件圆（残骸/靶/地表据点/遗迹/锚点/冷却塔/噪声塔）：独立于动态 EMG 阻路斑块，绝不互覆
+            if (_staticCircleBlock.TryGetValue(key, out List<int> staticCells))
+            {
+                for (int k = 0; k < staticCells.Count; k++)
+                {
+                    _tmpCells[staticCells[k]] = (ushort)((_tmpCells[staticCells[k]] & ~NavConst.FlagNaturalObstacle) | NavConst.BlockAll);
+                }
+            }
             if (_dynBlock.TryGetValue(key, out List<int> dyn))
             {
                 if (!_dynUnder.TryGetValue(key, out List<ushort> under))
@@ -316,45 +343,72 @@ namespace BinGames.Sim.Nav
             return changed;
         }
 
+        // 静态世界外部障碍圆层（与 _dynBlock 分层，互不覆盖）。
+        private readonly Dictionary<long, List<int>> _staticCircleBlock = new Dictionary<long, List<int>>();
         // 区块键 → 区块内格下标。不进存档：覆盖格完全由战斗内核快照里的阻路斑块推出，读档后第一步重放。
         private readonly Dictionary<long, List<int>> _dynBlock = new Dictionary<long, List<int>>();
         // 同序的“盖上去之前的格值”：堵路归因要问“阻路斑块不在时走不走得通”，盖在地形 / 建筑上的格不能算通。
         private readonly Dictionary<long, List<ushort>> _dynUnder = new Dictionary<long, List<ushort>>();
 
         /// <summary>
-        /// EMG2-PERSIST-01（FG19 第 5.3 节，ADR ⑯）：换一整套阻路圆（x, y, 半径）。格中心离圆心 &lt; 半径 − 0.2 的格算挡路（生成时被推到圆外的单位不会落在挡路格上）。
-        /// <paramref name="touched"/> = 覆盖格有变化可能的区块（旧的 ∪ 新的，升序），调用方把它们重推进镜像。O(圆数 × 半径²)，只在阻路斑块生成 / 消失时。
+        /// 更新静态外部障碍圆层（残骸/训练靶/地表据点/遗迹/锚点/冷却塔/噪声塔等），与动态阻路斑块完全分层互不覆盖。
+        /// 半径留安全余量 r = max(0.25, o.z + 0.15)，避免边缘贴擦穿模。
+        /// </summary>
+        public void SetStaticCircleBlocks(IReadOnlyList<float3> circles, List<long> touched)
+        {
+            RasterizeCirclesToMap(circles, _staticCircleBlock, touched, radiusDelta: 0.15f, minRadius: 0.25f);
+        }
+
+        /// <summary>
+        /// EMG2-PERSIST-01（FG19 第 5.3 节，ADR ⑯）：换一整套阻路圆（x, y, 半径）。
+        /// 严守 ADR ⑯ 契约：动态阻路斑块生成时单位被推到 R 外，故格半径维持 o.z - 0.2f，防止刚被推出的单位落进不可走格。
+        /// <paramref name="touched"/> = 覆盖格有变化可能的区块（旧的 ∪ 新的，升序），调用方把它们重推进镜像。
         /// </summary>
         public void SetDynamicBlocks(IReadOnlyList<float3> circles, List<long> touched)
         {
-            var keys = new HashSet<long>(_dynBlock.Keys);
-            _dynBlock.Clear();
             _dynUnder.Clear();
+            RasterizeCirclesToMap(circles, _dynBlock, touched, radiusDelta: -0.2f, minRadius: 0.0f);
+        }
+
+        private void RasterizeCirclesToMap(IReadOnlyList<float3> circles, Dictionary<long, List<int>> target, List<long> touched, float radiusDelta, float minRadius)
+        {
+            var keys = new HashSet<long>(target.Keys);
+            target.Clear();
             int size = Config.ChunkSize;
-            for (int c = 0; c < circles.Count; c++)
+            int count = circles != null ? circles.Count : 0;
+            for (int c = 0; c < count; c++)
             {
                 float3 o = circles[c];
-                float r = o.z - 0.2f;
+                if (o.z <= 0.01f)
+                {
+                    continue;
+                }
+                float r = math.max(minRadius, o.z + radiusDelta);
                 if (!(r > 0f))
                 {
                     continue;
                 }
+                float r2 = r * r;
                 int x0 = (int)math.ceil(o.x - r), x1 = (int)math.floor(o.x + r), y0 = (int)math.ceil(o.y - r), y1 = (int)math.floor(o.y + r);
                 for (int y = y0; y <= y1; y++)
                 {
                     for (int x = x0; x <= x1; x++)
                     {
-                        if ((x - o.x) * (x - o.x) + (y - o.y) * (y - o.y) >= r * r)
+                        if ((x - o.x) * (x - o.x) + (y - o.y) * (y - o.y) >= r2)
                         {
                             continue;
                         }
                         int cx = NavGridOps.FloorDiv(x, size), cy = NavGridOps.FloorDiv(y, size);
                         long key = NavGridOps.Key(cx, cy);
-                        if (!_dynBlock.TryGetValue(key, out List<int> list))
+                        if (!target.TryGetValue(key, out List<int> list))
                         {
-                            _dynBlock[key] = list = new List<int>(16);
+                            target[key] = list = new List<int>(16);
                         }
-                        list.Add((x - cx * size) + (y - cy * size) * size);
+                        int cellIdx = (x - cx * size) + (y - cy * size) * size;
+                        if (!list.Contains(cellIdx))
+                        {
+                            list.Add(cellIdx);
+                        }
                         keys.Add(key);
                     }
                 }

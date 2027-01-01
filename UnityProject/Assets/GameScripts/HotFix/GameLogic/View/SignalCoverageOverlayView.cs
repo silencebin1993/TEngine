@@ -4,6 +4,7 @@ using GameLogic.Campaign.Regions;
 using GameLogic.Campaign.Signal;
 using GameLogic.Campaign.WorldSim;
 using GameLogic.Core;
+using GameLogic.View.Presentation.Art;
 using UnityEngine;
 
 namespace GameLogic.View
@@ -27,6 +28,7 @@ namespace GameLogic.View
         private static GameObject _root;
         private static int _drawnVersion = -1;
         private static string _drawnSite;
+        private static bool _drawnGenV6;
         private static bool _shown;
 
         /// <summary>玩家打开了叠加层（HUD 按钮 / O 键）。本局会话内有效，回主菜单复位。</summary>
@@ -89,13 +91,15 @@ namespace GameLogic.View
             int version = SignalCoverageService.Version;
             // 网络版本只在重建时变（重建由采样 / 步首触发）；这里读一次源数，保证镜头所在地点的覆盖源是最新的。
             int count = SignalCoverageService.SiteSourceCount(site);
-            if (_shown && version == _drawnVersion && site == _drawnSite)
+            bool genV6 = PlanetGroundSampler.IsActiveForObserved();
+            if (_shown && version == _drawnVersion && site == _drawnSite && genV6 == _drawnGenV6)
             {
                 return;
             }
             Redraw(site, count);
             _drawnVersion = SignalCoverageService.Version;
             _drawnSite = site;
+            _drawnGenV6 = genV6;
             _shown = true;
         }
 
@@ -116,19 +120,15 @@ namespace GameLogic.View
                     ? new Color(0.25f, 0.85f, 0.95f, 0.75f)
                     : new Color(0.95f, 0.25f, 0.2f, 0.95f));
                 ring.widthMultiplier = s.Connected ? 0.6f : 1.4f;
-                for (int k = 0; k < Segments; k++)
-                {
-                    float a = k * Mathf.PI * 2f / Segments;
-                    Points[k] = BinGames.Sim.ViewOrigin.ToView(new Vector3(s.Center.x + Mathf.Cos(a) * s.Radius, Height, s.Center.y + Mathf.Sin(a) * s.Radius));
-                }
-                ring.positionCount = Segments;
-                ring.SetPositions(Points);
+                ring.alignment = LineAlignment.View;
+                TerrainLineConform.SetCircle(ring, s.Center, s.Radius, Segments, Height);
                 ring.enabled = true;
                 if (!s.Connected)
                 {
                     cut++;
                     WorldBadge badge = BadgeAt(cutBadges++);
-                    badge.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(s.Center.x, 2.6f, s.Center.y));
+                    float bgy = PlanetGroundSampler.SampleY(s.Center.x, s.Center.y);
+                    badge.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(s.Center.x, bgy + 2.6f, s.Center.y));
                     badge.SetIcon(SignalLinkService.SafeModeIconId);
                     badge.SetVisible(true);
                 }

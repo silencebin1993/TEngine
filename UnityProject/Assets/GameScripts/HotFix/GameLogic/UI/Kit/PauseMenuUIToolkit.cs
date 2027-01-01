@@ -858,7 +858,14 @@ namespace GameLogic.UI.Kit
             }
             _wasPausedBeforeOpen = true; // 马上收起世界，不要在关闭时再去改一个即将销毁的世界的暂停状态。
             SetOpen(false);
-            GameRoot.QuickLoad();
+            if (Application.isPlaying)
+            {
+                Cysharp.Threading.Tasks.UniTaskExtensions.Forget(GameRoot.QuickLoadAsync());
+            }
+            else
+            {
+                GameRoot.QuickLoad();
+            }
         }
 
         private void AskSaveAndQuit()

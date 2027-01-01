@@ -284,6 +284,11 @@ namespace GameLogic.Campaign.Regions
             // ④ 镜头切到室内 + 过渡（真实时间；世界照常运行）。
             BeginTransition(GameText.Format("ui.interior.transition.enter", name));
             WorldView.Observe(a.SurfaceId);
+            if (Application.isPlaying && !Stage.WorldLoadingPipeline.IsLoading)
+            {
+                Cysharp.Threading.Tasks.UniTaskExtensions.Forget(
+                    Stage.WorldLoadingPipeline.ShowPostSwitchWarmupAsync(Stage.WorldLoadingPipeline.TitleForSite(a.SurfaceId)));
+            }
             // 反馈时刻按表（fg.TbNotifyType cues 列）转成一条“室内进出”通知，带入口坐标（通知中心可跳转）；不另发一条，避免重复。
             FeedbackCues.RaiseLocated(FeedbackCueId.InteriorEnter, new Vector2(a.EntryX, a.EntryY), GameText.Format("interior.notify.entered", ready.Count, name));
             GuidanceHooks.Raise(GuidanceHooks.WorldFirstInteriorEntered);
@@ -337,6 +342,11 @@ namespace GameLogic.Campaign.Regions
             {
                 BeginTransition(GameText.Get("ui.interior.transition.exit"));
                 WorldView.FlyTo(HomeValleyLayout.RegionId, e);
+                if (Application.isPlaying && !Stage.WorldLoadingPipeline.IsLoading)
+                {
+                    Cysharp.Threading.Tasks.UniTaskExtensions.Forget(
+                        Stage.WorldLoadingPipeline.ShowPostSwitchWarmupAsync(Stage.WorldLoadingPipeline.TitleForSite(HomeValleyLayout.RegionId)));
+                }
             }
             FeedbackCues.RaiseLocated(FeedbackCueId.InteriorExit, e, GameText.Format("interior.notify.exited", near.Count, name));
             return true;

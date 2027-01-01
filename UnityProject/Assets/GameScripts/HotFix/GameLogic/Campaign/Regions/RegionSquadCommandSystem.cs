@@ -1161,7 +1161,9 @@ namespace GameLogic.Campaign.Regions
                     _selectionRings[id] = ring;
                 }
                 Vector2 p = marker.Position;
-                ring.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(p.x, 0.03f, p.y));
+                GameLogic.View.Presentation.Art.PlanetGroundSampler.SampleHeightAndNormal(p.x, p.y, out float ringGy, out Vector3 ringN);
+                ring.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(p.x, ringGy + 0.05f, p.y));
+                ring.transform.rotation = Quaternion.FromToRotation(Vector3.up, ringN);
             }
         }
 
@@ -1225,7 +1227,7 @@ namespace GameLogic.Campaign.Regions
 
         private readonly List<int> _removeScratch = new List<int>(32);
         private readonly List<Unity.Mathematics.double2> _routeScratch = new List<Unity.Mathematics.double2>(32);
-        private const float RouteHeight = 0.06f;
+        private const float RouteHeight = 0.08f;
 
         private void DrawRoute(int id, HomeValleyMachineMarker marker, RegionCommandKind kind, Vector2 target)
         {
@@ -1239,7 +1241,7 @@ namespace GameLogic.Campaign.Regions
                 line.useWorldSpace = true;
                 line.widthMultiplier = 0.15f;
                 line.numCapVertices = 2;
-                line.alignment = LineAlignment.TransformZ;
+                line.alignment = LineAlignment.View;
                 line.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 line.receiveShadows = false;
                 _routeLines[id] = line;
@@ -1252,22 +1254,19 @@ namespace GameLogic.Campaign.Regions
             if (nav) _ctx.Site.CopyRoute(marker.UnitId, _routeScratch);
             bool failed = nav && _ctx.Site.TryGetNavState(marker.UnitId, out var navState, out _)
                 && navState == BinGames.Sim.Combat.CombatNavState.Failed;
-            line.positionCount = failed ? 0 : _routeScratch.Count > 0 ? _routeScratch.Count + 1 : 2;
-            if (line.positionCount > 0)
+            if (failed)
             {
-                line.SetPosition(0, BinGames.Sim.ViewOrigin.ToView(new Vector3(from.x, RouteHeight, from.z)));
-                if (_routeScratch.Count == 0)
-                {
-                    line.SetPosition(1, BinGames.Sim.ViewOrigin.ToView(new Vector3(target.x, RouteHeight, target.y)));
-                }
-                else
-                {
-                    for (int k = 0; k < _routeScratch.Count; k++)
-                    {
-                        var point = _routeScratch[k];
-                        line.SetPosition(k + 1, BinGames.Sim.ViewOrigin.ToView(new Vector3((float)point.x, RouteHeight, (float)point.y)));
-                    }
-                }
+                line.positionCount = 0;
+            }
+            else if (_routeScratch.Count == 0)
+            {
+                GameLogic.View.Presentation.Art.TerrainLineConform.SetSegment(
+                    line, new Vector2(from.x, from.z), target, RouteHeight);
+            }
+            else
+            {
+                GameLogic.View.Presentation.Art.TerrainLineConform.SetPolyline(
+                    line, new Vector2(from.x, from.z), _routeScratch, RouteHeight);
             }
 
             if (!_routeEnds.TryGetValue(id, out GameObject end) || end == null)
@@ -1280,7 +1279,9 @@ namespace GameLogic.Campaign.Regions
                 _routeEnds[id] = end;
             }
             end.GetComponent<Renderer>().sharedMaterial = ViewMaterials.Standard(color);
-            end.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(target.x, 0.04f, target.y));
+            GameLogic.View.Presentation.Art.PlanetGroundSampler.SampleHeightAndNormal(target.x, target.y, out float endGy, out Vector3 endN);
+            end.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(target.x, endGy, target.y) + endN * 0.06f);
+            end.transform.rotation = Quaternion.FromToRotation(Vector3.up, endN);
         }
 
         private void ReleaseRoute(int id)
@@ -1360,7 +1361,7 @@ namespace GameLogic.Campaign.Regions
                 _dragBoxOutline.loop = true;
                 _dragBoxOutline.positionCount = 4;
                 _dragBoxOutline.widthMultiplier = 0.08f;
-                _dragBoxOutline.alignment = LineAlignment.TransformZ;
+                _dragBoxOutline.alignment = LineAlignment.View;
                 _dragBoxOutline.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 _dragBoxOutline.sharedMaterial = ViewMaterials.Get("Sprites/Default", new Color(0.45f, 1f, 0.55f, 0.95f));
             }
@@ -1369,13 +1370,21 @@ namespace GameLogic.Campaign.Regions
             float loY = Mathf.Min(_dragStart.y, _dragCurrent.y);
             float hiX = Mathf.Max(_dragStart.x, _dragCurrent.x);
             float hiY = Mathf.Max(_dragStart.y, _dragCurrent.y);
-            _dragBoxGo.transform.SetPositionAndRotation(new Vector3((loX + hiX) * 0.5f, 0.07f, (loY + hiY) * 0.5f), Quaternion.Euler(90f, 0f, 0f));
+            float midX = (loX + hiX) * 0.5f;
+            float midZ = (loY + hiY) * 0.5f;
+            float midGy = GameLogic.View.Presentation.Art.PlanetGroundSampler.SampleY(midX, midZ);
+            // 修复漏调 ViewOrigin.ToView，避免浮动原点偏移时填充底框与描边错位；坡面上仅保留微透平底于最高点或贴合中心
+            float maxCornerY = Mathf.Max(
+                Mathf.Max(GameLogic.View.Presentation.Art.PlanetGroundSampler.SampleY(loX, loY),
+                    GameLogic.View.Presentation.Art.PlanetGroundSampler.SampleY(hiX, loY)),
+                Mathf.Max(GameLogic.View.Presentation.Art.PlanetGroundSampler.SampleY(loX, hiY),
+                    GameLogic.View.Presentation.Art.PlanetGroundSampler.SampleY(hiX, hiY)));
+            float fillY = Mathf.Max(midGy, maxCornerY) + 0.07f;
+            _dragBoxGo.transform.SetPositionAndRotation(
+                BinGames.Sim.ViewOrigin.ToView(new Vector3(midX, fillY, midZ)),
+                Quaternion.Euler(90f, 0f, 0f));
             _dragBoxGo.transform.localScale = new Vector3(Mathf.Max(hiX - loX, 0.01f), Mathf.Max(hiY - loY, 0.01f), 1f);
-            const float y = 0.08f;
-            _dragBoxOutline.SetPosition(0, BinGames.Sim.ViewOrigin.ToView(new Vector3(loX, y, loY)));
-            _dragBoxOutline.SetPosition(1, BinGames.Sim.ViewOrigin.ToView(new Vector3(hiX, y, loY)));
-            _dragBoxOutline.SetPosition(2, BinGames.Sim.ViewOrigin.ToView(new Vector3(hiX, y, hiY)));
-            _dragBoxOutline.SetPosition(3, BinGames.Sim.ViewOrigin.ToView(new Vector3(loX, y, hiY)));
+            GameLogic.View.Presentation.Art.TerrainLineConform.SetRectBox(_dragBoxOutline, loX, loY, hiX, hiY, 0.10f);
         }
 
         /// <summary>自检用：框选指示当前是否可见。</summary>
@@ -1431,13 +1440,10 @@ namespace GameLogic.Campaign.Regions
             {
                 return false;
             }
-            var plane = new Plane(Vector3.up, Vector3.zero);
-            Ray ray = BinGames.Sim.ViewOrigin.WorldRay(_ctx.Camera, screenPosition);
-            if (!plane.Raycast(ray, out float enter))
+            if (!GameLogic.View.Presentation.Art.PlanetGroundSampler.TryScreenToPlanetGround(_ctx.Camera, screenPosition, out Vector3 hit))
             {
                 return false;
             }
-            Vector3 hit = ray.GetPoint(enter);
             world = new Vector2(hit.x, hit.z);
             return true;
         }

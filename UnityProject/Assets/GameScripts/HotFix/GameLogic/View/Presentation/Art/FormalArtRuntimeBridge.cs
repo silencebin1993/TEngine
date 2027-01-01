@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using BinGames.Presentation;
+using BinGames.Sim.Combat;
 using Cysharp.Threading.Tasks;
 using GameLogic.Campaign;
 using GameLogic.Campaign.Combat;
@@ -26,6 +27,7 @@ namespace GameLogic.View.Presentation.Art
     public static class FormalArtRuntimeBridge
     {
         private const string VatMergedMeshLocation = "mch_player_legged_vat_merged";
+        private const float HoverBaseClearanceY = 0.08f;
 
         private static readonly string[] VatMaterialLocations =
         {
@@ -39,12 +41,27 @@ namespace GameLogic.View.Presentation.Art
         {
             public int TargetId;
             public int Token;
+            public GameObject Hitbox;
             public string BuildingKey;
             public string BuildingLocalKey;
             public BuildingWorkState LastBuildingState;
             public int TurretKey;
             public int LocomotionKey;
             public int SecondaryJointKey;
+            public int MachineLogicId;
+            public VehicleArchetype ChassisArchetype;
+            public bool HasChassisCompliance;
+            public float ChassisHalfLength;
+            public float ChassisHalfWidth;
+            public float ChassisJounceMax;
+            public float ChassisDroopMax;
+            public float ChassisBellyClearance;
+            public Transform HoverLiftedModel;
+            public Vector3 HoverBaseLocalPos;
+            public bool HasLastCombatSample;
+            public float LastCombatCycle;
+            public double LastNextFireAt;
+            public float LastCombatHealth;
             public GameObject VatOverlayGo;
             public MeshRenderer[] HiddenStaticLeggedRenderers;
         }
@@ -52,11 +69,16 @@ namespace GameLogic.View.Presentation.Art
         private static readonly Dictionary<int, BindingRecord> Bindings = new Dictionary<int, BindingRecord>(64);
         private static readonly Dictionary<int, string> EnemyInstanceByTargetId = new Dictionary<int, string>(32);
         private static readonly List<BindingRecord> BuildingBindings = new List<BindingRecord>(32);
+        private static readonly List<BindingRecord> UnitTurretBindings = new List<BindingRecord>(32);
+        private static readonly Dictionary<int, int> ScratchUnitSlotByTransformId = new Dictionary<int, int>(64);
+        private static readonly Dictionary<int, int> ScratchUnitSlotByUnitId = new Dictionary<int, int>(64);
         private static readonly Dictionary<string, BuildingRecord> CachedBuildingByLocalKey = new Dictionary<string, BuildingRecord>(64, StringComparer.Ordinal);
         private static readonly HashSet<Transform> ScratchClaimedJoints = new HashSet<Transform>();
         private static readonly List<Transform> ScratchInspectTransforms = new List<Transform>(64);
         private static BuildingRecord[] _cachedBuildingRecordsRef;
         private static int _cachedBuildingRecordsLen = -1;
+        private static int _lastUnitTurretCombatRev = int.MinValue;
+        private static string _lastUnitTurretSiteId;
 
         private static bool _installed;
         private static int _nextToken = 1;
@@ -124,9 +146,14 @@ namespace GameLogic.View.Presentation.Art
             }
             Bindings.Clear();
             BuildingBindings.Clear();
+            UnitTurretBindings.Clear();
+            ScratchUnitSlotByTransformId.Clear();
+            ScratchUnitSlotByUnitId.Clear();
             CachedBuildingByLocalKey.Clear();
             _cachedBuildingRecordsRef = null;
             _cachedBuildingRecordsLen = -1;
+            _lastUnitTurretCombatRev = int.MinValue;
+            _lastUnitTurretSiteId = null;
         }
 
         /// <summary>释放已缓存的 5 个六足 VAT 资产（1 网格 + 4 材质），确保 YooAsset / Editor 句柄严格归零。</summary>
@@ -273,12 +300,14 @@ namespace GameLogic.View.Presentation.Art
                 ReleaseRecord(existing);
                 Bindings.Remove(targetId);
                 BuildingBindings.Remove(existing);
+                UnitTurretBindings.Remove(existing);
             }
 
             var rec = new BindingRecord
             {
                 TargetId = targetId,
                 Token = _nextToken++,
+                Hitbox = hitbox,
             };
             bool anyBound = false;
             Transform anchor = handle.transform;
@@ -341,10 +370,49 @@ namespace GameLogic.View.Presentation.Art
                      || string.Equals(kind, "module", StringComparison.OrdinalIgnoreCase)
                      || string.Equals(kind, "env", StringComparison.OrdinalIgnoreCase))
             {
-                int logicKey = VehicleRigAdapter.TryGetLogicId(hitbox, out int mappedId) ? mappedId : targetId;
+                bool hasMappedLogicId = VehicleRigAdapter.TryGetLogicId(hitbox, out int mappedId);
+                int logicKey = hasMappedLogicId ? mappedId : targetId;
+                bool isPlayerMachine = string.Equals(kind, "machine", StringComparison.OrdinalIgnoreCase)
+                                       || string.Equals(kind, "chassis", StringComparison.OrdinalIgnoreCase);
                 string lower = (contentId + "_" + assetId).ToLowerInvariant();
                 bool isDropPod = lower.Contains("drop_pod");
                 ScratchClaimedJoints.Clear();
+
+                ResolveChassisGroundProfile(
+                    lower,
+                    out float chassisHalfLength,
+                    out float chassisHalfWidth,
+                    out float chassisJounce,
+                    out float chassisDroop,
+                    out float chassisBelly,
+                    out float trackHalfWidth);
+                VehicleArchetype arch = VehicleRigAdapter.ArchetypeOf(contentId);
+                rec.MachineLogicId = hasMappedLogicId ? mappedId : 0;
+                rec.ChassisArchetype = arch;
+                rec.HasChassisCompliance = isPlayerMachine;
+                rec.ChassisHalfLength = chassisHalfLength;
+                rec.ChassisHalfWidth = chassisHalfWidth;
+                rec.ChassisJounceMax = chassisJounce;
+                rec.ChassisDroopMax = chassisDroop;
+                rec.ChassisBellyClearance = chassisBelly;
+
+                if (isPlayerMachine && VehicleRigSystem.IsRegistered(logicKey))
+                {
+                    VehicleRigSystem.SetGroundCompliance(logicKey, chassisHalfLength, chassisHalfWidth, chassisJounce, chassisDroop, chassisBelly);
+                }
+
+                // 悬浮底盘对齐 VehicleDynamicsLab 实调基础离地间隙（0.08m），防止低谷起伏裙板穿地
+                if (lower.Contains("hover") && anchor.childCount > 0)
+                {
+                    Transform modelChild = anchor.GetChild(0);
+                    if (modelChild != null)
+                    {
+                        rec.HoverLiftedModel = modelChild;
+                        rec.HoverBaseLocalPos = modelChild.localPosition;
+                        modelChild.localPosition = rec.HoverBaseLocalPos + new Vector3(0f, HoverBaseClearanceY, 0f);
+                        anyBound = true;
+                    }
+                }
 
                 if (PresentationFeatureRegistry.IsOn(PresentationFeatureRegistry.VehGroundId)
                     && LocomotionDriverModule.ActiveInstance != null)
@@ -382,7 +450,13 @@ namespace GameLogic.View.Presentation.Art
                     }
                     else if (hasTrackNodes || lower.Contains("track") || lower.Contains("colossus"))
                     {
-                        LocomotionDriverModule.ActiveInstance.RegisterTracked(logicKey, anchor);
+                        LocomotionDriverModule.ActiveInstance.RegisterTracked(
+                            logicKey,
+                            anchor,
+                            TrackedLocomotionDriver.DefaultWheelRadius,
+                            trackHalfWidth,
+                            chassisHalfLength,
+                            chassisHalfWidth);
                         if (hasDrillNodes || lower.Contains("burrow"))
                         {
                             Transform modelChild = anchor.childCount > 0 ? anchor.GetChild(0) : null;
@@ -394,7 +468,12 @@ namespace GameLogic.View.Presentation.Art
                     }
                     else if (hasWheelNodes || lower.Contains("wheel") || lower.Contains("caravan"))
                     {
-                        LocomotionDriverModule.ActiveInstance.RegisterWheeled(logicKey, anchor);
+                        LocomotionDriverModule.ActiveInstance.RegisterWheeled(
+                            logicKey,
+                            anchor,
+                            WheeledLocomotionDriver.DefaultWheelRadius,
+                            chassisHalfLength,
+                            chassisHalfWidth);
                         rec.LocomotionKey = logicKey;
                         anyBound = true;
                         CollectClaimedLocomotionJoints(anchor, ScratchClaimedJoints, wheels: true);
@@ -414,11 +493,20 @@ namespace GameLogic.View.Presentation.Art
                              || lower.Contains("drone") || lower.Contains("worm")
                              || lower.Contains("air") || lower.Contains("flyer"))
                     {
-                        bool enableHover = lower.Contains("hover") || lower.Contains("drone")
-                                           || lower.Contains("air") || lower.Contains("flyer");
+                        // 玩家悬浮机由 VehicleRigSystem 统一驱动起伏与加减速俯仰，禁用 HoverBurrow 的机身重复晃动（保留升力扇自旋与气垫裙板压缩）
+                        bool drivenByRig = isPlayerMachine || VehicleRigSystem.IsRegistered(logicKey);
+                        bool enableHover = !drivenByRig
+                                           && (lower.Contains("hover") || lower.Contains("drone")
+                                               || lower.Contains("air") || lower.Contains("flyer"));
                         // 传入 Prefab 子节点作为 bodyNode，避免与 VehicleRigSystem Slot C 抢写 ArtAnchor 自身局部变换
                         Transform modelChild = anchor.childCount > 0 ? anchor.GetChild(0) : null;
-                        LocomotionDriverModule.ActiveInstance.RegisterHoverBurrow(logicKey, anchor, modelChild, enableHover);
+                        LocomotionDriverModule.ActiveInstance.RegisterHoverBurrow(
+                            logicKey,
+                            anchor,
+                            modelChild,
+                            enableHover,
+                            halfLength: chassisHalfLength,
+                            halfWidth: chassisHalfWidth);
                         rec.LocomotionKey = logicKey;
                         anyBound = true;
                         CollectClaimedLocomotionJoints(anchor, ScratchClaimedJoints, drillsRotorsThrusters: true);
@@ -429,9 +517,9 @@ namespace GameLogic.View.Presentation.Art
                     && HasTurretYawJoint(anchor))
                 {
                     int tKey = unchecked((int)(0x40000000u | ((uint)targetId & 0x3FFFFFFFu)));
-                    VehicleArchetype arch = VehicleRigAdapter.ArchetypeOf(contentId);
                     TurretRigSystem.Register(tKey, anchor, TurretFireArc.Direct, logicKey, arch, handle);
                     rec.TurretKey = tKey;
+                    UnitTurretBindings.Add(rec);
                     anyBound = true;
                     CollectPrimaryTurretJoints(anchor, ScratchClaimedJoints);
                 }
@@ -474,6 +562,22 @@ namespace GameLogic.View.Presentation.Art
                     rec.LocomotionKey = marker.LogicId;
                 }
             }
+
+            rec.MachineLogicId = marker.LogicId;
+            if (rec.HasChassisCompliance && VehicleRigSystem.IsRegistered(marker.LogicId))
+            {
+                VehicleRigSystem.SetGroundCompliance(
+                    marker.LogicId,
+                    rec.ChassisHalfLength,
+                    rec.ChassisHalfWidth,
+                    rec.ChassisJounceMax,
+                    rec.ChassisDroopMax,
+                    rec.ChassisBellyClearance);
+            }
+            if (rec.TurretKey != 0 && TurretRigSystem.IsRegistered(rec.TurretKey))
+            {
+                TurretRigSystem.SetChassisBinding(rec.TurretKey, marker.LogicId, rec.ChassisArchetype);
+            }
         }
 
         private static void HandleArtUndressed(GameObject hitbox)
@@ -494,6 +598,7 @@ namespace GameLogic.View.Presentation.Art
                 ReleaseRecord(rec);
                 Bindings.Remove(targetId);
                 BuildingBindings.Remove(rec);
+                UnitTurretBindings.Remove(rec);
             }
         }
 
@@ -524,6 +629,11 @@ namespace GameLogic.View.Presentation.Art
             {
                 ArtSecondaryJointSystem.Unregister(rec.SecondaryJointKey);
                 rec.SecondaryJointKey = 0;
+            }
+            if (rec.HoverLiftedModel != null)
+            {
+                rec.HoverLiftedModel.localPosition = rec.HoverBaseLocalPos;
+                rec.HoverLiftedModel = null;
             }
             if (rec.VatOverlayGo != null)
             {
@@ -620,27 +730,224 @@ namespace GameLogic.View.Presentation.Art
         private static void SyncTurretsFromCampaign(bool forceRebind)
         {
             CampaignState state = CampaignSession.Current;
-            if (state == null)
-            {
-                return;
-            }
             string siteId = WorldView.ObservedSiteId;
-            if (string.IsNullOrEmpty(siteId))
+            if (state != null && !string.IsNullOrEmpty(siteId))
+            {
+                CombatSite site = CombatSites.Get(siteId);
+                if (site != null && !site.IsDisposed)
+                {
+                    if (forceRebind)
+                    {
+                        TurretRigAdapter.RebindAllFromSite(site, state);
+                    }
+                    else
+                    {
+                        TurretRigAdapter.SyncAllFromSite(site, state);
+                    }
+                }
+            }
+
+            if (UnitTurretBindings.Count > 0)
+            {
+                SyncUnitTurretsFromCombat();
+            }
+        }
+
+        /// <summary>
+        /// 实时同步所有已挂载炮塔（j_turret_yaw）的玩家机体与敌军单位：
+        /// 按战斗内核目标/朝向计算相对底盘的局部偏航角、检测开火（NextFireAt/Cycle）驱动炮管后坐与底盘后坐冲量、检测受击触发闪白微抖。
+        /// </summary>
+        private static void SyncUnitTurretsFromCombat()
+        {
+            if (!PresentationCombatBridge.TryGetObservedCombatView(out ObservedCombatView combat))
             {
                 return;
             }
-            CombatSite site = CombatSites.Get(siteId);
-            if (site != null && !site.IsDisposed)
+
+            bool siteChanged = !string.Equals(_lastUnitTurretSiteId, combat.SiteId, StringComparison.Ordinal);
+            bool revChanged = siteChanged || combat.Revision != _lastUnitTurretCombatRev;
+            if (revChanged)
             {
-                if (forceRebind)
+                _lastUnitTurretSiteId = combat.SiteId;
+                _lastUnitTurretCombatRev = combat.Revision;
+                ScratchUnitSlotByTransformId.Clear();
+                ScratchUnitSlotByUnitId.Clear();
+                int slots = combat.SlotCount;
+                for (int i = 0; i < slots; i++)
                 {
-                    TurretRigAdapter.RebindAllFromSite(site, state);
+                    CombatUnitView uv = combat.ViewAt(i);
+                    if (!uv.Alive)
+                    {
+                        continue;
+                    }
+                    ScratchUnitSlotByUnitId[uv.Id] = i;
+                    if (combat.TryGetBoundView(uv.Id, out Transform viewTf) && viewTf != null)
+                    {
+                        ScratchUnitSlotByTransformId[viewTf.gameObject.GetInstanceID()] = i;
+                    }
+                }
+            }
+
+            bool flashReduced = PresentationAccess.FlashReduction;
+            for (int i = UnitTurretBindings.Count - 1; i >= 0; i--)
+            {
+                BindingRecord rec = UnitTurretBindings[i];
+                if (rec == null || rec.TurretKey == 0 || rec.Hitbox == null || !TurretRigSystem.IsRegistered(rec.TurretKey))
+                {
+                    UnitTurretBindings.RemoveAt(i);
+                    continue;
+                }
+
+                if (!ScratchUnitSlotByTransformId.TryGetValue(rec.TargetId, out int slot)
+                    || slot < 0
+                    || slot >= combat.SlotCount)
+                {
+                    continue;
+                }
+
+                CombatUnitView v = combat.ViewAt(slot);
+                if (!v.Alive)
+                {
+                    continue;
+                }
+
+                float chassisYawDeg = 0f;
+                if (rec.MachineLogicId != 0 && VehicleRigSystem.IsRegistered(rec.MachineLogicId))
+                {
+                    float rigYaw = VehicleRigSystem.YawDegOf(rec.MachineLogicId);
+                    if (!float.IsNaN(rigYaw))
+                    {
+                        chassisYawDeg = rigYaw;
+                    }
                 }
                 else
                 {
-                    TurretRigAdapter.SyncAllFromSite(site, state);
+                    Vector3 fwd = rec.Hitbox.transform.forward;
+                    if (fwd.x * fwd.x + fwd.z * fwd.z > 1e-6f)
+                    {
+                        chassisYawDeg = Mathf.Atan2(fwd.x, fwd.z) * Mathf.Rad2Deg;
+                    }
+                }
+
+                float worldTargetYawDeg = chassisYawDeg;
+                bool hasTargetDir = false;
+                if (v.CommandTarget > 0
+                    && ScratchUnitSlotByUnitId.TryGetValue(v.CommandTarget, out int targetSlot)
+                    && targetSlot >= 0
+                    && targetSlot < combat.SlotCount)
+                {
+                    CombatUnitView tv = combat.ViewAt(targetSlot);
+                    if (tv.Alive)
+                    {
+                        float dx = (float)(tv.Position.x - v.Position.x);
+                        float dz = (float)(tv.Position.y - v.Position.y);
+                        if (dx * dx + dz * dz > 1e-6f)
+                        {
+                            worldTargetYawDeg = Mathf.Atan2(dx, dz) * Mathf.Rad2Deg;
+                            hasTargetDir = true;
+                        }
+                    }
+                }
+                if (!hasTargetDir && (v.Facing.x * v.Facing.x + v.Facing.y * v.Facing.y > 1e-6f))
+                {
+                    worldTargetYawDeg = Mathf.Atan2(v.Facing.x, v.Facing.y) * Mathf.Rad2Deg;
+                }
+
+                float localTargetYawDeg = Mathf.DeltaAngle(chassisYawDeg, worldTargetYawDeg);
+                TurretRigSystem.SetInput(rec.TurretKey, combat.Revision, v.Cycle, localTargetYawDeg, 360f, TurretFireArc.Direct, 0f);
+
+                if (rec.HasLastCombatSample && !siteChanged)
+                {
+                    if (v.NextFireAt > rec.LastNextFireAt + 1e-4)
+                    {
+                        TurretRigSystem.TriggerFire(rec.TurretKey);
+                    }
+                    if (v.Health < rec.LastCombatHealth - 1e-3f)
+                    {
+                        TurretRigSystem.TriggerHit(rec.TurretKey, flashReduced);
+                    }
+                }
+
+                rec.LastCombatCycle = v.Cycle;
+                rec.LastNextFireAt = v.NextFireAt;
+                rec.LastCombatHealth = v.Health;
+                rec.HasLastCombatSample = true;
+            }
+        }
+
+        /// <summary>
+        /// 按 VehicleDynamicsLabRig 实调尺寸与 9 点柔顺悬挂预算表解析六大玩家底盘参数（零硬编码散落）。
+        /// </summary>
+        public static void ResolveChassisGroundProfile(
+            string lowerName,
+            out float halfLength,
+            out float halfWidth,
+            out float jounceMax,
+            out float droopMax,
+            out float bellyClearance,
+            out float trackHalfWidth)
+        {
+            if (lowerName != null)
+            {
+                if (lowerName.Contains("colossus"))
+                {
+                    halfLength = 1.398f;
+                    halfWidth = 1.095f;
+                    jounceMax = 0.095f;
+                    droopMax = 0.095f;
+                    bellyClearance = 0.075f;
+                    trackHalfWidth = 0.788f;
+                    return;
+                }
+                if (lowerName.Contains("burrow"))
+                {
+                    halfLength = 1.253f;
+                    halfWidth = 0.769f;
+                    jounceMax = 0.068f;
+                    droopMax = 0.080f;
+                    bellyClearance = 0.065f;
+                    trackHalfWidth = 0.587f;
+                    return;
+                }
+                if (lowerName.Contains("hover"))
+                {
+                    halfLength = 1.575f;
+                    halfWidth = 1.240f;
+                    jounceMax = 0.140f;
+                    droopMax = 0.110f;
+                    bellyClearance = 0.100f;
+                    trackHalfWidth = 0.560f;
+                    return;
+                }
+                if (lowerName.Contains("legged"))
+                {
+                    halfLength = 1.395f;
+                    halfWidth = 1.640f;
+                    jounceMax = 0.150f;
+                    droopMax = 0.150f;
+                    bellyClearance = 0.140f;
+                    trackHalfWidth = 0.560f;
+                    return;
+                }
+                if (lowerName.Contains("track") || lowerName.Contains("erc_003"))
+                {
+                    halfLength = 0.975f;
+                    halfWidth = 0.761f;
+                    jounceMax = 0.085f;
+                    droopMax = 0.085f;
+                    bellyClearance = 0.070f;
+                    trackHalfWidth = 0.613f;
+                    return;
                 }
             }
+
+            // 默认轮式（erc_001 / erc_002 / chassis_wheel）
+            halfLength = 0.900f;
+            halfWidth = 0.755f;
+            jounceMax = 0.155f;
+            droopMax = 0.160f;
+            bellyClearance = 0.110f;
+            trackHalfWidth = 0.560f;
         }
 
         private static string ExtractBuildingLocalKey(string hitboxName)

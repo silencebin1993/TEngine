@@ -54,6 +54,19 @@ namespace GameLogic.UI.Kit
             {
                 Diagnostics.FeedbackPack.Request(Diagnostics.FeedbackPack.Trigger.Hotkey);
             }
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || BINGAMES_GM_ENABLED
+            if (inWorld && !InputRouter.KeyboardSuppressed)
+            {
+                bool f12 = InputRouter.Reader.GetKeyDown(KeyCode.F12);
+                bool combo = InputRouter.Reader.GetKeyDown(KeyCode.G)
+                    && (InputRouter.Reader.GetKey(KeyCode.LeftControl) || InputRouter.Reader.GetKey(KeyCode.RightControl))
+                    && (InputRouter.Reader.GetKey(KeyCode.LeftShift) || InputRouter.Reader.GetKey(KeyCode.RightShift));
+                if (f12 || combo)
+                {
+                    GM.GmConsoleUIToolkit.Toggle();
+                }
+            }
+#endif
             Diagnostics.FeedbackPack.Pump();
             Diagnostics.CrashReporter.Tick();
             Diagnostics.LocalPlayStats.Tick(Time.unscaledDeltaTime);
@@ -282,7 +295,14 @@ namespace GameLogic.UI.Kit
             }
             if (IsWired(GameActionId.QuickLoad) && InputRouter.ConsumeContextAction(GameActionId.QuickLoad))
             {
-                GameLogic.Stage.GameRoot.QuickLoad();
+                if (Application.isPlaying)
+                {
+                    Cysharp.Threading.Tasks.UniTaskExtensions.Forget(GameLogic.Stage.GameRoot.QuickLoadAsync());
+                }
+                else
+                {
+                    GameLogic.Stage.GameRoot.QuickLoad();
+                }
             }
             // FG4-ECO-08：统计键（默认 Alt+T，全部上下文）：开着再按一次关闭；更高层的面板盖在上面时不起作用（同物资键）。
             if (InputRouter.ConsumeContextAction(GameActionId.OpenStats)

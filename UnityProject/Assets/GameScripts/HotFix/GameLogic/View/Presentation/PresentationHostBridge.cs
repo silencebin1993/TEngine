@@ -25,6 +25,7 @@ namespace GameLogic.View.Presentation
             new VehicleRigModule(), // PL-VEH-02
             new VehicleGroundModule(), // PL-VEH-03a
             new Vehicle.LocomotionDriverModule(), // PL-VEH-06 / PL-VEH-08
+            new LeggedIkGaitModule(), // PL-VEH-08 实战六足 18 关节世界锁脚 IK（与 OriginShift/SiteSwitch 生命周期闭环）
             new Art.PresentationArtModule(), // PL-ART-01
             new TurretRigModule(), // PL-VEH-05
             new Morph.MorphShowcaseModule(), // PL-MORPH-01
@@ -74,7 +75,47 @@ namespace GameLogic.View.Presentation
             {
                 return;
             }
+            SyncVehicleGroundSampler();
             PresentationHost.Tick(LiveFrame(Time.unscaledDeltaTime, inWorld));
+        }
+
+        private static bool _externalVehicleGroundActive;
+        private static readonly Func<float, float, float> CachedVehicleGroundSampler = Art.PlanetGroundSampler.SampleYForVehicle;
+        private static readonly LeggedSurfaceQuery CachedLeggedSurfaceSampler = SampleSurfaceForLeggedIk;
+
+        private static void SampleSurfaceForLeggedIk(float viewX, float viewZ, out float height, out Unity.Mathematics.float3 normal)
+        {
+            float wx = viewX + (float)BinGames.Sim.ViewOrigin.X;
+            float wz = viewZ + (float)BinGames.Sim.ViewOrigin.Z;
+            if (Art.PlanetGroundSampler.SampleHeightAndNormal(wx, wz, out float gy, out Vector3 n))
+            {
+                height = gy;
+                normal = new Unity.Mathematics.float3(n.x, n.y, n.z);
+                return;
+            }
+            height = 0f;
+            normal = new Unity.Mathematics.float3(0f, 1f, 0f);
+        }
+
+        private static void SyncVehicleGroundSampler()
+        {
+            bool want = Art.PlanetGroundSampler.IsActiveForObserved();
+            if (want == _externalVehicleGroundActive)
+            {
+                return;
+            }
+            _externalVehicleGroundActive = want;
+            if (want)
+            {
+                // 星球起伏坡面：启用相对车体中心的 9 点柔顺悬挂（放宽至 26°/22° 匹配实调）并同步接通六足世界锁脚 IK 连续地形法线采样
+                VehicleGroundModule.SetGlobalExternalHeightSampler(CachedVehicleGroundSampler, maxPitchDeg: 26f, maxRollDeg: 22f);
+                LeggedIkGaitSystem.SetCustomSurfaceProvider(CachedLeggedSurfaceSampler);
+            }
+            else
+            {
+                VehicleGroundModule.SetGlobalExternalHeightSampler(null);
+                LeggedIkGaitSystem.SetCustomSurfaceProvider(null);
+            }
         }
 
         /// <summary>PL-INF-07 Live 时钟：GameDt = GameClock.FrameScaledDt（暂停 0、含倍速与慢放），RealDt 由调用方给（正式路径 Time.unscaledDeltaTime）。会先做重建检测。</summary>
@@ -109,11 +150,13 @@ namespace GameLogic.View.Presentation
         /// </summary>
         private static void DetectRebuild(bool inWorld)
         {
+            bool changed = false;
             CampaignState session = CampaignSession.Current;
             if (!ReferenceEquals(session, _seenSession) || (_seenInWorld && !inWorld))
             {
                 _seenSession = session;
                 PresentationHost.RequestRebuild(RebuildReason.Reload);
+                changed = true;
             }
             _seenInWorld = inWorld;
             string site = WorldView.ObservedSiteId;
@@ -123,6 +166,11 @@ namespace GameLogic.View.Presentation
                 _seenSwitchCount = switches;
                 _seenSiteId = site;
                 PresentationHost.RequestRebuild(RebuildReason.SiteSwitch);
+                changed = true;
+            }
+            if (changed)
+            {
+                SyncVehicleGroundSampler();
             }
         }
     }

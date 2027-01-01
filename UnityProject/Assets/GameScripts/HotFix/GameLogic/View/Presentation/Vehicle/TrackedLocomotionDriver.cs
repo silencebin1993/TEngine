@@ -122,11 +122,11 @@ namespace GameLogic.View.Presentation.Vehicle
             bool hasLeftBeltTile = false;
             bool hasRightBeltTile = false;
 
-            Transform[] all = root.GetComponentsInChildren<Transform>(true);
+            Transform[] all = modelSpace.GetComponentsInChildren<Transform>(true);
             for (int i = 0; i < all.Length; i++)
             {
                 Transform t = all[i];
-                if (t == null || t == root)
+                if (t == null || t == root || t == modelSpace)
                 {
                     continue;
                 }
@@ -501,7 +501,20 @@ namespace GameLogic.View.Presentation.Vehicle
 
         private static bool IsRollerName(string lower)
         {
-            if (lower.Contains("fender") || lower.Contains("frame") || lower.Contains("belt") || lower.Contains("bogie"))
+            if (string.IsNullOrEmpty(lower)
+                || lower.Contains("fender")
+                || lower.Contains("frame")
+                || lower.Contains("belt")
+                || lower.Contains("bogie")
+                || lower.EndsWith("_base", StringComparison.Ordinal)
+                || lower.StartsWith("mch_", StringComparison.Ordinal)
+                || lower.StartsWith("enm_", StringComparison.Ordinal)
+                || lower.StartsWith("bos_", StringComparison.Ordinal)
+                || lower.StartsWith("tur_", StringComparison.Ordinal)
+                || lower.StartsWith("bld_", StringComparison.Ordinal)
+                || lower.StartsWith("lgs_", StringComparison.Ordinal)
+                || lower.StartsWith("env_", StringComparison.Ordinal)
+                || lower.StartsWith("itm_", StringComparison.Ordinal))
             {
                 return false;
             }

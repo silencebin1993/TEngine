@@ -58,11 +58,32 @@ namespace GameLogic.View.Presentation.Art
             public bool Released;
         }
 
+        private sealed class PendingDressRequest
+        {
+            public GameObject Hitbox;
+            public string Kind;
+            public string ContentId;
+            public ArtAnchorLayout Layout;
+            public string WeaponContentId;
+            public string StructureContentId;
+            public string UtilityContentId;
+            public string DirectBaseLocation;
+            public float VisualScale;
+            public float VisualYawDeg;
+            public float AnchorYOffset;
+            public int Attempts;
+        }
+
+        private const int MaxRetryAttempts = 3;
+
         private static readonly Dictionary<int, DiagnosticRecord> RecordsById = new Dictionary<int, DiagnosticRecord>();
         private static readonly List<DiagnosticRecord> RecordList = new List<DiagnosticRecord>();
         private static readonly Dictionary<int, int> EntityTokens = new Dictionary<int, int>();
         private static readonly Dictionary<int, ArtInstanceHandle> ActiveHandles = new Dictionary<int, ArtInstanceHandle>();
         private static readonly Dictionary<int, ManagedLease> ManagedLeases = new Dictionary<int, ManagedLease>();
+        private static readonly Dictionary<int, PendingDressRequest> PendingRetries = new Dictionary<int, PendingDressRequest>();
+        private static readonly List<int> ScratchRetryKeys = new List<int>(16);
+        private static readonly List<PendingDressRequest> ScratchRetryBatch = new List<PendingDressRequest>(16);
 
         private static IArtAssetSource _activeSource;
         private static IArtAssetSource _defaultSource;
@@ -100,6 +121,37 @@ namespace GameLogic.View.Presentation.Art
         public static int WorldGeneration => _worldGeneration;
         public static ArtContentMap ContentMap => _contentMap;
         public static IReadOnlyList<DiagnosticRecord> Records => RecordList;
+        public static int PendingRetryCount => PendingRetries.Count;
+
+        /// <summary>只读零分配统计当前存活实体的三维正式美术装配进度（供加载进度条与自检读取）。</summary>
+        public static void GetDressProgress(out int total, out int active, out int pending, out int fallback)
+        {
+            total = 0;
+            active = 0;
+            pending = 0;
+            fallback = 0;
+            for (int i = 0; i < RecordList.Count; i++)
+            {
+                DiagnosticRecord rec = RecordList[i];
+                if (rec == null || rec.Target == null)
+                {
+                    continue;
+                }
+                total++;
+                if (string.Equals(rec.Status, "Active", StringComparison.Ordinal))
+                {
+                    active++;
+                }
+                else if (string.Equals(rec.Status, "Pending", StringComparison.Ordinal))
+                {
+                    pending++;
+                }
+                else
+                {
+                    fallback++;
+                }
+            }
+        }
 
         /// <summary>正式美术装配完成后通知运行期表现驱动桥接（建筑动效、炮塔骨骼、载具行走机构与贴地悬挂）。</summary>
         public static event Action<GameObject, string, string, ArtInstanceHandle> OnArtDressed;
@@ -177,6 +229,110 @@ namespace GameLogic.View.Presentation.Art
         {
             _worldGeneration++;
             EntityTokens.Clear();
+        }
+
+        public static void ClearPendingRetries()
+        {
+            PendingRetries.Clear();
+        }
+
+        /// <summary>
+        /// 幂等补装：对因暂态加载失败或异步世代中断而未能挂上真模、但目标 GameObject 仍存活的实体重试装配（单实体上限 3 次）。
+        /// 无待重试项时立即零分配返回。
+        /// </summary>
+        public static int ReconcileUndressed()
+        {
+            if (PendingRetries.Count == 0 || !PresentationArt.IsEnabled)
+            {
+                return 0;
+            }
+
+            ScratchRetryKeys.Clear();
+            ScratchRetryBatch.Clear();
+            foreach (KeyValuePair<int, PendingDressRequest> kv in PendingRetries)
+            {
+                PendingDressRequest req = kv.Value;
+                if (req == null || req.Hitbox == null || HasActiveVisual(req.Hitbox) || req.Attempts >= MaxRetryAttempts)
+                {
+                    ScratchRetryKeys.Add(kv.Key);
+                    continue;
+                }
+
+                ScratchRetryKeys.Add(kv.Key);
+                ScratchRetryBatch.Add(req);
+            }
+
+            for (int i = 0; i < ScratchRetryKeys.Count; i++)
+            {
+                PendingRetries.Remove(ScratchRetryKeys[i]);
+            }
+            ScratchRetryKeys.Clear();
+
+            int dispatched = 0;
+            for (int i = 0; i < ScratchRetryBatch.Count; i++)
+            {
+                PendingDressRequest req = ScratchRetryBatch[i];
+                if (req.Hitbox == null)
+                {
+                    continue;
+                }
+
+                int nextAttempt = req.Attempts + 1;
+                dispatched++;
+                DressInternalAsync(
+                    req.Hitbox,
+                    req.Kind,
+                    req.ContentId,
+                    req.Layout,
+                    req.WeaponContentId,
+                    req.StructureContentId,
+                    req.UtilityContentId,
+                    req.DirectBaseLocation,
+                    req.VisualScale,
+                    req.VisualYawDeg,
+                    req.AnchorYOffset,
+                    nextAttempt).Forget();
+            }
+
+            ScratchRetryBatch.Clear();
+            return dispatched;
+        }
+
+        private static void EnqueueRetry(
+            GameObject hitbox,
+            int targetId,
+            string kind,
+            string contentId,
+            ArtAnchorLayout layout,
+            string weaponContentId,
+            string structureContentId,
+            string utilityContentId,
+            string directBaseLocation,
+            float visualScale,
+            float visualYawDeg,
+            float anchorYOffset,
+            int attempt)
+        {
+            if (hitbox == null || attempt >= MaxRetryAttempts)
+            {
+                return;
+            }
+
+            PendingRetries[targetId] = new PendingDressRequest
+            {
+                Hitbox = hitbox,
+                Kind = kind,
+                ContentId = contentId,
+                Layout = layout,
+                WeaponContentId = weaponContentId,
+                StructureContentId = structureContentId,
+                UtilityContentId = utilityContentId,
+                DirectBaseLocation = directBaseLocation,
+                VisualScale = visualScale,
+                VisualYawDeg = visualYawDeg,
+                AnchorYOffset = anchorYOffset,
+                Attempts = attempt,
+            };
         }
 
         public static async UniTask<ArtContentMap> EnsureContentMapAsync()
@@ -379,6 +535,7 @@ namespace GameLogic.View.Presentation.Art
 
             ClearDiagnostics();
             EntityTokens.Clear();
+            PendingRetries.Clear();
             ReleaseBuildSiteSharedResources();
         }
 
@@ -440,6 +597,7 @@ namespace GameLogic.View.Presentation.Art
             OnArtUndressed?.Invoke(hitbox);
             int id = hitbox.GetInstanceID();
             EntityTokens[id] = _nextToken++;
+            PendingRetries.Remove(id);
 
             if (ActiveHandles.TryGetValue(id, out ArtInstanceHandle handle))
             {
@@ -476,7 +634,7 @@ namespace GameLogic.View.Presentation.Art
             RemoveDiagnostic(id);
         }
 
-        public static async UniTask<ArtInstanceHandle> DressAsync(
+        public static UniTask<ArtInstanceHandle> DressAsync(
             GameObject hitbox,
             string kind,
             string contentId,
@@ -489,12 +647,42 @@ namespace GameLogic.View.Presentation.Art
             float visualYawDeg = 0f,
             float anchorYOffset = 0f)
         {
+            return DressInternalAsync(
+                hitbox,
+                kind,
+                contentId,
+                layout,
+                weaponContentId,
+                structureContentId,
+                utilityContentId,
+                directBaseLocation,
+                visualScale,
+                visualYawDeg,
+                anchorYOffset,
+                attempt: 0);
+        }
+
+        private static async UniTask<ArtInstanceHandle> DressInternalAsync(
+            GameObject hitbox,
+            string kind,
+            string contentId,
+            ArtAnchorLayout layout,
+            string weaponContentId,
+            string structureContentId,
+            string utilityContentId,
+            string directBaseLocation,
+            float visualScale,
+            float visualYawDeg,
+            float anchorYOffset,
+            int attempt)
+        {
             if (hitbox == null)
             {
                 return null;
             }
 
             int targetId = hitbox.GetInstanceID();
+            PendingRetries.Remove(targetId);
             string scaleTag = Mathf.Abs(visualScale - 1f) > 1e-3f ? $"|s{visualScale:F2}" : string.Empty;
             string yawTag = Mathf.Abs(visualYawDeg) > 1e-2f ? $"|y{visualYawDeg:F1}" : string.Empty;
             string yOffTag = Mathf.Abs(anchorYOffset) > 1e-3f ? $"|yo{anchorYOffset:F3}" : string.Empty;
@@ -506,6 +694,7 @@ namespace GameLogic.View.Presentation.Art
                 && existingHandle.HasActiveArt
                 && string.Equals(existingHandle.LoadoutSignature, loadoutSig, StringComparison.Ordinal))
             {
+                PendingRetries.Remove(targetId);
                 return existingHandle;
             }
 
@@ -537,6 +726,13 @@ namespace GameLogic.View.Presentation.Art
             ArtContentMap map = await EnsureContentMapAsync();
             if (IsStale(hitbox, targetId, token, generation))
             {
+                // 保持 BumpWorldGeneration 的硬中止契约（异步途中不复活、零残留）；
+                // 仅当目标仍存活且因世代切换被截断时登记待补装队列，交由后续心跳幂等自愈。
+                if (hitbox != null && generation != _worldGeneration)
+                {
+                    EnqueueRetry(hitbox, targetId, kind, contentId, layout, weaponContentId, structureContentId,
+                        utilityContentId, directBaseLocation, visualScale, visualYawDeg, anchorYOffset, attempt);
+                }
                 return null;
             }
 
@@ -545,6 +741,11 @@ namespace GameLogic.View.Presentation.Art
                 string reason = map == null ? ArtResolveReason.MapMissing : map.ErrorReason;
                 string detail = map == null ? "art_content_map is null" : map.ErrorDetail;
                 SetFallbackDiagnostic(hitbox, targetId, kind, contentId, reason, detail);
+                if (reason == ArtResolveReason.MapMissing)
+                {
+                    EnqueueRetry(hitbox, targetId, kind, contentId, layout, weaponContentId, structureContentId,
+                        utilityContentId, directBaseLocation, visualScale, visualYawDeg, anchorYOffset, attempt);
+                }
                 return null;
             }
 
@@ -569,10 +770,17 @@ namespace GameLogic.View.Presentation.Art
                 basePrefab = null;
                 if (IsStale(hitbox, targetId, token, generation))
                 {
+                    if (hitbox != null && generation != _worldGeneration)
+                    {
+                        EnqueueRetry(hitbox, targetId, kind, contentId, layout, weaponContentId, structureContentId,
+                            utilityContentId, directBaseLocation, visualScale, visualYawDeg, anchorYOffset, attempt);
+                    }
                     return null;
                 }
 
                 SetFallbackDiagnostic(hitbox, targetId, kind, contentId, ArtResolveReason.AssetNotFound, $"load exception ({baseLocation}): {ex.Message}");
+                EnqueueRetry(hitbox, targetId, kind, contentId, layout, weaponContentId, structureContentId,
+                    utilityContentId, directBaseLocation, visualScale, visualYawDeg, anchorYOffset, attempt);
                 return null;
             }
 
@@ -583,12 +791,20 @@ namespace GameLogic.View.Presentation.Art
                     source.Release(basePrefab);
                 }
 
+                if (hitbox != null && generation != _worldGeneration)
+                {
+                    EnqueueRetry(hitbox, targetId, kind, contentId, layout, weaponContentId, structureContentId,
+                        utilityContentId, directBaseLocation, visualScale, visualYawDeg, anchorYOffset, attempt);
+                }
+
                 return null;
             }
 
             if (basePrefab == null)
             {
                 SetFallbackDiagnostic(hitbox, targetId, kind, contentId, ArtResolveReason.AssetNotFound, $"prefab not found: {baseLocation}");
+                EnqueueRetry(hitbox, targetId, kind, contentId, layout, weaponContentId, structureContentId,
+                    utilityContentId, directBaseLocation, visualScale, visualYawDeg, anchorYOffset, attempt);
                 return null;
             }
 
@@ -699,6 +915,7 @@ namespace GameLogic.View.Presentation.Art
 
             handle.CaptureOriginalMaterials();
             handle.MarkActive(baseLocation);
+            PendingRetries.Remove(targetId);
 
             var socketArray = new string[handle.SocketNames.Count];
             for (int i = 0; i < handle.SocketNames.Count; i++)

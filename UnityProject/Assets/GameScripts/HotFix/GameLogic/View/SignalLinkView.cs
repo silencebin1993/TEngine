@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using GameLogic.Campaign;
 using GameLogic.Campaign.Regions;
 using GameLogic.Campaign.Signal;
+using GameLogic.View.Presentation.Art;
 using UnityEngine;
 
 namespace GameLogic.View
@@ -54,6 +55,7 @@ namespace GameLogic.View
         private static Vector2 _ringCenter;
         private static float _ringRadius = -1f;
         private static bool _ringDanger;
+        private static bool _ringGenV6;
 
         /// <summary>地图预警圈此刻是否显示（自检 / 冒烟读取）。</summary>
         public static bool RingVisible => _ring != null && _ring.enabled;
@@ -244,7 +246,7 @@ namespace GameLogic.View
                 _ring.loop = true;
                 _ring.widthMultiplier = 0.4f;
                 _ring.numCapVertices = 0;
-                _ring.alignment = LineAlignment.TransformZ;
+                _ring.alignment = LineAlignment.View;
                 go.transform.rotation = Quaternion.Euler(90f, 0f, 0f); // 平铺在地面上，俯视镜头下粗细稳定（与编队路线同一做法）。
                 _ring.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 _ring.receiveShadows = false;
@@ -257,16 +259,13 @@ namespace GameLogic.View
                 Color c = danger ? new Color(0.9f, 0.25f, 0.15f, 0.9f) : new Color(0.95f, 0.8f, 0.2f, 0.85f);
                 _ring.sharedMaterial = ViewMaterials.Get("Sprites/Default", c);
             }
-            if (!Mathf.Approximately(sample.SourceRadius, _ringRadius) || (sample.SourceCenter - _ringCenter).sqrMagnitude > 1e-4f)
+            bool genV6 = PlanetGroundSampler.IsActiveForObserved();
+            if (genV6 != _ringGenV6 || !Mathf.Approximately(sample.SourceRadius, _ringRadius) || (sample.SourceCenter - _ringCenter).sqrMagnitude > 1e-4f)
             {
+                _ringGenV6 = genV6;
                 _ringCenter = sample.SourceCenter;
                 _ringRadius = sample.SourceRadius;
-                _ring.positionCount = RingSegments;
-                for (int i = 0; i < RingSegments; i++)
-                {
-                    float a = i * Mathf.PI * 2f / RingSegments;
-                    _ring.SetPosition(i, BinGames.Sim.ViewOrigin.ToView(new Vector3(_ringCenter.x + Mathf.Cos(a) * _ringRadius, RingHeight, _ringCenter.y + Mathf.Sin(a) * _ringRadius)));
-                }
+                TerrainLineConform.SetCircle(_ring, _ringCenter, _ringRadius, RingSegments, RingHeight);
             }
             _ring.enabled = true;
         }

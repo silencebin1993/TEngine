@@ -25,6 +25,37 @@ namespace GameLogic.View
         private static GameObject _cab;
         private static GameObject _flag;
         private static Transform _root;
+        private static bool _artHooksInstalled;
+        private static bool _isShown;
+
+        private static void EnsureArtHooks()
+        {
+            if (_artHooksInstalled)
+            {
+                return;
+            }
+            _artHooksInstalled = true;
+            ArtViewFactory.OnArtDressed += HandleArtDressed;
+            ArtViewFactory.OnArtUndressed += HandleArtUndressed;
+        }
+
+        private static void HandleArtDressed(GameObject hitbox, string kind, string contentId, ArtInstanceHandle handle)
+        {
+            if (_body != null && ReferenceEquals(hitbox, _body))
+            {
+                _cab?.SetActive(false);
+                _flag?.SetActive(false);
+            }
+        }
+
+        private static void HandleArtUndressed(GameObject hitbox)
+        {
+            if (_body != null && ReferenceEquals(hitbox, _body))
+            {
+                _cab?.SetActive(_isShown);
+                _flag?.SetActive(_isShown);
+            }
+        }
 
         /// <summary>自检 / 冒烟读：商队是否画着、画在哪、点中打开了几次。</summary>
         public static bool Visible { get; private set; }
@@ -54,10 +85,21 @@ namespace GameLogic.View
             Vector2 stop = new Vector2(r.X, r.Y);
             Vector2 dir = stop - CaravanService.EntryPoint(state, r);
             float yaw = dir.sqrMagnitude > 1e-6f ? Mathf.Atan2(dir.x, dir.y) * Mathf.Rad2Deg : 0f;
-            var rot = Quaternion.Euler(0f, yaw, 0f);
-            var pos = new Vector3(p.x, 0f, p.y);
-            Vector3 view = BinGames.Sim.ViewOrigin.ToView(pos); // FG15-SYS-02：画面坐标 = 世界坐标 − 浮动原点（Position 仍存世界坐标，点选按世界射线算）
-            _body.transform.SetPositionAndRotation(view + Vector3.up * 0.8f, rot);
+            float gy = PlanetGroundSampler.SampleY(p.x, p.y, true);
+            var pos = new Vector3(p.x, gy, p.y);
+            Quaternion rot;
+            Vector3 view;
+            if (PlanetGroundSampler.TryProjectToPlanetSurface(p.x, 0f, p.y, out Vector3 sphereView, out Quaternion upRot))
+            {
+                view = sphereView;
+                rot = upRot * Quaternion.Euler(0f, yaw, 0f);
+            }
+            else
+            {
+                view = sphereView;
+                rot = Quaternion.Euler(0f, yaw, 0f);
+            }
+            _body.transform.SetPositionAndRotation(view + rot * new Vector3(0f, 0.8f, 0f), rot);
             _cab.transform.SetPositionAndRotation(view + rot * new Vector3(0f, 0.6f, 1.7f), rot);
             _flag.transform.SetPositionAndRotation(view + rot * new Vector3(0f, 2.3f, -0.8f), rot);
             SetActive(true);
@@ -87,8 +129,13 @@ namespace GameLogic.View
 
         private static void Ensure()
         {
+            EnsureArtHooks();
             if (_body != null)
             {
+                if (PresentationArt.IsEnabled && !PresentationArt.HasActiveVisual(_body) && !ArtViewFactory.HasAnyRecord(_body))
+                {
+                    PresentationArt.DressProp(_body, "event_caravan", ArtAnchorLayout.BuildingCube);
+                }
                 return;
             }
             _body = Box("CaravanBody", new Vector3(1.8f, 1.6f, 3.2f), ViewMaterials.Standard(BodyColor));
@@ -119,6 +166,7 @@ namespace GameLogic.View
 
         private static void SetActive(bool on)
         {
+            _isShown = on;
             Visible = on && _body != null;
             bool formal = PresentationArt.HasActiveVisual(_body);
             _body?.SetActive(on);
@@ -129,6 +177,10 @@ namespace GameLogic.View
         /// <summary>离开家园 / 自检收尾：对象随 root 销毁（这里清登记）。</summary>
         public static void Clear()
         {
+            if (_body != null)
+            {
+                PresentationArt.Undress(_body);
+            }
             foreach (GameObject go in new[] { _body, _cab, _flag })
             {
                 if (go != null)
@@ -138,6 +190,7 @@ namespace GameLogic.View
             }
             _body = _cab = _flag = null;
             _root = null;
+            _isShown = false;
             Visible = false;
         }
     }

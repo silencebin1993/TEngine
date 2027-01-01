@@ -46,6 +46,7 @@ namespace GameLogic.Campaign.Regions
         public readonly RegionControlSystem Control = new RegionControlSystem();
 
         private CombatSite _combat;
+        private Nav.LocalSiteNavAdapter _localNav;
         private WorldCameraProfile _cameraProfile;
         private RegionSquadCommandContext _squadCtx;
         private Camera _camera;
@@ -102,7 +103,21 @@ namespace GameLogic.Campaign.Regions
             _combat = CombatSites.Open(SiteId, state, resume, _content != null ? _content.Rules : new InteriorCombatRules(), out bool restored);
             _combat.Squad = SquadCommands;
             _combat.SetObstacles(CombatDemoContent.Obstacles(_obstacles));
+            var blockers = new List<float4>(_obstacles.Count);
+            for (int i = 0; i < _obstacles.Count; i++)
+            {
+                if (_obstacles[i].Radius > 0.01f)
+                    blockers.Add(new float4(_obstacles[i].Position.x, _obstacles[i].Position.y, _obstacles[i].Radius, 0f));
+            }
+            _combat.SetStaticBlockers(blockers);
             _combat.SetMeltGround(_melt); // EMG4-TER-01：室内可熔地面（按室内表面的生成地形，派生量）
+            _localNav?.Dispose();
+            _localNav = new Nav.LocalSiteNavAdapter(0, 0, Width, Height);
+            _localNav.BakeAndBind(
+                _combat,
+                blockers,
+                null,
+                new[] { new float3(ExitPoint.x, ExitPoint.y, 2.5f) });
             SyncCombatMachines(state);
             _combat.RefreshAllMachineWeapons(state);
             _content?.OnOpened(state, _combat, resume, restored); // FG9-FAC-01：大厅的敌人、首领开战（新进入时）、伏笔地点
@@ -199,6 +214,8 @@ namespace GameLogic.Campaign.Regions
             _content?.OnUnloaded(state, dropRecord, _unloadQueued);
             DestroyVisuals();
             SquadCommands.ReleaseVisuals();
+            _localNav?.Dispose();
+            _localNav = null;
             CombatSites.Close(SiteId, state, dropRecord);
             _combat = null;
             _machineMarkers.Clear();
@@ -284,6 +301,7 @@ namespace GameLogic.Campaign.Regions
                 return;
             }
             SquadCommands.TickSim(dt);
+            _localNav?.Step(_combat);
             _combat?.Step(dt, GameClock.GameSeconds);
             // FG11-BOSS-01（FG-GAP-226，GDD §8.3 / FGR-BASE-020 例外“AI 教义范围内的战斗行为”）：与地表同一个教义自卫判定——每 siege.sync_seconds
             // 对本地点机器调 CombatSite.SyncDoctrineSelfDefense（没被接入、打得出伤害的，右键移动途中 / 空闲时射程内有敌人原地还手）。只看步序号，与观察无关。
@@ -576,12 +594,10 @@ namespace GameLogic.Campaign.Regions
                 SquadCommands.SelectSingle(marker.LogicId, additive);
                 return;
             }
-            if (Mathf.Abs(ray.direction.y) > 1e-4f)
+            if (GameLogic.View.Presentation.Art.PlanetGroundSampler.TryRayToPlanetGround(ray, out Vector3 g))
             {
-                float t = -ray.origin.y / ray.direction.y;
-                Vector3 g = BinGames.Sim.ViewOrigin.ToWorld(ray.origin + ray.direction * t); // 画面射线 → 世界坐标再和出口（世界格）比距离
                 float pick = GridContent.TryGetTuning("interior.pick_radius", out float pr) ? pr : 5f;
-                if (t > 0f && (new Vector2(g.x, g.z) - ExitPoint).sqrMagnitude <= pick * pick)
+                if ((new Vector2(g.x, g.z) - ExitPoint).sqrMagnitude <= pick * pick)
                 {
                     InteriorSiteService.RequestExitPanel(SiteId);
                     return;
@@ -636,14 +652,14 @@ namespace GameLogic.Campaign.Regions
             Color pillar = new Color(0.42f, 0.44f, 0.5f);
             Box("Floor", new Vector3(Width / 2f, -0.05f, Height / 2f), new Vector3(Width, 0.1f, Height), floor, collider: true);
             int half = Width / 2;
-            Box("WallSouthL", new Vector3((half - 2) / 2f, 1f, 0f), new Vector3(half - 2, 2f, 1f), wall, collider: false);
-            Box("WallSouthR", new Vector3((Width + half + 2) / 2f, 1f, 0f), new Vector3(Width - half - 2, 2f, 1f), wall, collider: false);
-            Box("WallNorth", new Vector3(Width / 2f, 1f, Height), new Vector3(Width, 2f, 1f), wall, collider: false);
-            Box("WallWest", new Vector3(0f, 1f, Height / 2f), new Vector3(1f, 2f, Height), wall, collider: false);
-            Box("WallEast", new Vector3(Width, 1f, Height / 2f), new Vector3(1f, 2f, Height), wall, collider: false);
+            Box("WallSouthL", new Vector3((half - 2) / 2f, 1f, 0f), new Vector3(half - 2, 2f, 1f), wall, collider: true);
+            Box("WallSouthR", new Vector3((Width + half + 2) / 2f, 1f, 0f), new Vector3(Width - half - 2, 2f, 1f), wall, collider: true);
+            Box("WallNorth", new Vector3(Width / 2f, 1f, Height), new Vector3(Width, 2f, 1f), wall, collider: true);
+            Box("WallWest", new Vector3(0f, 1f, Height / 2f), new Vector3(1f, 2f, Height), wall, collider: true);
+            Box("WallEast", new Vector3(Width, 1f, Height / 2f), new Vector3(1f, 2f, Height), wall, collider: true);
             foreach (Vector2 p in _pillars)
             {
-                GameObject pillarGo = Box("Pillar", new Vector3(p.x, 1.5f, p.y), new Vector3(2f, 3f, 2f), pillar, collider: false);
+                GameObject pillarGo = Box("Pillar", new Vector3(p.x, 1.5f, p.y), new Vector3(2f, 3f, 2f), pillar, collider: true);
                 if (PresentationArt.IsEnabled && pillarGo != null)
                 {
                     _dressedProps.Add(pillarGo);

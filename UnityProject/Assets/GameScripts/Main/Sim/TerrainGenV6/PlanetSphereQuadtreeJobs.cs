@@ -19,6 +19,7 @@ namespace BinGames.Sim.TerrainGenV6
         public float MaxHeight;
         public float PatchArcLenM;
         public float SkirtDepthM;
+        public float BoundingRadiusM;
         public byte HasWater; // 1 = 生成了同拓扑球面水片, 0 = 纯高地无需水片
     }
 
@@ -49,9 +50,13 @@ namespace BinGames.Sim.TerrainGenV6
         public const int TotalGroundTriangleCount = InteriorTriangleCount + SkirtTriangleCount; // 1344
         public const int TotalGroundIndexCount = TotalGroundTriangleCount * 3;            // 4032
 
-        public const int WaterVertexCount = InteriorVertexCount;    // 625
-        public const int WaterTriangleCount = InteriorTriangleCount; // 1152
-        public const int WaterIndexCount = WaterTriangleCount * 3;   // 3456
+        public const int WaterInteriorVertexCount = InteriorVertexCount;    // 625
+        public const int WaterSkirtVertexCount = SkirtVertexCount;          // 100
+        public const int WaterVertexCount = WaterInteriorVertexCount + WaterSkirtVertexCount; // 725
+        public const int WaterInteriorTriangleCount = InteriorTriangleCount; // 1152
+        public const int WaterSkirtTriangleCount = SkirtTriangleCount;       // 192
+        public const int WaterTriangleCount = WaterInteriorTriangleCount + WaterSkirtTriangleCount; // 1344
+        public const int WaterIndexCount = WaterTriangleCount * 3;           // 4032
 
         public readonly int FaceIndex;
         public readonly int LodLevel;
@@ -579,12 +584,14 @@ namespace BinGames.Sim.TerrainGenV6
                 OutGroundIndices[ti++] = b0;
             }
 
-            // 5. 水体弦高防穿模：若节点最低海拔低于水面 +0.6m，生成严格位于半径 R + DefaultWaterLevelY 的 25×25 同拓扑球面水片
+            // 5. 水体弦高防穿模：若节点最低海拔低于水面 +0.6m，生成严格位于半径 R + DefaultWaterLevelY 的 25×25 同拓扑球面水片 + 外缘轻度防裂裙边
             float waterLevelY = TerrainV6Const.DefaultWaterLevelY;
             byte hasWater = (byte)(minH < (waterLevelY + 0.6f) ? 1 : 0);
             if (hasWater != 0)
             {
-                for (int i = 0; i < PlanetSpherePatchJobHandle.WaterVertexCount; i++)
+                // 按球面真实弦高差收紧水片防裂裙边，避免半透明 ZWrite Off 水面在浅水区产生网格双混叠水幕
+                float waterSkirtDepth = math.clamp((patchArcLen * patchArcLen) / (8.0f * math.max(radiusM, 100.0f)) * 2.5f, 0.03f, 0.45f);
+                for (int i = 0; i < PlanetSpherePatchJobHandle.WaterInteriorVertexCount; i++)
                 {
                     float3 dir = gridDirs[i];
                     float3 wPosL = (dir - centerDir) * radiusM + dir * waterLevelY;
@@ -600,6 +607,19 @@ namespace BinGames.Sim.TerrainGenV6
                     OutWaterUv0[i] = new Vector2(flatUv.x, flatUv.y);
                     // uv1.x = 有符号水深 (WaterLevelY - terrainH)，岸线处平滑过零
                     OutWaterUv1[i] = new Vector4(waterLevelY - s.Height, s.OceanMask, fuv.x, fuv.y);
+                }
+
+                // 轻度径向防裂裙边（彻底消灭跨 LOD 水片边界缝隙与闪烁）
+                int wSkirt0 = PlanetSpherePatchJobHandle.WaterInteriorVertexCount; // 625: Bottom
+                int wSkirt1 = wSkirt0 + N;                                         // 650: Top
+                int wSkirt2 = wSkirt1 + N;                                         // 675: Left
+                int wSkirt3 = wSkirt2 + N;                                         // 700: Right
+                for (int i = 0; i < N; i++)
+                {
+                    WriteWaterSkirtVertex(wSkirt0 + i, i, centerDir, radiusM, waterLevelY, waterSkirtDepth, in gridDirs, in gridSamples, in gridFlatUV, in gridFaceUV, ref bMin, ref bMax);
+                    WriteWaterSkirtVertex(wSkirt1 + i, (N - 1) * N + i, centerDir, radiusM, waterLevelY, waterSkirtDepth, in gridDirs, in gridSamples, in gridFlatUV, in gridFaceUV, ref bMin, ref bMax);
+                    WriteWaterSkirtVertex(wSkirt2 + i, i * N, centerDir, radiusM, waterLevelY, waterSkirtDepth, in gridDirs, in gridSamples, in gridFlatUV, in gridFaceUV, ref bMin, ref bMax);
+                    WriteWaterSkirtVertex(wSkirt3 + i, i * N + (N - 1), centerDir, radiusM, waterLevelY, waterSkirtDepth, in gridDirs, in gridSamples, in gridFlatUV, in gridFaceUV, ref bMin, ref bMax);
                 }
 
                 // 与地表网格严格复用同一自适应对角线剖分，保证水陆同拓扑零弦高穿模与光滑斜向岸线
@@ -637,7 +657,58 @@ namespace BinGames.Sim.TerrainGenV6
                         }
                     }
                 }
+
+                // 水片四周防裂裙边索引（外法线严格朝向节点外侧，与地表裙边完全同构）
+                for (int i = 0; i < Cells; i++)
+                {
+                    int t0 = i;
+                    int t1 = i + 1;
+                    int b0 = wSkirt0 + i;
+                    int b1 = wSkirt0 + i + 1;
+                    OutWaterIndices[wi++] = t0;
+                    OutWaterIndices[wi++] = t1;
+                    OutWaterIndices[wi++] = b1;
+                    OutWaterIndices[wi++] = t0;
+                    OutWaterIndices[wi++] = b1;
+                    OutWaterIndices[wi++] = b0;
+
+                    t0 = (N - 1) * N + i;
+                    t1 = t0 + 1;
+                    b0 = wSkirt1 + i;
+                    b1 = wSkirt1 + i + 1;
+                    OutWaterIndices[wi++] = t0;
+                    OutWaterIndices[wi++] = b1;
+                    OutWaterIndices[wi++] = t1;
+                    OutWaterIndices[wi++] = t0;
+                    OutWaterIndices[wi++] = b0;
+                    OutWaterIndices[wi++] = b1;
+
+                    t0 = i * N;
+                    t1 = (i + 1) * N;
+                    b0 = wSkirt2 + i;
+                    b1 = wSkirt2 + i + 1;
+                    OutWaterIndices[wi++] = t0;
+                    OutWaterIndices[wi++] = b1;
+                    OutWaterIndices[wi++] = t1;
+                    OutWaterIndices[wi++] = t0;
+                    OutWaterIndices[wi++] = b0;
+                    OutWaterIndices[wi++] = b1;
+
+                    t0 = i * N + (N - 1);
+                    t1 = (i + 1) * N + (N - 1);
+                    b0 = wSkirt3 + i;
+                    b1 = wSkirt3 + i + 1;
+                    OutWaterIndices[wi++] = t0;
+                    OutWaterIndices[wi++] = t1;
+                    OutWaterIndices[wi++] = b1;
+                    OutWaterIndices[wi++] = t0;
+                    OutWaterIndices[wi++] = b1;
+                    OutWaterIndices[wi++] = b0;
+                }
             }
+
+            float3 bExt = (bMax - bMin) * 0.5f;
+            float boundingR = math.max(patchArcLen * 0.78f, math.length(bExt));
 
             OutStats[0] = new PlanetSpherePatchStats
             {
@@ -648,6 +719,7 @@ namespace BinGames.Sim.TerrainGenV6
                 MaxHeight = maxH,
                 PatchArcLenM = patchArcLen,
                 SkirtDepthM = skirtDepth,
+                BoundingRadiusM = boundingR,
                 HasWater = hasWater,
             };
 
@@ -658,6 +730,39 @@ namespace BinGames.Sim.TerrainGenV6
             gridFaceUV.Dispose();
             gridNormals.Dispose();
             scratchZones.Dispose();
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private void WriteWaterSkirtVertex(
+            int dstIdx,
+            int srcIdx,
+            float3 centerDir,
+            float radiusM,
+            float waterLevelY,
+            float waterSkirtDepth,
+            in NativeArray<float3> gridDirs,
+            in NativeArray<PlanetSphereSample> gridSamples,
+            in NativeArray<float2> gridFlatUV,
+            in NativeArray<float2> gridFaceUV,
+            ref float3 bMin,
+            ref float3 bMax)
+        {
+            float3 dir = gridDirs[srcIdx];
+            PlanetSphereSample s = gridSamples[srcIdx];
+            float signedWaterDepth = waterLevelY - s.Height;
+            // 浅水(<0.8m)裙边平滑收至 0.02m，杜绝河岸/浅滩垂直水帘接缝
+            float effSkirtDepth = math.lerp(0.02f, waterSkirtDepth, math.saturate(signedWaterDepth / 0.8f));
+            float3 skirtPosL = (dir - centerDir) * radiusM + dir * (waterLevelY - effSkirtDepth);
+            float2 flatUv = gridFlatUV[srcIdx];
+            float2 fuv = gridFaceUV[srcIdx];
+            bMin = math.min(bMin, skirtPosL);
+            bMax = math.max(bMax, skirtPosL);
+
+            OutWaterVertices[dstIdx] = new Vector3(skirtPosL.x, skirtPosL.y, skirtPosL.z);
+            OutWaterNormals[dstIdx] = new Vector3(dir.x, dir.y, dir.z);
+            OutWaterUv0[dstIdx] = new Vector2(flatUv.x, flatUv.y);
+            // uv1.w = -1.0f 标记水片裙边顶点（供 Shader 衰减浅水区双重 Alpha 混叠）
+            OutWaterUv1[dstIdx] = new Vector4(signedWaterDepth, s.OceanMask, fuv.x, -1.0f);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

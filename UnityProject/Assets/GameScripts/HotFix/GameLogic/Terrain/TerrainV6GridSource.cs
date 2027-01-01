@@ -27,7 +27,12 @@ namespace GameLogic.Terrain
         private readonly CompiledPlanetGenData _planetData;
         private readonly TerrainV6MacroPlan _plan;
         private readonly TerrainV6Kernel _kernel;
+        private TerrainV6StaticObstacleBaker _obstacleBaker;
         private readonly Dictionary<long, ChunkData> _cache = new Dictionary<long, ChunkData>();
+        private readonly Dictionary<long, TerrainV6StaticChunkObstacles> _obstacleCache = new Dictionary<long, TerrainV6StaticChunkObstacles>();
+        private readonly Stack<TerrainV6StaticChunkObstacles> _obstaclePool = new Stack<TerrainV6StaticChunkObstacles>(64);
+        private int _obstacleEcoVersion = int.MinValue;
+        private int _landmarkTemplateRevision;
         private readonly Stack<ChunkData> _chunkDataPool = new Stack<ChunkData>(64);
         private readonly Dictionary<long, int> _inflightSlots = new Dictionary<long, int>(TerrainV6Const.JobRingSlots);
         private readonly List<long> _completedKeysScratch = new List<long>(TerrainV6Const.JobRingSlots);
@@ -338,6 +343,58 @@ namespace GameLogic.Terrain
             return true;
         }
 
+        public int LandmarkTemplateRevision => _landmarkTemplateRevision;
+
+        /// <summary>可选注入与 PlanetArtPack.Landmarks.Entries 同步的废墟印章局部碰撞圆模板（清理旧缓存确保下次查询按新模板重烘）。</summary>
+        public void SetLandmarkCircleTemplates(IReadOnlyList<TerrainV6LandmarkCircleTemplate> templates)
+        {
+            if (_disposed) return;
+            _obstacleBaker ??= new TerrainV6StaticObstacleBaker();
+            _obstacleBaker.SetLandmarkTemplates(templates);
+            _landmarkTemplateRevision++;
+            ClearObstacleCache();
+        }
+
+        /// <summary>
+        /// 获取指定 Chunk 的确定性静态障碍缓存（掩码 + 连续圆），与相机视锥/缩放完全无关。
+        /// 首次命中时按需烘焙并缓存；生态参数变化时自动失效重烘。
+        /// </summary>
+        public bool TryGetChunkObstacles(int chunkX, int chunkY, out byte[] obstacleMask, out Unity.Mathematics.float3[] circles)
+        {
+            obstacleMask = null;
+            circles = null;
+            if (_disposed || !ChunkExists(chunkX, chunkY, TerrainV6Const.ChunkSize)) return false;
+
+            int ecoVer = BinGames.Sim.TerrainEcologyKit.TerrainEcologySharedParams.Version;
+            if (ecoVer != _obstacleEcoVersion)
+            {
+                _obstacleEcoVersion = ecoVer;
+                ClearObstacleCache();
+            }
+
+            long key = TerrainV6Math.PackChunkKey(chunkX, chunkY);
+            if (!_obstacleCache.TryGetValue(key, out TerrainV6StaticChunkObstacles obs))
+            {
+                _obstacleBaker ??= new TerrainV6StaticObstacleBaker();
+                ChunkData data = GetOrGenerateChunk(chunkX, chunkY);
+                obs = _obstaclePool.Count > 0 ? _obstaclePool.Pop() : new TerrainV6StaticChunkObstacles();
+                _obstacleBaker.BakeChunk(_plan, chunkX, chunkY, data.Terrain, data.Hazard, data.Semantic, obs);
+                _obstacleCache[key] = obs;
+            }
+            obstacleMask = obs.ObstacleMask;
+            circles = obs.Circles;
+            return true;
+        }
+
+        public void ClearObstacleCache()
+        {
+            foreach (var kv in _obstacleCache)
+            {
+                if (_obstaclePool.Count < 128) _obstaclePool.Push(kv.Value);
+            }
+            _obstacleCache.Clear();
+        }
+
         public void ClearChunkCache()
         {
             if (!_disposed)
@@ -350,6 +407,7 @@ namespace GameLogic.Terrain
                 if (_chunkDataPool.Count < 128) _chunkDataPool.Push(kv.Value);
             }
             _cache.Clear();
+            ClearObstacleCache();
             _hasLastScan = false;
             _seqRowStreak = 0;
             _gridScanActive = false;
@@ -375,6 +433,10 @@ namespace GameLogic.Terrain
             _inflightSlots.Clear();
             _cache.Clear();
             _chunkDataPool.Clear();
+            _obstacleCache.Clear();
+            _obstaclePool.Clear();
+            _obstacleBaker?.Dispose();
+            _obstacleBaker = null;
             _kernel.Dispose();
             _plan.Dispose();
         }

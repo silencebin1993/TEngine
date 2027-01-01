@@ -203,6 +203,10 @@ namespace GameLogic.Campaign.Grid
             {
                 chunk = Generate(a.ChunkX, a.ChunkY);
                 _chunks[key] = chunk;
+                if (TerrainSource is Terrain.TerrainV6GridSource)
+                {
+                    MarkNavDirty(chunk);
+                }
                 SyncGeneratedCount++;
                 Revision++;
             }
@@ -259,6 +263,10 @@ namespace GameLogic.Campaign.Grid
             Buffer.BlockCopy(pollution, 0, chunk.Pollution, 0, chunk.Pollution.Length);
             ApplySavedDiff(chunk);
             _chunks[key] = chunk;
+            if (TerrainSource is Terrain.TerrainV6GridSource)
+            {
+                MarkNavDirty(chunk);
+            }
             AdoptedCount++;
             Revision++;
             return true;

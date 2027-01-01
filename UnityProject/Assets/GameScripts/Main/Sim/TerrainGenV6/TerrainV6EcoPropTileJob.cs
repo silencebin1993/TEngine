@@ -37,6 +37,52 @@ namespace BinGames.Sim.TerrainGenV6
         public const int CapShaleOutcropPerTile = 24;
         public const int CapSulfurVentPerTile = 12;
         public const int CountSlots = 44;
+
+        /// <summary>
+        /// 单源生态道具实体碰撞圆半径参数（供 AOT TerrainV6StaticObstacleBaker 与 TerrainV6EcoPropStreamer 共用，避免双重常量漂移）。
+        /// 复合山体岩块（Slots 22..24, 39..43）已对齐视觉底座 coreFootR（baseR=3.2f, minR=2.2f, maxR=8.5f）。
+        /// </summary>
+        public static float GetSolidRadiusForSlot(int slot, out float minR, out float maxR)
+        {
+            // 0..3: 4 温带树种（树干半径）
+            if (slot <= 3) { minR = 0.25f; maxR = 1.25f; return 0.38f; }
+            // 4..6: 死木（枯立木/倒木/树桩）
+            if (slot == 4) { minR = 0.22f; maxR = 1.1f; return 0.35f; }
+            if (slot == 5) { minR = 0.45f; maxR = 1.8f; return 0.85f; }
+            if (slot == 6) { minR = 0.28f; maxR = 1.1f; return 0.42f; }
+            // 7..10: 内凹河岸断层
+            if (slot <= 10) { minR = 0.6f; maxR = 3.0f; return 1.15f; }
+            // 11..14: 碎石/卵石簇（可通行装饰）
+            if (slot <= 14) { minR = 0f; maxR = 0f; return 0f; }
+            // 15..18: 4 多样树形（树干半径）
+            if (slot <= 18) { minR = 0.24f; maxR = 1.2f; return 0.36f; }
+            // 19..21: 灌木与悬垂藤蔓（可通行装饰）
+            if (slot <= 21) { minR = 0f; maxR = 0f; return 0f; }
+            // 22..24: 复合山体岩块（对齐视觉底座 coreFootR）
+            if (slot <= 24) { minR = 2.2f; maxR = 8.5f; return 3.2f; }
+            // 25..28: 故事引导点缀（栅栏/石墙/路标/桥墩）
+            if (slot == 25) { minR = 0.35f; maxR = 1.4f; return 0.65f; }
+            if (slot == 26) { minR = 0.45f; maxR = 1.8f; return 0.85f; }
+            if (slot == 27) { minR = 0.18f; maxR = 0.55f; return 0.25f; }
+            if (slot == 28) { minR = 0.25f; maxR = 0.75f; return 0.35f; }
+            // 29..38: 专属生态结构套件
+            switch (slot)
+            {
+                case 29: minR = 0.8f; maxR = 4.2f; return 1.6f;  // 玄武岩六棱柱
+                case 30: minR = 0.6f; maxR = 3.2f; return 1.1f;  // 石英晶簇
+                case 31: minR = 1.1f; maxR = 5.5f; return 2.2f;  // 蓝冰断崖
+                case 32: minR = 0.6f; maxR = 3.2f; return 1.2f;  // 冰瀑
+                case 33: minR = 0.8f; maxR = 3.5f; return 1.4f;  // 倾倒通信塔
+                case 34: minR = 1.2f; maxR = 6.0f; return 2.4f;  // 断桥
+                case 35: minR = 0.9f; maxR = 4.5f; return 1.8f;  // 荒漠巨管
+                case 36: minR = 1.3f; maxR = 6.0f; return 2.6f;  // 圆形基座
+                case 37: minR = 0.7f; maxR = 3.8f; return 1.4f;  // 页岩露头
+                case 38: minR = 0.6f; maxR = 3.2f; return 1.2f;  // 硫磺喷气锥
+            }
+            // 39..43: 5 新复合山体岩块（对齐视觉底座 coreFootR）
+            if (slot <= 43) { minR = 2.2f; maxR = 8.5f; return 3.2f; }
+            minR = 0f; maxR = 0f; return 0f;
+        }
     }
 
     /// <summary>

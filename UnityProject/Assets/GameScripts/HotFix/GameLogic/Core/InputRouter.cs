@@ -490,12 +490,10 @@ namespace GameLogic.Core
             }
             KeyCode key = KeyCode.Mouse0 + physical;
             bool held = Settings.GameSettings.HoldActionsToggle ? Latched(GameActionId.SecondaryAction, key) : RawKeyHeld(key);
-            Ray ray = BinGames.Sim.ViewOrigin.WorldRay(camera, Reader.MousePosition);
-            if (!held || !new Plane(Vector3.up, Vector3.zero).Raycast(ray, out float enter))
+            if (!held || !GameLogic.View.Presentation.Art.PlanetGroundSampler.TryScreenToPlanetGround(camera, Reader.MousePosition, out Vector3 p))
             {
                 return Vector2.zero;
             }
-            Vector3 p = ray.GetPoint(enter);
             var d = new Vector2(p.x - machine.x, p.z - machine.z);
             float stop = UiTuningValues.Get("access.direct_mouse_stop");
             return d.sqrMagnitude > stop * stop ? d.normalized : Vector2.zero;

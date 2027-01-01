@@ -7,6 +7,7 @@ using GameLogic.Campaign.Defense;
 using GameLogic.Campaign.Grid;
 using GameLogic.Campaign.Regions;
 using GameLogic.UI.Kit;
+using GameLogic.View.Presentation.Art;
 using UnityEngine;
 
 namespace GameLogic.View
@@ -29,7 +30,9 @@ namespace GameLogic.View
         private static Transform _root;
         private static int _structKey;
         private static bool _structValid;
+        private static bool _lastGenV6;
         private static int _previewKey;
+        private static bool _previewGenV6;
 
         /// <summary>自检 / 冒烟读：画着的护盾圈数、展开的圈数、预览线是否显示、预览的点数。</summary>
         public static int RingCount { get; private set; }
@@ -54,12 +57,14 @@ namespace GameLogic.View
 
         private static void SyncRings(CampaignState state, CombatSite site)
         {
-            int key = HashCode.Combine(DefenseService.Revision, site != null && !site.IsDisposed ? site.ShieldCount : -1, DefenseCatalog.Revision);
-            if (_structValid && key == _structKey)
+            bool genV6 = PlanetGroundSampler.IsActiveForObserved();
+            int key = HashCode.Combine(DefenseService.Revision, site != null && !site.IsDisposed ? site.ShieldCount : -1, DefenseCatalog.Revision, genV6);
+            if (_structValid && key == _structKey && genV6 == _lastGenV6)
             {
                 return;
             }
             _structKey = key;
+            _lastGenV6 = genV6;
             _structValid = true;
             int used = 0;
             int active = 0;
@@ -153,9 +158,11 @@ namespace GameLogic.View
                 _preview.sharedMaterial = ViewMaterials.Get("Sprites/Default", new Color(0.95f, 0.85f, 0.3f, 0.85f));
                 _previewKey = 0;
             }
-            if (key != _previewKey)
+            bool genV6 = PlanetGroundSampler.IsActiveForObserved();
+            if (key != _previewKey || genV6 != _previewGenV6)
             {
                 _previewKey = key;
+                _previewGenV6 = genV6;
                 if (ring)
                 {
                     _preview.loop = true;
@@ -164,14 +171,10 @@ namespace GameLogic.View
                 }
                 else
                 {
-                    // 陷阱的铺设范围：沿场地圆心的折线（区域模式按圈的顺序连起来，看得出覆盖范围），线宽 = 场地直径的一半（占位）。
+                    // 陷阱的铺设范围：沿场地圆心的贴坡折线（分段采样地形高度 + 法线微抬）。
                     _preview.loop = false;
                     _preview.widthMultiplier = DefenseCatalog.TrapZoneRadius;
-                    _preview.positionCount = Centers.Count;
-                    for (int i = 0; i < Centers.Count; i++)
-                    {
-                        _preview.SetPosition(i, BinGames.Sim.ViewOrigin.ToView(new Vector3(Centers[i].x, RingHeight, Centers[i].y)));
-                    }
+                    TerrainLineConform.SetPolyline(_preview, Centers, closed: false, liftAlongNormal: RingHeight);
                 }
             }
             _preview.enabled = true;
@@ -181,6 +184,7 @@ namespace GameLogic.View
 
         private static LineRenderer _route;
         private static int _routeKey;
+        private static bool _routeGenV6;
         private static readonly List<Vector2> RoutePts = new List<Vector2>(8);
 
         /// <summary>自检读：路线预览是否显示、点数（驻防点 + 巡逻点，闭合回驻防点）。</summary>
@@ -213,6 +217,7 @@ namespace GameLogic.View
             {
                 hc.Add(p);
             }
+            bool genV6 = PlanetGroundSampler.IsActiveForObserved();
             int key = hc.ToHashCode();
             if (_route == null)
             {
@@ -223,14 +228,16 @@ namespace GameLogic.View
                 _route.loop = true;
                 _route.numCapVertices = 2;
                 _route.widthMultiplier = 0.2f;
+                _route.alignment = LineAlignment.View;
                 _route.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 _route.receiveShadows = false;
                 _route.sharedMaterial = ViewMaterials.Get("Sprites/Default", new Color(0.4f, 0.9f, 1f, 0.85f));
                 _routeKey = 0;
             }
-            if (key != _routeKey)
+            if (key != _routeKey || genV6 != _routeGenV6)
             {
                 _routeKey = key;
+                _routeGenV6 = genV6;
                 RoutePts.Clear();
                 if (MachineRoster.PatrolTarget(state, m, 0, out Vector2 home, out _) == 0)
                 {
@@ -247,11 +254,7 @@ namespace GameLogic.View
                         RoutePts.Add(b.Position);
                     }
                 }
-                _route.positionCount = RoutePts.Count;
-                for (int i = 0; i < RoutePts.Count; i++)
-                {
-                    _route.SetPosition(i, BinGames.Sim.ViewOrigin.ToView(new Vector3(RoutePts[i].x, RingHeight + 0.05f, RoutePts[i].y)));
-                }
+                TerrainLineConform.SetPolyline(_route, RoutePts, closed: true, liftAlongNormal: RingHeight + 0.05f);
             }
             _route.enabled = true;
         }
@@ -278,13 +281,7 @@ namespace GameLogic.View
 
         private static void Circle(LineRenderer lr, Vector2 c, float radius)
         {
-            int n = DefenseCatalog.ShieldRingSegments;
-            lr.positionCount = n;
-            for (int i = 0; i < n; i++)
-            {
-                float a = i * Mathf.PI * 2f / n;
-                lr.SetPosition(i, BinGames.Sim.ViewOrigin.ToView(new Vector3(c.x + Mathf.Cos(a) * radius, RingHeight, c.y + Mathf.Sin(a) * radius)));
-            }
+            TerrainLineConform.SetCircle(lr, c, radius, DefenseCatalog.ShieldRingSegments, RingHeight);
         }
 
         /// <summary>离开家园 / 自检收尾：圈与预览线随 root 销毁（这里清登记；材质是共享的 ViewMaterials，随世界释放）。</summary>

@@ -98,7 +98,33 @@ namespace GameLogic.UI.HomeValleyFailure
             _backToMenuButton.clicked += () => GameRoot.EndRun();
             if (_loadButton != null)
             {
-                _loadButton.clicked += () => LoadAutosave();
+                _loadButton.clicked += OnLoadButtonClicked;
+            }
+            _wasShown = false;
+        }
+
+        private void OnLoadButtonClicked()
+        {
+            if (Application.isPlaying)
+            {
+                LoadAutosaveAsync().Forget();
+                return;
+            }
+            LoadAutosave();
+        }
+
+        private async Cysharp.Threading.Tasks.UniTaskVoid LoadAutosaveAsync()
+        {
+            if (_loadButton != null && !_loadButton.enabledSelf)
+            {
+                return;
+            }
+            LoadClicks++;
+            RestoreResult r = await GameRoot.ReloadActiveSlotAsync();
+            LastLoadFailure = r.Success ? string.Empty : GameText.Format("failure.load_failed", r.Message ?? r.FailedStep.ToString());
+            if (!r.Success)
+            {
+                Campaign.Feedback.FeedbackCues.Raise(Campaign.Feedback.FeedbackCueId.Failure, LastLoadFailure);
             }
             _wasShown = false;
         }

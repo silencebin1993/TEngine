@@ -102,6 +102,106 @@ namespace GameLogic.View
         /// </summary>
         public bool TrueAltitudeZoom { get; set; }
 
+        /// <summary>true 允许在 TrueAltitudeZoom 模式下滚轮平滑拉远至穿云（220~720m）与 3D 轨道星球（~1500m），并抑制战略图滚轮截胡。</summary>
+        public bool EnableOrbitalZoom { get; set; }
+
+        /// <summary>真高度模式下保持的最小远裁剪面（<=0 沿用旧值 260m；星球表面建议 1250m）。</summary>
+        public float MinFarClipPlane { get; set; }
+
+        /// <summary>可选连续地形高度采样委托（默认 null 时视焦点 Y=0，避免与模拟耦合）。</summary>
+        public System.Func<float, float, float> GroundHeightProvider { get; set; }
+
+        /// <summary>
+        /// 真 3D 球面星球相机姿态提供器委托（仅在观察星球表面时注入，远征/室内/靶场/单测为 null 100% 零回归）。
+        /// </summary>
+        public delegate bool PlanetCameraRigProviderDelegate(
+            Camera camera,
+            float2 strategyFocus,
+            float halfView,
+            float? pitchOverrideDeg,
+            float initialYawDeg,
+            float dt,
+            out Vector3 viewPosition,
+            out Quaternion rotation,
+            out float fovDeg,
+            out float nearClip,
+            out float farClip);
+
+        public PlanetCameraRigProviderDelegate PlanetCameraRigProvider { get; set; }
+
+        /// <summary>可选回调：当前是否处于太空轨道自由公转模式（由星球相机提供器驱动时抑制普通 WASD 平面平移）。</summary>
+        public System.Func<bool> IsPlanetOrbitActiveProvider { get; set; }
+
+        /// <summary>轨道星球缩放的最大等效半高（映射 EvaluateTrueAltitudeRig 至约 3800m 离地高度，完整俯瞰真 3D 球面星球）。</summary>
+        public const float MaxOrbitalHalfView = 1650f;
+
+        /// <summary>真高度模式下允许的最小等效半高（映射至约 6m 贴地微距）。</summary>
+        public const float MinTrueAltitudeHalfView = 4f;
+
+        /// <summary>可选一次性俯仰覆盖（供 GM 预设指定机位；玩家滚轮缩放时自动清除）。</summary>
+        private float? _pitchOverrideDeg;
+
+        /// <summary>当前模式下有效的战略缩放上限。</summary>
+        public float EffectiveMaxStrategyHalfView =>
+            (TrueAltitudeZoom && EnableOrbitalZoom && _camera != null && !_camera.orthographic)
+                ? MaxOrbitalHalfView
+                : MaxOrthographicSize;
+
+        /// <summary>当前模式下有效的战略缩放下限。</summary>
+        public float EffectiveMinStrategyHalfView =>
+            (TrueAltitudeZoom && _camera != null && !_camera.orthographic)
+                ? MinTrueAltitudeHalfView
+                : MinOrthographicSize;
+
+        /// <summary>按目标离地高度（米）反解对应的战略半高（供默认开局高度与 GM 机位预设精确定位）。</summary>
+        public static float EvaluateHalfViewForAltitude(float targetAglMeters)
+        {
+            float want = Mathf.Clamp(targetAglMeters, 5f, 3850f);
+            float lo = MinTrueAltitudeHalfView;
+            float hi = MaxOrbitalHalfView;
+            for (int i = 0; i < 28; i++)
+            {
+                float mid = 0.5f * (lo + hi);
+                EvaluateTrueAltitudeRig(mid, out float dist, out float pitchDeg, out _);
+                float agl = dist * Mathf.Sin(pitchDeg * Mathf.Deg2Rad);
+                if (agl < want) lo = mid;
+                else hi = mid;
+            }
+            return 0.5f * (lo + hi);
+        }
+
+        /// <summary>直接把战略镜头调整到指定离地高度（米）与可选俯仰角（供 GM 一键切换视角）。</summary>
+        public bool SetStrategyAltitude(float targetAglMeters, float? targetPitchDeg = null)
+        {
+            if (_camera == null)
+            {
+                return false;
+            }
+            if (!TrueAltitudeZoom || _camera.orthographic)
+            {
+                SetStrategyView(_strategyFocus, Mathf.Clamp(targetAglMeters * 0.5f, MinOrthographicSize, MaxOrthographicSize));
+                return true;
+            }
+            float halfView = EvaluateHalfViewForAltitude(targetAglMeters);
+            _pitchOverrideDeg = targetPitchDeg.HasValue ? Mathf.Clamp(targetPitchDeg.Value, 12f, 89f) : (float?)null;
+            _strategyOrthographicSize = math.clamp(halfView, EffectiveMinStrategyHalfView, EffectiveMaxStrategyHalfView);
+            ClampStrategyFocus();
+            ApplyViewSize(_strategyOrthographicSize, _strategyFocus);
+            return true;
+        }
+
+        /// <summary>直接设定当前战略半高（供轨道点击俯冲或外部连续过渡使用）。</summary>
+        public void SetStrategyHalfViewImmediate(float halfView)
+        {
+            _pitchOverrideDeg = null;
+            _strategyOrthographicSize = math.clamp(halfView, EffectiveMinStrategyHalfView, EffectiveMaxStrategyHalfView);
+            ClampStrategyFocus();
+            if (_camera != null)
+            {
+                ApplyViewSize(_strategyOrthographicSize, _strategyFocus);
+            }
+        }
+
         private ViewMode _mode = ViewMode.Direct;
         /// <summary>过渡结束后要进入的状态。过渡本身不是稳定态，一定有去处。</summary>
         private ViewMode _pendingMode = ViewMode.Direct;
@@ -122,7 +222,18 @@ namespace GameLogic.View
 
         /// <summary>战略视角的注视点（世界 XZ）。进入战略时从当前镜头继承，之后由玩家平移。</summary>
         private float2 _strategyFocus;
+        /// <summary>真球模式下直控视角的逻辑平面焦点（杜绝从球面相机位置反算平面 XZ 造成二次缩距漂移）。</summary>
+        private float2 _directFocus;
         private float _strategyOrthographicSize = 28f;
+
+        private bool UsePlanetCameraRig =>
+            TrueAltitudeZoom && PlanetCameraRigProvider != null && _camera != null && !_camera.orthographic;
+
+        /// <summary>当前是否正由真 3D 球面星球相机提供器驱动（供 WorldView.PlanetFocusCell 读取精确逻辑焦点）。</summary>
+        public bool IsUsingPlanetCameraRig => UsePlanetCameraRig;
+
+        /// <summary>当前生效的逻辑 2D 平面焦点（直控读 _directFocus，战略读 _strategyFocus）。</summary>
+        public float2 ActiveLogicalFocus => _mode == ViewMode.Direct ? _directFocus : _strategyFocus;
 
         /// <summary>上一帧叠加在相机上的震屏偏移，下一帧开头先撤掉。</summary>
         private Vector3 _appliedShake;
@@ -214,10 +325,11 @@ namespace GameLogic.View
             _strategyFocus = float2.zero;
             if (startInStrategy && _camera != null)
             {
-                _strategyOrthographicSize = math.clamp(_camera.orthographicSize, MinOrthographicSize, MaxOrthographicSize);
+                _pitchOverrideDeg = null;
+                _strategyOrthographicSize = math.clamp(_camera.orthographicSize, EffectiveMinStrategyHalfView, EffectiveMaxStrategyHalfView);
                 ClampStrategyFocus();
                 _camera.transform.position = BinGames.Sim.ViewOrigin.ToView(StrategyCameraPosition());
-                ApplyViewSize(_strategyOrthographicSize);
+                ApplyViewSize(_strategyOrthographicSize, _strategyFocus);
             }
             InputRouter.SetScope(_mode == ViewMode.Strategy ? InputScope.Strategy : InputScope.Direct);
         }
@@ -235,6 +347,8 @@ namespace GameLogic.View
             _appliedShake = Vector3.zero;
             _camera = null;
             _anchorProvider = null;
+            PlanetCameraRigProvider = null;
+            IsPlanetOrbitActiveProvider = null;
             _hasRectBounds = false;
             _strategyFollow = null;
             if (resetInput)
@@ -256,12 +370,12 @@ namespace GameLogic.View
         public void SetStrategyView(float2 focus, float orthographicSize)
         {
             _strategyFocus = focus;
-            _strategyOrthographicSize = math.clamp(orthographicSize, MinOrthographicSize, MaxOrthographicSize);
+            _strategyOrthographicSize = math.clamp(orthographicSize, EffectiveMinStrategyHalfView, EffectiveMaxStrategyHalfView);
             ClampStrategyFocus();
             if (_camera != null && _mode == ViewMode.Strategy)
             {
                 _camera.transform.position = BinGames.Sim.ViewOrigin.ToView(StrategyCameraPosition());
-                ApplyViewSize(_strategyOrthographicSize);
+                ApplyViewSize(_strategyOrthographicSize, _strategyFocus);
             }
         }
 
@@ -278,9 +392,12 @@ namespace GameLogic.View
             {
                 return RequestStrategy(focus);
             }
+            float2 prevFocus = _strategyFocus;
             _strategyFocus = focus;
             ClampStrategyFocus();
-            BeginTransition(ViewMode.Strategy, StrategyCameraPosition(), _strategyOrthographicSize, math.max(0.01f, seconds));
+            BeginTransition(ViewMode.Strategy, StrategyCameraPosition(), _strategyOrthographicSize, math.max(0.01f, seconds),
+                explicitFromFocus: UsePlanetCameraRig ? prevFocus : (float2?)null,
+                explicitToFocus: UsePlanetCameraRig ? _strategyFocus : (float2?)null);
             return true;
         }
 
@@ -325,8 +442,17 @@ namespace GameLogic.View
                     break;
             }
             // FG15-SYS-02（DEBT-FG0ARCH01-02）：浮动画面原点跟着镜头注视点走——离原点超过 camera.rebase_cells 才重设（整体平移根物体，O(根物体数)）。
-            Vector3 lookAt = BinGames.Sim.ViewOrigin.ToWorld(_camera.transform.position) - _followOffset;
-            BinGames.Sim.ViewOrigin.Follow(lookAt.x, lookAt.z, Tune("camera.rebase_cells", 4096f));
+            // 真球模式下直接按逻辑 2D 焦点驱动（防止镜头被球面折叠回半径 R 内永不触发重设）。
+            if (UsePlanetCameraRig)
+            {
+                float2 lf = ActiveLogicalFocus;
+                BinGames.Sim.ViewOrigin.Follow(lf.x, lf.y, Tune("camera.rebase_cells", 4096f));
+            }
+            else
+            {
+                Vector3 lookAt = BinGames.Sim.ViewOrigin.ToWorld(_camera.transform.position) - _followOffset;
+                BinGames.Sim.ViewOrigin.Follow(lookAt.x, lookAt.z, Tune("camera.rebase_cells", 4096f));
+            }
 
             // 最后统一叠加本帧震屏偏移（设置关闭时恒为零）。
             _appliedShake = ScreenShake.Sample(dt, _camera.orthographicSize, _camera.transform);
@@ -414,12 +540,23 @@ namespace GameLogic.View
                 return false;
             }
 
-            // 从当前镜头继承注视点，避免"拉远的瞬间画面跳到别处"；指定了目标焦点时直接过渡到目标。
-            Vector3 pos = BinGames.Sim.ViewOrigin.ToWorld(_camera.transform.position);
-            _strategyFocus = focus ?? new float2(pos.x - _followOffset.x, pos.z - _followOffset.z);
+            // 从当前镜头继承注视点，避免"拉远的瞬间画面跳到别处"；真球模式下直接使用逻辑 _directFocus 杜绝反算漂移。
+            float2 fromFocus;
+            if (UsePlanetCameraRig)
+            {
+                fromFocus = _directFocus;
+            }
+            else
+            {
+                Vector3 pos = BinGames.Sim.ViewOrigin.ToWorld(_camera.transform.position);
+                fromFocus = new float2(pos.x - _followOffset.x, pos.z - _followOffset.z);
+            }
+            _strategyFocus = focus ?? fromFocus;
             _directOrthographicSize = _camera.orthographicSize;
             ClampStrategyFocus();
-            BeginTransition(ViewMode.Strategy, StrategyCameraPosition(), _strategyOrthographicSize);
+            BeginTransition(ViewMode.Strategy, StrategyCameraPosition(), _strategyOrthographicSize,
+                explicitFromFocus: UsePlanetCameraRig ? fromFocus : (float2?)null,
+                explicitToFocus: UsePlanetCameraRig ? _strategyFocus : (float2?)null);
             return true;
         }
 
@@ -456,7 +593,11 @@ namespace GameLogic.View
                 }
             }
 
-            BeginTransition(ViewMode.Direct, CameraPositionFor(anchor), DirectTargetSize);
+            float2 fromFocus = _strategyFocus;
+            _directFocus = anchor;
+            BeginTransition(ViewMode.Direct, CameraPositionFor(anchor), DirectTargetSize,
+                explicitFromFocus: UsePlanetCameraRig ? fromFocus : (float2?)null,
+                explicitToFocus: UsePlanetCameraRig ? anchor : (float2?)null);
             return true;
         }
 
@@ -469,10 +610,12 @@ namespace GameLogic.View
             if (_camera != null && _mode == ViewMode.Transition && _pendingMode == ViewMode.Strategy)
             {
                 _transitionTo = StrategyCameraPosition();
+                _transitionToFocus = _strategyFocus;
             }
         }
 
-        private void BeginTransition(ViewMode target, Vector3 targetPosition, float targetSize, float duration = -1f)
+        private void BeginTransition(ViewMode target, Vector3 targetPosition, float targetSize, float duration = -1f,
+            float2? explicitFromFocus = null, float2? explicitToFocus = null)
         {
             if (duration < 0f)
             {
@@ -484,8 +627,8 @@ namespace GameLogic.View
             _transitionRemaining = duration;
             _transitionFrom = BinGames.Sim.ViewOrigin.ToWorld(_camera.transform.position); // FG15-SYS-02：过渡端点存世界坐标，写镜头时再减原点
             _transitionTo = targetPosition;
-            _transitionFromFocus = new float2(_transitionFrom.x - _followOffset.x, _transitionFrom.z - _followOffset.z);
-            _transitionToFocus = new float2(targetPosition.x - _followOffset.x, targetPosition.z - _followOffset.z);
+            _transitionFromFocus = explicitFromFocus ?? new float2(_transitionFrom.x - _followOffset.x, _transitionFrom.z - _followOffset.z);
+            _transitionToFocus = explicitToFocus ?? new float2(targetPosition.x - _followOffset.x, targetPosition.z - _followOffset.z);
             _transitionFromSize = _camera.orthographicSize;
             _transitionToSize = targetSize;
             // 过渡一开始就把输入收走，不等下一帧——否则按下切换键的那一帧仍会漏一次玩法输入。
@@ -517,6 +660,10 @@ namespace GameLogic.View
             if (TrueAltitudeZoom && !_camera.orthographic)
             {
                 float2 focusNow = math.lerp(_transitionFromFocus, _transitionToFocus, eased);
+                if (_pendingMode == ViewMode.Direct)
+                {
+                    _directFocus = focusNow;
+                }
                 ApplyViewSize(targetViewSize, focusNow);
             }
             else
@@ -560,12 +707,22 @@ namespace GameLogic.View
                 anchor += UplinkLookAhead(new Vector2(pointer.x / Screen.width * 2f - 1f, pointer.y / Screen.height * 2f - 1f),
                     _camera.orthographicSize, GameSettings.UplinkMouseSensitivity);
             }
-            Vector3 want = CameraPositionFor(anchor);
             // 暂停时不做平滑推进——dt 照常流逝会让镜头在"冻结的世界"里继续爬。
             // FG1-HUD-01：跟随力度 = 原平滑系数 × 设置“接入时跟随力度”；视野向“基准 × 接入时镜头距离”靠拢（设置改了立即生效，同一套平滑）。
             float k = paused ? 1f : 1f - math.exp(-DirectFollowLambda * GameSettings.UplinkFollowStrength * dt);
-            _camera.transform.position = BinGames.Sim.ViewOrigin.ToView(paused ? want : Vector3.Lerp(BinGames.Sim.ViewOrigin.ToWorld(_camera.transform.position), want, k));
-            ApplyViewSize(Mathf.Lerp(_camera.orthographicSize, DirectTargetSize, k));
+            float nextViewSize = Mathf.Lerp(_camera.orthographicSize, DirectTargetSize, k);
+            if (UsePlanetCameraRig)
+            {
+                // 真球模式下直接平滑逻辑 2D 焦点，杜绝从球面相机位置反推平面焦点导致的径向缩距漂移
+                _directFocus = paused ? anchor : math.lerp(_directFocus, anchor, k);
+                ApplyViewSize(nextViewSize, _directFocus);
+            }
+            else
+            {
+                Vector3 want = CameraPositionFor(anchor);
+                _camera.transform.position = BinGames.Sim.ViewOrigin.ToView(paused ? want : Vector3.Lerp(BinGames.Sim.ViewOrigin.ToWorld(_camera.transform.position), want, k));
+                ApplyViewSize(nextViewSize);
+            }
             _directOrthographicSize = _camera.orthographicSize;
         }
 
@@ -592,6 +749,14 @@ namespace GameLogic.View
 
         private void RequestStrategyFromLostTarget()
         {
+            if (UsePlanetCameraRig)
+            {
+                _strategyFocus = _directFocus;
+                ClampStrategyFocus();
+                BeginTransition(ViewMode.Strategy, StrategyCameraPosition(), _strategyOrthographicSize,
+                    explicitFromFocus: _directFocus, explicitToFocus: _strategyFocus);
+                return;
+            }
             Vector3 pos = BinGames.Sim.ViewOrigin.ToWorld(_camera.transform.position);
             _strategyFocus = new float2(pos.x - _followOffset.x, pos.z - _followOffset.z);
             ClampStrategyFocus();
@@ -628,13 +793,18 @@ namespace GameLogic.View
 
         private void TickStrategy(float dt)
         {
-            float2 pan = ReadPanInput(out bool fromEdge);
+            bool planetOrbitActive = IsPlanetOrbitActiveProvider != null && IsPlanetOrbitActiveProvider();
+            bool fromEdge = false;
+            float2 pan = planetOrbitActive ? float2.zero : ReadPanInput(out fromEdge);
             if (math.lengthsq(pan) > 0f)
             {
                 StopFollow(); // 玩家自己平移镜头 = 不再跟随（常规 RTS 手感）。
                 // 平移速度随视野缩放：拉得越远，同样一次推屏移动的世界距离越大，否则远景下挪不动。
                 // ER8-CONTENT-01：设置里的“镜头速度”与“边缘平移速度”此前零消费方，在这里生效。
-                float speed = StrategyPanSpeed * (_strategyOrthographicSize / 16f) * GameSettings.CameraSpeedMultiplier
+                float panScale = (TrueAltitudeZoom && EnableOrbitalZoom)
+                    ? Mathf.Clamp(_strategyOrthographicSize / 16f, 0.35f, 12.0f)
+                    : (_strategyOrthographicSize / 16f);
+                float speed = StrategyPanSpeed * panScale * GameSettings.CameraSpeedMultiplier
                               * (fromEdge ? GameSettings.EdgePanSpeedMultiplier : 1f);
                 _strategyFocus += math.normalize(pan) * speed * dt;
                 ClampStrategyFocus();
@@ -644,36 +814,54 @@ namespace GameLogic.View
             float scroll = InputRouter.GetZoomDelta(InputScope.Strategy);
             if (math.abs(scroll) > 0.001f)
             {
-                // FG3-GEN-01（FGR-GEN-080 连续缩放）：已经停在最远缩放时，新的一次拉远（与上一次滚轮间隔 ≥ map.zoom_gesture_gap_seconds = 0.35 真实秒，即新的一次手势）
-                // 累计 map.open_zoom_steps 次 → 切到战略地图（地图拉近到底再回到这里）。同一串连续滚动里刚刚滚到最远的，不会顺势冲进地图。
-                float now = Time.unscaledTime;
-                bool sameGesture = now - _lastZoomAt < Tune("map.zoom_gesture_gap_seconds", 0.35f);
-                _lastZoomAt = now;
-                if (!sameGesture)
+                bool trueAlt = TrueAltitudeZoom && _camera != null && !_camera.orthographic;
+                float minHv = EffectiveMinStrategyHalfView;
+                float maxHv = EffectiveMaxStrategyHalfView;
+                if (trueAlt)
                 {
-                    _gestureReachedMax = false;
+                    _pitchOverrideDeg = null;
                 }
-                bool atMaxBefore = _strategyOrthographicSize >= MaxOrthographicSize - 0.01f;
-                if (scroll < 0f && atMaxBefore && !_gestureReachedMax)
+
+                // 启用轨道穿云缩放时，滚轮连续平滑穿透云层直达 3D 星球，不触发战略图溢出截胡
+                bool suppressOverflow = trueAlt && EnableOrbitalZoom;
+                if (!suppressOverflow)
                 {
-                    _zoomOverflow++;
-                    if (_zoomOverflow >= math.max(1f, Tune("map.open_zoom_steps", 1f)))
+                    // FG3-GEN-01（FGR-GEN-080 连续缩放）：已经停在最远缩放时，新的一次拉远累计 map.open_zoom_steps 次 → 切到战略地图。
+                    float now = Time.unscaledTime;
+                    bool sameGesture = now - _lastZoomAt < Tune("map.zoom_gesture_gap_seconds", 0.35f);
+                    _lastZoomAt = now;
+                    if (!sameGesture)
+                    {
+                        _gestureReachedMax = false;
+                    }
+                    bool atMaxBefore = _strategyOrthographicSize >= maxHv - 0.01f;
+                    if (scroll < 0f && atMaxBefore && !_gestureReachedMax)
+                    {
+                        _zoomOverflow++;
+                        if (_zoomOverflow >= math.max(1f, Tune("map.open_zoom_steps", 1f)))
+                        {
+                            _zoomOverflow = 0;
+                            ZoomOverflowCount++;
+                            TEngine.GameEvent.Send(ZoomOutOverflowEvent);
+                        }
+                    }
+                    else if (scroll > 0f)
                     {
                         _zoomOverflow = 0;
-                        ZoomOverflowCount++;
-                        TEngine.GameEvent.Send(ZoomOutOverflowEvent);
+                    }
+                    _strategyOrthographicSize = math.clamp(
+                        _strategyOrthographicSize - scroll * (trueAlt ? Mathf.Max(1.6f, _strategyOrthographicSize * 0.14f) : ZoomStep),
+                        minHv, maxHv);
+                    if (scroll < 0f && !atMaxBefore && _strategyOrthographicSize >= maxHv - 0.01f)
+                    {
+                        _gestureReachedMax = true; // 这一下刚滚到最远：同一串手势里接下来的拉远不冲进地图。
                     }
                 }
-                else if (scroll > 0f)
+                else
                 {
-                    _zoomOverflow = 0;
-                }
-                _strategyOrthographicSize = math.clamp(
-                    _strategyOrthographicSize - scroll * ZoomStep,
-                    MinOrthographicSize, MaxOrthographicSize);
-                if (scroll < 0f && !atMaxBefore && _strategyOrthographicSize >= MaxOrthographicSize - 0.01f)
-                {
-                    _gestureReachedMax = true; // 这一下刚滚到最远：同一串手势里接下来的拉远不冲进地图。
+                    // 对数式等比滚轮手感：贴地 6m 细微调焦，高空平滑冲破 220~720m 云海直达 1500m 轨道星球
+                    float factor = Mathf.Pow(1.18f, -scroll);
+                    _strategyOrthographicSize = math.clamp(_strategyOrthographicSize * factor, minHv, maxHv);
                 }
                 // 缩放会改变可视范围，边界要重新钳一次，否则拉远后能把镜头推出场地。
                 ClampStrategyFocus();
@@ -694,7 +882,7 @@ namespace GameLogic.View
             }
 
             _camera.transform.position = BinGames.Sim.ViewOrigin.ToView(StrategyCameraPosition());
-            ApplyViewSize(_strategyOrthographicSize);
+            ApplyViewSize(_strategyOrthographicSize, _strategyFocus);
         }
 
         private float2 ReadPanInput(out bool fromEdge)
@@ -754,6 +942,11 @@ namespace GameLogic.View
         /// <summary>镜头的世界坐标位置（写 Transform 前用 ViewOrigin.ToView 减原点）。</summary>
         private Vector3 CameraPositionFor(float2 focus)
         {
+            if (TrueAltitudeZoom && GroundHeightProvider != null && _camera != null && !_camera.orthographic)
+            {
+                float fy = GroundHeightProvider(focus.x, focus.y);
+                return new Vector3(focus.x + _followOffset.x, fy + _followOffset.y, focus.y + _followOffset.z);
+            }
             return new Vector3(focus.x + _followOffset.x, _followOffset.y, focus.y + _followOffset.z);
         }
 
@@ -780,24 +973,55 @@ namespace GameLogic.View
             {
                 if (TrueAltitudeZoom)
                 {
+                    float2 focusXZ;
                     Vector3 focusWorld;
                     if (explicitFocus.HasValue)
                     {
-                        focusWorld = new Vector3(explicitFocus.Value.x, 0f, explicitFocus.Value.y);
+                        focusXZ = explicitFocus.Value;
+                        float fy = GroundHeightProvider != null ? GroundHeightProvider(focusXZ.x, focusXZ.y) : 0f;
+                        focusWorld = new Vector3(focusXZ.x, fy, focusXZ.y);
                     }
                     else
                     {
                         Vector3 camWorld = BinGames.Sim.ViewOrigin.ToWorld(_camera.transform.position);
                         focusWorld = camWorld - _followOffset;
+                        focusXZ = new float2(focusWorld.x, focusWorld.z);
+                        if (GroundHeightProvider != null)
+                        {
+                            focusWorld.y = GroundHeightProvider(focusWorld.x, focusWorld.z);
+                        }
                     }
 
                     EvaluateTrueAltitudeRig(halfView, out float dist, out float pitchDeg, out float fovDeg);
+                    if (_pitchOverrideDeg.HasValue)
+                    {
+                        pitchDeg = _pitchOverrideDeg.Value;
+                    }
+
+                    if (PlanetCameraRigProvider != null)
+                    {
+                        float stepDt = _lastStepDt > 0f ? _lastStepDt : math.min(RealDeltaTime(), MaxStepSeconds);
+                        if (PlanetCameraRigProvider(_camera, focusXZ, halfView, _pitchOverrideDeg, _initialYawDeg, stepDt,
+                                out Vector3 viewPos, out Quaternion rigRot, out float rigFov, out float rigNear, out float rigFar))
+                        {
+                            Vector3 rigFwd = rigRot * Vector3.forward;
+                            _followOffset = -rigFwd * dist;
+                            _camera.transform.position = viewPos;
+                            _camera.transform.rotation = rigRot;
+                            _camera.fieldOfView = rigFov;
+                            _camera.nearClipPlane = rigNear;
+                            _camera.farClipPlane = rigFar;
+                            return;
+                        }
+                    }
+
                     Quaternion rot = Quaternion.Euler(pitchDeg, _initialYawDeg, 0f);
                     Vector3 fwd = rot * Vector3.forward;
                     _followOffset = -fwd * dist;
                     _camera.transform.rotation = rot;
                     _camera.fieldOfView = fovDeg;
-                    _camera.farClipPlane = Mathf.Max(260f, dist * 3.2f + 180f);
+                    float minFar = MinFarClipPlane > 0f ? MinFarClipPlane : 260f;
+                    _camera.farClipPlane = Mathf.Max(minFar, dist * 3.2f + 180f);
                     _camera.transform.position = BinGames.Sim.ViewOrigin.ToView(focusWorld + _followOffset);
                 }
                 else if (_perspectiveDistance > 0f)

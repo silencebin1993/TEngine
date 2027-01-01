@@ -255,6 +255,11 @@ namespace GameLogic.Campaign.Regions
                     FoundryOutpostCoreBoss.ResetToPreBossState(state, FoundryOutpostRegion.Find(state));
                 }
                 GameRoot.ResumeHomeValley();
+                if (UnityEngine.Application.isPlaying && !WorldLoadingPipeline.IsLoading)
+                {
+                    Cysharp.Threading.Tasks.UniTaskExtensions.Forget(
+                        WorldLoadingPipeline.ShowPostSwitchWarmupAsync(WorldLoadingPipeline.TitleForSite(HomeValleyLayout.RegionId)));
+                }
                 // FG8-EXP-05：远征队状态 → 返程中（从地点入口走回家园；到家结算）。
                 ExpeditionMarchService.BeginReturnFromSite(state, active.RegionId, returning);
 
@@ -315,6 +320,11 @@ namespace GameLogic.Campaign.Regions
                     FoundryOutpostCoreBoss.ResetToPreBossState(state, FoundryOutpostRegion.Find(state));
                 }
                 GameRoot.ResumeHomeValley();
+                if (UnityEngine.Application.isPlaying && !WorldLoadingPipeline.IsLoading)
+                {
+                    Cysharp.Threading.Tasks.UniTaskExtensions.Forget(
+                        WorldLoadingPipeline.ShowPostSwitchWarmupAsync(WorldLoadingPipeline.TitleForSite(HomeValleyLayout.RegionId)));
+                }
                 // FG8-EXP-02：全灭放弃 → 没有远征在外（待命）。
                 ExpeditionMarchService.OnLeftSite(state, wiped: true);
                 // FG8-EXP-05（FGR-EXP-031 / 032）：全灭结算——货物、黑匣子、关键物、数据包留在地点里（列进结算，下次远征可以再取），普通战利品带回收倒计时。

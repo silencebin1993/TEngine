@@ -33,6 +33,12 @@ namespace GameLogic.Campaign
                 TEngine.Log.Warning($"[CampaignAutoSaveService] SaveAuto({reason}) 调用时没有活动战役，已跳过。");
                 return new SaveResult(SaveOutcome.NoActiveCampaign, GameText.Get("campaign.autosave.no_active_campaign_autosave"));
             }
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || BINGAMES_GM_ENABLED
+            if (GM.GmSessionService.ShouldBlockAutoSave())
+            {
+                return SaveResult.Ok;
+            }
+#endif
 
             // FG15-SYS-01（FGR-SYS-001/002）：每次自动存档都顺带写一份轮换自动存档（本槽 3 份轮换）；游戏中主线程只拍快照、写盘放后台（不卡顿），
             // 只有出发 / 到达的回滚基线同步写（见 InBackground）。

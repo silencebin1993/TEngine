@@ -541,9 +541,9 @@ namespace BinGames.TerrainVisual.Editor
             var d = TerrainTuningFactoryDefaults.Ecology;
             EcoFloat("缩放参考距离(m)", "在这个距离内保持草叶原本粗细与高度", ref _profile.GrassDistRefM, d.GrassDistRefM, 5f, 60f, "即时 0ms", ref live);
             EcoFloat("草叶基础宽度倍率", "近景草叶默认宽窄倍率", ref _profile.GrassWidthBaseScale, d.GrassWidthBaseScale, 0.3f, 2.5f, "即时 0ms", ref live);
-            EcoFloat("远景变宽速率(每10m)", "距离每增加 10 米草叶略微变宽，消除远景闪碎噪点", ref _profile.GrassWidthDistRate, d.GrassWidthDistRate, -0.5f, 1.0f, "即时 0ms", ref live);
+            EcoFloat("远景变宽速率(每10m)", "距离每增加 10 米草叶略微变宽，已联动屏幕最小像素宽度保底、拖动即时生效", ref _profile.GrassWidthDistRate, d.GrassWidthDistRate, -0.5f, 1.0f, "即时 0ms", ref live);
             EcoFloat("草叶宽度最小下限", "防止草叶缩得过细导致闪烁或断线", ref _profile.GrassWidthMinScale, d.GrassWidthMinScale, 0.2f, 2.0f, "即时 0ms", ref live);
-            EcoFloat("草叶宽度最大上限", "防止极远处的草叶变宽成粗条块", ref _profile.GrassWidthMaxScale, d.GrassWidthMaxScale, 0.5f, 5.0f, "即时 0ms", ref live);
+            EcoFloat("草叶宽度最大上限", "防止极远处的草叶变宽成粗条块", ref _profile.GrassWidthMaxScale, d.GrassWidthMaxScale, 0.5f, 6.0f, "即时 0ms", ref live);
             EcoFloat("草叶基础高度倍率", "近景草叶默认高矮倍率", ref _profile.GrassHeightBaseScale, d.GrassHeightBaseScale, 0.3f, 2.5f, "即时 0ms", ref live);
             EcoFloat("远景高度变化率(每10m)", "负数表示远景草略微矮化融地，正数表示增高", ref _profile.GrassHeightDistRate, d.GrassHeightDistRate, -0.5f, 1.0f, "即时 0ms", ref live);
             EcoFloat("草叶高度最小下限", "防止草叶在过渡前就提前消失", ref _profile.GrassHeightMinScale, d.GrassHeightMinScale, 0.1f, 2.0f, "即时 0ms", ref live);
@@ -965,6 +965,8 @@ namespace BinGames.TerrainVisual.Editor
             _dirtyEcoAsset = true;
             _lastDirtyTime = EditorApplication.timeSinceStartup;
             SceneView.RepaintAll();
+            UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
+            EditorApplication.QueuePlayerLoopUpdate();
         }
 
         private void MarkWaterChanged()
@@ -982,6 +984,8 @@ namespace BinGames.TerrainVisual.Editor
             }
             _lastDirtyTime = EditorApplication.timeSinceStartup;
             SceneView.RepaintAll();
+            UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
+            EditorApplication.QueuePlayerLoopUpdate();
         }
 
         private void FlushPendingAutoSave(bool silent)

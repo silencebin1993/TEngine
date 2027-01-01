@@ -25,7 +25,7 @@ namespace BinGames.Editor.QA.Terrain
     public static class FgRealSpherePlanetSelfCheck
     {
         private const uint TestSeed = 20261228u;
-        private const float TestRadiusM = 1200f;
+        private static float TestRadiusM => PlanetSphereMath.DefaultRadiusM;
 
         private static readonly string[] RealSphereShaders =
         {
@@ -71,6 +71,7 @@ namespace BinGames.Editor.QA.Terrain
             CheckPropInstanceSphereProjection(failures, notes);
             CheckLabViewerRealSphereAlignment(failures, notes);
             CheckRealSphereShaders(failures, notes);
+            CheckCampaignRealSphereContract(failures, notes);
 
             sw.Stop();
             bool passed = failures.Count == 0;
@@ -466,6 +467,109 @@ namespace BinGames.Editor.QA.Terrain
                     continue;
                 }
                 notes.Add($"  [6-Shader] {sn}: supported={sh.isSupported}, subshaders={sh.subshaderCount}");
+            }
+        }
+
+        // ⑦ 正式战役 WorldPlanetView 真球主链契约：无假贴图球/假云盘、真球模式零曲率零 dither、ViewOrigin 零漂移、探索图与射线拾取
+        private static void CheckCampaignRealSphereContract(List<string> failures, List<string> notes)
+        {
+            GameObject rootGo = null;
+            GameObject camGo = null;
+            PlanetSphereQuadtreeTerrain sphere = null;
+            PlanetRealSphereAtmoCloudRig atmo = null;
+            TerrainV6ZoomLodController zoomCtrl = null;
+            Texture2D exploredTex = null;
+            try
+            {
+                // 1) 确保 WorldPlanetView 已彻底移除旧假球与水平云盘字段
+                System.Reflection.FieldInfo[] wpvFields = typeof(GameLogic.Campaign.WorldSim.WorldPlanetView).GetFields(
+                    System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+                bool hasFakeGlobeField = false;
+                bool hasFakeCloudField = false;
+                for (int i = 0; i < wpvFields.Length; i++)
+                {
+                    string tn = wpvFields[i].FieldType.Name;
+                    if (tn == "PlanetOrbitalGlobeRenderer") hasFakeGlobeField = true;
+                    if (tn == "PlanetCloudVeilTransition") hasFakeCloudField = true;
+                }
+                if (hasFakeGlobeField) failures.Add("[CampaignRealSphere] WorldPlanetView 仍保留废弃 PlanetOrbitalGlobeRenderer 字段");
+                if (hasFakeCloudField) failures.Add("[CampaignRealSphere] WorldPlanetView 仍保留废弃 PlanetCloudVeilTransition 字段");
+
+                // 2) 真球模式 ZoomLodController 强制零假下弯、零 dither、隐藏 FarRing
+                camGo = new GameObject("_TempCampaignSphereCam") { hideFlags = HideFlags.HideAndDontSave };
+                var cam = camGo.AddComponent<Camera>();
+                cam.enabled = false;
+                cam.fieldOfView = 40f;
+                cam.aspect = 16f / 9f;
+                cam.nearClipPlane = 0.5f;
+                cam.farClipPlane = 12000f;
+                cam.transform.position = new Vector3(0f, 340f, -60f);
+                cam.transform.LookAt(Vector3.zero);
+
+                zoomCtrl = new TerrainV6ZoomLodController { IsTrueSphereMode = true };
+                var zSnap = zoomCtrl.UpdateForCamera(cam, Vector3.zero, 0f, 0.016f, Vector3.zero, isTeleport: true, applyCameraOverrides: false);
+                if (Mathf.Abs(zSnap.CurvatureWeight01) > 1e-5f)
+                    failures.Add($"[CampaignRealSphere] 真球模式 CurvatureWeight01={zSnap.CurvatureWeight01:F4} != 0");
+                if (Mathf.Abs(zSnap.GroundToGlobeBlend01) > 1e-5f)
+                    failures.Add($"[CampaignRealSphere] 真球模式 GroundToGlobeBlend01={zSnap.GroundToGlobeBlend01:F4} != 0");
+
+                // 3) 非真球模式下 PlanetGroundSampler.TryProjectToPlanetSurface 安全返回 false 与 identity
+                bool nonReal = GameLogic.View.Presentation.Art.PlanetGroundSampler.TryProjectToPlanetSurface(12f, 0.5f, -8f, out _, out Quaternion nonRealRot);
+                if (nonReal || Quaternion.Angle(nonRealRot, Quaternion.identity) > 0.01f)
+                    failures.Add($"[CampaignRealSphere] 非激活态 TryProjectToPlanetSurface 应返回 false 且 identity，实测 ok={nonReal}");
+
+                // 4) PlanetSphereQuadtreeTerrain ViewOrigin 偏移零漂移 + 射线拾取 + 探索图 + 背面裁剪属性
+                rootGo = new GameObject("_TempCampaignSphereRoot") { hideFlags = HideFlags.HideAndDontSave };
+                sphere = new PlanetSphereQuadtreeTerrain(rootGo.transform);
+                atmo = new PlanetRealSphereAtmoCloudRig(rootGo.transform);
+
+                CompiledPlanetGenData earth = TerrainV6Config.LoadOrBuildDefault("earth", TestSeed);
+                using var src = new TerrainV6GridSource(earth);
+                sphere.Rebuild(src.Plan, TestRadiusM, whiteTideRevealed: false, artPack: null, useFormalArt: false);
+
+                exploredTex = new Texture2D(64, 64, TextureFormat.R8, false, true) { hideFlags = HideFlags.HideAndDontSave };
+                var raw = new byte[64 * 64];
+                for (int i = 0; i < raw.Length; i++) raw[i] = 255;
+                exploredTex.LoadRawTextureData(raw);
+                exploredTex.Apply(false, false);
+                sphere.SetExploredMaskTexture(exploredTex, new Vector4(-1200f, -1200f, 1200f, 1200f));
+
+                Vector3 viewOffset = new Vector3(-256f, 0f, 128f);
+                rootGo.transform.position = viewOffset;
+                sphere.SetViewOriginOffset(viewOffset);
+                atmo.SetViewOriginOffset(viewOffset);
+                cam.transform.position = viewOffset + new Vector3(0f, 2400f, 0f);
+                cam.transform.LookAt(viewOffset);
+                sphere.StepConvergenceForProbe(cam, 1.0f, 12);
+
+                Ray downRay = new Ray(viewOffset + new Vector3(0f, 1500f, 0f), Vector3.down);
+                bool hitOk = sphere.TryRaycastSurface(downRay, out _, out Vector2 hitFlatXZ, out float hitGroundY);
+                float pickErr = Vector2.Distance(hitFlatXZ, Vector2.zero);
+                if (!hitOk || pickErr > 0.5f || float.IsNaN(hitGroundY))
+                    failures.Add($"[CampaignRealSphere] ViewOrigin 偏移后射线拾取异常: hit={hitOk}, flatXZ={hitFlatXZ}, err={pickErr:F3}m, y={hitGroundY}");
+
+                // 5) CameraDirector 轨道上限支持直达 >= 3500m
+                float hv3600 = GameLogic.View.CameraDirector.EvaluateHalfViewForAltitude(3600f);
+                GameLogic.View.CameraDirector.EvaluateTrueAltitudeRig(hv3600, out float dist3600, out float pitch3600, out _);
+                float reachedAgl = dist3600 * Mathf.Sin(pitch3600 * Mathf.Deg2Rad);
+                if (reachedAgl < 3500f)
+                    failures.Add($"[CampaignRealSphere] 相机最大轨道高度不足: reached={reachedAgl:F1}m < 3500m");
+
+                notes.Add($"  [7-CampaignRealSphere] fakeFields=False, zeroCurvDither=True, pickErr={pickErr:F3}m, leaves={sphere.ActiveLeafCount}, vis={sphere.VisibleLeafCount}, culled={sphere.HorizonCulledLeafCount}, maxAgl={reachedAgl:F0}m");
+            }
+            catch (Exception e)
+            {
+                failures.Add($"[CampaignRealSphere] 异常: {e.Message}");
+            }
+            finally
+            {
+                zoomCtrl?.Restore();
+                zoomCtrl?.Dispose();
+                sphere?.Dispose();
+                atmo?.Dispose();
+                if (exploredTex != null) Object.DestroyImmediate(exploredTex);
+                if (rootGo != null) Object.DestroyImmediate(rootGo);
+                if (camGo != null) Object.DestroyImmediate(camGo);
             }
         }
     }

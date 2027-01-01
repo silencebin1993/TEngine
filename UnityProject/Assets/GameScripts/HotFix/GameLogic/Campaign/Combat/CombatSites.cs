@@ -58,11 +58,31 @@ namespace GameLogic.Campaign.Combat
             EnsureHooks();
             Close(siteId, state, dropRecord: false);
             CombatConfig cfg = CombatSite.ConfigFromTuning();
-            if (siteId == HomeValleyLayout.RegionId && Nav.NavService.IsBound)
+            // 正式战役站点统一开启硬阻挡（StaticBlockers + TerrainCircles）与敌我地面分离（老抽象测试默认 0 零回归）
+            cfg.HardObstaclePush = 1;
+            cfg.CrossFactionSeparation = 1;
+            cfg.SeparationFactor = Nav.NavService.IsBound
+                ? Nav.NavService.Tuning("nav.separation_factor", 0.5f)
+                : 0.5f;
+            if (siteId == HomeValleyLayout.RegionId)
             {
-                // FG0-ARCH-06：家园在星球格网上——移动走层级寻路、不穿越不可通行的格子、同阵营移动单位互相分离。
+                if (!Nav.NavService.IsBound && state != null)
+                {
+                    Log.Warning("[CombatSites] 打开家园战斗内核时 NavService 尚未绑定，尝试补绑以防建筑/地形格网失碰。");
+                    Nav.NavService.Bind(state);
+                }
+                if (Nav.NavService.IsBound)
+                {
+                    // FG0-ARCH-06：家园在星球格网上——移动走层级寻路、不穿越不可通行的格子、同阵营与敌我移动单位互相分离。
+                    cfg.NavEnabled = 1;
+                }
+            }
+            else if (siteId == FracturedCityLayout.RegionId
+                     || siteId == FoundryOutpostLayout.RegionId
+                     || InteriorSiteService.IsInteriorSurface(siteId))
+            {
+                // 远征与室内站点由各控制器挂载独立轻量 LocalSiteNavAdapter，开启层级寻路彻底消除卡墙/空气墙
                 cfg.NavEnabled = 1;
-                cfg.SeparationFactor = Nav.NavService.Tuning("nav.separation_factor", 0.5f);
             }
             // EMG2-PERSIST-01（FGR-EMG-150，ADR T1 已核实）：家园内核在一局内常驻、随快照进存档；己方前哨是家园内核里的建筑群（FG8-OUT-01）。远征 / 室内每次派遣重建 → 野外寿命。
             cfg.EmgPersist = (byte)(siteId == HomeValleyLayout.RegionId ? 1 : 0);

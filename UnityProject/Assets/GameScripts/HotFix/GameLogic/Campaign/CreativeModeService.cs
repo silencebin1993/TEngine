@@ -27,8 +27,13 @@ namespace GameLogic.Campaign
 
         public static void ResetCountersForTests() => InstantBuildCount = 0;
 
-        /// <summary>当前战役是否处于创造模式（仅沙盒档且开启创造开关；普通存档恒为 false）。O(1)。</summary>
-        public static bool IsCreative(CampaignState state) => SandboxService.IsCreative(state);
+        /// <summary>当前战役是否处于创造模式（沙盒创造开关，或开发/内测 GM 免费创造覆写；普通玩家存档恒为 false）。O(1)。</summary>
+        public static bool IsCreative(CampaignState state) =>
+            SandboxService.IsCreative(state)
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || BINGAMES_GM_ENABLED
+            || (state != null && GM.GmSessionService.FreeCreativeOverride)
+#endif
+            ;
 
         /// <summary>资源无限判定：建造 / 制造 / 装配 / 研究 / 关键材料换取不缺料、不消耗资源。O(1)。</summary>
         public static bool IsCreativeInfiniteResources(CampaignState state) => IsCreative(state);

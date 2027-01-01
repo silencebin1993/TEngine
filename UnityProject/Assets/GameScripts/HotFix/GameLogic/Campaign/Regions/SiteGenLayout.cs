@@ -129,6 +129,9 @@ namespace GameLogic.Campaign.Regions
     {
         private const uint GarrisonSalt = 0x53474152u; // "SGAR"
         private const uint SlagSalt = 0x53534C47u;     // "SSLG"
+        /// <summary>3D 驻军据点与废墟桩单源物理/寻路阻挡半径（与 SiteGenVisuals 实际模型尺寸对齐）。</summary>
+        public const float GarrisonColliderRadius = 1.8f;
+        public const float RubbleColliderRadius = 0.7f;
 
         private static readonly Dictionary<string, SiteGenContent> Cache = new Dictionary<string, SiteGenContent>();
         private static object _cacheState;

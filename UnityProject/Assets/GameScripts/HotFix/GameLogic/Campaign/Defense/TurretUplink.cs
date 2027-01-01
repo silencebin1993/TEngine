@@ -310,10 +310,8 @@ namespace GameLogic.Campaign.Defense
                     Say(GameText.Get("turret.fire.paused"));
                     return true;
                 }
-                Ray ray = BinGames.Sim.ViewOrigin.WorldRay(camera, screen);
-                if (new Plane(Vector3.up, Vector3.zero).Raycast(ray, out float enter))
+                if (GameLogic.View.Presentation.Art.PlanetGroundSampler.TryScreenToPlanetGround(camera, screen, out Vector3 p))
                 {
-                    Vector3 p = ray.GetPoint(enter);
                     InputFires++;
                     FireAt(s, new Vector2(p.x, p.z));
                 }

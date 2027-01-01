@@ -40,6 +40,8 @@ namespace GameLogic.Campaign.WorldSim
             public bool GenV6;
         }
         private static readonly Dictionary<string, MarkerGroundCacheEntry> MarkerGroundCache = new Dictionary<string, MarkerGroundCacheEntry>(StringComparer.Ordinal);
+        /// <summary>独立存储标记的逻辑 2D 坐标（防止真球模式下 SmoothPatrol 从已投影 Transform 反读造成二次内吸）。</summary>
+        private static readonly Dictionary<string, Vector2> MarkerLogicalPos = new Dictionary<string, Vector2>(StringComparer.Ordinal);
         private static readonly Dictionary<string, string> AnchorMarkerIds = new Dictionary<string, string>(StringComparer.Ordinal);
         private static readonly List<string> GoneScratch = new List<string>(4);
         private static readonly List<Renderer> RendererScratch = new List<Renderer>(4);
@@ -96,13 +98,78 @@ namespace GameLogic.Campaign.WorldSim
         // GenV6 正式战役 3D URP 独立渲染器挂载（受 TerrainV6CampaignBridge.EnableGenV6VisualInCampaign 控制）
         private static GameObject _genV6Root;
         private static GameObject _genV6OrbitRoot;
+        private static GameObject _genV6VolumeGo;
+        private static UnityEngine.Rendering.Volume _genV6Volume;
+        private static UnityEngine.Rendering.VolumeProfile _genV6VolumeAsset;
+        private static UnityEngine.Rendering.VolumeProfile _genV6VolumeRuntime;
+        private static bool _genV6VolumeOwnedByYoo;
+        private static bool _ecologyEventsHooked;
+        private static bool _mismatchLogged;
+        private static bool _orbitDragActive;
+        private static Vector3 _orbitMouseDownPos;
+        private static Vector3 _orbitLastMousePos;
+        private static readonly Color OrbitalSpaceBgColor = new Color(0.012f, 0.020f, 0.045f, 1f);
+        private static CameraClearFlags _genV6OrbitSavedClearFlags = CameraClearFlags.Skybox;
+        private static Color _genV6OrbitSavedBgColor;
+        private static bool _genV6OrbitHasSavedBgColor;
+        private static bool _genV6OrbitHasSavedFog;
+        private static bool _genV6OrbitSavedFogEnabled;
+        private static float _genV6OrbitSavedFogDensity;
+        private static float _genV6OrbitSavedFogStart;
+        private static float _genV6OrbitSavedFogEnd;
+        private static Color _genV6OrbitSavedFogColor;
+        private static readonly int PropGlobalSilenceDesaturation = Shader.PropertyToID("_GlobalSilenceDesaturation");
+        private static readonly int PropTerrainCurvatureParams = Shader.PropertyToID("_TerrainCurvatureParams");
+        private static readonly int PropEcoTransitionFadeB = Shader.PropertyToID("_EcoTransitionFadeB");
+
+        // 真 3D 球面星球轨道交互与参数（无缝替换旧假贴图轨道球与水平云盘）
+        private const float OrbitEngageAglM = 650f;
+        private const float OrbitExitAglM = 620f;
+        private const float FogFadeStartAglM = 120f;
+        private const float FogFadeEndAglM = 380f;
+        private const float PresenterMaxAglM = 680f;
+        private const int ExploredMaskSize = 256;
+        private const float ExploredMaskHalfSpanM = 1200f;
+        private static bool _sphereOrbitActive;
+        private static Vector3 _sphereOrbitDir = Vector3.up;
+        private static Vector3 _sphereOrbitRight = Vector3.right;
+        private static float _genV6SphereRadiusM = BinGames.Sim.TerrainGenV6.PlanetSphereMath.DefaultRadiusM;
+        private static bool _genV6SphereBuilt;
+        private static int _genV6SphereSeed;
+        private static int _genV6SphereCoreX;
+        private static int _genV6SphereCoreY;
+        private static bool _genV6SphereWhiteTide;
+        private static bool _genV6SphereFormalArt;
+        private static BinGames.TerrainVisual.GenV6.PlanetArtPack _genV6SphereArtPackRef;
+        private static float _genV6SphereBuiltRadiusM;
+        private static Texture2D _exploredMaskTex;
+        private static byte[] _exploredMaskBytes;
+        private static int _exploredMaskRevision = -1;
+        private static int _exploredMaskCenterX = int.MinValue;
+        private static int _exploredMaskCenterZ = int.MinValue;
+
+        // 契约 C：GM 实时覆写状态（不改动磁盘资产与配置表）
+        private const int DefaultGenV6VisualRadiusChunks = 4;
+        private static int? _gmViewRadiusOverride;
+        private static bool? _gmGrassOverride;
+        private static bool? _gmWaterInteractOverride;
+        private static bool? _gmEcoPropsOverride;
+        private static bool? _gmWindFxOverride;
+        private static bool? _gmRoofsOverride;
+        private static bool _gmWhiteboxMode;
+        private static bool _savedWaterGlobalEnabledBeforeGm = true;
+        private static bool _hasSavedWaterGlobalEnabledBeforeGm;
+        private static bool _savedTrampleGlobalEnabledBeforeGm = true;
+        private static bool _hasSavedTrampleGlobalEnabledBeforeGm;
+        public static bool? GmRoofsVisibilityOverride => _gmRoofsOverride;
+
         private static GameLogic.Terrain.TerrainV6WorldPresenter _genV6Presenter;
         private static GameLogic.Terrain.TerrainV6ZoomLodController _genV6ZoomLod;
-        private static BinGames.TerrainVisual.GenV6.PlanetCloudVeilTransition _genV6CloudVeil;
-        private static GameLogic.Terrain.PlanetOrbitalGlobeRenderer _genV6OrbitalGlobe;
-        private static bool _genV6OrbitWhiteTide;
+        private static GameLogic.Terrain.PlanetSphereQuadtreeTerrain _genV6SphereTerrain;
+        private static GameLogic.Terrain.PlanetRealSphereAtmoCloudRig _genV6AtmoCloudRig;
         private static Camera _genV6OrbitFarClipCam;
         private static float _genV6OrbitSavedFarClip;
+        private static float _genV6OrbitSavedNearClip;
         private static bool _genV6OrbitHasSavedFarClip;
         private static GameLogic.Terrain.TerrainV6CameraGrassStreamer _genV6GrassStreamer;
         private static GameLogic.Terrain.TerrainV6EcoPropStreamer _genV6EcoPropStreamer;
@@ -121,9 +188,132 @@ namespace GameLogic.Campaign.WorldSim
         private static string _genV6SourceId;
         private static bool _genV6Logged;
         private static bool _suspendedForStrategicMap;
-        private static readonly Dictionary<Combat.CombatSite, int> SyncedObstacleRevBySite = new Dictionary<Combat.CombatSite, int>();
+        private static bool _planetAssetsLoadDispatched;
+        private static UniTask _taskPcgProfile;
+        private static UniTask _taskArtPack;
+        private static UniTask _taskEcoAssets;
+        private static UniTask _taskRealisticVolume;
+
+        private readonly struct SyncedObstacleKey : IEquatable<SyncedObstacleKey>
+        {
+            public readonly int LandmarkRev;
+            public readonly int EcoRev;
+            public readonly int FocusCx;
+            public readonly int FocusCy;
+
+            public SyncedObstacleKey(int landmarkRev, int ecoRev, int focusCx, int focusCy)
+            {
+                LandmarkRev = landmarkRev;
+                EcoRev = ecoRev;
+                FocusCx = focusCx;
+                FocusCy = focusCy;
+            }
+
+            public bool Equals(SyncedObstacleKey other) =>
+                LandmarkRev == other.LandmarkRev && EcoRev == other.EcoRev && FocusCx == other.FocusCx && FocusCy == other.FocusCy;
+        }
+
+        private static readonly Dictionary<Combat.CombatSite, SyncedObstacleKey> SyncedObstacleRevBySite = new Dictionary<Combat.CombatSite, SyncedObstacleKey>();
         private static readonly List<Combat.CombatSite> StaleObstacleSitesScratch = new List<Combat.CombatSite>();
-        private static readonly List<Unity.Mathematics.float3> MergedObstacleCirclesScratch = new List<Unity.Mathematics.float3>(512);
+        private static readonly List<GameLogic.Terrain.TerrainPropColliderCircle> EcoObstacleCirclesScratch = new List<GameLogic.Terrain.TerrainPropColliderCircle>(512);
+        private static readonly List<Unity.Mathematics.float3> MergedObstacleCirclesScratch = new List<Unity.Mathematics.float3>(1536);
+        private static readonly List<BinGames.Sim.TerrainGenV6.TerrainV6LandmarkCircleTemplate> LandmarkTemplateScratch = new List<BinGames.Sim.TerrainGenV6.TerrainV6LandmarkCircleTemplate>(32);
+        private static GameLogic.Terrain.TerrainV6GridSource _lastInjectedTemplateSource;
+        private static BinGames.TerrainVisual.GenV6.PlanetArtPack _lastInjectedTemplatePack;
+
+        public static bool HasPendingMarkerPrefabs => MarkerPrefabInFlight.Count > 0;
+        public static int PendingMarkerPrefabCount => MarkerPrefabInFlight.Count;
+
+        /// <summary>
+        /// 在创建 GenV6 渲染器与首圈区块前，预先异步加载地球正式美术包、生态包、水体配置与后处理 Volume，
+        /// 消除“先按白盒建 81 块 → 1 秒后正式包到达再整窗清空重算”的二次卡顿与闪白盒。
+        /// </summary>
+        public static async UniTask PreloadPlanetVisualAssetsAsync(Action<int, int> onPackCompleted = null, float timeoutSeconds = 6f)
+        {
+            if (!Application.isPlaying || !GameLogic.Terrain.TerrainV6CampaignBridge.EnableGenV6VisualInCampaign)
+            {
+                onPackCompleted?.Invoke(4, 4);
+                return;
+            }
+
+            EnsureRoot();
+            StartPlanetVisualAssetLoadsIfNeeded();
+
+            const int totalPacks = 4;
+            int done = 0;
+            onPackCompleted?.Invoke(0, totalPacks);
+
+            async UniTask Track(UniTask task)
+            {
+                try
+                {
+                    await task;
+                }
+                catch (Exception)
+                {
+                    // 单包异常已在各加载器内部记录并降级，不阻断整体进场
+                }
+                finally
+                {
+                    done++;
+                    onPackCompleted?.Invoke(done, totalPacks);
+                }
+            }
+
+            UniTask allTask = UniTask.WhenAll(
+                Track(_taskPcgProfile),
+                Track(_taskArtPack),
+                Track(_taskEcoAssets),
+                Track(_taskRealisticVolume));
+
+            if (timeoutSeconds > 0f)
+            {
+                await UniTask.WhenAny(allTask, UniTask.Delay(TimeSpan.FromSeconds(timeoutSeconds), ignoreTimeScale: true));
+            }
+            else
+            {
+                await allTask;
+            }
+        }
+
+        /// <summary>只读查询当前镜头焦点周围核心近景圈（5×5=25 块）的 GenV6 区块就绪进度，供加载进度条平滑推进。</summary>
+        public static bool GetInitialTerrainWarmupProgress(CampaignState state, GridCell focus, out int ready, out int target)
+        {
+            ready = 0;
+            target = 0;
+            if (!GameLogic.Terrain.TerrainV6CampaignBridge.EnableGenV6VisualInCampaign)
+            {
+                return true;
+            }
+            if (_genV6Presenter == null || _genV6Presenter.Context?.Source == null)
+            {
+                target = 25;
+                return false;
+            }
+
+            int focusCx = BinGames.Sim.TerrainGenV6.TerrainV6Math.FloorDiv(focus.X, BinGames.Sim.TerrainGenV6.TerrainV6Const.ChunkSize);
+            int focusCy = BinGames.Sim.TerrainGenV6.TerrainV6Math.FloorDiv(focus.Y, BinGames.Sim.TerrainGenV6.TerrainV6Const.ChunkSize);
+            const int coreRadius = 2; // 中心 5×5 近景核心圈，覆盖开局 34m 视野全部可见区域
+            var src = _genV6Presenter.Context.Source;
+            for (int dy = -coreRadius; dy <= coreRadius; dy++)
+            {
+                for (int dx = -coreRadius; dx <= coreRadius; dx++)
+                {
+                    int cx = focusCx + dx;
+                    int cy = focusCy + dy;
+                    if (!src.ChunkExists(cx, cy, BinGames.Sim.TerrainGenV6.TerrainV6Const.ChunkSize))
+                    {
+                        continue;
+                    }
+                    target++;
+                    if (_genV6Presenter.HasActiveChunk(cx, cy))
+                    {
+                        ready++;
+                    }
+                }
+            }
+            return target > 0 && ready >= target;
+        }
 
         /// <summary>FG0-ARCH-06：当前画出来的据点 / 巡逻标记数（自检：迷雾外不画、休眠的也按“此刻”位置画）。</summary>
         public static int VisibleOutpostMarkerCount { get; private set; }
@@ -131,6 +321,11 @@ namespace GameLogic.Campaign.WorldSim
         public static bool Visible => _root != null && _root.activeSelf;
         public static WorldTerrainOverlay Terrain => _terrain;
         public static bool GenV6Active => _genV6Presenter != null && _genV6Root != null && _genV6Root.activeInHierarchy;
+        public static bool IsRealSphereActive => GenV6Active && _genV6SphereTerrain != null && _genV6SphereTerrain.IsReady && !_suspendedForStrategicMap;
+        public static bool IsSphereOrbitActive => IsRealSphereActive && _sphereOrbitActive;
+        public static GameLogic.Terrain.PlanetSphereQuadtreeTerrain GenV6SphereTerrain => _genV6SphereTerrain;
+        public static GameLogic.Terrain.PlanetRealSphereAtmoCloudRig GenV6AtmoCloudRig => _genV6AtmoCloudRig;
+        public static float ActiveSphereRadiusM => _genV6SphereRadiusM;
         public static GameLogic.Terrain.TerrainV6WorldPresenter GenV6Presenter => _genV6Presenter;
         public static bool HasBoundEarthArtPack => _earthArtPack != null;
         public static bool HasAmbientDust => _ambientDust != null && _ambientDust.GameObject != null;
@@ -147,14 +342,304 @@ namespace GameLogic.Campaign.WorldSim
             return MarkerPendingKey.TryGetValue(markerId, out string pk) ? pk : string.Empty;
         }
 
-        /// <summary>统一贴地高度采样：GenV6 激活时严格对齐连续自然地形表面 + OriginOffset.y（-0.04m）。</summary>
+        /// <summary>
+        /// 统一贴地高度采样（契约 B）：GenV6 激活时严格对齐渲染顶点真实世界坐标
+        /// （TerrainV6MeshJobs 在 (cx*32 + vx*step) 采样并由 ChunkRoot 平移 +OriginOffset，
+        /// 故世界 (wx, wz) 处的真实渲染高度为 SampleContinuousHeight(wx - off.x, wz - off.z) + off.y，消除 0.5m 对角错位）。
+        /// </summary>
         public static float SampleGroundY(float wx, float wz)
         {
             if (GenV6Active && _genV6Presenter != null && _genV6Presenter.Renderer != null)
             {
-                return _genV6Presenter.SampleContinuousHeight(wx, wz) + _genV6Presenter.Renderer.OriginOffset.y;
+                Vector3 off = _genV6Presenter.Renderer.OriginOffset;
+                return _genV6Presenter.SampleContinuousHeight(wx - off.x, wz - off.z) + off.y;
             }
             return 0f;
+        }
+
+        /// <summary>契约 B：同时采样连续渲染高度与坡面法线（包含 OriginOffset 补偿）。</summary>
+        public static bool TrySampleGround(float worldX, float worldZ, out float groundY, out Vector3 normal)
+        {
+            if (GenV6Active && _genV6Presenter != null && _genV6Presenter.Renderer != null)
+            {
+                Vector3 off = _genV6Presenter.Renderer.OriginOffset;
+                BinGames.Sim.TerrainGenV6.ContinuousTerrainSample s = _genV6Presenter.SampleContinuous(worldX - off.x, worldZ - off.z);
+                groundY = s.Height + off.y;
+                Vector3 n = new Vector3(s.Normal.x, s.Normal.y, s.Normal.z);
+                normal = n.sqrMagnitude > 1e-6f ? n.normalized : Vector3.up;
+                return true;
+            }
+            groundY = 0f;
+            normal = Vector3.up;
+            return false;
+        }
+
+        /// <summary>
+        /// 真 3D 球面表面投影接口：将逻辑 2D (wx, wz) 与离地偏置 heightOffset 投射为视图空间位置（已含 ViewOrigin 偏移）及球面法线旋转。
+        /// </summary>
+        public static bool TryProjectToSphereSurface(float wx, float heightOffset, float wz, out Vector3 viewPos, out Quaternion surfaceUpRot)
+        {
+            if (!IsRealSphereActive)
+            {
+                viewPos = default;
+                surfaceUpRot = Quaternion.identity;
+                return false;
+            }
+            float groundH = _genV6Presenter.SampleContinuousHeight(wx, wz);
+            Unity.Mathematics.float3 localPos = BinGames.Sim.TerrainGenV6.PlanetSphereMath.FlatToSpherePos(
+                wx, groundH + heightOffset, wz, _genV6CoreX, _genV6CoreY, _genV6SphereRadiusM, out Unity.Mathematics.float3 uDir);
+            Unity.Mathematics.quaternion qUp = BinGames.Sim.TerrainGenV6.PlanetSphereMath.SphereUpRotation(uDir);
+            Vector3 viewOrigin = _root != null ? _root.transform.position : BinGames.Sim.ViewOrigin.ToView(Vector3.zero);
+            viewPos = new Vector3(localPos.x, localPos.y, localPos.z) + viewOrigin;
+            surfaceUpRot = new Quaternion(qUp.value.x, qUp.value.y, qUp.value.z, qUp.value.w);
+            return true;
+        }
+
+        /// <summary>
+        /// 供 CameraDirector.PlanetCameraRigProvider 调用的真 3D 球面相机姿态计算：
+        /// 低中空采用球面切平面 RTS 相机（保持 2D WASD/边缘平移/Follow/FlyTo 完全一致），
+        /// 高空 AGL >= 650m 自动无缝切换为绕真球球心 360° 自由公转轨道相机。
+        /// </summary>
+        public static bool TryEvaluateCameraRig(
+            Camera cam,
+            Unity.Mathematics.float2 strategyFocus,
+            float halfView,
+            float? pitchOverrideDeg,
+            float initialYawDeg,
+            float dt,
+            out Vector3 viewPosition,
+            out Quaternion rotation,
+            out float fovDeg,
+            out float nearClip,
+            out float farClip)
+        {
+            viewPosition = default;
+            rotation = Quaternion.identity;
+            fovDeg = 40f;
+            nearClip = 0.5f;
+            farClip = 2000f;
+
+            if (!IsRealSphereActive || cam == null)
+            {
+                _sphereOrbitActive = false;
+                return false;
+            }
+
+            // 超出单球周长范围（例如浮动原点 100,000 格远距自检）时回退平面切相机，确保 ViewOrigin 与 y=0 射线取格精度零回归
+            float dxCore = strategyFocus.x - _genV6CoreX;
+            float dzCore = strategyFocus.y - _genV6CoreY;
+            float maxSphereDist = Mathf.PI * _genV6SphereRadiusM;
+            if (dxCore * dxCore + dzCore * dzCore > maxSphereDist * maxSphereDist)
+            {
+                _sphereOrbitActive = false;
+                return false;
+            }
+
+            CameraDirector.EvaluateTrueAltitudeRig(halfView, out float dist, out float pitchDeg, out fovDeg);
+            if (pitchOverrideDeg.HasValue)
+            {
+                pitchDeg = pitchOverrideDeg.Value;
+            }
+            float agl = Mathf.Max(4f, dist * Mathf.Sin(pitchDeg * Mathf.Deg2Rad));
+            Vector3 viewOrigin = _root != null ? _root.transform.position : BinGames.Sim.ViewOrigin.ToView(Vector3.zero);
+            Vector3 sphereCenterLocal = new Vector3(_genV6CoreX, -_genV6SphereRadiusM, _genV6CoreY);
+            Vector3 sphereCenterView = sphereCenterLocal + viewOrigin;
+
+            float fy = _genV6Presenter.SampleContinuousHeight(strategyFocus.x, strategyFocus.y);
+            Unity.Mathematics.float3 fpLocal = BinGames.Sim.TerrainGenV6.PlanetSphereMath.FlatToSpherePos(
+                strategyFocus.x, fy, strategyFocus.y, _genV6CoreX, _genV6CoreY, _genV6SphereRadiusM, out Unity.Mathematics.float3 uDir);
+            Unity.Mathematics.quaternion qUp = BinGames.Sim.TerrainGenV6.PlanetSphereMath.SphereUpRotation(uDir);
+            Quaternion upRot = new Quaternion(qUp.value.x, qUp.value.y, qUp.value.z, qUp.value.w);
+            Quaternion groundCamRot = upRot * Quaternion.Euler(pitchDeg, initialYawDeg, 0f);
+            Vector3 groundCamFwd = groundCamRot * Vector3.forward;
+            Vector3 groundCamLocal = new Vector3(fpLocal.x, fpLocal.y, fpLocal.z) - groundCamFwd * dist;
+            Vector3 groundCamView = groundCamLocal + viewOrigin;
+
+            if (!_sphereOrbitActive && agl >= OrbitEngageAglM)
+            {
+                Vector3 rel = groundCamLocal - sphereCenterLocal;
+                _sphereOrbitDir = rel.sqrMagnitude > 1e-4f ? rel.normalized : Vector3.up;
+                Vector3 r = groundCamRot * Vector3.right;
+                r -= _sphereOrbitDir * Vector3.Dot(r, _sphereOrbitDir);
+                if (r.sqrMagnitude < 1e-4f)
+                {
+                    r = Vector3.Cross(Mathf.Abs(_sphereOrbitDir.y) < 0.9f ? Vector3.up : Vector3.forward, _sphereOrbitDir);
+                }
+                _sphereOrbitRight = r.normalized;
+                _sphereOrbitActive = true;
+            }
+            else if (_sphereOrbitActive && agl < OrbitExitAglM)
+            {
+                _sphereOrbitActive = false;
+            }
+
+            if (_sphereOrbitActive)
+            {
+                Vector3 orbitUp = Vector3.Cross(_sphereOrbitDir, _sphereOrbitRight);
+                if (orbitUp.sqrMagnitude < 1e-4f)
+                {
+                    orbitUp = Vector3.forward;
+                }
+                else
+                {
+                    orbitUp.Normalize();
+                }
+                _sphereOrbitRight = Vector3.Cross(orbitUp, _sphereOrbitDir).normalized;
+
+                Vector3 orbitCamView = sphereCenterView + _sphereOrbitDir * (_genV6SphereRadiusM + agl);
+                Quaternion orbitCamRot = Quaternion.LookRotation(-_sphereOrbitDir, orbitUp);
+                float blend = SmoothStep01(OrbitExitAglM, OrbitEngageAglM + 120f, agl);
+                Vector3 groundRel = groundCamView - sphereCenterView;
+                Vector3 orbitRel = orbitCamView - sphereCenterView;
+                float groundDist = groundRel.magnitude;
+                float orbitDist = orbitRel.magnitude;
+                Vector3 groundDir = groundDist > 1e-4f ? (groundRel / groundDist) : Vector3.up;
+                Vector3 orbitDir = orbitDist > 1e-4f ? (orbitRel / orbitDist) : Vector3.up;
+                Vector3 blendedDir;
+                if (Vector3.Dot(groundDir, orbitDir) < -0.999f)
+                {
+                    blendedDir = Quaternion.AngleAxis(blend * 180f, _sphereOrbitRight) * groundDir;
+                }
+                else
+                {
+                    Vector3 s = Vector3.Slerp(groundDir, orbitDir, blend);
+                    blendedDir = s.sqrMagnitude > 1e-6f ? s.normalized : orbitDir;
+                }
+                float blendedDist = Mathf.Lerp(groundDist, orbitDist, blend);
+                viewPosition = sphereCenterView + blendedDir * blendedDist;
+                rotation = Quaternion.Slerp(groundCamRot, orbitCamRot, blend);
+            }
+            else
+            {
+                viewPosition = groundCamView;
+                rotation = groundCamRot;
+            }
+
+            nearClip = Mathf.Lerp(0.35f, 8.0f, Mathf.Clamp01((agl - 30f) / 1500f));
+            farClip = Mathf.Clamp(agl + _genV6SphereRadiusM * 2.6f + 1600f, 2000f, 12000f);
+            return true;
+        }
+
+        /// <summary>契约 B：零 MeshCollider 连续地形射线求交（真球模式优先走 PlanetSphereQuadtreeTerrain.TryRaycastSurface）。</summary>
+        public static bool TryRaycastGround(Ray ray, out Vector3 hitWorld, float maxDistance = 2000f)
+        {
+            if (IsRealSphereActive && _genV6SphereTerrain != null)
+            {
+                Ray viewRay = new Ray(BinGames.Sim.ViewOrigin.ToView(ray.origin), ray.direction);
+                if (_genV6SphereTerrain.TryRaycastSurface(viewRay, out _, out Vector2 flatXZ, out float groundY))
+                {
+                    hitWorld = new Vector3(flatXZ.x, groundY, flatXZ.y);
+                    return true;
+                }
+            }
+            if (GenV6Active && _genV6Presenter != null && _genV6Presenter.TryRaycastContinuousWorld(ray, maxDistance, out hitWorld))
+            {
+                return true;
+            }
+            if (Mathf.Abs(ray.direction.y) > 1e-5f)
+            {
+                float t = -ray.origin.y / ray.direction.y;
+                if (t >= 0f && t <= maxDistance)
+                {
+                    hitWorld = ray.origin + ray.direction * t;
+                    hitWorld.y = 0f;
+                    return true;
+                }
+            }
+            hitWorld = Vector3.zero;
+            return false;
+        }
+
+        /// <summary>契约 C：供 GM 工具覆盖 GenV6 视野区块半径（2~6，null 恢复默认 4 圈）。</summary>
+        public static void SetViewRadiusChunksOverride(int? radiusChunks)
+        {
+            _gmViewRadiusOverride = radiusChunks.HasValue ? Mathf.Clamp(radiusChunks.Value, 2, 6) : (int?)null;
+        }
+
+        /// <summary>契约 C：供 GM 工具单独开关草海 / 动态水波交互 / 生态摆件与树木 / 风场飘叶与风沙 / 顶棚（5 参全 null 恢复默认；其余增量更新不互踩）。</summary>
+        public static void SetFeatureVisibilityOverride(bool? grass, bool? waterInteract, bool? ecoProps, bool? windFx, bool? roofs)
+        {
+            if (!grass.HasValue && !waterInteract.HasValue && !ecoProps.HasValue && !windFx.HasValue && !roofs.HasValue)
+            {
+                _gmGrassOverride = null;
+                _gmWaterInteractOverride = null;
+                _gmEcoPropsOverride = null;
+                _gmWindFxOverride = null;
+                _gmRoofsOverride = null;
+                if (_hasSavedWaterGlobalEnabledBeforeGm)
+                {
+                    BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.GlobalEnabled = _savedWaterGlobalEnabledBeforeGm;
+                    _hasSavedWaterGlobalEnabledBeforeGm = false;
+                }
+                if (_hasSavedTrampleGlobalEnabledBeforeGm)
+                {
+                    BinGames.TerrainVisual.GenV6.TerrainGrassTrampleSystem.GlobalEnabled = _savedTrampleGlobalEnabledBeforeGm;
+                    _hasSavedTrampleGlobalEnabledBeforeGm = false;
+                }
+                return;
+            }
+
+            if (grass.HasValue)
+            {
+                _gmGrassOverride = grass.Value;
+                if (!_hasSavedTrampleGlobalEnabledBeforeGm)
+                {
+                    _savedTrampleGlobalEnabledBeforeGm = BinGames.TerrainVisual.GenV6.TerrainGrassTrampleSystem.GlobalEnabled;
+                    _hasSavedTrampleGlobalEnabledBeforeGm = true;
+                }
+                BinGames.TerrainVisual.GenV6.TerrainGrassTrampleSystem.GlobalEnabled = grass.Value;
+            }
+            if (waterInteract.HasValue)
+            {
+                _gmWaterInteractOverride = waterInteract.Value;
+                if (!_hasSavedWaterGlobalEnabledBeforeGm)
+                {
+                    _savedWaterGlobalEnabledBeforeGm = BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.GlobalEnabled;
+                    _hasSavedWaterGlobalEnabledBeforeGm = true;
+                }
+                BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.GlobalEnabled = waterInteract.Value;
+            }
+            if (ecoProps.HasValue) _gmEcoPropsOverride = ecoProps.Value;
+            if (windFx.HasValue) _gmWindFxOverride = windFx.Value;
+            if (roofs.HasValue) _gmRoofsOverride = roofs.Value;
+        }
+
+        /// <summary>契约 C：供 GM 工具一键切换正式高清贴图 / 白盒对比模式。</summary>
+        public static void SetVisualModeForGm(bool whitebox)
+        {
+            if (_gmWhiteboxMode == whitebox)
+            {
+                return;
+            }
+            _gmWhiteboxMode = whitebox;
+            if (whitebox)
+            {
+                GameLogic.Terrain.TerrainV6CampaignBridge.BindPlanetArtPack("earth", null, BinGames.TerrainVisual.GenV6.TerrainVisualMode.Whitebox);
+            }
+            else if (_earthArtPack != null)
+            {
+                GameLogic.Terrain.TerrainV6CampaignBridge.BindPlanetArtPack("earth", _earthArtPack, BinGames.TerrainVisual.GenV6.TerrainVisualMode.Formal);
+            }
+        }
+
+        /// <summary>离开星球表面切到室内或旧区域时立即恢复相机/URP/挂起位，防止状态泄漏。</summary>
+        public static void OnExitPlanetView()
+        {
+            _orbitDragActive = false;
+            _sphereOrbitActive = false;
+            _genV6ZoomLod?.Restore();
+            RestoreCampaignOrbitFarClip();
+            BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.SetExternalSuspended(BinGames.TerrainVisual.GenV6.TerrainSuspendReason.StrategicMap, false);
+            BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.SetExternalSuspended(BinGames.TerrainVisual.GenV6.TerrainSuspendReason.OrbitSpace, false);
+            BinGames.TerrainVisual.GenV6.TerrainGrassTrampleSystem.SetExternalSuspended(BinGames.TerrainVisual.GenV6.TerrainSuspendReason.StrategicMap, false);
+            BinGames.TerrainVisual.GenV6.TerrainGrassTrampleSystem.SetExternalSuspended(BinGames.TerrainVisual.GenV6.TerrainSuspendReason.OrbitSpace, false);
+            if (_genV6VolumeGo != null && _genV6VolumeGo.activeSelf)
+            {
+                _genV6VolumeGo.SetActive(false);
+            }
+            _genV6SphereTerrain?.SetVisible(false);
+            _genV6AtmoCloudRig?.SetVisible(false);
+            SetVisible(false);
         }
         public static int VisibleMarkerCount
         {
@@ -176,6 +661,11 @@ namespace GameLogic.Campaign.WorldSim
         {
             if (Markers.TryGetValue(groupId, out GameObject go) && go != null)
             {
+                if (MarkerLogicalPos.TryGetValue(groupId, out Vector2 lp))
+                {
+                    position = new Vector3(lp.x, SampleGroundY(lp.x, lp.y), lp.y);
+                    return true;
+                }
                 position = BinGames.Sim.ViewOrigin.ToWorld(go.transform.position);
                 return true;
             }
@@ -193,6 +683,14 @@ namespace GameLogic.Campaign.WorldSim
             if (_root.activeSelf != visible)
             {
                 _root.SetActive(visible);
+            }
+            if (_genV6VolumeGo != null)
+            {
+                bool wantVol = visible && GameLogic.Settings.GameSettings.PostProcessEnabled && !_suspendedForStrategicMap;
+                if (_genV6VolumeGo.activeSelf != wantVol)
+                {
+                    _genV6VolumeGo.SetActive(wantVol);
+                }
             }
         }
 
@@ -215,12 +713,18 @@ namespace GameLogic.Campaign.WorldSim
                     _genV6Presenter?.SetFarRingStrategicMapHidden(true);
                     _ambientDust?.SetVisible(false);
                 }
-                BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.ExternalSuspended = true;
-                BinGames.TerrainVisual.GenV6.TerrainGrassTrampleSystem.ExternalSuspended = true;
+                BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.SetExternalSuspended(BinGames.TerrainVisual.GenV6.TerrainSuspendReason.StrategicMap, true);
+                BinGames.TerrainVisual.GenV6.TerrainGrassTrampleSystem.SetExternalSuspended(BinGames.TerrainVisual.GenV6.TerrainSuspendReason.StrategicMap, true);
+                if (_genV6VolumeGo != null && _genV6VolumeGo.activeSelf)
+                {
+                    _genV6VolumeGo.SetActive(false);
+                }
                 if (_genV6OrbitRoot != null && _genV6OrbitRoot.activeSelf)
                 {
                     _genV6OrbitRoot.SetActive(false);
                 }
+                _genV6SphereTerrain?.SetVisible(false);
+                _genV6AtmoCloudRig?.SetVisible(false);
                 if (_genV6Root != null && _genV6Root.activeSelf)
                 {
                     _genV6Root.SetActive(false);
@@ -231,17 +735,13 @@ namespace GameLogic.Campaign.WorldSim
                 }
                 return;
             }
-            bool inOrbitNow = _genV6CloudVeil != null && _genV6CloudVeil.IsInOrbitSpace;
             if (_suspendedForStrategicMap)
             {
                 _suspendedForStrategicMap = false;
-                if (!inOrbitNow)
-                {
-                    BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.ExternalSuspended = false;
-                    BinGames.TerrainVisual.GenV6.TerrainGrassTrampleSystem.ExternalSuspended = false;
-                    _genV6Presenter?.SetFarRingStrategicMapHidden(false);
-                    _ambientDust?.SetVisible(true);
-                }
+                BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.SetExternalSuspended(BinGames.TerrainVisual.GenV6.TerrainSuspendReason.StrategicMap, false);
+                BinGames.TerrainVisual.GenV6.TerrainGrassTrampleSystem.SetExternalSuspended(BinGames.TerrainVisual.GenV6.TerrainSuspendReason.StrategicMap, false);
+                _genV6Presenter?.SetFarRingStrategicMapHidden(false);
+                _ambientDust?.SetVisible(true);
                 if (_genV6OrbitRoot != null && !_genV6OrbitRoot.activeSelf)
                 {
                     _genV6OrbitRoot.SetActive(true);
@@ -254,7 +754,7 @@ namespace GameLogic.Campaign.WorldSim
                 {
                     _terrainRoot.SetActive(false);
                 }
-                if (!inOrbitNow && _genV6Root != null && !_genV6Root.activeSelf)
+                if (_genV6Root != null && !_genV6Root.activeSelf)
                 {
                     _genV6Root.SetActive(true);
                 }
@@ -320,7 +820,15 @@ namespace GameLogic.Campaign.WorldSim
                     go.SetActive(true);
                 }
                 float gy = SampleGroundYCached(g.GroupId, (float)g.PosX, (float)g.PosY);
-                go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3((float)g.PosX, gy, (float)g.PosY));
+                MarkerLogicalPos[g.GroupId] = new Vector2((float)g.PosX, (float)g.PosY);
+                if (IsRealSphereActive)
+                {
+                    PlaceMarkerOnPlanet(go.transform, (float)g.PosX, 0f, (float)g.PosY);
+                }
+                else
+                {
+                    go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3((float)g.PosX, gy, (float)g.PosY));
+                }
                 // 菱形与立柱一起变色（到达态整个标记换色）；仅状态变化或首次创建时刷新材质，避免每帧 GetComponentsInChildren。
                 if (!MarkerRaidState.TryGetValue(g.GroupId, out TransitGroupState lastState) || lastState != g.State
                     || !MarkerRenderers.TryGetValue(g.GroupId, out Renderer[] cachedRenderers) || cachedRenderers == null)
@@ -362,6 +870,7 @@ namespace GameLogic.Campaign.WorldSim
                 MarkerRaidState.Remove(id);
                 MarkerRenderers.Remove(id);
                 MarkerGroundCache.Remove(id);
+                MarkerLogicalPos.Remove(id);
                 MarkerPendingKey.Remove(id);
                 MarkerAttachedKey.Remove(id);
                 AnchorMarkerEntry.Remove(id);
@@ -504,7 +1013,15 @@ namespace GameLogic.Campaign.WorldSim
                 {
                     go.SetActive(true);
                 }
-                go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(f.X, gy, f.Y));
+                MarkerLogicalPos[f.Id] = new Vector2(f.X, f.Y);
+                if (IsRealSphereActive)
+                {
+                    PlaceMarkerOnPlanet(go.transform, f.X, 0f, f.Y);
+                }
+                else
+                {
+                    go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(f.X, gy, f.Y));
+                }
 
                 // 保证主体视觉节点存在，且异步模型到达（或诱饵识破切换模型）时平滑原地替换。
                 EnsureRelicBodyVisual(f, go.transform, wantKey, baseScale);
@@ -678,6 +1195,40 @@ namespace GameLogic.Campaign.WorldSim
         /// FG8-GEN-02（FGR-GEN-024 / 042）：手工锚点在星球上的占位外形（B22）：模板的每个点位一个矮方块（Demo 地点的关键部分：入口光环、终端、节点、大门、主核心……），
         /// 室内入口是一座深色门框 + 入口保护范围的淡色地圈（说明“这一圈不能建造”）。只画镜头附近、已探索的；预留区永远不画（FGR-GEN-041）。纯表现，不改状态。
         /// </summary>
+        private static void InjectLandmarkTemplatesIntoSource(GameLogic.Terrain.TerrainV6GridSource source, BinGames.TerrainVisual.GenV6.PlanetArtPack pack)
+        {
+            if (source == null || pack == null) return;
+            if (ReferenceEquals(source, _lastInjectedTemplateSource) && ReferenceEquals(pack, _lastInjectedTemplatePack))
+            {
+                return;
+            }
+            _lastInjectedTemplateSource = source;
+            _lastInjectedTemplatePack = pack;
+            LandmarkTemplateScratch.Clear();
+            var entries = pack.Landmarks?.Entries;
+            if (entries != null)
+            {
+                for (int v = 0; v < entries.Length; v++)
+                {
+                    Vector3[] circles = entries[v].LocalColliderCircles;
+                    if (circles == null) continue;
+                    for (int c = 0; c < circles.Length; c++)
+                    {
+                        Vector3 lc = circles[c];
+                        if (lc.z <= 0.01f) continue;
+                        LandmarkTemplateScratch.Add(new BinGames.Sim.TerrainGenV6.TerrainV6LandmarkCircleTemplate
+                        {
+                            VariantIndex = v,
+                            LocalX = lc.x,
+                            LocalZ = lc.y,
+                            Radius = lc.z,
+                        });
+                    }
+                }
+            }
+            source.SetLandmarkCircleTemplates(LandmarkTemplateScratch);
+        }
+
         private static void TickAnchorMarkers(CampaignState state, GridCell focus, float radius)
         {
             VisibleAnchorMarkerCount = 0;
@@ -790,8 +1341,7 @@ namespace GameLogic.Campaign.WorldSim
                 {
                     model.name = "Point_" + p.PointId;
                     model.transform.SetParent(go.transform, false);
-                    model.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(at.x, gy, at.y));
-                    model.transform.localRotation = Quaternion.Euler(0f, -a.ForwardDeg + 90f, 0f);
+                    PlaceMarkerOnPlanet(model.transform, at.x, 0f, at.y, -a.ForwardDeg + 90f, applyYaw: true);
                     model.transform.localScale = Vector3.one * NormalizeAnchorScale(key, targetSpan);
                     anyAttached = true;
                 }
@@ -807,7 +1357,7 @@ namespace GameLogic.Campaign.WorldSim
                     part.transform.SetParent(go.transform, false);
                     float size = Mathf.Max(1f, p.Radius * 1.4f);
                     float h = p.Kind == "gate" ? 4f : p.Kind == "core" ? 3f : p.Kind == "entry" ? 0.05f : 1.4f;
-                    part.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(at.x, gy + h * 0.5f, at.y));
+                    PlaceMarkerOnPlanet(part.transform, at.x, h * 0.5f, at.y);
                     part.transform.localScale = p.Kind == "entry" ? new Vector3(size * 2f, 0.05f, size * 2f) : new Vector3(size, h, size);
                     part.GetComponent<Renderer>().sharedMaterial = _anchorMaterial;
                 }
@@ -824,8 +1374,7 @@ namespace GameLogic.Campaign.WorldSim
                     {
                         aa.name = "AaSite_" + g.Id;
                         aa.transform.SetParent(go.transform, false);
-                        aa.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(gx, gy, gyCell));
-                        aa.transform.localRotation = Quaternion.Euler(0f, -a.ForwardDeg + 90f, 0f);
+                        PlaceMarkerOnPlanet(aa.transform, gx, 0f, gyCell, -a.ForwardDeg + 90f, applyYaw: true);
                         aa.transform.localScale = Vector3.one * 1.5f;
                         anyAttached = true;
                     }
@@ -839,7 +1388,7 @@ namespace GameLogic.Campaign.WorldSim
                         UnityObjects.Release(barrel.GetComponent<Collider>());
                         barrel.name = "AaBarrel_" + g.Id;
                         barrel.transform.SetParent(go.transform, false);
-                        barrel.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(gx, gy + 2f, gyCell));
+                        PlaceMarkerOnPlanet(barrel.transform, gx, 2f, gyCell);
                         barrel.transform.localScale = new Vector3(0.5f, 2f, 0.5f);
                         barrel.GetComponent<Renderer>().sharedMaterial = _anchorMaterial;
                     }
@@ -854,8 +1403,7 @@ namespace GameLogic.Campaign.WorldSim
                 {
                     gate.name = "GatePost";
                     gate.transform.SetParent(go.transform, false);
-                    gate.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(entry.x, entryGy, entry.y));
-                    gate.transform.localRotation = Quaternion.Euler(0f, -a.ForwardDeg + 90f, 0f);
+                    PlaceMarkerOnPlanet(gate.transform, entry.x, 0f, entry.y, -a.ForwardDeg + 90f, applyYaw: true);
                     gate.transform.localScale = Vector3.one * 1.35f;
                     anyAttached = true;
                 }
@@ -874,8 +1422,7 @@ namespace GameLogic.Campaign.WorldSim
                         post.name = "GatePost";
                         post.transform.SetParent(go.transform, false);
                         Vector2 pp = entry + side * (2.2f * k);
-                        float pgy = SampleGroundY(pp.x, pp.y);
-                        post.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(pp.x, pgy + 2f, pp.y));
+                        PlaceMarkerOnPlanet(post.transform, pp.x, 2f, pp.y);
                         post.transform.localScale = new Vector3(0.8f, 4f, 0.8f);
                         post.GetComponent<Renderer>().sharedMaterial = _gateMaterial;
                     }
@@ -886,8 +1433,7 @@ namespace GameLogic.Campaign.WorldSim
                     UnityObjects.Release(ring.GetComponent<Collider>());
                     ring.name = "ProtectRing";
                     ring.transform.SetParent(go.transform, false);
-                    ring.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(entry.x, entryGy + 0.04f, entry.y));
-                    ring.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                    PlaceDecalOnPlanet(ring.transform, entry.x, 0.04f, entry.y);
                     ring.transform.localScale = new Vector3(a.ProtectRadius * 2f, a.ProtectRadius * 2f, 1f);
                     var rr = ring.GetComponent<Renderer>();
                     rr.sharedMaterial = _protectRingMaterial != null ? _protectRingMaterial : _protectMaterial;
@@ -981,11 +1527,24 @@ namespace GameLogic.Campaign.WorldSim
             {
                 go.SetActive(true);
             }
-            // FG8-EXP-03（DEBT-FG8GEN02-07）：巡逻标记平滑追上逻辑位置；相差超过 snap 才瞬移。
-            Vector3 shown = BinGames.Sim.ViewOrigin.ToWorld(go.transform.position);
-            Vector2 placed = isPatrol && wasActive ? SmoothPatrol(new Vector2(shown.x, shown.z), new Vector2(x, y), View.CameraDirector.RealDeltaTime()) : new Vector2(x, y);
+            // FG8-EXP-03（DEBT-FG8GEN02-07）：巡逻标记平滑追上逻辑位置；真球模式下从独立逻辑 2D 字典读取，杜绝二次投影内吸。
+            Vector2 prevLogical;
+            if (!MarkerLogicalPos.TryGetValue(id, out prevLogical))
+            {
+                Vector3 shown = BinGames.Sim.ViewOrigin.ToWorld(go.transform.position);
+                prevLogical = new Vector2(shown.x, shown.z);
+            }
+            Vector2 placed = isPatrol && wasActive ? SmoothPatrol(prevLogical, new Vector2(x, y), View.CameraDirector.RealDeltaTime()) : new Vector2(x, y);
+            MarkerLogicalPos[id] = placed;
             float gy = SampleGroundYCached(id, placed.x, placed.y);
-            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(placed.x, gy, placed.y));
+            if (IsRealSphereActive)
+            {
+                PlaceMarkerOnPlanet(go.transform, placed.x, 0f, placed.y);
+            }
+            else
+            {
+                go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(placed.x, gy, placed.y));
+            }
             VisibleOutpostMarkerCount++;
         }
 
@@ -1113,17 +1672,13 @@ namespace GameLogic.Campaign.WorldSim
             _genV6Root = new GameObject("GenV6Terrain");
             _genV6Root.transform.SetParent(_root.transform, false);
             _ambientDust = new BinGames.TerrainVisual.GenV6.TerrainV6AmbientDust(_genV6Root.transform);
+            BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.WaterLevelY = BinGames.Sim.TerrainGenV6.TerrainV6Const.DefaultWaterLevelY;
+            HookEcologyProfileEvents();
             if (GameLogic.Terrain.TerrainV6CampaignBridge.EnableGenV6VisualInCampaign)
             {
                 _terrainRoot.SetActive(false);
             }
-            if (Application.isPlaying)
-            {
-                int epoch = ++_pcgLoadEpoch;
-                LoadPcgProfileAsync(epoch).Forget();
-                LoadPlanetArtPackAsync(epoch, "earth", "planet_earth_artpack").Forget();
-                LoadPlanetEcoAssetsAsync(epoch).Forget();
-            }
+            StartPlanetVisualAssetLoadsIfNeeded();
             Shader shader = BinGames.Presentation.PresentationMaterials.FindShader(BinGames.Presentation.PresentationMaterialUse.Lit); // PL-RP-02：随管线
             _raidMaterial = new Material(shader) { color = new Color(0.85f, 0.18f, 0.12f) };
             _arrivedMaterial = new Material(shader) { color = new Color(1f, 0.55f, 0.1f) };
@@ -1385,6 +1940,7 @@ namespace GameLogic.Campaign.WorldSim
                 if (loaded == null)
                 {
                     MarkerPrefabFailed.Add(key);
+                    TEngine.Log.Warning($"[WorldPlanetView] 地标模型资源为空，回退占位 ({key})。");
                     return;
                 }
                 MarkerPrefabCache[key] = loaded;
@@ -1410,6 +1966,20 @@ namespace GameLogic.Campaign.WorldSim
                     GameModule.Resource.UnloadAsset(loaded);
                 }
             }
+        }
+
+        private static void StartPlanetVisualAssetLoadsIfNeeded()
+        {
+            if (!Application.isPlaying || _planetAssetsLoadDispatched)
+            {
+                return;
+            }
+            _planetAssetsLoadDispatched = true;
+            int epoch = ++_pcgLoadEpoch;
+            _taskPcgProfile = LoadPcgProfileAsync(epoch).Preserve();
+            _taskArtPack = LoadPlanetArtPackAsync(epoch, "earth", "planet_earth_artpack").Preserve();
+            _taskEcoAssets = LoadPlanetEcoAssetsAsync(epoch).Preserve();
+            _taskRealisticVolume = LoadRealisticVolumeAsync(epoch).Preserve();
         }
 
         private static async UniTask LoadPcgProfileAsync(int epoch)
@@ -1536,6 +2106,8 @@ namespace GameLogic.Campaign.WorldSim
                 {
                     _earthWaterProfile = waterProfile;
                     waterProfile.ApplyLiveShaderGlobals();
+                    BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.WaterLevelY = BinGames.Sim.TerrainGenV6.TerrainV6Const.DefaultWaterLevelY;
+                    BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.EnsureInstance();
                     waterProfile = null;
                     TEngine.Log.Info("[GenV6Terrain] 已异步应用水体配置与交互开关: planet_earth_water_profile");
                 }
@@ -1548,6 +2120,111 @@ namespace GameLogic.Campaign.WorldSim
             {
                 if (waterProfile != null) GameModule.Resource.UnloadAsset(waterProfile);
             }
+        }
+
+        private static async UniTask LoadRealisticVolumeAsync(int epoch)
+        {
+            UnityEngine.Rendering.VolumeProfile loaded = null;
+            try
+            {
+                loaded = await GameModule.Resource.LoadAssetAsync<UnityEngine.Rendering.VolumeProfile>("ter_earth_realistic_volume");
+                if (epoch != _pcgLoadEpoch || _genV6Root == null) return;
+                if (loaded == null)
+                {
+                    TEngine.Log.Info("[GenV6Terrain] 未找到 ter_earth_realistic_volume，沿用基础后处理 Volume。");
+                    return;
+                }
+                _genV6VolumeAsset = loaded;
+                _genV6VolumeOwnedByYoo = true;
+                loaded = null;
+
+                _genV6VolumeRuntime = Object.Instantiate(_genV6VolumeAsset);
+                _genV6VolumeRuntime.name = "TerrainV6_CampaignRealisticVolume_Runtime";
+                _genV6VolumeGo = new GameObject("TerrainV6_CampaignRealisticVolume")
+                {
+                    hideFlags = HideFlags.DontSave,
+                };
+                _genV6VolumeGo.transform.SetParent(_genV6Root.transform, false);
+                _genV6Volume = _genV6VolumeGo.AddComponent<UnityEngine.Rendering.Volume>();
+                _genV6Volume.isGlobal = true;
+                _genV6Volume.priority = 10f; // 与 TerrainLab 一致，高于 PostProcessView 默认 0
+                _genV6Volume.profile = _genV6VolumeRuntime;
+                _genV6VolumeGo.SetActive(Visible && GameLogic.Settings.GameSettings.PostProcessEnabled && !_suspendedForStrategicMap);
+                TEngine.Log.Info("[GenV6Terrain] 已加载正式写实后处理配置: ter_earth_realistic_volume (priority=10)");
+            }
+            catch (Exception e)
+            {
+                if (epoch == _pcgLoadEpoch) TEngine.Log.Info($"[GenV6Terrain] 写实后处理加载跳过: {e.Message}");
+            }
+            finally
+            {
+                if (loaded != null) GameModule.Resource.UnloadAsset(loaded);
+            }
+        }
+
+        private static void HookEcologyProfileEvents()
+        {
+            if (_ecologyEventsHooked) return;
+            _ecologyEventsHooked = true;
+            BinGames.TerrainVisual.GenV6.TerrainEcologyProfile.OnLiveParamsChanged += HandleLiveEcoParamsChanged;
+            BinGames.TerrainVisual.GenV6.TerrainEcologyProfile.OnTileParamsChanged += HandleTileEcoParamsChanged;
+            BinGames.TerrainVisual.GenV6.TerrainEcologyProfile.OnRegenerateTerrainRequested += HandleRegenerateEcoTerrain;
+        }
+
+        private static void UnhookEcologyProfileEvents()
+        {
+            if (!_ecologyEventsHooked) return;
+            _ecologyEventsHooked = false;
+            BinGames.TerrainVisual.GenV6.TerrainEcologyProfile.OnLiveParamsChanged -= HandleLiveEcoParamsChanged;
+            BinGames.TerrainVisual.GenV6.TerrainEcologyProfile.OnTileParamsChanged -= HandleTileEcoParamsChanged;
+            BinGames.TerrainVisual.GenV6.TerrainEcologyProfile.OnRegenerateTerrainRequested -= HandleRegenerateEcoTerrain;
+        }
+
+        private static void HandleLiveEcoParamsChanged(BinGames.TerrainVisual.GenV6.TerrainEcologyProfile profile)
+        {
+            if (profile != null)
+            {
+                _earthEcologyProfile = profile;
+                GameLogic.Terrain.TerrainEcologyProfileBridge.SyncToRuntime(profile);
+            }
+            SyncAmbientWindFromEcology();
+        }
+
+        private static void HandleTileEcoParamsChanged(BinGames.TerrainVisual.GenV6.TerrainEcologyProfile profile)
+        {
+            if (profile != null)
+            {
+                _earthEcologyProfile = profile;
+                GameLogic.Terrain.TerrainEcologyProfileBridge.SyncToRuntime(profile);
+            }
+            _genV6GrassStreamer?.InvalidateAllTiles();
+            _genV6EcoPropStreamer?.InvalidateAllTiles();
+            SyncAmbientWindFromEcology();
+        }
+
+        private static void HandleRegenerateEcoTerrain(BinGames.TerrainVisual.GenV6.TerrainEcologyProfile profile)
+        {
+            if (profile != null)
+            {
+                _earthEcologyProfile = profile;
+                GameLogic.Terrain.TerrainEcologyProfileBridge.SyncToRuntime(profile);
+            }
+            _genV6GrassStreamer?.InvalidateAllTiles();
+            _genV6EcoPropStreamer?.InvalidateAllTiles();
+            _genV6Presenter?.Dispose();
+            _genV6Presenter = null;
+        }
+
+        private static void SyncAmbientWindFromEcology()
+        {
+            if (_genV6Presenter?.AmbientWindFx == null) return;
+            var eco = _earthEcologyProfile != null
+                ? GameLogic.Terrain.TerrainEcologyProfileBridge.ToBlittable(_earthEcologyProfile)
+                : BinGames.Sim.TerrainEcologyKit.TerrainEcologySharedParams.Get();
+            _genV6Presenter.AmbientWindFx.LeafCount = Mathf.RoundToInt(GameLogic.Terrain.TerrainV6AmbientWindFx.DefaultLeafCount * Mathf.Clamp01(eco.AmbientLeavesDensity));
+            _genV6Presenter.AmbientWindFx.TumbleweedCount = Mathf.RoundToInt(GameLogic.Terrain.TerrainV6AmbientWindFx.DefaultTumbleweedCount * Mathf.Clamp01(eco.AmbientTumbleweedDensity));
+            _genV6Presenter.AmbientWindFx.EnableLeaves = eco.AmbientLeavesDensity > 0.01f;
+            _genV6Presenter.AmbientWindFx.EnableTumbleweeds = eco.AmbientTumbleweedDensity > 0.01f;
         }
 
         private static void AttachPcgProfileToGenV6(TerrainProfile profile)
@@ -1570,6 +2247,12 @@ namespace GameLogic.Campaign.WorldSim
         public static void Shutdown()
         {
             _pcgLoadEpoch++;
+            _planetAssetsLoadDispatched = false;
+            _taskPcgProfile = default;
+            _taskArtPack = default;
+            _taskEcoAssets = default;
+            _taskRealisticVolume = default;
+            UnhookEcologyProfileEvents();
             _ambientDust?.Dispose();
             _ambientDust = null;
             _genV6GrassStreamer?.Dispose();
@@ -1577,6 +2260,23 @@ namespace GameLogic.Campaign.WorldSim
             _genV6EcoPropStreamer?.Dispose();
             _genV6EcoPropStreamer = null;
             _ecologyExtensionsConfigured = false;
+            if (_genV6VolumeRuntime != null)
+            {
+                UnityObjects.Release(_genV6VolumeRuntime);
+                _genV6VolumeRuntime = null;
+            }
+            if (_genV6VolumeGo != null)
+            {
+                UnityObjects.Release(_genV6VolumeGo);
+                _genV6VolumeGo = null;
+            }
+            _genV6Volume = null;
+            if (_genV6VolumeAsset != null && _genV6VolumeOwnedByYoo)
+            {
+                GameModule.Resource.UnloadAsset(_genV6VolumeAsset);
+            }
+            _genV6VolumeAsset = null;
+            _genV6VolumeOwnedByYoo = false;
             if (_earthEcoPack != null && _earthEcoPackOwnedByYoo)
             {
                 GameModule.Resource.UnloadAsset(_earthEcoPack);
@@ -1593,15 +2293,36 @@ namespace GameLogic.Campaign.WorldSim
                 GameModule.Resource.UnloadAsset(_earthWaterProfile);
                 _earthWaterProfile = null;
             }
-            if (_genV6CloudVeil != null)
+            if (_genV6SphereTerrain != null)
             {
-                _genV6CloudVeil.OnOpaqueCloudSwitch -= HandleCampaignCloudSwitch;
-                _genV6CloudVeil.OnDescentPrewarmRequested -= HandleCampaignDescentPrewarm;
-                _genV6CloudVeil.Dispose();
-                _genV6CloudVeil = null;
+                _genV6SphereTerrain.Dispose();
+                _genV6SphereTerrain = null;
             }
-            _genV6OrbitalGlobe?.Dispose();
-            _genV6OrbitalGlobe = null;
+            if (_genV6AtmoCloudRig != null)
+            {
+                _genV6AtmoCloudRig.Dispose();
+                _genV6AtmoCloudRig = null;
+            }
+            _genV6SphereBuilt = false;
+            _genV6SphereArtPackRef = null;
+            _genV6SphereSeed = 0;
+            _genV6SphereCoreX = 0;
+            _genV6SphereCoreY = 0;
+            _genV6SphereWhiteTide = false;
+            _genV6SphereFormalArt = false;
+            _genV6SphereBuiltRadiusM = 0f;
+            if (_exploredMaskTex != null)
+            {
+                UnityObjects.Release(_exploredMaskTex);
+                _exploredMaskTex = null;
+            }
+            _exploredMaskBytes = null;
+            _exploredMaskRevision = -1;
+            _exploredMaskCenterX = int.MinValue;
+            _exploredMaskCenterZ = int.MinValue;
+            _sphereOrbitActive = false;
+            _sphereOrbitDir = Vector3.up;
+            _sphereOrbitRight = Vector3.right;
             if (_genV6OrbitRoot != null)
             {
                 UnityObjects.Release(_genV6OrbitRoot);
@@ -1610,9 +2331,29 @@ namespace GameLogic.Campaign.WorldSim
             RestoreCampaignOrbitFarClip();
             _genV6ZoomLod?.Dispose();
             _genV6ZoomLod = null;
-            BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.ExternalSuspended = false;
-            BinGames.TerrainVisual.GenV6.TerrainGrassTrampleSystem.ExternalSuspended = false;
+            _orbitDragActive = false;
+            _mismatchLogged = false;
+            _gmViewRadiusOverride = null;
+            _gmGrassOverride = null;
+            _gmWaterInteractOverride = null;
+            _gmEcoPropsOverride = null;
+            _gmWindFxOverride = null;
+            _gmRoofsOverride = null;
+            _gmWhiteboxMode = false;
+            if (_hasSavedWaterGlobalEnabledBeforeGm)
+            {
+                BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.GlobalEnabled = _savedWaterGlobalEnabledBeforeGm;
+                _hasSavedWaterGlobalEnabledBeforeGm = false;
+            }
+            if (_hasSavedTrampleGlobalEnabledBeforeGm)
+            {
+                BinGames.TerrainVisual.GenV6.TerrainGrassTrampleSystem.GlobalEnabled = _savedTrampleGlobalEnabledBeforeGm;
+                _hasSavedTrampleGlobalEnabledBeforeGm = false;
+            }
+            BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.ClearAllExternalSuspends();
+            BinGames.TerrainVisual.GenV6.TerrainGrassTrampleSystem.ClearAllExternalSuspends();
             Shader.SetGlobalVector(PropGrassInteractWS, Vector4.zero);
+            Shader.SetGlobalFloat(PropGlobalSilenceDesaturation, 0f);
             BinGames.TerrainVisual.GenV6.TerrainGrassTrampleSystem.ResetSimulation();
             BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.ResetSimulation();
             _genV6Presenter?.Dispose();
@@ -1622,6 +2363,10 @@ namespace GameLogic.Campaign.WorldSim
             _genV6CoreX = 0;
             _genV6CoreY = 0;
             _genV6SourceId = null;
+            _lastInjectedTemplateSource = null;
+            _lastInjectedTemplatePack = null;
+            HomeValleyController.ClearExternalWorldMarkers();
+            GameLogic.Terrain.TerrainV6ObstacleBridge.ResetActiveUnitSyncCache();
             _genV6Logged = false;
             _suspendedForStrategicMap = false;
             _terrain?.Dispose();
@@ -1662,6 +2407,7 @@ namespace GameLogic.Campaign.WorldSim
             MarkerRaidState.Clear();
             MarkerRenderers.Clear();
             MarkerGroundCache.Clear();
+            MarkerLogicalPos.Clear();
             _terrainRoot = null;
             _poolRoot = null;
             Markers.Clear();
@@ -1748,8 +2494,11 @@ namespace GameLogic.Campaign.WorldSim
                 _genV6EcoPropStreamer = null;
                 _ecologyExtensionsConfigured = false;
                 _genV6Presenter?.Dispose();
-                _genV6CloudVeil?.ResetToGround();
-                _genV6OrbitalGlobe?.SetVisible(false);
+                _sphereOrbitActive = false;
+                _genV6SphereBuilt = false;
+                _genV6SphereTerrain?.SetVisible(false);
+                _genV6AtmoCloudRig?.SetVisible(false);
+                _exploredMaskRevision = -1;
                 RestoreCampaignOrbitFarClip();
                 var ctx = GameLogic.Terrain.TerrainV6CampaignBridge.GetOrCreateCampaignContext(state);
                 _genV6Presenter = new GameLogic.Terrain.TerrainV6WorldPresenter(ctx, _genV6Root.transform);
@@ -1760,6 +2509,7 @@ namespace GameLogic.Campaign.WorldSim
                 _genV6Logged = false;
                 SyncedObstacleRevBySite.Clear();
                 MarkerGroundCache.Clear();
+                MarkerLogicalPos.Clear();
                 if (_pcgProfile != null)
                 {
                     AttachPcgProfileToGenV6(_pcgProfile);
@@ -1767,8 +2517,16 @@ namespace GameLogic.Campaign.WorldSim
             }
             // 环境风沙仅在 Shutdown 释放；若缺失则按需懒创建，绝不在首帧或重建 Presenter 时误删。
             _ambientDust ??= new BinGames.TerrainVisual.GenV6.TerrainV6AmbientDust(_genV6Root.transform);
+            BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.WaterLevelY = BinGames.Sim.TerrainGenV6.TerrainV6Const.DefaultWaterLevelY;
+            Shader.SetGlobalFloat(PropGlobalSilenceDesaturation, 0f);
+            if (_genV6VolumeGo != null)
+            {
+                bool wantVol = Visible && GameLogic.Settings.GameSettings.PostProcessEnabled && !_suspendedForStrategicMap;
+                if (_genV6VolumeGo.activeSelf != wantVol) _genV6VolumeGo.SetActive(wantVol);
+            }
 
-            int radius = Math.Max(1, GridContent.TuningInt("world.view_radius_chunks"));
+            int cfgRadius = Math.Max(1, GridContent.TuningInt("world.view_radius_chunks"));
+            int radius = _gmViewRadiusOverride ?? Math.Max(DefaultGenV6VisualRadiusChunks, cfgRadius);
             double gameSec = state.Clock != null ? state.Clock.GameSeconds : GameClock.GameSeconds;
             float normalizedTime01 = (float)(GameClock.HourOfDay(gameSec) / 24.0);
             bool pollutionView = GameLogic.View.OverlayService.Active == GameLogic.View.OverlayKind.Pollution;
@@ -1776,10 +2534,12 @@ namespace GameLogic.Campaign.WorldSim
 
             Camera activeCam = WorldView.Camera != null ? WorldView.Camera : Camera.main;
             Vector3 viewOrigin = _root != null ? _root.transform.position : Vector3.zero;
-            float focusGroundY = _genV6Presenter.SampleContinuousHeight(focus.X, focus.Y);
+            Vector3 off = _genV6Presenter.Renderer != null ? _genV6Presenter.Renderer.OriginOffset : Vector3.zero;
+            float focusGroundY = _genV6Presenter.SampleContinuousHeight(focus.X - off.x, focus.Y - off.z) + off.y;
             Vector3 focusWorld = new Vector3(focus.X, focusGroundY, focus.Y);
 
             _genV6ZoomLod ??= new GameLogic.Terrain.TerrainV6ZoomLodController();
+            _genV6ZoomLod.IsTrueSphereMode = true;
             BinGames.TerrainVisual.GenV6.TerrainV6ZoomLodSnapshot zoomSnap = _genV6ZoomLod.UpdateForCamera(
                 activeCam,
                 focusWorld,
@@ -1789,7 +2549,19 @@ namespace GameLogic.Campaign.WorldSim
                 isTeleport: !Application.isPlaying,
                 applyCameraOverrides: false);
 
-            _genV6OrbitWhiteTide = whiteTideRevealed;
+            // 读取真 3D 球面运行配置（默认半径 PlanetSphereMath.DefaultRadiusM = 1600m）
+            BinGames.TerrainVisual.GenV6.TerrainSeamlessRuntimeConfig seamlessCfg = BinGames.TerrainVisual.GenV6.TerrainSeamlessRuntimeConfig.Current;
+            float cfgRadiusM = (seamlessCfg.IsInitialized && !float.IsNaN(seamlessCfg.RealPlanetRadiusM) && seamlessCfg.RealPlanetRadiusM > 100f)
+                ? Mathf.Clamp(seamlessCfg.RealPlanetRadiusM, 800f, 3000f)
+                : BinGames.Sim.TerrainGenV6.PlanetSphereMath.DefaultRadiusM;
+            float lodDetail = (seamlessCfg.IsInitialized && !float.IsNaN(seamlessCfg.RealPlanetLodDetail) && seamlessCfg.RealPlanetLodDetail > 0.01f)
+                ? Mathf.Clamp(seamlessCfg.RealPlanetLodDetail, 0.6f, 1.6f)
+                : 1.0f;
+            float cloudAltM = (seamlessCfg.IsInitialized && !float.IsNaN(seamlessCfg.RealPlanetCloudAltitudeM) && seamlessCfg.RealPlanetCloudAltitudeM > 1f)
+                ? Mathf.Clamp(seamlessCfg.RealPlanetCloudAltitudeM, 80f, 420f)
+                : 190f;
+            _genV6SphereRadiusM = cfgRadiusM;
+
             if (_root != null && _genV6OrbitRoot == null)
             {
                 _genV6OrbitRoot = new GameObject("TerrainV6_CampaignOrbitRoot")
@@ -1798,60 +2570,158 @@ namespace GameLogic.Campaign.WorldSim
                 };
                 _genV6OrbitRoot.transform.SetParent(_root.transform, false);
             }
-            if (_genV6OrbitRoot != null && _genV6CloudVeil == null)
+            if (_genV6OrbitRoot != null && _genV6SphereTerrain == null)
             {
-                _genV6CloudVeil = new BinGames.TerrainVisual.GenV6.PlanetCloudVeilTransition(_genV6OrbitRoot.transform);
-                _genV6CloudVeil.OnOpaqueCloudSwitch += HandleCampaignCloudSwitch;
-                _genV6CloudVeil.OnDescentPrewarmRequested += HandleCampaignDescentPrewarm;
+                _genV6SphereTerrain = new GameLogic.Terrain.PlanetSphereQuadtreeTerrain(_genV6OrbitRoot.transform);
+                _genV6SphereBuilt = false;
             }
-            if (_genV6OrbitRoot != null && _genV6OrbitalGlobe == null)
+            if (_genV6OrbitRoot != null && _genV6AtmoCloudRig == null)
             {
-                _genV6OrbitalGlobe = new GameLogic.Terrain.PlanetOrbitalGlobeRenderer(_genV6OrbitRoot.transform);
+                _genV6AtmoCloudRig = new GameLogic.Terrain.PlanetRealSphereAtmoCloudRig(_genV6OrbitRoot.transform);
             }
+
+            bool useFormalArt = !_gmWhiteboxMode && _earthArtPack != null;
+            if (_genV6SphereTerrain != null && _genV6Presenter?.Context?.Source?.Plan != null)
+            {
+                bool needRebuild = !_genV6SphereBuilt
+                                   || _genV6SphereSeed != seed
+                                   || _genV6SphereCoreX != core.X
+                                   || _genV6SphereCoreY != core.Y
+                                   || _genV6SphereWhiteTide != whiteTideRevealed
+                                   || _genV6SphereFormalArt != useFormalArt
+                                   || !ReferenceEquals(_genV6SphereArtPackRef, _earthArtPack)
+                                   || Mathf.Abs(_genV6SphereBuiltRadiusM - _genV6SphereRadiusM) > 1f;
+                if (needRebuild)
+                {
+                    _genV6SphereTerrain.Rebuild(_genV6Presenter.Context.Source.Plan, _genV6SphereRadiusM, whiteTideRevealed, _earthArtPack, useFormalArt);
+                    _genV6SphereBuilt = true;
+                    _genV6SphereSeed = seed;
+                    _genV6SphereCoreX = core.X;
+                    _genV6SphereCoreY = core.Y;
+                    _genV6SphereWhiteTide = whiteTideRevealed;
+                    _genV6SphereFormalArt = useFormalArt;
+                    _genV6SphereArtPackRef = _earthArtPack;
+                    _genV6SphereBuiltRadiusM = _genV6SphereRadiusM;
+                    _exploredMaskRevision = -1;
+                }
+            }
+
+            // 强制清除假曲率下弯与棋盘格 dither 过渡开关（真球零平面块、零方形边框、零 dither）
+            Shader.SetGlobalVector(PropTerrainCurvatureParams, new Vector4(0f, 0f, 0f, _genV6SphereRadiusM));
+            Vector4 ecoB = Shader.GetGlobalVector(PropEcoTransitionFadeB);
+            if (Mathf.Abs(ecoB.z) > 1e-5f)
+            {
+                ecoB.z = 0f;
+                Shader.SetGlobalVector(PropEcoTransitionFadeB, ecoB);
+            }
+
+            // 同步浮动原点偏移（所有真球叶节点与云/大气壳均挂在 _root 下使用 localPosition）
+            Vector3 sphereCenterLocal = new Vector3(_genV6CoreX, -_genV6SphereRadiusM, _genV6CoreY);
+            Vector3 sphereCenterView = sphereCenterLocal + viewOrigin;
+            if (_genV6SphereTerrain != null)
+            {
+                _genV6SphereTerrain.SetViewOriginOffset(viewOrigin);
+                _genV6SphereTerrain.SetVisible(true);
+                UpdateExploredMaskTextureIfDirty(map, focus);
+                _genV6SphereTerrain.SetCloudAltitudeM(cloudAltM);
+                _genV6SphereTerrain.UpdateForCamera(activeCam, lodDetail);
+            }
+
+            float activeAgl = zoomSnap.IsValid ? zoomSnap.AltitudeAGL : 0f;
+            if (activeCam != null)
+            {
+                float camDistC = Vector3.Distance(activeCam.transform.position, sphereCenterView);
+                activeAgl = Mathf.Max(0f, camDistC - _genV6SphereRadiusM);
+            }
+
             float dayFactor = Mathf.Clamp01(GameLogic.View.DayNightLighting.Brightness);
-            if (_genV6CloudVeil != null && zoomSnap.IsValid)
+            Light sunLight = DayNightLighting.Sun != null ? DayNightLighting.Sun : RenderSettings.sun;
+            Vector3 sunDir = sunLight != null ? -sunLight.transform.forward.normalized : new Vector3(-0.52f, 0.48f, 0.70f).normalized;
+            Color sunColor = sunLight != null ? sunLight.color : new Color(1.0f, 0.96f, 0.89f, 1.0f);
+            if (_genV6AtmoCloudRig != null)
             {
-                _genV6CloudVeil.UpdateForAltitude(zoomSnap.AltitudeAGL, focusWorld, activeCam, dayFactor, Time.unscaledDeltaTime);
+                _genV6AtmoCloudRig.SetViewOriginOffset(viewOrigin);
+                _genV6AtmoCloudRig.SetVisible(true);
+                _genV6AtmoCloudRig.UpdateForView(activeCam, sphereCenterView, _genV6SphereRadiusM, cloudAltM, dayFactor, sunDir, sunColor, 1f);
             }
-            if (_genV6CloudVeil != null && _genV6CloudVeil.IsInOrbitSpace)
+
+            bool suspendOrbitSystems = activeAgl >= PresenterMaxAglM;
+            BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.SetExternalSuspended(BinGames.TerrainVisual.GenV6.TerrainSuspendReason.OrbitSpace, suspendOrbitSystems);
+            BinGames.TerrainVisual.GenV6.TerrainGrassTrampleSystem.SetExternalSuspended(BinGames.TerrainVisual.GenV6.TerrainSuspendReason.OrbitSpace, suspendOrbitSystems);
+
+            // 动态裁剪面与深空背景平滑过渡（高空可见完整 3D 星球与瑞利大气，低空保留天空盒）
+            if (activeCam != null)
             {
-                _genV6Presenter.SetGroundWorldVisible(false);
-                if (_genV6Root != null && _genV6Root.activeSelf)
+                if (!_genV6OrbitHasSavedFarClip || _genV6OrbitFarClipCam != activeCam)
                 {
-                    _genV6Root.SetActive(false);
+                    RestoreCampaignOrbitFarClip();
+                    _genV6OrbitFarClipCam = activeCam;
+                    _genV6OrbitSavedFarClip = activeCam.farClipPlane;
+                    _genV6OrbitSavedNearClip = activeCam.nearClipPlane;
+                    _genV6OrbitHasSavedFarClip = true;
                 }
-                _ambientDust?.SetVisible(false);
-                BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.ExternalSuspended = true;
-                BinGames.TerrainVisual.GenV6.TerrainGrassTrampleSystem.ExternalSuspended = true;
-                if (activeCam != null)
+                if (!_genV6OrbitHasSavedBgColor)
                 {
-                    float wantFar = Mathf.Max(1250f, zoomSnap.AltitudeAGL + (_genV6OrbitalGlobe != null ? _genV6OrbitalGlobe.GlobeRadius : 420f) * 3f + 500f);
-                    if (!_genV6OrbitHasSavedFarClip || _genV6OrbitFarClipCam != activeCam)
-                    {
-                        RestoreCampaignOrbitFarClip();
-                        _genV6OrbitFarClipCam = activeCam;
-                        _genV6OrbitSavedFarClip = activeCam.farClipPlane;
-                        _genV6OrbitHasSavedFarClip = true;
-                    }
-                    if (activeCam.farClipPlane < wantFar)
-                    {
-                        activeCam.farClipPlane = wantFar;
-                    }
+                    _genV6OrbitSavedClearFlags = activeCam.clearFlags;
+                    _genV6OrbitSavedBgColor = activeCam.backgroundColor;
+                    _genV6OrbitHasSavedBgColor = true;
                 }
-                _genV6OrbitalGlobe?.EnsureBaked(_genV6Presenter.Context.Source.Plan, whiteTideRevealed);
-                _genV6OrbitalGlobe?.SetVisible(true);
-                _genV6OrbitalGlobe?.UpdateOrbitalView(activeCam, focusWorld + viewOrigin, dayFactor, Time.unscaledDeltaTime);
+                float wantNear = Mathf.Lerp(0.35f, 8.0f, Mathf.Clamp01((activeAgl - 30f) / 1500f));
+                float wantFar = Mathf.Clamp(activeAgl + _genV6SphereRadiusM * 2.6f + 1600f, 2000f, 12000f);
+                if (activeCam.nearClipPlane < wantNear - 0.02f || activeCam.nearClipPlane > wantNear + 0.02f)
+                {
+                    activeCam.nearClipPlane = wantNear;
+                }
+                if (activeCam.farClipPlane < wantFar)
+                {
+                    activeCam.farClipPlane = wantFar;
+                }
+            }
+
+            float spaceBackdropT = SmoothStep01(240f, 650f, activeAgl);
+            bool needSolidBackdrop = spaceBackdropT > 0.01f;
+
+            // 轨道段（AGL >= 650m）开启绕真球 360° 自由公转拖拽与单击弧线俯冲落地
+            if (_sphereOrbitActive && Application.isPlaying && activeCam != null && _genV6SphereTerrain != null)
+            {
+                UpdateOrbitalSphereInteraction(activeCam);
+            }
+            else
+            {
+                _orbitDragActive = false;
+            }
+
+            // 始终隐藏旧平面地形块网格与 FarRing，并开启 34 槽道具/水生/草海/生态道具球面投影
+            _genV6Presenter.SetTerrainMeshHiddenForRealSphere(true);
+            _genV6Presenter.SetSphereProjection(true, _genV6SphereRadiusM, _genV6CoreX, _genV6CoreY);
+
+            if (suspendOrbitSystems)
+            {
+                _genV6Presenter.SetGroundRenderingSuspended(true);
+                _ambientDust?.SetFade01(0f);
+                if (_genV6Presenter.AmbientWindFx != null && _genV6Presenter.AmbientWindFx.enabled)
+                {
+                    _genV6Presenter.AmbientWindFx.enabled = false;
+                }
+                ApplyCampaignOrbitFog(activeAgl);
                 if (activeCam != null)
                 {
                     _genV6ZoomLod.ApplyCameraOverrides(activeCam);
+                    if (needSolidBackdrop)
+                    {
+                        activeCam.clearFlags = CameraClearFlags.SolidColor;
+                        activeCam.backgroundColor = Color.Lerp(_genV6OrbitSavedBgColor, OrbitalSpaceBgColor, spaceBackdropT);
+                    }
+                    else if (_genV6OrbitHasSavedBgColor)
+                    {
+                        activeCam.clearFlags = _genV6OrbitSavedClearFlags;
+                        activeCam.backgroundColor = _genV6OrbitSavedBgColor;
+                    }
                 }
                 return;
             }
-            if (_genV6OrbitHasSavedFarClip)
-            {
-                RestoreCampaignOrbitFarClip();
-            }
 
+            _genV6Presenter.SetGroundRenderingSuspended(false);
             _genV6Presenter.SyncCampaignWindow(
                 state,
                 map,
@@ -1862,30 +2732,54 @@ namespace GameLogic.Campaign.WorldSim
                 pollutionView,
                 whiteTideRevealed,
                 _root.transform,
-                directionalSun: DayNightLighting.Sun != null ? DayNightLighting.Sun : RenderSettings.sun,
+                directionalSun: sunLight,
                 buildAllImmediate: !Application.isPlaying);
-
+            // 在 SyncCampaignWindow 之后覆盖雾与相机背景，防止 TerrainV6AtmosphereDriver 每帧将已淡出的线性雾墙/Skybox 刷回
+            if (activeAgl <= FogFadeStartAglM + 5f)
+            {
+                CaptureCampaignOrbitFogBaseline();
+            }
+            ApplyCampaignOrbitFog(activeAgl);
             if (activeCam != null)
             {
                 _genV6ZoomLod.ApplyCameraOverrides(activeCam);
+                if (needSolidBackdrop)
+                {
+                    activeCam.clearFlags = CameraClearFlags.SolidColor;
+                    activeCam.backgroundColor = Color.Lerp(_genV6OrbitSavedBgColor, OrbitalSpaceBgColor, spaceBackdropT);
+                }
+                else if (_genV6OrbitHasSavedBgColor)
+                {
+                    activeCam.clearFlags = _genV6OrbitSavedClearFlags;
+                    activeCam.backgroundColor = _genV6OrbitSavedBgColor;
+                }
+            }
+            // 再次确保全局曲率/dither 清零不被 Presenter 内旧路径覆盖
+            Shader.SetGlobalVector(PropTerrainCurvatureParams, new Vector4(0f, 0f, 0f, _genV6SphereRadiusM));
+            Vector4 ecoBAfter = Shader.GetGlobalVector(PropEcoTransitionFadeB);
+            if (Mathf.Abs(ecoBAfter.z) > 1e-5f)
+            {
+                ecoBAfter.z = 0f;
+                Shader.SetGlobalVector(PropEcoTransitionFadeB, ecoBAfter);
             }
 
-            bool lowAltitudeFx = !zoomSnap.IsValid || zoomSnap.AltitudeAGL < 50f;
+            float ambientFade = zoomSnap.IsValid ? zoomSnap.AmbientFxFade01 : 1f;
+            bool windAllowed = _gmWindFxOverride ?? (ambientFade > 0.01f);
+            float dustFade = _gmWindFxOverride.HasValue ? (_gmWindFxOverride.Value ? ambientFade : 0f) : ambientFade;
+            bool grassAllowed = _gmGrassOverride ?? true;
+            bool ecoPropsAllowed = _gmEcoPropsOverride ?? true;
+
             if (_ambientDust != null)
             {
-                _ambientDust.SetVisible(lowAltitudeFx);
-                if (lowAltitudeFx)
+                _ambientDust.SetFade01(dustFade);
+                if (dustFade > 0.005f)
                 {
                     _ambientDust.Follow(new Vector3(focus.X, 0f, focus.Y), _genV6Presenter.Atmosphere.CurrentSnapshot.DaylightFactor01);
                 }
             }
-            if (_genV6Presenter.AmbientWindFx != null)
+            if (_genV6Presenter.AmbientWindFx != null && _genV6Presenter.AmbientWindFx.enabled != windAllowed)
             {
-                bool wantWindFx = lowAltitudeFx;
-                if (_genV6Presenter.AmbientWindFx.enabled != wantWindFx)
-                {
-                    _genV6Presenter.AmbientWindFx.enabled = wantWindFx;
-                }
+                _genV6Presenter.AmbientWindFx.enabled = windAllowed;
             }
             if (activeCam != null && _genV6Presenter != null && _earthArtPack != null)
             {
@@ -1912,66 +2806,31 @@ namespace GameLogic.Campaign.WorldSim
                 if (!_ecologyExtensionsConfigured)
                 {
                     _genV6Presenter.ConfigureEcologyExtensions(_earthArtPack, _earthEcoPack, activeCam.transform);
+                    SyncAmbientWindFromEcology();
                     _ecologyExtensionsConfigured = true;
                 }
+                _genV6GrassStreamer?.SetSphereProjection(true, _genV6SphereRadiusM, _genV6CoreX, _genV6CoreY);
+                _genV6EcoPropStreamer?.SetSphereProjection(true, _genV6SphereRadiusM, _genV6CoreX, _genV6CoreY);
                 Vector3 focusWorldXZ = new Vector3(focus.X, 0f, focus.Y);
-                _genV6EcoPropStreamer?.UpdateWindow(activeCam, focusWorldXZ, radius, viewOrigin, buildAllImmediate: !Application.isPlaying, submitImmediate: true);
-                _genV6GrassStreamer?.UpdateForCamera(activeCam, focusWorldXZ, viewOrigin, buildAllImmediate: !Application.isPlaying, submitImmediate: true);
+                if (ecoPropsAllowed)
+                {
+                    _genV6EcoPropStreamer?.UpdateWindow(activeCam, focusWorldXZ, radius, viewOrigin, buildAllImmediate: !Application.isPlaying, submitImmediate: true);
+                }
+                if (grassAllowed)
+                {
+                    _genV6GrassStreamer?.UpdateForCamera(activeCam, focusWorldXZ, viewOrigin, buildAllImmediate: !Application.isPlaying, submitImmediate: true);
+                }
                 _genV6Presenter.UpdateAquaticForCamera(activeCam, focusWorldXZ, buildAllImmediate: !Application.isPlaying, submitImmediate: true);
 
                 // 零 GC 机甲压草倒伏与涉水尾迹同步（仅 Play 模式驱动 GPU 模拟）
-                if (Application.isPlaying)
+                if (Application.isPlaying && (_gmWaterInteractOverride ?? true))
                 {
                     SyncUnitTerrainInteractions(focusWorldXZ);
                 }
             }
 
-            // 仅在正式 GenV6 地形源战役中同步废墟整块印章与独立巨岩碰撞圆，严禁向传统 v1~v5（worldgen）战役注入未入存档的表现层碰撞圆；
-            // 同步版本按 CombatSite 实例独立记录，避免跨世界/读档重建站点后误判为已同步。
-            if (map != null && map.TerrainSource is GameLogic.Terrain.TerrainV6GridSource)
-            {
-                int currentRev = _genV6Presenter.ObstacleCircleRevision;
-                if (SyncedObstacleRevBySite.Count > 0)
-                {
-                    StaleObstacleSitesScratch.Clear();
-                    foreach (var kv in SyncedObstacleRevBySite)
-                    {
-                        if (kv.Key == null || kv.Key.IsDisposed)
-                        {
-                            StaleObstacleSitesScratch.Add(kv.Key);
-                        }
-                    }
-                    for (int i = 0; i < StaleObstacleSitesScratch.Count; i++)
-                    {
-                        SyncedObstacleRevBySite.Remove(StaleObstacleSitesScratch[i]);
-                    }
-                }
-
-                bool copied = false;
-                foreach (var site in Combat.CombatSites.All)
-                {
-                    if (site == null || site.IsDisposed)
-                    {
-                        continue;
-                    }
-                    if (SyncedObstacleRevBySite.TryGetValue(site, out int syncedRev) && syncedRev == currentRev)
-                    {
-                        continue;
-                    }
-                    if (!copied)
-                    {
-                        _genV6Presenter.CopyMergedTerrainCircles(MergedObstacleCirclesScratch);
-                        copied = true;
-                    }
-                    site.SetTerrainCircles(MergedObstacleCirclesScratch);
-                    SyncedObstacleRevBySite[site] = currentRev;
-                }
-            }
-            else if (SyncedObstacleRevBySite.Count > 0)
-            {
-                SyncedObstacleRevBySite.Clear();
-            }
-
+            // 观察态解耦（FGR-BASE-021）：障碍同步与模板刷新已统一移至纯模拟层（HomeValleyController.OpenCombat/SimStep），
+            // 此处严禁调用 SyncActiveUnitObstacles 或 NavService.RefreshGenV6Obstacles，确保观察与无头逐比特一致。
             if (!_genV6Logged)
             {
                 _genV6Logged = true;
@@ -1979,14 +2838,194 @@ namespace GameLogic.Campaign.WorldSim
             }
         }
 
+        private static void UpdateExploredMaskTextureIfDirty(HomeGridMap map, GridCell focus)
+        {
+            if (_genV6SphereTerrain == null || map == null) return;
+            bool needCreate = _exploredMaskTex == null;
+            bool centerMoved = !needCreate &&
+                               (Math.Abs((long)focus.X - _exploredMaskCenterX) > 64L ||
+                                Math.Abs((long)focus.Y - _exploredMaskCenterZ) > 64L);
+            if (!needCreate && map.ExploredRevision == _exploredMaskRevision && !centerMoved)
+            {
+                return;
+            }
+            if (needCreate)
+            {
+                _exploredMaskTex = new Texture2D(ExploredMaskSize, ExploredMaskSize, TextureFormat.R8, mipChain: false, linear: true)
+                {
+                    name = "PlanetExploredMaskR8",
+                    wrapMode = TextureWrapMode.Clamp,
+                    filterMode = FilterMode.Bilinear,
+                    hideFlags = HideFlags.DontSave,
+                };
+                _exploredMaskBytes = new byte[ExploredMaskSize * ExploredMaskSize];
+            }
+
+            _exploredMaskRevision = map.ExploredRevision;
+            _exploredMaskCenterX = focus.X;
+            _exploredMaskCenterZ = focus.Y;
+
+            float minX = _genV6CoreX - ExploredMaskHalfSpanM;
+            float maxX = _genV6CoreX + ExploredMaskHalfSpanM;
+            float minZ = _genV6CoreY - ExploredMaskHalfSpanM;
+            float maxZ = _genV6CoreY + ExploredMaskHalfSpanM;
+            float spanX = maxX - minX;
+            float spanZ = maxZ - minZ;
+
+            Array.Clear(_exploredMaskBytes, 0, _exploredMaskBytes.Length);
+            ExploredAreaRecord[] areas = map.ExploredAreas;
+            if (areas != null)
+            {
+                float invRes = 1f / (ExploredMaskSize - 1);
+                for (int i = 0; i < areas.Length; i++)
+                {
+                    ExploredAreaRecord a = areas[i];
+                    if (a == null || a.Radius <= 0) continue;
+                    float feather = Mathf.Clamp(a.Radius * 0.25f, 10f, 38f);
+                    float outerR = a.Radius + feather;
+                    int pxMin = Mathf.Max(0, Mathf.FloorToInt(((a.CenterX - outerR - minX) / spanX) * (ExploredMaskSize - 1)));
+                    int pxMax = Mathf.Min(ExploredMaskSize - 1, Mathf.CeilToInt(((a.CenterX + outerR - minX) / spanX) * (ExploredMaskSize - 1)));
+                    int pyMin = Mathf.Max(0, Mathf.FloorToInt(((a.CenterY - outerR - minZ) / spanZ) * (ExploredMaskSize - 1)));
+                    int pyMax = Mathf.Min(ExploredMaskSize - 1, Mathf.CeilToInt(((a.CenterY + outerR - minZ) / spanZ) * (ExploredMaskSize - 1)));
+                    float outerR2 = outerR * outerR;
+                    for (int py = pyMin; py <= pyMax; py++)
+                    {
+                        float wz = minZ + py * invRes * spanZ;
+                        float dz = wz - a.CenterY;
+                        int rowOffset = py * ExploredMaskSize;
+                        for (int px = pxMin; px <= pxMax; px++)
+                        {
+                            float wx = minX + px * invRes * spanX;
+                            float dx = wx - a.CenterX;
+                            float d2 = dx * dx + dz * dz;
+                            if (d2 >= outerR2) continue;
+                            float d = Mathf.Sqrt(d2);
+                            float v = 1f - SmoothStep01(a.Radius - feather * 0.4f, outerR, d);
+                            byte bv = (byte)Mathf.Clamp(Mathf.RoundToInt(v * 255f), 0, 255);
+                            if (bv > _exploredMaskBytes[rowOffset + px])
+                            {
+                                _exploredMaskBytes[rowOffset + px] = bv;
+                            }
+                        }
+                    }
+                }
+            }
+
+            _exploredMaskTex.LoadRawTextureData(_exploredMaskBytes);
+            _exploredMaskTex.Apply(false, false);
+            _genV6SphereTerrain.SetExploredMaskTexture(_exploredMaskTex, new Vector4(minX, minZ, maxX, maxZ));
+        }
+
+        private static void UpdateOrbitalSphereInteraction(Camera activeCam)
+        {
+            if (InputRouter.ModalUiOpen)
+            {
+                _orbitDragActive = false;
+                return;
+            }
+            if (Input.GetMouseButtonDown(0))
+            {
+                _orbitDragActive = true;
+                _orbitMouseDownPos = Input.mousePosition;
+                _orbitLastMousePos = Input.mousePosition;
+            }
+            else if (_orbitDragActive && Input.GetMouseButton(0))
+            {
+                Vector3 delta = Input.mousePosition - _orbitLastMousePos;
+                _orbitLastMousePos = Input.mousePosition;
+                if (delta.sqrMagnitude > 0.01f)
+                {
+                    // 四元数无万向锁 360° 自由绕真球球心公转（左手系 cam.forward = -_sphereOrbitDir，与 TerrainV6LabViewer 一致）
+                    Vector3 camRight = activeCam.transform.right;
+                    Vector3 camUp = activeCam.transform.up;
+                    const float degPerPx = 0.24f;
+                    Quaternion dq = Quaternion.AngleAxis(delta.x * degPerPx, camUp) * Quaternion.AngleAxis(-delta.y * degPerPx, camRight);
+                    _sphereOrbitDir = (dq * _sphereOrbitDir).normalized;
+                    _sphereOrbitRight = (dq * _sphereOrbitRight);
+                    _sphereOrbitRight -= _sphereOrbitDir * Vector3.Dot(_sphereOrbitRight, _sphereOrbitDir);
+                    _sphereOrbitRight = _sphereOrbitRight.sqrMagnitude > 1e-4f ? _sphereOrbitRight.normalized : camRight;
+                }
+            }
+            else if (_orbitDragActive && Input.GetMouseButtonUp(0))
+            {
+                _orbitDragActive = false;
+                if ((Input.mousePosition - _orbitMouseDownPos).sqrMagnitude <= 36f && _genV6SphereTerrain != null)
+                {
+                    if (_genV6SphereTerrain.TryRaycastSurface(activeCam.ScreenPointToRay(Input.mousePosition), out _, out Vector2 landXZ, out _))
+                    {
+                        HandleCampaignDescentPrewarm(landXZ);
+                        WorldView.PinPlanet(landXZ);
+                        _sphereOrbitActive = false;
+                        WorldView.Director.FocusStrategyOn(new Unity.Mathematics.float2(landXZ.x, landXZ.y));
+                        WorldView.Director.SetStrategyAltitude(34f);
+                    }
+                }
+            }
+        }
+
+        private static void CaptureCampaignOrbitFogBaseline()
+        {
+            _genV6OrbitSavedFogEnabled = RenderSettings.fog;
+            _genV6OrbitSavedFogDensity = RenderSettings.fogDensity;
+            _genV6OrbitSavedFogStart = RenderSettings.fogStartDistance;
+            _genV6OrbitSavedFogEnd = RenderSettings.fogEndDistance;
+            _genV6OrbitSavedFogColor = RenderSettings.fogColor;
+            _genV6OrbitHasSavedFog = true;
+        }
+
+        /// <summary>直接随相机离地高度 AGL 120m -> 380m 平滑淡出 Unity 线性雾，彻底根治中空灰白雾墙。</summary>
+        private static void ApplyCampaignOrbitFog(float altitudeAgl)
+        {
+            if (altitudeAgl > FogFadeStartAglM)
+            {
+                if (!_genV6OrbitHasSavedFog)
+                {
+                    CaptureCampaignOrbitFogBaseline();
+                }
+                float fadeT = SmoothStep01(FogFadeStartAglM, FogFadeEndAglM, altitudeAgl);
+                float fogKeep = 1f - fadeT;
+                RenderSettings.fog = _genV6OrbitSavedFogEnabled && fogKeep > 0.01f;
+                RenderSettings.fogDensity = _genV6OrbitSavedFogDensity * fogKeep;
+                RenderSettings.fogStartDistance = Mathf.Lerp(_genV6OrbitSavedFogStart, _genV6OrbitSavedFogStart + 1200f, fadeT);
+                RenderSettings.fogEndDistance = Mathf.Lerp(_genV6OrbitSavedFogEnd, _genV6OrbitSavedFogEnd + 2400f, fadeT);
+                RenderSettings.fogColor = Color.Lerp(_genV6OrbitSavedFogColor, OrbitalSpaceBgColor, fadeT);
+            }
+            else if (_genV6OrbitHasSavedFog)
+            {
+                RestoreCampaignOrbitFog();
+            }
+        }
+
+        private static void RestoreCampaignOrbitFog()
+        {
+            if (!_genV6OrbitHasSavedFog) return;
+            RenderSettings.fog = _genV6OrbitSavedFogEnabled;
+            RenderSettings.fogDensity = _genV6OrbitSavedFogDensity;
+            RenderSettings.fogStartDistance = _genV6OrbitSavedFogStart;
+            RenderSettings.fogEndDistance = _genV6OrbitSavedFogEnd;
+            RenderSettings.fogColor = _genV6OrbitSavedFogColor;
+            _genV6OrbitHasSavedFog = false;
+        }
+
         private static void RestoreCampaignOrbitFarClip()
         {
+            RestoreCampaignOrbitFog();
             if (_genV6OrbitHasSavedFarClip && _genV6OrbitFarClipCam != null)
             {
                 _genV6OrbitFarClipCam.farClipPlane = _genV6OrbitSavedFarClip;
+                if (_genV6OrbitSavedNearClip > 0.01f)
+                {
+                    _genV6OrbitFarClipCam.nearClipPlane = _genV6OrbitSavedNearClip;
+                }
+                if (_genV6OrbitHasSavedBgColor)
+                {
+                    _genV6OrbitFarClipCam.clearFlags = _genV6OrbitSavedClearFlags;
+                    _genV6OrbitFarClipCam.backgroundColor = _genV6OrbitSavedBgColor;
+                }
             }
             _genV6OrbitFarClipCam = null;
             _genV6OrbitHasSavedFarClip = false;
+            _genV6OrbitHasSavedBgColor = false;
         }
 
         private static void HandleCampaignDescentPrewarm(Vector2 landingXZ)
@@ -2012,32 +3051,34 @@ namespace GameLogic.Campaign.WorldSim
             }
         }
 
-        private static void HandleCampaignCloudSwitch(bool toOrbit)
+        private static void PlaceMarkerOnPlanet(Transform t, float wx, float heightOffset, float wz, float yawDeg = 0f, bool applyYaw = false)
         {
-            if (toOrbit)
+            if (TryProjectToSphereSurface(wx, heightOffset, wz, out Vector3 vp, out Quaternion upRot))
             {
-                _genV6Presenter?.SetGroundWorldVisible(false);
-                if (_genV6Root != null && _genV6Root.activeSelf)
-                {
-                    _genV6Root.SetActive(false);
-                }
-                _ambientDust?.SetVisible(false);
-                BinGames.TerrainVisual.GenV6.TerrainWaterInteractSystem.ExternalSuspended = true;
-                BinGames.TerrainVisual.GenV6.TerrainGrassTrampleSystem.ExternalSuspended = true;
-                if (_genV6Presenter?.Context?.Source?.Plan != null)
-                {
-                    _genV6OrbitalGlobe?.EnsureBaked(_genV6Presenter.Context.Source.Plan, _genV6OrbitWhiteTide);
-                }
-                _genV6OrbitalGlobe?.SetVisible(true);
+                t.position = vp;
+                t.rotation = applyYaw ? upRot * Quaternion.Euler(0f, yawDeg, 0f) : upRot;
             }
             else
             {
-                _genV6OrbitalGlobe?.SetVisible(false);
-                if (_genV6Root != null && !_genV6Root.activeSelf)
-                {
-                    _genV6Root.SetActive(true);
-                }
-                _genV6Presenter?.SetGroundWorldVisible(true);
+                float y = SampleGroundY(wx, wz) + heightOffset;
+                t.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(wx, y, wz));
+                if (applyYaw) t.localRotation = Quaternion.Euler(0f, yawDeg, 0f);
+                else t.rotation = Quaternion.identity;
+            }
+        }
+
+        private static void PlaceDecalOnPlanet(Transform t, float wx, float heightOffset, float wz)
+        {
+            if (TryProjectToSphereSurface(wx, heightOffset, wz, out Vector3 vp, out Quaternion upRot))
+            {
+                t.position = vp;
+                t.rotation = upRot * Quaternion.Euler(90f, 0f, 0f);
+            }
+            else
+            {
+                float y = SampleGroundY(wx, wz) + heightOffset;
+                t.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(wx, y, wz));
+                t.localRotation = Quaternion.Euler(90f, 0f, 0f);
             }
         }
 

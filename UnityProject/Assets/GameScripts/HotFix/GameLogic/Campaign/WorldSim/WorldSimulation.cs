@@ -262,6 +262,9 @@ namespace GameLogic.Campaign.WorldSim
             _inStep = false;
             AfterStepActions.Clear();
             Regions.BaptismTowerBoss.ResetSessionState(); // FG10-BOSS-01：排到步末的开战回调随队列清掉，排队标记跟着清
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || BINGAMES_GM_ENABLED
+            GM.GmSessionService.ResetSession();
+#endif
         }
 
         public static HomeValleyController LoadHome(bool resume)

@@ -45,10 +45,14 @@ namespace GameLogic.View.Presentation.Indicators
         private string _pendingTypeId;
         private int _requestToken;
         private Vector2 _lastCenter;
+        private int _lastFootprintW = 3;
+        private int _lastFootprintH = 3;
+        private int _lastRotDeg;
         private float _lastYaw;
         private bool _lastOk;
         private bool _hasAppliedValidity;
         private bool _appliedOk;
+        private GameObject _skirtGo;
 
         public string ActiveTypeId => _loadedTypeId;
         public bool HasActiveInstance => _instance != null;
@@ -71,6 +75,9 @@ namespace GameLogic.View.Presentation.Indicators
             }
 
             _lastCenter = GridMath.FootprintCenter(preview.Pivot, fw, fh, preview.Rotation);
+            _lastFootprintW = fw;
+            _lastFootprintH = fh;
+            _lastRotDeg = preview.Rotation;
             _lastYaw = GridMath.NormalizeRotation(preview.Rotation);
             _lastOk = preview.Ok;
 
@@ -110,6 +117,11 @@ namespace GameLogic.View.Presentation.Indicators
             {
                 DestroyObjectSafe(_previewRoot);
                 _previewRoot = null;
+            }
+            if (_skirtGo != null)
+            {
+                DestroyObjectSafe(_skirtGo);
+                _skirtGo = null;
             }
             _instance = null;
 
@@ -252,10 +264,43 @@ namespace GameLogic.View.Presentation.Indicators
                 return;
             }
 
-            // 与 HomeValleyController.PlaceBuildingTransform + ArtViewFactory.ApplyAnchorLayout 精确一致（底面贴合地形表面）
-            float gy = PlanetGroundSampler.SampleY(_lastCenter.x, _lastCenter.y, true);
+            // 与 HomeValleyController.PlaceBuildingTransform 精确一致：采样占地四角 + 中心高程并在斜坡显示基座裙边预览
+            PlanetGroundSampler.SampleFootprintRange(
+                _lastCenter, _lastFootprintW, _lastFootprintH, _lastRotDeg,
+                out float minY, out float maxY, out float gy, out _);
             _previewRoot.transform.position = ViewOrigin.ToView(new Vector3(_lastCenter.x, gy, _lastCenter.y));
             _previewRoot.transform.rotation = Quaternion.Euler(0f, _lastYaw, 0f);
+            UpdateSkirtPreview(gy, minY, maxY);
+        }
+
+        private void UpdateSkirtPreview(float centerGy, float minY, float maxY)
+        {
+            float drop = centerGy - minY;
+            bool needSkirt = PlanetGroundSampler.IsActiveForObserved() && drop > 0.08f && _previewRoot != null && _previewRoot.transform.parent != null;
+            if (!needSkirt)
+            {
+                if (_skirtGo != null) _skirtGo.SetActive(false);
+                return;
+            }
+            if (_skirtGo == null)
+            {
+                _skirtGo = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                _skirtGo.name = "BuildGhostFoundationSkirt";
+                if (!Application.isPlaying) _skirtGo.hideFlags = HideFlags.DontSave;
+                StripColliders(_skirtGo);
+                _skirtGo.transform.SetParent(_previewRoot.transform.parent, false);
+                MeshRenderer mr = _skirtGo.GetComponent<MeshRenderer>();
+                mr.shadowCastingMode = ShadowCastingMode.Off;
+                mr.receiveShadows = false;
+            }
+            // 使用未旋转原始宽高 + _lastYaw 旋转，避免 GridMath.RotatedSize 与 Quaternion.Euler 双重旋转 90°
+            float skirtH = drop + 0.25f + Mathf.Min(0.12f, maxY - centerGy);
+            float skirtCenterY = minY - 0.25f + skirtH * 0.5f;
+            _skirtGo.transform.position = ViewOrigin.ToView(new Vector3(_lastCenter.x, skirtCenterY, _lastCenter.y));
+            _skirtGo.transform.rotation = Quaternion.Euler(0f, _lastYaw, 0f);
+            _skirtGo.transform.localScale = new Vector3(Mathf.Max(0.5f, _lastFootprintW - 0.1f), skirtH, Mathf.Max(0.5f, _lastFootprintH - 0.1f));
+            _skirtGo.GetComponent<MeshRenderer>().sharedMaterial = EnsureSharedMaterial(_lastOk);
+            _skirtGo.SetActive(true);
         }
 
         private void ApplyValidityMaterial(bool isLegal)

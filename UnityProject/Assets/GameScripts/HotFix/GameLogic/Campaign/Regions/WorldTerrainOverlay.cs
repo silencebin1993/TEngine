@@ -93,6 +93,7 @@ namespace GameLogic.Campaign.Regions
         private GridCell _conformingGridFocus;
         private bool _hasConformingGridFocus;
         private int _conformingGridMapRev = -1;
+        private bool _conformingGridRealSphere;
 
         /// <summary>GenV6 运行时连续地形高度采样回调（由 TerrainV6WorldPresenter 挂接并在 Dispose 时归 null；独立于 S-40 PlLocalGridHook）。</summary>
         public static Func<float, float, float> GenV6HeightSampler;
@@ -288,7 +289,7 @@ namespace GameLogic.Campaign.Regions
                 return;
             }
 
-            if (GenV6HeightSampler != null)
+            if (GenV6HeightSampler != null || GameLogic.View.Presentation.Art.PlanetGroundSampler.IsRealSphereActive)
             {
                 if (_localGridGo != null && _localGridGo.activeSelf) _localGridGo.SetActive(false);
                 UpdateConformingLocalGrid(state, focus);
@@ -371,7 +372,9 @@ namespace GameLogic.Campaign.Regions
                 if (ch != null) mapRev = ch.ContentRevision;
             }
 
-            bool needRebuild = !_hasConformingGridFocus || _conformingGridFocus != focus || _conformingGridMapRev != mapRev;
+            bool isRealSphere = GameLogic.View.Presentation.Art.PlanetGroundSampler.IsRealSphereActive;
+            bool needRebuild = !_hasConformingGridFocus || _conformingGridFocus != focus || _conformingGridMapRev != mapRev
+                               || _conformingGridRealSphere != isRealSphere;
             if (!_conformingGridGo.activeSelf)
             {
                 _conformingGridGo.SetActive(true);
@@ -383,6 +386,7 @@ namespace GameLogic.Campaign.Regions
             _hasConformingGridFocus = true;
             _conformingGridFocus = focus;
             _conformingGridMapRev = mapRev;
+            _conformingGridRealSphere = isRealSphere;
             Revision++;
 
             const int rad = BuildGridMesh.GridRadius; // 4 -> 9x9
@@ -449,8 +453,9 @@ namespace GameLogic.Campaign.Regions
 
         private void EmitConformingStrip(float ax, float az, float bx, float bz, int segs, float halfW, float yBias, Color32 col)
         {
+            bool isRealSphere = GameLogic.View.Presentation.Art.PlanetGroundSampler.IsRealSphereActive;
             Func<float, float, float> sampler = GenV6HeightSampler;
-            if (sampler == null) return;
+            if (!isRealSphere && sampler == null) return;
             float dx = bx - ax;
             float dz = bz - az;
             float len = Mathf.Sqrt(dx * dx + dz * dz);
@@ -458,15 +463,26 @@ namespace GameLogic.Campaign.Regions
             float px = -dz / len * halfW;
             float pz = dx / len * halfW;
 
+            Vector3 viewOrigin = BinGames.Sim.ViewOrigin.ToView(Vector3.zero);
             int baseVert = _gridVerts.Count;
             for (int i = 0; i <= segs; i++)
             {
                 float t = i / (float)segs;
                 float x = ax + dx * t;
                 float z = az + dz * t;
-                float y = sampler(x, z) + yBias;
-                _gridVerts.Add(new Vector3(x - px, y, z - pz));
-                _gridVerts.Add(new Vector3(x + px, y, z + pz));
+                if (isRealSphere)
+                {
+                    GameLogic.View.Presentation.Art.PlanetGroundSampler.TryProjectToPlanetSurface(x - px, yBias, z - pz, out Vector3 vL, out _);
+                    GameLogic.View.Presentation.Art.PlanetGroundSampler.TryProjectToPlanetSurface(x + px, yBias, z + pz, out Vector3 vR, out _);
+                    _gridVerts.Add(vL - viewOrigin);
+                    _gridVerts.Add(vR - viewOrigin);
+                }
+                else
+                {
+                    float y = sampler(x, z) + yBias;
+                    _gridVerts.Add(new Vector3(x - px, y, z - pz));
+                    _gridVerts.Add(new Vector3(x + px, y, z + pz));
+                }
                 _gridColors.Add(col);
                 _gridColors.Add(col);
             }

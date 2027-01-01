@@ -92,9 +92,9 @@ namespace GameLogic.Campaign.Regions
                     Quaternion.Euler(0f, yaw, 0f) * ArtViewFactory.ModelForwardAlignment,
                     Vector3.one * 0.78f)); // env_prop_ruin 原生约 1.60×1.57×1.04m，底面 y=0
             }
-            GameObject cliffsGo = Merged(root.transform, "Cliffs", _cube, cliff, new Color(0.23f, 0.2f, 0.18f));
+            GameObject cliffsGo = Merged(root.transform, "Cliffs", _cube, cliff, new Color(0.23f, 0.2f, 0.18f), addMeshCollider: true);
             Merged(root.transform, "Water", _cube, water, new Color(0.24f, 0.47f, 0.7f));
-            GameObject rubbleGo = Merged(root.transform, "Rubble", _cube, rubble, new Color(0.48f, 0.48f, 0.45f));
+            GameObject rubbleGo = Merged(root.transform, "Rubble", _cube, rubble, new Color(0.48f, 0.48f, 0.45f), addMeshCollider: true);
 
             SiteGenMarkerStamp stamp = root.AddComponent<SiteGenMarkerStamp>();
             stamp.Routed = SiteGarrisonService.RoutedGarrisons;
@@ -220,7 +220,7 @@ namespace GameLogic.Campaign.Regions
             BuildGarrisonMarkers(root, s, c, stamp);
         }
 
-        private static GameObject Merged(Transform parent, string name, Mesh unit, List<Matrix4x4> items, Color color)
+        private static GameObject Merged(Transform parent, string name, Mesh unit, List<Matrix4x4> items, Color color, bool addMeshCollider = false)
         {
             if (items.Count == 0 || unit == null)
             {
@@ -241,6 +241,10 @@ namespace GameLogic.Campaign.Regions
             go.transform.SetParent(parent, false);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             go.AddComponent<MeshRenderer>().sharedMaterial = ViewMaterials.Standard(color);
+            if (addMeshCollider && mesh.vertexCount > 0)
+            {
+                go.AddComponent<MeshCollider>().sharedMesh = mesh;
+            }
             go.AddComponent<SiteGenOwnedMesh>().Mesh = mesh;
             return go;
         }

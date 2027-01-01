@@ -193,8 +193,8 @@ namespace BinGames.Sim.TerrainGenV6
 
     /// <summary>
     /// 真 3D 星球全球连续地貌真源（Burst 兼容、C1 连续零台阶、FGR-GEN-041 防剧透硬锁）：
-    /// - arcDist &lt; coreFullR（min(R*0.72, 920m)）：100% 调用 TerrainV6ContinuousField.EvaluatePointCore，完整保真主大陆地形；
-    /// - arcDist &gt;= coreBlendEndR（min(R*0.96, 1220m)）：纯 3D 球面方向程序化全球大陆/山脉/裂谷/群岛/浅海大陆架/深海盆地/极地冰冠；
+    /// - arcDist &lt; coreFullR（min(R*0.72, 1150m)）：100% 调用 TerrainV6ContinuousField.EvaluatePointCore，完整保真核心战区+前哨站+白潮区；
+    /// - arcDist &gt;= coreBlendEndR（min(R*0.96, 1520m)）：纯 3D 球面方向程序化全球大陆/山脉/裂谷/群岛/浅海大陆架/深海盆地/极地冰冠；
     /// - 过渡带 [coreFullR, coreBlendEndR] 使用 Quintic 平滑混合，C1 连续零接缝。
     /// </summary>
     public static class PlanetSphereTerrainField
@@ -202,8 +202,8 @@ namespace BinGames.Sim.TerrainGenV6
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void GetCoreBlendRadii(float radiusM, out float coreFullR, out float coreBlendEndR)
         {
-            coreFullR = math.min(radiusM * 0.72f, 920.0f);
-            coreBlendEndR = math.min(radiusM * 0.96f, 1220.0f);
+            coreFullR = math.min(radiusM * 0.72f, 1150.0f);
+            coreBlendEndR = math.min(radiusM * 0.96f, 1520.0f);
             if (coreBlendEndR < coreFullR + 20.0f)
             {
                 coreBlendEndR = coreFullR + 20.0f;

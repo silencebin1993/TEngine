@@ -187,6 +187,11 @@ namespace GameLogic.UI.Kit
 
         private void OnZoomOverflow()
         {
+            WorldCameraProfile camProfile = WorldView.ObservedSite?.CameraProfile;
+            if (camProfile != null && camProfile.UseTrueAltitudeZoom && camProfile.EnableOrbitalZoom)
+            {
+                return; // 启用全尺度真高度穿云轨道缩放时，不让战略图抢占滚轮溢出事件（保留快捷键 M 与按钮打开）
+            }
             if (!IsOpen && CanOpen())
             {
                 Open();

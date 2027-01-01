@@ -161,18 +161,18 @@ namespace BinGames.Sim.TerrainEcologyKit
         public float StylizedSilhouetteSimplify; // #100 default 0.35 [0.00, 1.00]
 
         // ── 组 11：草地距离防噪点缩放（9 项，末尾追加保旧布局） ──
-        public float GrassDistRefM;              // #101 default 18.0  [5.0, 60.0]
+        public float GrassDistRefM;              // #101 default 12.0  [5.0, 60.0]
         public float GrassWidthBaseScale;        // #102 default 1.00  [0.3, 2.5]
         public float GrassWidthDistRate;         // #103 default 0.18  [-0.5, 1.0]
         public float GrassWidthMinScale;         // #104 default 0.75  [0.2, 2.0]
-        public float GrassWidthMaxScale;         // #105 default 2.40  [0.5, 5.0]
+        public float GrassWidthMaxScale;         // #105 default 4.50  [0.5, 6.0]
         public float GrassHeightBaseScale;       // #106 default 1.00  [0.3, 2.5]
-        public float GrassHeightDistRate;        // #107 default -0.04 [-0.5, 1.0]
+        public float GrassHeightDistRate;        // #107 default 0.00  [-0.5, 1.0]
         public float GrassHeightMinScale;        // #108 default 0.35  [0.1, 2.0]
         public float GrassHeightMaxScale;        // #109 default 1.80  [0.5, 4.0]
 
         // ── 组 12：全元素缓动起止高度与地表/模型缩放（21 项） ──
-        public float GrassFadeStartAglM;         // #110 default 42.0
+        public float GrassFadeStartAglM;         // #110 default 60.0
         public float GrassFadeEndAglM;           // #111 default 110.0
         public float AquaticFadeStartAglM;       // #112 default 40.0
         public float AquaticFadeEndAglM;         // #113 default 85.0
@@ -365,18 +365,18 @@ namespace BinGames.Sim.TerrainEcologyKit
                 StylizedSilhouetteSimplify = 0.35f,
 
                 // 组 11：草地距离缩放
-                GrassDistRefM = 18f,
+                GrassDistRefM = 12f,
                 GrassWidthBaseScale = 1.0f,
                 GrassWidthDistRate = 0.18f,
                 GrassWidthMinScale = 0.75f,
-                GrassWidthMaxScale = 2.40f,
+                GrassWidthMaxScale = 4.50f,
                 GrassHeightBaseScale = 1.0f,
-                GrassHeightDistRate = -0.04f,
+                GrassHeightDistRate = 0.0f,
                 GrassHeightMinScale = 0.35f,
                 GrassHeightMaxScale = 1.80f,
 
                 // 组 12：全元素缓动起止高度与地表/模型缩放
-                GrassFadeStartAglM = 42f,
+                GrassFadeStartAglM = 60f,
                 GrassFadeEndAglM = 110f,
                 AquaticFadeStartAglM = 40f,
                 AquaticFadeEndAglM = 85f,
@@ -791,19 +791,19 @@ namespace BinGames.Sim.TerrainEcologyKit
             p.StylizedSilhouetteSimplify = math.clamp(p.StylizedSilhouetteSimplify, 0.00f, 1.00f);
 
             // 兼容旧 100 字段结构体：0/NaN/Inf 安全回退默认，防除零 NaN
-            p.GrassDistRefM = SafePosClamp(p.GrassDistRefM, 18f, 5f, 60f);
+            p.GrassDistRefM = SafePosClamp(p.GrassDistRefM, 12f, 5f, 60f);
             p.GrassWidthBaseScale = SafePosClamp(p.GrassWidthBaseScale, 1.0f, 0.3f, 2.5f);
             p.GrassWidthDistRate = SafeFiniteClamp(p.GrassWidthDistRate, 0.18f, -0.5f, 1.0f);
             p.GrassWidthMinScale = SafePosClamp(p.GrassWidthMinScale, 0.75f, 0.2f, 2.0f);
-            p.GrassWidthMaxScale = SafePosClamp(p.GrassWidthMaxScale, 2.40f, 0.5f, 5.0f);
+            p.GrassWidthMaxScale = SafePosClamp(p.GrassWidthMaxScale, 4.50f, 0.5f, 6.0f);
             if (p.GrassWidthMaxScale < p.GrassWidthMinScale) p.GrassWidthMaxScale = p.GrassWidthMinScale;
             p.GrassHeightBaseScale = SafePosClamp(p.GrassHeightBaseScale, 1.0f, 0.3f, 2.5f);
-            p.GrassHeightDistRate = SafeFiniteClamp(p.GrassHeightDistRate, -0.04f, -0.5f, 1.0f);
+            p.GrassHeightDistRate = SafeFiniteClamp(p.GrassHeightDistRate, 0.0f, -0.5f, 1.0f);
             p.GrassHeightMinScale = SafePosClamp(p.GrassHeightMinScale, 0.35f, 0.1f, 2.0f);
             p.GrassHeightMaxScale = SafePosClamp(p.GrassHeightMaxScale, 1.80f, 0.5f, 4.0f);
             if (p.GrassHeightMaxScale < p.GrassHeightMinScale) p.GrassHeightMaxScale = p.GrassHeightMinScale;
 
-            p.GrassFadeStartAglM = SafePosClamp(p.GrassFadeStartAglM, 42f, 15f, 120f);
+            p.GrassFadeStartAglM = SafePosClamp(p.GrassFadeStartAglM, 60f, 15f, 120f);
             p.GrassFadeEndAglM = SafePosClamp(p.GrassFadeEndAglM, 110f, 40f, 240f);
             if (p.GrassFadeEndAglM < p.GrassFadeStartAglM + 8f) p.GrassFadeEndAglM = math.clamp(p.GrassFadeStartAglM + 8f, 40f, 240f);
             p.AquaticFadeStartAglM = SafePosClamp(p.AquaticFadeStartAglM, 40f, 15f, 120f);

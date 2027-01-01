@@ -14,17 +14,16 @@ using Object = UnityEngine.Object;
 namespace BinGames.Editor.QA.Terrain
 {
     /// <summary>
-    /// GenV6 俯视穿云与星球全尺度缩放自动化自检。
-    /// 覆盖 9 项硬断言（全部使用独立临时对象，零场景污染）：
+    /// GenV6 真 3D 球面星球全尺度缩放自动化自检（已迁移脱离旧假贴图轨道球/水平云盘强绑定）。
+    /// 覆盖 8 项硬断言（全部使用独立临时对象，零场景污染）：
     /// 1. 五档滞回状态机升降防抖（±8% 死区，0→1→2→3→4→3→2→1→0）；
     /// 2. 55° 俯视地面梯形视锥裁剪率（>= 45%）；
-    /// 3. T2 (120m) / T3 (400m) 高空熔断开关（适配新连续缓动终点）；
-    /// 4. PlanetCloudVeilTransition 稀疏飘浮云层包络与 GroundToGlobeBlend01 连续融接 + 下行预热；
-    /// 5. PlanetOrbitalGlobeRenderer 防剧透硬锁（FGR-GEN-041：揭示前白潮像素=0，揭示后>0）；
-    /// 6. 7 个核心 Shader 编译健康（isSupported + 0 Error / 0 Warning + PlanetWaterV6 双 SubShader）；
+    /// 3. T2 (120m) / T3 (400m) 高空熔断开关；
+    /// 4. 真球模式零假弯曲 / 零 dither / 隐藏 FarRing 契约断言；
+    /// 5. 真球地形场防剧透硬锁（FGR-GEN-041：揭示前全星 WhiteTideMask == 0，背面起伏 > 20m）；
+    /// 6. 8 个核心 Shader（含 3 个真 3D 球面 Shader）编译健康；
     /// 7. 连续缓动单调无瞬切断言（20m→600m 每 10m 步进 |Δ|<=0.50f）；
-    /// 8. 拨地球仪拖拽方向数学矩阵断言（0° 正向与 45° 斜角）；
-    /// 9. 2K 无模糊抗锯齿与出厂基线检查（TerrainSeamlessRuntimeConfig.Default 无 NaN + hidden 白潮=0）。
+    /// 8. 出厂基线参数合法性与真球最大轨道高度 >= 3500m 检查。
     /// </summary>
     public static class FgTerrainZoomScaleSelfCheck
     {
@@ -38,8 +37,9 @@ namespace BinGames.Editor.QA.Terrain
             "BinGames/Terrain/PlanetWaterV6",
             "BinGames/Terrain/PlanetFarRingV6",
             "BinGames/Terrain/PlanetFoliageV6",
-            PlanetCloudVeilTransition.CloudVeilShaderName,
-            PlanetOrbitalGlobeRenderer.GlobeShaderName,
+            "BinGames/Terrain/PlanetRealSphereGroundV6",
+            "BinGames/Terrain/PlanetRealSphereWaterV6",
+            "BinGames/Terrain/PlanetRealSphereAtmoCloudV6",
         };
 
         [MenuItem("QA/Terrain/GenV6 俯视穿云与星球全尺度缩放自检", false, 320)]
@@ -69,12 +69,11 @@ namespace BinGames.Editor.QA.Terrain
             CheckZoomTierHysteresis(failures, notes);
             CheckTopDownFrustumCulling(failures, notes);
             CheckHighAltitudeKillSwitches(failures, notes);
-            CheckCloudVeilAtomicSwitch(failures, notes);
-            CheckOrbitalGlobeAntiSpoiler(failures, notes);
+            CheckTrueSphereZeroDitherMode(failures, notes);
+            CheckRealSphereAntiSpoiler(failures, notes);
             CheckCoreShadersHealth(failures, notes);
             CheckContinuousEasingMonotonic(failures, notes);
-            CheckOrbitalGlobeDragDirectionMatrix(failures, notes);
-            CheckFactoryDefaultsAndHighResAntiSpoiler(failures, notes);
+            CheckFactoryDefaultsAndOrbitalRange(failures, notes);
 
             sw.Stop();
             bool passed = failures.Count == 0;
@@ -334,156 +333,91 @@ namespace BinGames.Editor.QA.Terrain
             }
         }
 
-        // ④ 稀疏飘浮穿云层与连续融合过渡（无全白堵屏遮罩）
-        private static void CheckCloudVeilAtomicSwitch(List<string> failures, List<string> notes)
+        // ④ 真球模式零假曲率、零 dither、隐藏 FarRing 契约
+        private static void CheckTrueSphereZeroDitherMode(List<string> failures, List<string> notes)
         {
-            PlanetCloudVeilTransition veil = null;
+            GameObject camGo = null;
+            TerrainV6ZoomLodController ctrl = null;
             try
             {
-                veil = new PlanetCloudVeilTransition(null);
-                var switchEvents = new List<bool>(4);
-                int prewarmEvents = 0;
-                veil.OnOpaqueCloudSwitch += toOrbit => switchEvents.Add(toOrbit);
-                veil.OnDescentPrewarmRequested += _ => prewarmEvents++;
-
-                float[] seq = { 120f, 200f, 280f, 360f, 440f, 520f, 650f, 750f, 610f, 540f, 430f, 350f, 200f };
-                float peakOpacity = 0f;
-                float peakBlend = 0f;
-                float prevBlend = 0f;
-                int peakIdx = -1;
-                bool sawAscentRise = false;
-                bool sawDescentFall = false;
-
-                for (int i = 0; i < seq.Length; i++)
+                camGo = CreateTempCamera(40f, 16f / 9f, out Camera cam);
+                ctrl = new TerrainV6ZoomLodController { IsTrueSphereMode = true };
+                float[] testAlts = { 34f, 180f, 340f, 520f, 1200f, 2600f };
+                for (int i = 0; i < testAlts.Length; i++)
                 {
-                    veil.UpdateForAltitude(seq[i], Vector3.zero, null, 0.8f, 1f / 60f);
-                    float op = veil.CloudVeilOpacity;
-                    float bl = veil.GroundToGlobeBlend01;
-                    if (op >= 0.75f)
-                    {
-                        failures.Add($"[CloudVeil] agl={seq[i]}m CloudVeilOpacity={op:F3} >= 0.75（禁止全白堵屏遮罩）");
-                    }
-                    if (op > peakOpacity) peakOpacity = op;
-                    if (bl > peakBlend)
-                    {
-                        peakBlend = bl;
-                        peakIdx = i;
-                    }
-                    if (i > 0)
-                    {
-                        if (seq[i] > seq[i - 1] && bl > prevBlend + 0.01f) sawAscentRise = true;
-                        if (seq[i] < seq[i - 1] && bl < prevBlend - 0.01f) sawDescentFall = true;
-                    }
-                    prevBlend = bl;
+                    PlaceCameraAtAltitude(cam, testAlts[i], 82f);
+                    TerrainV6ZoomLodSnapshot snap = ctrl.UpdateForCamera(cam, Vector3.zero, 0f, 1f / 60f, Vector3.zero, isTeleport: true, applyCameraOverrides: false);
+                    if (Mathf.Abs(snap.CurvatureWeight01) > 1e-5f)
+                        failures.Add($"[TrueSphereMode] agl={testAlts[i]}m CurvatureWeight01={snap.CurvatureWeight01:F4} != 0");
+                    if (Mathf.Abs(snap.GroundToGlobeBlend01) > 1e-5f)
+                        failures.Add($"[TrueSphereMode] agl={testAlts[i]}m GroundToGlobeBlend01={snap.GroundToGlobeBlend01:F4} != 0");
+                    if (!snap.HideFarRing)
+                        failures.Add($"[TrueSphereMode] agl={testAlts[i]}m HideFarRing 应为 true");
                 }
-
-                if (peakOpacity <= 0.1f)
-                {
-                    failures.Add($"[CloudVeil] 云层高度区间内可见度不足: peakOpacity={peakOpacity:F3} <= 0.1");
-                }
-                if (peakBlend < 0.99f || peakIdx < 0)
-                {
-                    failures.Add($"[CloudVeil] GroundToGlobeBlend01 未平滑升至 1: peak={peakBlend:F3}");
-                }
-                if (!sawAscentRise || !sawDescentFall)
-                {
-                    failures.Add($"[CloudVeil] GroundToGlobeBlend01 升降连续性异常: rise={sawAscentRise}, fall={sawDescentFall}");
-                }
-                if (veil.SwitchToOrbitCount != 1)
-                {
-                    failures.Add($"[CloudVeil] SwitchToOrbitCount={veil.SwitchToOrbitCount} != 1");
-                }
-                if (veil.SwitchToGroundCount != 1)
-                {
-                    failures.Add($"[CloudVeil] SwitchToGroundCount={veil.SwitchToGroundCount} != 1");
-                }
-                if (veil.DescentPrewarmCount < 1 || prewarmEvents < 1)
-                {
-                    failures.Add($"[CloudVeil] 下行预热未触发: count={veil.DescentPrewarmCount}, events={prewarmEvents}");
-                }
-                if (veil.IsInOrbitSpace)
-                {
-                    failures.Add("[CloudVeil] 回落至 200m 后 IsInOrbitSpace 仍为 true");
-                }
-                if (veil.CloudVeilOpacity >= 0.05f)
-                {
-                    failures.Add($"[CloudVeil] 回落至 200m 后 CloudVeilOpacity={veil.CloudVeilOpacity:F3} >= 0.05");
-                }
-                if (veil.GroundToGlobeBlend01 > 0.005f)
-                {
-                    failures.Add($"[CloudVeil] 回落至 200m 后 GroundToGlobeBlend01={veil.GroundToGlobeBlend01:F3} > 0.005");
-                }
-                if (switchEvents.Count != 2 || !switchEvents[0] || switchEvents[1])
-                {
-                    failures.Add($"[CloudVeil] OnOpaqueCloudSwitch 事件序列异常: count={switchEvents.Count}");
-                }
-
-                notes.Add($"  [4-SparseCloud] peakOpacity={peakOpacity:F3} (<0.75), peakBlend={peakBlend:F3}, toOrbit={veil.SwitchToOrbitCount}, toGround={veil.SwitchToGroundCount}, prewarm={veil.DescentPrewarmCount}, endOrbit={veil.IsInOrbitSpace}, endOpacity={veil.CloudVeilOpacity:F3}, endBlend={veil.GroundToGlobeBlend01:F3}");
+                notes.Add($"  [4-TrueSphereMode] verified zero curvature/dither and HideFarRing=True across {testAlts.Length} altitudes");
             }
             catch (Exception e)
             {
-                failures.Add($"[CloudVeil] 异常: {e.Message}");
+                failures.Add($"[TrueSphereMode] 异常: {e.Message}");
             }
             finally
             {
-                veil?.Dispose();
+                ctrl?.Restore();
+                ctrl?.Dispose();
+                if (camGo != null) Object.DestroyImmediate(camGo);
             }
         }
 
-        // ⑤ 3D 星球防剧透硬锁（FGR-GEN-041）
-        private static void CheckOrbitalGlobeAntiSpoiler(List<string> failures, List<string> notes)
+        // ⑤ 真 3D 星球防剧透硬锁（FGR-GEN-041）+ 背面真实地形起伏
+        private static void CheckRealSphereAntiSpoiler(List<string> failures, List<string> notes)
         {
-            Texture2D hiddenTex = null;
-            Texture2D shownTex = null;
             try
             {
                 CompiledPlanetGenData earth = TerrainV6Config.LoadOrBuildDefault("earth", TestSeed);
                 using var source = new TerrainV6GridSource(earth);
-                TerrainV6MacroPlan plan = source.Plan;
+                using var snapHidden = new PlanetSphereSnapshot(source.Plan, PlanetSphereMath.DefaultRadiusM, whiteTideRevealed: false);
+                using var snapShown = new PlanetSphereSnapshot(source.Plan, PlanetSphereMath.DefaultRadiusM, whiteTideRevealed: true);
 
-                hiddenTex = PlanetOrbitalGlobeRenderer.BakePlanetMacroTextureForTest(plan, whiteTideRevealed: false, out int hiddenWtCount, 256, 128);
-                shownTex = PlanetOrbitalGlobeRenderer.BakePlanetMacroTextureForTest(plan, whiteTideRevealed: true, out int shownWtCount, 256, 128);
-
-                if (hiddenTex == null || shownTex == null)
+                int hiddenWtCount = 0;
+                int shownWtCount = 0;
+                float minBackH = float.MaxValue;
+                float maxBackH = float.MinValue;
+                const int samplesLat = 24;
+                const int samplesLon = 32;
+                for (int iy = 0; iy < samplesLat; iy++)
                 {
-                    failures.Add("[OrbitalAntiSpoiler] BakePlanetMacroTextureForTest 返回 null 纹理");
-                    return;
+                    float v = (iy + 0.5f) / samplesLat;
+                    float y = Mathf.Lerp(-0.98f, 0.98f, v);
+                    float hLen = Mathf.Sqrt(Mathf.Max(0f, 1f - y * y));
+                    for (int ix = 0; ix < samplesLon; ix++)
+                    {
+                        float phi = (ix / (float)samplesLon) * Mathf.PI * 2f;
+                        var dir = new Unity.Mathematics.float3(Mathf.Cos(phi) * hLen, y, Mathf.Sin(phi) * hLen);
+                        PlanetSphereSample sh = PlanetSphereTerrainField.SampleSpherePoint(snapHidden, dir);
+                        PlanetSphereSample ss = PlanetSphereTerrainField.SampleSpherePoint(snapShown, dir);
+                        if (sh.WhiteTideMask > 1e-5f) hiddenWtCount++;
+                        if (ss.WhiteTideMask > 1e-5f) shownWtCount++;
+                        if (y < -0.15f)
+                        {
+                            if (sh.Height < minBackH) minBackH = sh.Height;
+                            if (sh.Height > maxBackH) maxBackH = sh.Height;
+                        }
+                    }
                 }
                 if (hiddenWtCount != 0)
                 {
-                    failures.Add($"[OrbitalAntiSpoiler] FGR-GEN-041 违例！揭示前 whiteTidePixelCount={hiddenWtCount} != 0");
+                    failures.Add($"[RealSphereAntiSpoiler] FGR-GEN-041 违例！揭示前 whiteTideVertexCount={hiddenWtCount} != 0");
                 }
-                if (shownWtCount <= 0)
+                float relief = maxBackH - minBackH;
+                if (relief <= 20f)
                 {
-                    failures.Add($"[OrbitalAntiSpoiler] 揭示后 whiteTidePixelCount={shownWtCount} <= 0（未渲染白潮区域）");
+                    failures.Add($"[RealSphereAntiSpoiler] 背面地形起伏不足: {relief:F1}m <= 20m");
                 }
-
-                Color32[] pxHidden = hiddenTex.GetPixels32();
-                Color32[] pxShown = shownTex.GetPixels32();
-                int diffPixels = 0;
-                int len = Math.Min(pxHidden.Length, pxShown.Length);
-                for (int i = 0; i < len; i++)
-                {
-                    if (pxHidden[i].r != pxShown[i].r || pxHidden[i].g != pxShown[i].g || pxHidden[i].b != pxShown[i].b)
-                    {
-                        diffPixels++;
-                    }
-                }
-                if (diffPixels <= 0)
-                {
-                    failures.Add("[OrbitalAntiSpoiler] 揭示前后星球 Macro 纹理像素完全相同");
-                }
-
-                notes.Add($"  [5-AntiSpoiler] hiddenWt={hiddenWtCount}, shownWt={shownWtCount}, diffPixels={diffPixels}/{len}");
+                notes.Add($"  [5-AntiSpoiler] hiddenWt={hiddenWtCount}, shownWt={shownWtCount}, backRelief={relief:F1}m");
             }
             catch (Exception e)
             {
-                failures.Add($"[OrbitalAntiSpoiler] 异常: {e.Message}");
-            }
-            finally
-            {
-                if (hiddenTex != null) Object.DestroyImmediate(hiddenTex);
-                if (shownTex != null) Object.DestroyImmediate(shownTex);
+                failures.Add($"[RealSphereAntiSpoiler] 异常: {e.Message}");
             }
         }
 
@@ -638,63 +572,9 @@ namespace BinGames.Editor.QA.Terrain
             }
         }
 
-        // ⑧ 拨地球仪拖拽方向数学矩阵断言（0° 正向与 45° 斜角）
-        private static void CheckOrbitalGlobeDragDirectionMatrix(List<string> failures, List<string> notes)
+        // ⑧ 出厂基线参数与轨道缩放范围检查（>= 3500m）
+        private static void CheckFactoryDefaultsAndOrbitalRange(List<string> failures, List<string> notes)
         {
-            GameObject camGo = null;
-            PlanetOrbitalGlobeRenderer globe = null;
-            try
-            {
-                camGo = CreateTempCamera(40f, 16f / 9f, out Camera cam);
-                globe = new PlanetOrbitalGlobeRenderer(null);
-
-                (string tag, Quaternion camRot)[] cases =
-                {
-                    ("topdown-0deg", Quaternion.Euler(90f, 0f, 0f)),
-                    ("yaw-45deg", Quaternion.Euler(65f, 45f, 0f)),
-                };
-
-                for (int i = 0; i < cases.Length; i++)
-                {
-                    cam.transform.rotation = cases[i].camRot;
-                    globe.ResetOrbitRotation();
-                    Vector3 baseTop = globe.GlobeRotation * Vector3.up;
-
-                    globe.AddScreenSpaceOrbitDrag(new Vector2(50f, 0f), cam, 0.28f);
-                    Vector3 rightTop = globe.GlobeRotation * Vector3.up;
-                    float dotRight = Vector3.Dot(rightTop - baseTop, cam.transform.right);
-                    if (dotRight <= 0.05f)
-                    {
-                        failures.Add($"[OrbitDragMatrix] {cases[i].tag} (+50,0) 未朝 cam.right 正向偏转: dot={dotRight:F4}");
-                    }
-
-                    globe.ResetOrbitRotation();
-                    globe.AddScreenSpaceOrbitDrag(new Vector2(0f, 50f), cam, 0.28f);
-                    Vector3 upTop = globe.GlobeRotation * Vector3.up;
-                    float dotUp = Vector3.Dot(upTop - baseTop, cam.transform.up);
-                    if (dotUp <= 0.05f)
-                    {
-                        failures.Add($"[OrbitDragMatrix] {cases[i].tag} (0,+50) 未朝 cam.up 正向偏转: dot={dotUp:F4}");
-                    }
-
-                    notes.Add($"  [8-OrbitDrag] {cases[i].tag}: dotRight={dotRight:F4}, dotUp={dotUp:F4}");
-                }
-            }
-            catch (Exception e)
-            {
-                failures.Add($"[OrbitDragMatrix] 异常: {e.Message}");
-            }
-            finally
-            {
-                globe?.Dispose();
-                if (camGo != null) Object.DestroyImmediate(camGo);
-            }
-        }
-
-        // ⑨ 2K 无模糊抗锯齿 & 异步/出厂基线检查
-        private static void CheckFactoryDefaultsAndHighResAntiSpoiler(List<string> failures, List<string> notes)
-        {
-            Texture2D hiddenTex = null;
             try
             {
                 TerrainSeamlessRuntimeConfig def = TerrainSeamlessRuntimeConfig.Default;
@@ -740,23 +620,19 @@ namespace BinGames.Editor.QA.Terrain
                     failures.Add("[FactoryDefaults] 融合/曲率起止高度顺序非法");
                 }
 
-                CompiledPlanetGenData earth = TerrainV6Config.LoadOrBuildDefault("earth", TestSeed);
-                using var source = new TerrainV6GridSource(earth);
-                hiddenTex = PlanetOrbitalGlobeRenderer.BakePlanetMacroTextureForTest(source.Plan, whiteTideRevealed: false, out int hiddenWtCount, 256, 128);
-                if (hiddenTex == null || hiddenWtCount != 0)
+                float maxHv = GameLogic.View.CameraDirector.MaxOrbitalHalfView;
+                GameLogic.View.CameraDirector.EvaluateTrueAltitudeRig(maxHv, out float maxDist, out float maxPitch, out _);
+                float maxAgl = maxDist * Mathf.Sin(maxPitch * Mathf.Deg2Rad);
+                if (maxAgl < 3500f)
                 {
-                    failures.Add($"[FactoryDefaults] hidden 烘焙防剧透校验失败: texNull={hiddenTex == null}, hiddenWt={hiddenWtCount}");
+                    failures.Add($"[FactoryDefaults] MaxOrbitalHalfView={maxHv} 对应最高高度 {maxAgl:F1}m < 3500m");
                 }
 
-                notes.Add($"  [9-FactoryBaseline] cfgValid={badCount == 0}, curvR={def.PlanetCurvatureRadiusM:F0}m, g2g=[{def.GroundToGlobeBlendStartAglM:F0},{def.GroundToGlobeBlendEndAglM:F0}]m, hiddenWt={hiddenWtCount}");
+                notes.Add($"  [8-FactoryBaseline] cfgValid={badCount == 0}, defaultR={PlanetSphereMath.DefaultRadiusM:F0}m, maxHv={maxHv:F0}, maxAgl={maxAgl:F0}m");
             }
             catch (Exception e)
             {
                 failures.Add($"[FactoryDefaults] 异常: {e.Message}");
-            }
-            finally
-            {
-                if (hiddenTex != null) Object.DestroyImmediate(hiddenTex);
             }
         }
     }

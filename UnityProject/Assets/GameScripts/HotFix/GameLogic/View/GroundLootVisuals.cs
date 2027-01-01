@@ -18,7 +18,44 @@ namespace GameLogic.View
         private readonly Dictionary<string, Transform> _views = new Dictionary<string, Transform>(StringComparer.Ordinal);
         private readonly HashSet<string> _live = new HashSet<string>(StringComparer.Ordinal);
         private readonly List<string> _gone = new List<string>();
+        private static readonly Dictionary<int, Renderer> BlackBoxBeacons = new Dictionary<int, Renderer>(8);
+        private static bool _artHooksInstalled;
         private int _key = int.MinValue;
+
+        private static void EnsureArtHooks()
+        {
+            if (_artHooksInstalled)
+            {
+                return;
+            }
+            _artHooksInstalled = true;
+            ArtViewFactory.OnArtDressed += HandleArtDressed;
+            ArtViewFactory.OnArtUndressed += HandleArtUndressed;
+        }
+
+        private static void HandleArtDressed(GameObject hitbox, string kind, string contentId, ArtInstanceHandle handle)
+        {
+            if (hitbox == null)
+            {
+                return;
+            }
+            if (BlackBoxBeacons.TryGetValue(hitbox.GetInstanceID(), out Renderer beacon) && beacon != null)
+            {
+                beacon.enabled = false;
+            }
+        }
+
+        private static void HandleArtUndressed(GameObject hitbox)
+        {
+            if (hitbox == null)
+            {
+                return;
+            }
+            if (BlackBoxBeacons.TryGetValue(hitbox.GetInstanceID(), out Renderer beacon) && beacon != null)
+            {
+                beacon.enabled = true;
+            }
+        }
 
         public int Count => _views.Count;
 
@@ -87,14 +124,22 @@ namespace GameLogic.View
                 string id = BoxId(q);
                 if (Ensure(id, root, new Vector3(q.Position.x, gy + 0.3f, q.Position.y), PrimitiveType.Cube, new Vector3(0.6f, 0.6f, 0.6f), new Color(0.18f, 0.18f, 0.2f)))
                 {
+                    EnsureArtHooks();
                     GameObject beacon = GameObject.CreatePrimitive(PrimitiveType.Sphere);
                     beacon.name = id + "_Beacon";
                     beacon.transform.SetParent(_views[id], false);
                     beacon.transform.localPosition = new Vector3(0f, 0.9f, 0f);
                     beacon.transform.localScale = new Vector3(0.5f, 0.5f, 0.5f);
-                    beacon.GetComponent<Renderer>().sharedMaterial = ViewMaterials.Standard(new Color(1f, 0.55f, 0.15f));
+                    Renderer beaconRenderer = beacon.GetComponent<Renderer>();
+                    beaconRenderer.sharedMaterial = ViewMaterials.Standard(new Color(1f, 0.55f, 0.15f));
                     UnityObjects.Release(beacon.GetComponent<Collider>());
-                    PresentationArt.DressItem(_views[id].gameObject, "black_box");
+                    GameObject boxGo = _views[id].gameObject;
+                    BlackBoxBeacons[boxGo.GetInstanceID()] = beaconRenderer;
+                    PresentationArt.DressItem(boxGo, "black_box");
+                    if (PresentationArt.HasActiveVisual(boxGo))
+                    {
+                        beaconRenderer.enabled = false;
+                    }
                 }
             }
             if (includeGround)
@@ -121,6 +166,8 @@ namespace GameLogic.View
             {
                 if (_views.TryGetValue(id, out Transform t) && t != null)
                 {
+                    BlackBoxBeacons.Remove(t.gameObject.GetInstanceID());
+                    PresentationArt.Undress(t.gameObject);
                     UnityObjects.Release(t.gameObject);
                 }
                 _views.Remove(id);
@@ -155,6 +202,8 @@ namespace GameLogic.View
             {
                 if (kv.Value != null)
                 {
+                    BlackBoxBeacons.Remove(kv.Value.gameObject.GetInstanceID());
+                    PresentationArt.Undress(kv.Value.gameObject);
                     UnityObjects.Release(kv.Value.gameObject);
                 }
             }

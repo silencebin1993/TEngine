@@ -328,6 +328,10 @@ namespace BinGames.Sim.Combat
                     // FG0-ARCH-06：星球格网上直控也不能穿过悬崖、水和建筑（贴着边滑动）。
                     d.Pos[i] = MoveCollide(ref d, i, p0, p); d.PosEpoch++;
                 }
+                if (d.Config.CrossFactionSeparation != 0 || d.Config.HardObstaclePush != 0)
+                {
+                    Separate(ref d, ref grid, i, ChillSpeed(ref d, i, d.Speed[i]), dt);
+                }
                 return;
             }
 
@@ -347,7 +351,8 @@ namespace BinGames.Sim.Combat
             }
 
             CombatCommandKind ck = d.Cmd[i].Kind;
-            if (ck == CombatCommandKind.Move || ck == CombatCommandKind.Retreat || ck == CombatCommandKind.Guard || ck == CombatCommandKind.Attack)
+            if (ck == CombatCommandKind.Move || ck == CombatCommandKind.Retreat || ck == CombatCommandKind.Guard || ck == CombatCommandKind.Attack
+                || ((d.Config.CrossFactionSeparation != 0 || d.Config.HardObstaclePush != 0) && d.Kind[i] == (byte)CombatUnitKind.Machine))
             {
                 Separate(ref d, ref grid, i, ChillSpeed(ref d, i, d.Speed[i]), dt);
             }
@@ -426,13 +431,16 @@ namespace BinGames.Sim.Combat
             return t < 0 || !d.IsAlive(t) || !IsTargetableForFoe(ref d, t) || d.Has(t, CombatUnitFlags.Stealthed) || d.Has(t, CombatUnitFlags.AreaOnly);
         }
 
+        /// <summary>安全判断：站点开启寻路且 NavGrid 已真实绑定创建（防止无 Controller 绑定的无头调用崩溃）。</summary>
+        private static bool HasActiveNav(ref CombatData d) => d.Config.NavEnabled != 0 && d.Nav.IsCreated;
+
         /// <summary>返回 true = 命令结束（成功或失败都算），<paramref name="reason"/> 为原因。</summary>
         private static bool TickCommand(ref CombatData d, int i, ref CombatCommand cmd, float dt, out CombatEndReason reason)
         {
             reason = CombatEndReason.None;
             double2 pos = d.Pos[i];
 
-            if (d.Config.NavEnabled != 0 && !IsAir(ref d, i) && cmd.Kind != CombatCommandKind.Attack)
+            if (HasActiveNav(ref d) && !IsAir(ref d, i) && cmd.Kind != CombatCommandKind.Attack)
             {
                 return TickNavMove(ref d, i, ref cmd, dt, out reason);
             }
@@ -452,7 +460,7 @@ namespace BinGames.Sim.Combat
                 {
                     stepW = to;
                 }
-                d.Pos[i] = pos + stepW; d.PosEpoch++;
+                d.Pos[i] = MoveCollide(ref d, i, pos, pos + stepW); d.PosEpoch++;
                 return false;
             }
 
@@ -576,7 +584,7 @@ namespace BinGames.Sim.Combat
         /// </summary>
         private static bool AttackNeedsRoute(ref CombatData d, int i, double2 pos, double2 target, float range)
         {
-            if (d.Config.NavEnabled == 0 || IsAir(ref d, i))
+            if (!HasActiveNav(ref d) || IsAir(ref d, i))
             {
                 return false; // 不寻路的地点 / 空中单位（不受格网，FG10-FAC-01）：照旧直线
             }
@@ -722,29 +730,93 @@ namespace BinGames.Sim.Combat
             bool found = false;
             float look = d.Config.Lookahead;
             float me = d.Config.AvoidRadius;
+
+            // 1) 传统圆形障碍 Obstacles
             for (int k = 0; k < d.Obstacles.Length; k++)
             {
-                float3 o = d.Obstacles[k];
-                float2 toO = (float2)(new double2(o.x, o.y) - pos);
-                float along = math.dot(toO, dir);
-                if (along <= 0f || along > look)
+                TestCircleAhead(d.Obstacles[k], pos, dir, look, me, ref best, ref obstaclePos, ref found);
+            }
+
+            // 2) 区域静态硬阻挡 StaticBlockers（圆与 AABB 投影）
+            if (d.StaticBlockers.IsCreated && d.StaticBlockers.Length > 0)
+            {
+                for (int b = 0; b < d.StaticBlockers.Length; b++)
                 {
-                    continue;
-                }
-                float2 closest = dir * along;
-                float perpDist = math.distance(closest, toO);
-                if (perpDist > o.z + me)
-                {
-                    continue;
-                }
-                if (along < best)
-                {
-                    best = along;
-                    obstaclePos = new double2(o.x, o.y);
-                    found = true;
+                    float4 blk = d.StaticBlockers[b];
+                    if (blk.w > 0f)
+                    {
+                        double minX = blk.x - blk.z;
+                        double maxX = blk.x + blk.z;
+                        double minY = blk.y - blk.w;
+                        double maxY = blk.y + blk.w;
+                        double2 closestPt = new double2(math.clamp(pos.x, minX, maxX), math.clamp(pos.y, minY, maxY));
+                        float2 toC = (float2)(closestPt - pos);
+                        float along = math.dot(toC, dir);
+                        if (along <= 0f || along > look) continue;
+                        float2 proj = dir * along;
+                        if (math.distance(proj, toC) > me + 0.15f) continue;
+                        if (along < best)
+                        {
+                            best = along;
+                            obstaclePos = closestPt;
+                            found = true;
+                        }
+                    }
+                    else if (blk.z > 0.01f)
+                    {
+                        TestCircleAhead(new float3(blk.x, blk.y, blk.z), pos, dir, look, me, ref best, ref obstaclePos, ref found);
+                    }
                 }
             }
+
+            // 3) GenV6 地形/废墟/桥墩/生态树岩连续圆 TerrainCircles（优先走 16m 空间哈希）
+            if (d.TerrainCircles.IsCreated && d.TerrainCircles.Length > 0)
+            {
+                if (d.TerrainCircleGrid.IsCreated && d.TerrainCircleGrid.Count > 0 && d.TerrainCircleGridIndices.IsCreated)
+                {
+                    const float invCell = 1f / 16f;
+                    int gx = (int)math.floor(pos.x * invCell);
+                    int gz = (int)math.floor(pos.y * invCell);
+                    for (int dz = -1; dz <= 1; dz++)
+                    {
+                        for (int dx = -1; dx <= 1; dx++)
+                        {
+                            int key = (((gx + dx) & 0xFFFF) << 16) | ((gz + dz) & 0xFFFF);
+                            if (!d.TerrainCircleGrid.TryGetValue(key, out int2 span)) continue;
+                            int end = span.x + span.y;
+                            for (int k = span.x; k < end; k++)
+                            {
+                                TestCircleAhead(d.TerrainCircles[d.TerrainCircleGridIndices[k]], pos, dir, look, me, ref best, ref obstaclePos, ref found);
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    for (int k = 0; k < d.TerrainCircles.Length; k++)
+                    {
+                        TestCircleAhead(d.TerrainCircles[k], pos, dir, look, me, ref best, ref obstaclePos, ref found);
+                    }
+                }
+            }
+
             return found;
+        }
+
+        private static void TestCircleAhead(float3 o, double2 pos, float2 dir, float look, float me, ref float best, ref double2 obstaclePos, ref bool found)
+        {
+            if (o.z <= 0.01f) return;
+            float2 toO = (float2)(new double2(o.x, o.y) - pos);
+            float along = math.dot(toO, dir);
+            if (along <= 0f || along > look) return;
+            float2 closest = dir * along;
+            if (math.distance(closest, toO) > o.z + me) return;
+            if (along < best)
+            {
+                best = along;
+                obstaclePos = new double2(o.x, o.y);
+                found = true;
+            }
         }
 
         private static void StepAutoEngage(ref CombatData d, int i, float dt)
@@ -832,6 +904,10 @@ namespace BinGames.Sim.Combat
                     break;
                 case CombatBehavior.Scout:
                     StepScout(ref d, ref grid, i, dt);
+                    if (d.Config.CrossFactionSeparation != 0 && d.Speed[i] > 0f)
+                    {
+                        Separate(ref d, ref grid, i, ChillSpeed(ref d, i, d.Speed[i]), dt);
+                    }
                     break;
                 case CombatBehavior.Jammer:
                     StepJammer(ref d, i);
@@ -839,6 +915,10 @@ namespace BinGames.Sim.Combat
                     break;
                 case CombatBehavior.Repair:
                     StepRepair(ref d, ref grid, i, dt);
+                    if (d.Config.CrossFactionSeparation != 0 && d.Speed[i] > 0f)
+                    {
+                        Separate(ref d, ref grid, i, ChillSpeed(ref d, i, d.Speed[i]), dt);
+                    }
                     break;
                 case CombatBehavior.Raider:
                     StepRaider(ref d, ref grid, i, dt);
@@ -1054,7 +1134,7 @@ namespace BinGames.Sim.Combat
                     double2 proposed = pos + math.normalize(away) * (SlowedSpeed(ref d, i, p.Speed) * dt);
                     if (math.distance(proposed, spawn) <= p.Leash)
                     {
-                        d.Pos[i] = proposed; d.PosEpoch++;
+                        d.Pos[i] = MoveCollide(ref d, i, pos, proposed); d.PosEpoch++;
                     }
                 }
             }
@@ -1067,7 +1147,7 @@ namespace BinGames.Sim.Combat
                 if (math.lengthsq(to) > 0.01)
                 {
                     double len = math.length(to);
-                    d.Pos[i] = pos + to / len * math.min(SlowedSpeed(ref d, i, p.Speed) * dt, len); d.PosEpoch++;
+                    d.Pos[i] = MoveCollide(ref d, i, pos, pos + to / len * math.min(SlowedSpeed(ref d, i, p.Speed) * dt, len)); d.PosEpoch++;
                 }
             }
 
@@ -1144,7 +1224,7 @@ namespace BinGames.Sim.Combat
                     double2 proposed = pos + math.normalize(away) * (p.Speed * dt);
                     if (math.distance(proposed, d.Home[i]) <= p.Leash)
                     {
-                        d.Pos[i] = proposed; d.PosEpoch++;
+                        d.Pos[i] = MoveCollide(ref d, i, pos, proposed); d.PosEpoch++;
                     }
                 }
                 return;
@@ -1180,7 +1260,7 @@ namespace BinGames.Sim.Combat
                     if (math.lengthsq(to) > 0.0001)
                     {
                         double len = math.length(to);
-                        d.Pos[i] = pos + to / len * math.min(p.Speed * dt, len); d.PosEpoch++;
+                        d.Pos[i] = MoveCollide(ref d, i, pos, pos + to / len * math.min(p.Speed * dt, len)); d.PosEpoch++;
                     }
                 }
                 return;
@@ -1210,6 +1290,10 @@ namespace BinGames.Sim.Combat
             int bp = d.BProfile[i];
             if (w < 0 || w >= d.Weapons.Length || bp < 0 || bp >= d.Profiles.Length)
             {
+                if (d.Config.CrossFactionSeparation != 0 && d.Speed[i] > 0f)
+                {
+                    Separate(ref d, ref grid, i, ChillSpeed(ref d, i, d.Speed[i]), dt);
+                }
                 return;
             }
             CombatWeapon wp = d.Weapons[w];
@@ -1232,7 +1316,7 @@ namespace BinGames.Sim.Combat
                 {
                     t = FindTarget(ref d, ref grid, i, p.SenseRange, false, wp.TargetMode);
                 }
-                if (t < 0 && cmd.Target != 0 && d.Config.NavEnabled != 0 && d.NavSt[i] != (byte)CombatNavState.None)
+                if (t < 0 && cmd.Target != 0 && HasActiveNav(ref d) && d.NavSt[i] != (byte)CombatNavState.None)
                 {
                     DropRoute(ref d, i); // FG-GAP-223：丢了目标——追击路线作废，从当前位置重要回目标点的路线
                     d.NavSt[i] = (byte)CombatNavState.NeedRoute;
@@ -1247,7 +1331,7 @@ namespace BinGames.Sim.Combat
             d.Cycle[i] = c;
             if (t < 0)
             {
-                if (d.Config.NavEnabled != 0)
+                if (HasActiveNav(ref d))
                 {
                     // FG0-ARCH-06：没有目标时沿寻路路线朝目标点前进（允许部分路线：堵死时走到最近处，攻城在 FG6-DEF-05）。
                     RaiderRouteMove(ref d, i, p.Speed, dt);
@@ -1262,14 +1346,14 @@ namespace BinGames.Sim.Combat
             double dist = math.distance(pos, d.Pos[t]);
             float engage = EngageRange(ref d, i, wp);
             // FG-GAP-223（FG11-FAC-01，照 EMGR-NAV-01 的攻击分支）：射程外、直线被地形挡住才寻路追击（路线跟目标、受阻看门狗）；直线通照旧直线逼近。
-            if (dist > engage && d.Config.NavEnabled != 0 && AttackNeedsRoute(ref d, i, pos, d.Pos[t], engage))
+            if (dist > engage && HasActiveNav(ref d) && AttackNeedsRoute(ref d, i, pos, d.Pos[t], engage))
             {
                 RaiderChaseRoute(ref d, i, ref cmd, pos, d.Pos[t], engage, p.Speed, dt);
                 d.Cmd[i] = cmd;
                 Separate(ref d, ref grid, i, p.Speed, dt);
                 return;
             }
-            if (d.Config.NavEnabled != 0 && d.NavSt[i] != (byte)CombatNavState.None)
+            if (HasActiveNav(ref d) && d.NavSt[i] != (byte)CombatNavState.None)
             {
                 // 直线能打 / 能走：丢掉朝目标点或追击的旧路线（在等的结果按序号作废）；目标丢失后从当前位置重新要回目标点的路线。
                 DropRoute(ref d, i);
@@ -1280,6 +1364,10 @@ namespace BinGames.Sim.Combat
                 MoveToward(ref d, i, pos, d.Pos[t], p.Speed * dt, engage * 0.9);
                 Separate(ref d, ref grid, i, p.Speed, dt);
                 return;
+            }
+            if (d.Config.CrossFactionSeparation != 0)
+            {
+                Separate(ref d, ref grid, i, p.Speed, dt);
             }
             if (c > 0f)
             {
@@ -2934,11 +3022,16 @@ namespace BinGames.Sim.Combat
                 return from; // EMG2-REACT-01（C06 bhv.stick）：粘住期间不能移动、不受推动
             }
             to = EmgBlockClamp(ref d, i, from, to); // EMG2-REACT-01（ADR ⑯）：阻路斑块不可进入（离地单位不受阻）
-            if (d.Config.NavEnabled == 0)
+            bool isAir = i >= 0 && i < d.Count && IsAir(ref d, i);
+            if (!HasActiveNav(ref d))
             {
+                if (d.Config.HardObstaclePush != 0 && !isAir)
+                {
+                    return PushOutOfHardCirclesAndBlockers(ref d, i, from, to);
+                }
                 return to;
             }
-            if (i >= 0 && i < d.Count && IsAir(ref d, i))
+            if (isAir)
             {
                 if (d.Nav.IsCreated && d.Nav.S[0].CoordLimit > 0)
                 {
@@ -2952,7 +3045,12 @@ namespace BinGames.Sim.Combat
             int2 ct = CellOf(to);
             if (!Walkable(ref d, cf, cls))
             {
-                return to; // 本身站在不可走格子里时放行，让它走出来
+                // 已误入不可走格时：只允许向更易脱困的方向移动，同时若开启 HardObstaclePush 仍推出静态实体边界，禁止自由横穿整栋建筑
+                if (d.Config.HardObstaclePush != 0 && !Walkable(ref d, ct, cls))
+                {
+                    return PushOutOfHardCirclesAndBlockers(ref d, i, from, to);
+                }
+                return to;
             }
 
             double2 cand = from;
@@ -3005,7 +3103,7 @@ namespace BinGames.Sim.Combat
             }
 
             double buildGridR = math.clamp(unitR * 0.44, 0.25, 0.44);
-            double naturalGridR = math.clamp(unitR * 0.78, 0.48, 0.68);
+            double naturalGridR = math.clamp(unitR * 0.68, 0.32, 0.68); // 开放自然崖壁防穿山；夹壁/门洞已在下方按 oppBlockedX/Y 降径 <= 0.36
             double circleR = math.clamp(unitR * 0.68, 0.32, 0.72);
             double2 cur = cand;
             int2 cc = CellOf(cur);
@@ -3084,41 +3182,162 @@ namespace BinGames.Sim.Combat
                 }
             }
 
-            // 连续地形障碍圆推挤（仅读独立 TerrainCircles，不与建筑局部避障圈 Obstacles 混用，零 MeshCollider 成本）
-            if (d.TerrainCircles.IsCreated && d.TerrainCircles.Length > 0 && !(i >= 0 && i < d.Count && ChsAirborne(ref d, i)))
+            // 连续地形障碍圆推挤（16m 空间哈希 O(1) 查询）+ 区域静态硬阻挡集合（建筑 AABB / 残骸 / 墙体 / 立柱圆）
+            cur = PushOutOfHardCirclesAndBlockers(ref d, i, from, cur);
+
+            return Walkable(ref d, CellOf(cur), cls) ? cur : cand;
+        }
+
+        private static double2 PushOutOfHardCirclesAndBlockers(ref CombatData d, int i, double2 from, double2 cand)
+        {
+            float unitR = (i >= 0 && i < d.Count && d.Radius.IsCreated) ? d.Radius[i] : 0f;
+            if (unitR <= 0.05f || (i >= 0 && i < d.Count && ChsAirborne(ref d, i)))
             {
-                for (int o = 0; o < d.TerrainCircles.Length; o++)
+                return cand;
+            }
+
+            double circleR = math.clamp(unitR * 0.68, 0.32, 0.72);
+            double2 cur = cand;
+
+            // 1) 静态硬阻挡集合（建筑精确 AABB 或残骸/立柱/墙圆；数量通常几十到数百，零分配）
+            if (d.StaticBlockers.IsCreated && d.StaticBlockers.Length > 0)
+            {
+                for (int iter = 0; iter < 2; iter++)
                 {
-                    float3 ob = d.TerrainCircles[o];
-                    if (ob.z <= 0.01f)
+                    for (int b = 0; b < d.StaticBlockers.Length; b++)
                     {
-                        continue;
-                    }
-                    double maxRange = ob.z + circleR + 1.0;
-                    if (math.abs(cur.x - ob.x) > maxRange || math.abs(cur.y - ob.y) > maxRange)
-                    {
-                        continue;
-                    }
-                    double2 c = new double2(ob.x, ob.y);
-                    double distFrom = math.distance(from, c);
-                    double stepCircleR = math.min((double)ob.z + circleR, math.max(distFrom, (double)ob.z));
-                    double2 delta = cur - c;
-                    double dist = math.length(delta);
-                    if (dist < stepCircleR)
-                    {
-                        if (dist > 1e-6)
+                        float4 blk = d.StaticBlockers[b];
+                        if (blk.w > 0f)
                         {
-                            cur = c + (delta / dist) * stepCircleR;
+                            // AABB: center = (blk.x, blk.y), half = (blk.z, blk.w)
+                            double minX = blk.x - blk.z;
+                            double maxX = blk.x + blk.z;
+                            double minY = blk.y - blk.w;
+                            double maxY = blk.y + blk.w;
+                            double2 fromClamped = new double2(math.clamp(from.x, minX, maxX), math.clamp(from.y, minY, maxY));
+                            double distFrom = math.distance(from, fromClamped);
+                            double stepR = math.min(circleR, math.max(distFrom, 0.05));
+
+                            double2 curClamped = new double2(math.clamp(cur.x, minX, maxX), math.clamp(cur.y, minY, maxY));
+                            double2 delta = cur - curClamped;
+                            double dist = math.length(delta);
+                            if (dist < stepR)
+                            {
+                                if (dist > 1e-6)
+                                {
+                                    cur = curClamped + (delta / dist) * stepR;
+                                }
+                                else
+                                {
+                                    cur = PushOutFromAabbCenter(from, minX, maxX, minY, maxY, stepR, cur);
+                                }
+                            }
                         }
-                        else
+                        else if (blk.z > 0.01f)
                         {
-                            cur = from;
+                            // Circle: center = (blk.x, blk.y), radius = blk.z
+                            double2 c = new double2(blk.x, blk.y);
+                            double distFrom = math.distance(from, c);
+                            double stepCircleR = math.min((double)blk.z + circleR, math.max(distFrom, (double)blk.z));
+                            double2 delta = cur - c;
+                            double dist = math.length(delta);
+                            if (dist < stepCircleR)
+                            {
+                                if (dist > 1e-6)
+                                {
+                                    cur = c + (delta / dist) * stepCircleR;
+                                }
+                                else
+                                {
+                                    double2 back = from - c;
+                                    double blen = math.length(back);
+                                    cur = blen > 1e-6 ? c + (back / blen) * stepCircleR : from;
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            return Walkable(ref d, CellOf(cur), cls) ? cur : cand;
+            // 2) GenV6 地形/废墟/桥墩/生态树岩连续圆（16m 空间哈希 3x3 邻格 O(1) 查询）
+            if (d.TerrainCircles.IsCreated && d.TerrainCircles.Length > 0)
+            {
+                if (d.TerrainCircleGrid.IsCreated && d.TerrainCircleGrid.Count > 0 && d.TerrainCircleGridIndices.IsCreated)
+                {
+                    const float invCell = 1f / 16f;
+                    int gx = (int)math.floor(cur.x * invCell);
+                    int gz = (int)math.floor(cur.y * invCell);
+                    for (int dz = -1; dz <= 1; dz++)
+                    {
+                        for (int dx = -1; dx <= 1; dx++)
+                        {
+                            int key = (((gx + dx) & 0xFFFF) << 16) | ((gz + dz) & 0xFFFF);
+                            if (!d.TerrainCircleGrid.TryGetValue(key, out int2 span))
+                            {
+                                continue;
+                            }
+                            int end = span.x + span.y;
+                            for (int k = span.x; k < end; k++)
+                            {
+                                PushOutSingleTerrainCircle(ref d, d.TerrainCircleGridIndices[k], from, circleR, ref cur);
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    for (int o = 0; o < d.TerrainCircles.Length; o++)
+                    {
+                        PushOutSingleTerrainCircle(ref d, o, from, circleR, ref cur);
+                    }
+                }
+            }
+
+            return cur;
+        }
+
+        private static void PushOutSingleTerrainCircle(ref CombatData d, int o, double2 from, double circleR, ref double2 cur)
+        {
+            float3 ob = d.TerrainCircles[o];
+            if (ob.z <= 0.01f)
+            {
+                return;
+            }
+            double maxRange = ob.z + circleR + 1.0;
+            if (math.abs(cur.x - ob.x) > maxRange || math.abs(cur.y - ob.y) > maxRange)
+            {
+                return;
+            }
+            double2 c = new double2(ob.x, ob.y);
+            double distFrom = math.distance(from, c);
+            double stepCircleR = math.min((double)ob.z + circleR, math.max(distFrom, (double)ob.z));
+            double2 delta = cur - c;
+            double dist = math.length(delta);
+            if (dist < stepCircleR)
+            {
+                if (dist > 1e-6)
+                {
+                    cur = c + (delta / dist) * stepCircleR;
+                }
+                else
+                {
+                    cur = from;
+                }
+            }
+        }
+
+        private static double2 PushOutFromAabbCenter(double2 from, double minX, double maxX, double minY, double maxY, double stepR, double2 fallback)
+        {
+            double dl = math.abs(from.x - minX);
+            double dr = math.abs(maxX - from.x);
+            double db = math.abs(from.y - minY);
+            double dt = math.abs(maxY - from.y);
+            double m = math.min(math.min(dl, dr), math.min(db, dt));
+            if (m == dl) return new double2(minX - stepR, from.y);
+            if (m == dr) return new double2(maxX + stepR, from.y);
+            if (m == db) return new double2(from.x, minY - stepR);
+            if (m == dt) return new double2(from.x, maxY + stepR);
+            return fallback;
         }
 
         private static bool HasAdjacentNaturalObstacle(ref CombatData d, int2 cell, int cls)
@@ -3223,13 +3442,33 @@ namespace BinGames.Sim.Combat
             }
             d.RouteIdx[i] = idx;
             double2 moved = MoveCollideCore(ref d, i, p0, p, out bool cellBlocked);
+            double want2 = math.distancesq(p0, p);
+            double moved2 = math.distancesq(p0, moved);
+            // 轻量圆形障碍切向滑绕：单步位移被圆形障碍（TerrainCircles/StaticBlockers）削减 >50%（moved2 < 0.25*want2）时沿切线偏转 1 步
+            if (!cellBlocked && want2 > 1e-8 && moved2 < 0.25 * want2 && idx < len)
+            {
+                double wantLen = math.sqrt(want2);
+                float2 wantDir = (float2)((p - p0) / wantLen);
+                if (FindBlockingObstacle(ref d, p0, wantDir, out double2 obsPos))
+                {
+                    double2 toObs = obsPos - p0;
+                    double2 perp = new double2(-wantDir.y, wantDir.x);
+                    double side = math.dot(perp, toObs) >= 0.0 ? -1.0 : 1.0;
+                    double2 slideDir = math.normalizesafe((double2)wantDir * 0.45 + perp * (side * 0.90), perp * side);
+                    double2 slideCand = p0 + slideDir * wantLen;
+                    double2 slideMoved = MoveCollideCore(ref d, i, p0, slideCand, out bool slideCellBlocked);
+                    if (!slideCellBlocked && math.distancesq(p0, slideMoved) > moved2 + 1e-6)
+                    {
+                        moved = slideMoved;
+                        moved2 = math.distancesq(p0, moved);
+                    }
+                }
+            }
             d.Pos[i] = moved; d.PosEpoch++;
             // EMGR-NAV-01 ③（FG-GAP-136，种子 42 实测）：被分离推开 / 贴边滑动离开规划的直线段后，从实际位置直奔下一个路点会穿过不可走格，
             // 动作正好顺着格边时贴边滑动也滑不动 → 原地站桩。仅在真正发生离散格阻挡（cellBlocked）且走出不到一半、或净位移几乎为零（顶死墙面）时回退 RouteIdx；
             // 绝不对 ResolveTerrainRadiusPush 正常的擦边切向滑移误回退（否则与拉直线段构成无限乒乓活锁）。
-            double want2 = math.distancesq(p0, p);
-            double moved2 = math.distancesq(p0, moved);
-            if (idx > 0 && idx < len && d.Config.NavEnabled != 0 && !IsStuck(ref d, i) && want2 > 1e-12
+            if (idx > 0 && idx < len && HasActiveNav(ref d) && !IsStuck(ref d, i) && want2 > 1e-12
                 && (cellBlocked ? moved2 < 0.25 * want2 : moved2 < 1e-6 * want2))
             {
                 int2 cur = CellOf(moved);
@@ -3428,10 +3667,21 @@ namespace BinGames.Sim.Combat
         /// </summary>
         internal static void Separate(ref CombatData d, ref CombatGrid grid, int i, float speed, float dt)
         {
-            if (d.Config.NavEnabled == 0 || d.Config.SeparationFactor <= 0f || d.Has(i, CombatUnitFlags.Possessed) || !grid.HasUnits)
+            bool active = (d.Config.NavEnabled != 0 || d.Config.HardObstaclePush != 0);
+            if (!active || d.Config.SeparationFactor <= 0f || !grid.HasUnits)
             {
                 return;
             }
+            if (d.Behavior[i] == (byte)CombatBehavior.None)
+            {
+                return;
+            }
+            bool possessed = d.Has(i, CombatUnitFlags.Possessed);
+            if (possessed && d.Config.CrossFactionSeparation == 0)
+            {
+                return;
+            }
+            bool crossFaction = d.Config.CrossFactionSeparation != 0;
             double2 pi = d.Prev[i];
             float ri = d.Radius[i];
             double reach = ri + grid.MaxRadius;
@@ -3457,12 +3707,17 @@ namespace BinGames.Sim.Combat
                     for (int k = start; k < start + count; k++)
                     {
                         int j = grid.Slots[k];
-                        if (j == i || d.Faction[j] != faction)
+                        if (j == i)
                         {
                             continue;
                         }
                         byte bj = d.Behavior[j];
-                        if (bj != (byte)CombatBehavior.Raider && bj != (byte)CombatBehavior.Commanded && bj != (byte)CombatBehavior.AutoEngage)
+                        bool jIsStaticStruct = bj == (byte)CombatBehavior.None && d.Radius[j] > 0.25f;
+                        if (!jIsStaticStruct && bj != (byte)CombatBehavior.Raider && bj != (byte)CombatBehavior.Commanded && bj != (byte)CombatBehavior.AutoEngage)
+                        {
+                            continue;
+                        }
+                        if (!jIsStaticStruct && !crossFaction && d.Faction[j] != faction)
                         {
                             continue;
                         }
@@ -3494,7 +3749,8 @@ namespace BinGames.Sim.Combat
                             double ang = (math.hash(new int2(a, b)) & 0xFFFF) / 65536.0 * 6.283185307179586;
                             dir = new double2(math.cos(ang), math.sin(ang)) * (d.Id[i] < d.Id[j] ? 1.0 : -1.0);
                         }
-                        push += dir * ((min - dist) * 0.5);
+                        // 对静止结构/冷却塔/噪声塔（Behavior.None）执行单向推开移动单位（全额重叠），避免机甲穿塔穿核
+                        push += dir * ((min - dist) * (jIsStaticStruct ? 1.0 : 0.5));
                     }
                 }
             }

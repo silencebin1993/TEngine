@@ -20,6 +20,9 @@ namespace GameLogic.View.Presentation.Combat
     {
         public const string RootName = "RaidEnemyArt";
         private const float UnitHostHeightY = 1.0f;
+        private const float MaxTurnRateDegPerSec = 300f;
+        private const float NormalSmoothSpeed = 12f;
+        private const float MaxSlopeTiltDeg = 20f;
 
         private sealed class RaidNode
         {
@@ -29,6 +32,9 @@ namespace GameLogic.View.Presentation.Combat
             public string ContentId;
             public int Stamp;
             public float LastYawDeg;
+            public bool HasYaw;
+            public Vector3 SmoothedNormal = Vector3.up;
+            public bool HasNormal;
         }
 
         private static readonly Dictionary<int, RaidNode> Nodes = new Dictionary<int, RaidNode>(32);
@@ -37,6 +43,7 @@ namespace GameLogic.View.Presentation.Combat
         private static string _lastSiteId;
         private static bool _lastGenV6Active;
         private static int _stamp;
+        private static double _lastCombatTime = double.NaN;
 
         public static int ActiveCount => Nodes.Count;
         public static Transform Root => _root != null ? _root.transform : null;
@@ -134,6 +141,20 @@ namespace GameLogic.View.Presentation.Combat
             }
 
             float alpha = Mathf.Clamp01(stepAlpha);
+            double nowTime = combat.Time;
+            float dt = 0f;
+            if (!paused)
+            {
+                if (!double.IsNaN(_lastCombatTime) && nowTime > _lastCombatTime)
+                {
+                    dt = Mathf.Clamp((float)(nowTime - _lastCombatTime), 0f, 0.1f);
+                }
+                else
+                {
+                    dt = Mathf.Clamp(Time.deltaTime, 0f, 0.1f);
+                }
+            }
+            _lastCombatTime = nowTime;
             int slots = combat.SlotCount;
 
             if (!reconcileUnits)
@@ -149,7 +170,7 @@ namespace GameLogic.View.Presentation.Combat
                     {
                         continue;
                     }
-                    ApplyTransform(node, in v, alpha, isPlanet);
+                    ApplyTransform(node, in v, alpha, isPlanet, dt);
                 }
                 return;
             }
@@ -194,7 +215,7 @@ namespace GameLogic.View.Presentation.Combat
                 }
 
                 node.Stamp = _stamp;
-                ApplyTransform(node, in v, alpha, isPlanet);
+                ApplyTransform(node, in v, alpha, isPlanet, dt);
             }
 
             ScratchRemove.Clear();
@@ -232,6 +253,7 @@ namespace GameLogic.View.Presentation.Combat
             PresentationCombatBridge.ClearRaidViews();
             _lastSiteId = null;
             _lastGenV6Active = false;
+            _lastCombatTime = double.NaN;
 
             if (_root != null)
             {
@@ -266,10 +288,18 @@ namespace GameLogic.View.Presentation.Combat
             };
         }
 
-        private static void ApplyTransform(RaidNode node, in CombatUnitView v, float alpha, bool isPlanet)
+        private static void ApplyTransform(RaidNode node, in CombatUnitView v, float alpha, bool isPlanet, float dt)
         {
             double2 pos = math.lerp(v.PrevPosition, v.Position, alpha);
-            float gy = isPlanet ? PlanetGroundSampler.SampleY((float)pos.x, (float)pos.y, true) : 0f;
+            float gy = 0f;
+            Vector3 groundNormal = Vector3.up;
+            bool hasSlope = false;
+            if (isPlanet && PlanetGroundSampler.SampleHeightAndNormal((float)pos.x, (float)pos.y, out float sampledY, out Vector3 sampledNormal))
+            {
+                gy = sampledY;
+                groundNormal = sampledNormal;
+                hasSlope = true;
+            }
             node.Transform.position = ViewOrigin.ToView(new Vector3((float)pos.x, gy + UnitHostHeightY, (float)pos.y));
 
             float dx = v.Facing.x;
@@ -281,9 +311,39 @@ namespace GameLogic.View.Presentation.Combat
             }
             if (dx * dx + dz * dz > 1e-4f)
             {
-                node.LastYawDeg = Mathf.Atan2(dx, dz) * Mathf.Rad2Deg;
+                float targetYawDeg = Mathf.Atan2(dx, dz) * Mathf.Rad2Deg;
+                if (!node.HasYaw || dt <= 1e-5f)
+                {
+                    node.LastYawDeg = targetYawDeg;
+                    node.HasYaw = true;
+                }
+                else
+                {
+                    node.LastYawDeg = Mathf.MoveTowardsAngle(node.LastYawDeg, targetYawDeg, MaxTurnRateDegPerSec * dt);
+                }
             }
-            node.Transform.rotation = Quaternion.Euler(0f, node.LastYawDeg, 0f);
+
+            if (hasSlope)
+            {
+                if (!node.HasNormal || dt <= 1e-5f)
+                {
+                    node.SmoothedNormal = groundNormal;
+                    node.HasNormal = true;
+                }
+                else
+                {
+                    float t = 1f - Mathf.Exp(-dt * NormalSmoothSpeed);
+                    node.SmoothedNormal = Vector3.Slerp(node.SmoothedNormal, groundNormal, t).normalized;
+                }
+                // 严格传入独立逻辑标量 LastYawDeg，绝不回读 transform.eulerAngles.y，彻底杜绝斜坡偏航漂移
+                node.Transform.rotation = PlanetGroundSampler.AlignYawToNormal(node.LastYawDeg, node.SmoothedNormal, MaxSlopeTiltDeg);
+            }
+            else
+            {
+                node.SmoothedNormal = Vector3.up;
+                node.HasNormal = false;
+                node.Transform.rotation = Quaternion.Euler(0f, node.LastYawDeg, 0f);
+            }
         }
 
         private static void ReleaseNode(RaidNode node)

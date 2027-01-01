@@ -10,6 +10,7 @@ using GameLogic.Campaign.WorldSim;
 using GameLogic.Core;
 using GameLogic.Localization;
 using GameLogic.UI.Common;
+using GameLogic.View.Presentation.Art;
 using UnityEngine;
 
 namespace GameLogic.View
@@ -546,26 +547,28 @@ namespace GameLogic.View
                 Style(r, new Color(0.95f, 0.2f, 0.15f, 0.95f), 1.1f, false);
                 int start = Mathf.Clamp(g.RouteIndex, 0, Math.Max(0, (g.RouteX?.Length ?? 0)));
                 int points = 1 + Math.Max(0, (g.RouteX?.Length ?? 0) - start);
+                r.alignment = LineAlignment.View;
                 if (points < 2)
                 {
-                    r.positionCount = 2;
-                    r.SetPosition(0, BinGames.Sim.ViewOrigin.ToView(new Vector3((float)g.PosX, 0.35f, (float)g.PosY)));
-                    r.SetPosition(1, BinGames.Sim.ViewOrigin.ToView(new Vector3((float)g.TargetX, 0.35f, (float)g.TargetY)));
+                    TerrainLineConform.SetSegment(r, new Vector2((float)g.PosX, (float)g.PosY),
+                        new Vector2((float)g.TargetX, (float)g.TargetY), 0.35f);
                 }
                 else
                 {
-                    r.positionCount = points;
-                    r.SetPosition(0, BinGames.Sim.ViewOrigin.ToView(new Vector3((float)g.PosX, 0.35f, (float)g.PosY)));
+                    var raidPts = new List<Vector2>(points);
+                    raidPts.Add(new Vector2((float)g.PosX, (float)g.PosY));
                     for (int i = start; i < g.RouteX.Length; i++)
                     {
-                        r.SetPosition(1 + i - start, BinGames.Sim.ViewOrigin.ToView(new Vector3(g.RouteX[i], 0.35f, g.RouteY[i])));
+                        raidPts.Add(new Vector2(g.RouteX[i], g.RouteY[i]));
                     }
+                    TerrainLineConform.SetPolyline(r, raidPts, closed: false, liftAlongNormal: 0.35f);
                 }
                 r.enabled = true;
                 float dist = Vector2.Distance(new Vector2((float)g.PosX, (float)g.PosY), corePos);
+                float gGy = PlanetGroundSampler.SampleY((float)g.PosX, (float)g.PosY);
                 Candidates.Add(new OverlayLabel
                 {
-                    World = new Vector3((float)g.PosX, 1.2f, (float)g.PosY),
+                    World = new Vector3((float)g.PosX, gGy + 1.2f, (float)g.PosY),
                     Text = GameText.Format("overlay.label.raid", g.UnitCount, Mathf.RoundToInt(dist)),
                     Tone = 2,
                 });
@@ -586,16 +589,19 @@ namespace GameLogic.View
                 }
                 LineRenderer r = LineAt(lines++);
                 Style(r, new Color(1f, 0.42f, 0.2f, 0.75f), 0.6f, false);
-                r.positionCount = 1 + p.RouteX.Length;
-                r.SetPosition(0, BinGames.Sim.ViewOrigin.ToView(new Vector3(p.OriginX, 0.33f, p.OriginY)));
+                r.alignment = LineAlignment.View;
+                var planPts = new List<Vector2>(1 + p.RouteX.Length);
+                planPts.Add(new Vector2(p.OriginX, p.OriginY));
                 for (int i = 0; i < p.RouteX.Length; i++)
                 {
-                    r.SetPosition(1 + i, BinGames.Sim.ViewOrigin.ToView(new Vector3(p.RouteX[i], 0.33f, p.RouteY[i])));
+                    planPts.Add(new Vector2(p.RouteX[i], p.RouteY[i]));
                 }
+                TerrainLineConform.SetPolyline(r, planPts, closed: false, liftAlongNormal: 0.33f);
                 r.enabled = true;
+                float pGy = PlanetGroundSampler.SampleY(p.OriginX, p.OriginY);
                 Candidates.Add(new OverlayLabel
                 {
-                    World = new Vector3(p.OriginX, 1.2f, p.OriginY),
+                    World = new Vector3(p.OriginX, pGy + 1.2f, p.OriginY),
                     Text = GameText.Format("overlay.label.raid_planned", Campaign.Defense.RaidDirectorService.Duration(p.DepartTick - now)),
                     Tone = 2,
                 });
@@ -614,13 +620,13 @@ namespace GameLogic.View
                 }
                 LineRenderer r = LineAt(lines++);
                 Style(r, new Color(0.95f, 0.6f, 0.15f, 0.8f), 0.4f, false);
-                r.positionCount = 2;
-                r.SetPosition(0, BinGames.Sim.ViewOrigin.ToView(new Vector3(p.x, 0.3f, p.y)));
-                r.SetPosition(1, BinGames.Sim.ViewOrigin.ToView(new Vector3(corePos.x, 0.3f, corePos.y)));
+                r.alignment = LineAlignment.View;
+                TerrainLineConform.SetSegment(r, p, corePos, 0.3f);
                 r.enabled = true;
+                float oGy = PlanetGroundSampler.SampleY(p.x, p.y);
                 Candidates.Add(new OverlayLabel
                 {
-                    World = new Vector3(p.x, 1f, p.y),
+                    World = new Vector3(p.x, oGy + 1f, p.y),
                     Text = GameText.Format("overlay.label.outpost", Mathf.RoundToInt(Vector2.Distance(p, corePos)), o.Garrison),
                     Tone = 1,
                 });
@@ -683,16 +689,14 @@ namespace GameLogic.View
                     }
                     LineRenderer r = LineAt(lines++);
                     Style(r, Campaign.Defense.SiegeCatalog.RoleColor(role), role == BinGames.Sim.Combat.CombatSiegeConst.RoleRetreat ? 0.5f : 0.9f, false);
-                    r.positionCount = n;
-                    for (int i = 0; i < n; i++)
-                    {
-                        r.SetPosition(i, BinGames.Sim.ViewOrigin.ToView(new Vector3(SiegePath[i].x, 0.4f, SiegePath[i].y)));
-                    }
+                    r.alignment = LineAlignment.View;
+                    TerrainLineConform.SetPolyline(r, SiegePath, 0.4f);
                     r.enabled = true;
                     SiegeRouteLines++;
+                    float sGy = PlanetGroundSampler.SampleY(at.x, at.y);
                     Candidates.Add(new OverlayLabel
                     {
-                        World = new Vector3(at.x, 1.3f, at.y),
+                        World = new Vector3(at.x, sGy + 1.3f, at.y),
                         Text = GameText.Format("overlay.label.siege_route", Campaign.Defense.SiegeCatalog.RoleName(role < 3 ? (BinGames.Sim.Combat.CombatSiegeRole)(role + 1) : BinGames.Sim.Combat.CombatSiegeRole.None)),
                         Tone = 2,
                     });
@@ -710,10 +714,10 @@ namespace GameLogic.View
                 LineRenderer r = LineAt(lines++);
                 Style(r, new Color(1f, 0.15f, 0.1f, 1f), 0.5f, true);
                 float pad = 0.75f;
-                Square[0] = BinGames.Sim.ViewOrigin.ToView(new Vector3(lo.X - pad, 0.45f, lo.Y - pad));
-                Square[1] = BinGames.Sim.ViewOrigin.ToView(new Vector3(hi.X + pad, 0.45f, lo.Y - pad));
-                Square[2] = BinGames.Sim.ViewOrigin.ToView(new Vector3(hi.X + pad, 0.45f, hi.Y + pad));
-                Square[3] = BinGames.Sim.ViewOrigin.ToView(new Vector3(lo.X - pad, 0.45f, hi.Y + pad));
+                Square[0] = OverlayPoint(lo.X - pad, 0.45f, lo.Y - pad);
+                Square[1] = OverlayPoint(hi.X + pad, 0.45f, lo.Y - pad);
+                Square[2] = OverlayPoint(hi.X + pad, 0.45f, hi.Y + pad);
+                Square[3] = OverlayPoint(lo.X - pad, 0.45f, hi.Y + pad);
                 r.positionCount = 4;
                 r.SetPositions(Square);
                 r.enabled = true;
@@ -764,10 +768,10 @@ namespace GameLogic.View
                 LineRenderer r = LineAt(markers++);
                 Style(r, color, width, true);
                 float h = 1.6f;
-                Square[0] = BinGames.Sim.ViewOrigin.ToView(new Vector3(e.Position.x - h, 0.25f, e.Position.y - h));
-                Square[1] = BinGames.Sim.ViewOrigin.ToView(new Vector3(e.Position.x + h, 0.25f, e.Position.y - h));
-                Square[2] = BinGames.Sim.ViewOrigin.ToView(new Vector3(e.Position.x + h, 0.25f, e.Position.y + h));
-                Square[3] = BinGames.Sim.ViewOrigin.ToView(new Vector3(e.Position.x - h, 0.25f, e.Position.y + h));
+                Square[0] = OverlayPoint(e.Position.x - h, 0.25f, e.Position.y - h);
+                Square[1] = OverlayPoint(e.Position.x + h, 0.25f, e.Position.y - h);
+                Square[2] = OverlayPoint(e.Position.x + h, 0.25f, e.Position.y + h);
+                Square[3] = OverlayPoint(e.Position.x - h, 0.25f, e.Position.y + h);
                 r.positionCount = 4;
                 r.SetPositions(Square);
                 r.enabled = true;
@@ -941,12 +945,22 @@ namespace GameLogic.View
             return markers;
         }
 
+        private static Vector3 OverlayPoint(float wx, float yOffset, float wz)
+        {
+            if (PlanetGroundSampler.IsRealSphereActive)
+            {
+                PlanetGroundSampler.TryProjectToPlanetSurface(wx, yOffset, wz, out Vector3 vp, out _);
+                return vp;
+            }
+            return BinGames.Sim.ViewOrigin.ToView(new Vector3(wx, yOffset, wz));
+        }
+
         private static void SetCircle(LineRenderer r, float cx, float cy, float radius)
         {
             for (int i = 0; i < CircleSegments; i++)
             {
                 float a = i * Mathf.PI * 2f / CircleSegments;
-                Circle[i] = BinGames.Sim.ViewOrigin.ToView(new Vector3(cx + Mathf.Cos(a) * radius, 0.3f, cy + Mathf.Sin(a) * radius));
+                Circle[i] = OverlayPoint(cx + Mathf.Cos(a) * radius, 0.3f, cy + Mathf.Sin(a) * radius);
             }
             r.positionCount = CircleSegments;
             r.SetPositions(Circle);

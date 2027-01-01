@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Cysharp.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.UI;
 using GameLogic.Campaign;
@@ -1537,6 +1538,20 @@ namespace GameLogic
         private void CreateNewCampaign(int slotIndex, int seed, Campaign.WorldGen.WorldSettings settings, Campaign.Defense.DifficultyChoice difficulty,
             SandboxSetup sandbox = null, bool noStartGuarantee = false)
         {
+            if (Application.isPlaying)
+            {
+                GameLogic.Stage.WorldLoadingPipeline.StartNewCampaignAsync(
+                    slotIndex,
+                    seed,
+                    settings,
+                    difficulty,
+                    sandbox,
+                    noStartGuarantee,
+                    Close,
+                    _ => SetView(MenuView.Root)).Forget();
+                return;
+            }
+
             string campaignId = Guid.NewGuid().ToString("N");
             CampaignState state = BuildNewCampaignState(campaignId, seed, settings, difficulty, sandbox, noStartGuarantee);
             if (Terrain.TerrainV6CampaignBridge.EnableGenV6ForPlayerNewGame && state?.Grid != null)
@@ -1572,26 +1587,22 @@ namespace GameLogic
 
         private void LoadIntoSession(int slotIndex)
         {
+            if (Application.isPlaying)
+            {
+                GameLogic.Stage.WorldLoadingPipeline.LoadCampaignFromSlotAsync(
+                    slotIndex,
+                    Close,
+                    failResult => ShowRestoreFailureOnSlotCard(slotIndex, failResult)).Forget();
+                return;
+            }
+
             // ER1-SAVE-02：不再自己串 CampaignSaveService.Load + MachineRegistry.LoadFromCampaignState——
             // 统一走 CampaignRestoreOrchestrator，固定 ERD-SAV-003 恢复顺序，任一步致命失败原地中止，
             // 不触碰 CampaignSession，磁盘原档/备份不受影响。
             RestoreResult result = CampaignRestoreOrchestrator.Restore(slotIndex);
             if (!result.Success)
             {
-                Log.Warning($"[MainMenuUI] 槽位 {slotIndex} 恢复编排在 {result.FailedStep} 步骤失败：{result.Message}");
-                SetView(MenuView.SlotList);
-                RefreshSlotList();
-                // 安全错误页：复用槽位卡片显示**稳定原因**（FG0-SAVE-01：文本键，不再把开发用异常串给玩家看）+
-                // "读取备份"（备份不可读则禁用），不做任何写入或状态切换。
-                // 头部可读但升级 / 正文 / 结构校验失败的主档，读档与恢复编排已登记为"读档失败"：GetSlotMetadata 把它报成
-                // 损坏并完整校验备份，列表、"继续"与按钮点击三处一致（点"读取备份"真正恢复备份）。
-                CampaignSlotMetadata failMeta = CampaignSaveService.GetSlotMetadata(slotIndex);
-                if (failMeta.State == CampaignSlotState.Ready)
-                {
-                    CampaignSaveService.RecordLoadFailure(slotIndex, result.Reason, result.FileSchemaVersion);
-                    failMeta = CampaignSaveService.GetSlotMetadata(slotIndex);
-                }
-                RefreshSlotCard(slotIndex, failMeta);
+                ShowRestoreFailureOnSlotCard(slotIndex, result);
                 return;
             }
 
@@ -1619,6 +1630,21 @@ namespace GameLogic
             // FG0-SAVE-01（FGR-SYS-004）：读档时内容迁移（已移除内容转成废料等）的通知，进入游戏后逐条提示（超过字幕上限时
             // 最后一条合并为"另有 N 条"）；同一批通知已写入 CampaignState.SaveHistory，供通知中心历史回看（FG0-UX-01）。
             SaveContentReconciler.RaiseLoadNotices(result.Notices);
+        }
+
+        private void ShowRestoreFailureOnSlotCard(int slotIndex, RestoreResult result)
+        {
+            Log.Warning($"[MainMenuUI] 槽位 {slotIndex} 恢复编排在 {result.FailedStep} 步骤失败：{result.Message}");
+            SetView(MenuView.SlotList);
+            RefreshSlotList();
+            // 安全错误页：复用槽位卡片显示稳定原因 + "读取备份"（备份不可读则禁用），不做任何写入或状态切换。
+            CampaignSlotMetadata failMeta = CampaignSaveService.GetSlotMetadata(slotIndex);
+            if (failMeta.State == CampaignSlotState.Ready)
+            {
+                CampaignSaveService.RecordLoadFailure(slotIndex, result.Reason, result.FileSchemaVersion);
+                failMeta = CampaignSaveService.GetSlotMetadata(slotIndex);
+            }
+            RefreshSlotCard(slotIndex, failMeta);
         }
     }
 }

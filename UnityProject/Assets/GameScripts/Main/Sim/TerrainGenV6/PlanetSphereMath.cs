@@ -9,14 +9,14 @@ namespace BinGames.Sim.TerrainGenV6
     /// <summary>
     /// 真 3D 球面动态细分星球 AOT + Burst 球面数学内核（零托管 GC、1:1 真实米制双射、6 面等角 Spherified Cube）。
     /// 坐标系约定：
-    /// - 球心 C = (coreX, -R, coreZ)，默认半径 R = 1200m；
+    /// - 球心 C = (coreX, -R, coreZ)，默认半径 R = 1600m（支持 800..3000m 调参）；
     /// - 北极球顶 u = (0, +1, 0) 精确落在主大陆核心 (coreX, 0, coreZ)，海拔 y = 0 贴合地表；
     /// - 6 面立方体基标架 (AxisN, AxisU, AxisV) 全部满足 cross(AxisV, AxisU) == AxisN，
     ///   保证 Unity 左手系下 (v00, v01, v11) / (v00, v11, v10) 缠绕法线严格朝向球外无背面剔除镂空。
     /// </summary>
     public static class PlanetSphereMath
     {
-        public const float DefaultRadiusM = 1200.0f;
+        public const float DefaultRadiusM = 1600.0f;
         public const float MinRadiusM = 200.0f;
         public const float MaxRadiusM = 10000.0f;
         public const int CubeFaceCount = 6;

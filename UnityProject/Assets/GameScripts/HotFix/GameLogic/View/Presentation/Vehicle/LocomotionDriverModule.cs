@@ -110,7 +110,12 @@ namespace GameLogic.View.Presentation.Vehicle
             return false;
         }
 
-        public void RegisterWheeled(int key, Transform root, float wheelRadius = WheeledLocomotionDriver.DefaultWheelRadius)
+        public void RegisterWheeled(
+            int key,
+            Transform root,
+            float wheelRadius = WheeledLocomotionDriver.DefaultWheelRadius,
+            float halfLength = 1.0f,
+            float halfWidth = 0.75f)
         {
             Unregister(key);
             if (root == null)
@@ -118,10 +123,11 @@ namespace GameLogic.View.Presentation.Vehicle
                 return;
             }
 
+            Transform modelRoot = ResolveModelTransform(root);
             var driver = new WheeledLocomotionDriver();
-            driver.Bind(root, wheelRadius);
+            driver.Bind(modelRoot, wheelRadius);
             var deform = new ChassisDeformationRig();
-            deform.Bind(ResolveModelTransform(root), ChassisDeformKind.Wheeled, createWheeledAxleLinks: true);
+            deform.Bind(modelRoot, ChassisDeformKind.Wheeled, createWheeledAxleLinks: true, halfLength: halfLength, halfWidth: halfWidth);
             AddEntry(CreateEntry(key, root, LocomotionKind.Wheeled, wheeled: driver, deform: deform));
         }
 
@@ -129,7 +135,9 @@ namespace GameLogic.View.Presentation.Vehicle
             int key,
             Transform root,
             float wheelRadius = TrackedLocomotionDriver.DefaultWheelRadius,
-            float trackHalfWidth = TrackedLocomotionDriver.DefaultTrackHalfWidth)
+            float trackHalfWidth = TrackedLocomotionDriver.DefaultTrackHalfWidth,
+            float halfLength = 1.0f,
+            float halfWidth = 0.75f)
         {
             Unregister(key);
             if (root == null)
@@ -137,10 +145,11 @@ namespace GameLogic.View.Presentation.Vehicle
                 return;
             }
 
+            Transform modelRoot = ResolveModelTransform(root);
             var driver = new TrackedLocomotionDriver();
-            driver.Bind(root, wheelRadius, trackHalfWidth);
+            driver.Bind(modelRoot, wheelRadius, trackHalfWidth);
             var deform = new ChassisDeformationRig();
-            deform.Bind(ResolveModelTransform(root), ChassisDeformKind.Tracked, createWheeledAxleLinks: true);
+            deform.Bind(modelRoot, ChassisDeformKind.Tracked, createWheeledAxleLinks: true, halfLength: halfLength, halfWidth: halfWidth);
             AddEntry(CreateEntry(key, root, LocomotionKind.Tracked, tracked: driver, deform: deform));
         }
 
@@ -149,7 +158,9 @@ namespace GameLogic.View.Presentation.Vehicle
             Renderer targetRenderer,
             float phase,
             bool usingMergedVat = true,
-            float nominalWalkSpeed = LeggedVatDriver.DefaultNominalWalkSpeed)
+            float nominalWalkSpeed = LeggedVatDriver.DefaultNominalWalkSpeed,
+            float halfLength = 1.395f,
+            float halfWidth = 1.64f)
         {
             Unregister(key);
             if (targetRenderer == null)
@@ -160,7 +171,7 @@ namespace GameLogic.View.Presentation.Vehicle
             var driver = new LeggedVatDriver();
             driver.Bind(targetRenderer, phase, usingMergedVat, nominalWalkSpeed);
             var deform = new ChassisDeformationRig();
-            deform.Bind(ResolveModelTransform(targetRenderer.transform), ChassisDeformKind.LeggedVat, createWheeledAxleLinks: true, leggedVatRenderer: targetRenderer);
+            deform.Bind(ResolveModelTransform(targetRenderer.transform), ChassisDeformKind.LeggedVat, createWheeledAxleLinks: true, leggedVatRenderer: targetRenderer, halfLength: halfLength, halfWidth: halfWidth);
             AddEntry(CreateEntry(key, targetRenderer.transform, LocomotionKind.LeggedVat, legged: driver, deform: deform));
         }
 
@@ -194,7 +205,9 @@ namespace GameLogic.View.Presentation.Vehicle
             float bobAmplitude = HoverBurrowLocomotionDriver.DefaultBobAmplitude,
             float bobHz = HoverBurrowLocomotionDriver.DefaultBobHz,
             float idleSpinDegPerSec = HoverBurrowLocomotionDriver.DefaultIdleSpinDegPerSec,
-            float spinDegPerMeter = HoverBurrowLocomotionDriver.DefaultSpinDegPerMeter)
+            float spinDegPerMeter = HoverBurrowLocomotionDriver.DefaultSpinDegPerMeter,
+            float halfLength = 1.575f,
+            float halfWidth = 1.24f)
         {
             Unregister(key);
             if (root == null)
@@ -202,10 +215,11 @@ namespace GameLogic.View.Presentation.Vehicle
                 return;
             }
 
+            Transform modelRoot = ResolveModelTransform(root);
             var driver = new HoverBurrowLocomotionDriver();
-            driver.Bind(root, bodyNode, enableHoverMotion, phaseOffsetRad, bobAmplitude, bobHz, idleSpinDegPerSec, spinDegPerMeter);
+            driver.Bind(modelRoot, bodyNode ?? modelRoot, enableHoverMotion, phaseOffsetRad, bobAmplitude, bobHz, idleSpinDegPerSec, spinDegPerMeter);
             var deform = new ChassisDeformationRig();
-            deform.Bind(ResolveModelTransform(root), ChassisDeformKind.Hover, createWheeledAxleLinks: true);
+            deform.Bind(modelRoot, ChassisDeformKind.Hover, createWheeledAxleLinks: true, halfLength: halfLength, halfWidth: halfWidth);
             AddEntry(CreateEntry(key, root, LocomotionKind.HoverBurrow, hoverBurrow: driver, deform: deform));
         }
 
@@ -263,8 +277,9 @@ namespace GameLogic.View.Presentation.Vehicle
 
             VehicleEntry entry = _entries[idx];
             entry.HoverBurrow?.Reset();
+            Transform modelRoot = ResolveModelTransform(root);
             var driver = new HoverBurrowLocomotionDriver();
-            driver.Bind(root, bodyNode, enableHoverMotion, phaseOffsetRad, bobAmplitude, bobHz, idleSpinDegPerSec, spinDegPerMeter);
+            driver.Bind(modelRoot, bodyNode ?? modelRoot, enableHoverMotion, phaseOffsetRad, bobAmplitude, bobHz, idleSpinDegPerSec, spinDegPerMeter);
             entry.HoverBurrow = driver;
         }
 
@@ -450,11 +465,25 @@ namespace GameLogic.View.Presentation.Vehicle
             return true;
         }
 
+        public bool TryGetDeformationRig(int key, out ChassisDeformationRig rig)
+        {
+            if (_indexOfKey.TryGetValue(key, out int idx) && _entries[idx].DeformRig != null)
+            {
+                rig = _entries[idx].DeformRig;
+                return true;
+            }
+
+            rig = null;
+            return false;
+        }
+
         public void UpdateAll(float dt)
         {
             VehicleGroundModule ground = VehicleGroundModule.Owner;
-            bool hasNonFlatGround = ground != null && !ground.ActiveSampler.IsFlat;
-            MicroReliefSurfaceSampler sampler = hasNonFlatGround ? ground.ActiveSampler : default;
+            Func<float, float, float> extGroundSampler = VehicleGroundModule.GlobalExternalHeightSampler;
+            bool hasExternalGround = extGroundSampler != null;
+            bool hasNonFlatGround = !hasExternalGround && ground != null && !ground.ActiveSampler.IsFlat;
+            MicroReliefSurfaceSampler sampler = hasNonFlatGround ? ground.ActiveSampler : MicroReliefSurfaceSampler.Flat;
             bool anyLeggedIk = false;
 
             for (int i = 0; i < _entries.Count; i++)
@@ -505,9 +534,16 @@ namespace GameLogic.View.Presentation.Vehicle
                 entry.HoverBurrow?.Update(dt, in signals, visible);
                 entry.Quadruped?.Update(dt, in signals, visible);
 
-                if (visible && hasNonFlatGround && entry.DeformRig != null)
+                if (visible && entry.DeformRig != null)
                 {
-                    entry.DeformRig.Update(dt, in sampler);
+                    if (hasExternalGround)
+                    {
+                        entry.DeformRig.Update(dt, extGroundSampler);
+                    }
+                    else if (hasNonFlatGround || entry.DeformRig.HasResidual)
+                    {
+                        entry.DeformRig.Update(dt, in sampler);
+                    }
                 }
             }
 

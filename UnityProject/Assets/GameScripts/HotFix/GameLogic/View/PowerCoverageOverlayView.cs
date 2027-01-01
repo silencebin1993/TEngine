@@ -6,6 +6,7 @@ using GameLogic.Campaign.Regions;
 using GameLogic.Campaign.WorldSim;
 using GameLogic.UI.Common;
 using GameLogic.UI.Kit;
+using GameLogic.View.Presentation.Art;
 using UnityEngine;
 
 namespace GameLogic.View
@@ -38,8 +39,10 @@ namespace GameLogic.View
         private static GameObject _root;
         private static int _drawnTopology = -1;
         private static PowerKernel _drawnKernel;
+        private static bool _drawnGenV6;
         private static bool _shown;
         private static int _previewKey = int.MinValue;
+        private static bool _previewGenV6;
 
         /// <summary>玩家打开了叠加层（电网面板按钮）。本局会话内有效，回主菜单复位。</summary>
         public static bool Enabled { get; private set; }
@@ -97,11 +100,13 @@ namespace GameLogic.View
                 }
                 return;
             }
-            if (!_shown || k.TopologyVersion != _drawnTopology || !ReferenceEquals(k, _drawnKernel))
+            bool genV6 = PlanetGroundSampler.IsActiveForObserved();
+            if (!_shown || k.TopologyVersion != _drawnTopology || !ReferenceEquals(k, _drawnKernel) || genV6 != _drawnGenV6)
             {
                 Redraw(k);
                 _drawnTopology = k.TopologyVersion;
                 _drawnKernel = k;
+                _drawnGenV6 = genV6;
                 _shown = true;
             }
             TickPreview();
@@ -125,14 +130,8 @@ namespace GameLogic.View
                     LineRenderer ring = Line(Rings, rings++, "PowerRing");
                     ring.sharedMaterial = ViewMaterials.Get("Sprites/Default", color);
                     ring.widthMultiplier = 0.45f;
-                    ring.loop = true;
-                    for (int n = 0; n < Segments; n++)
-                    {
-                        float a = n * Mathf.PI * 2f / Segments;
-                        Points[n] = BinGames.Sim.ViewOrigin.ToView(new Vector3(c.x + Mathf.Cos(a) * e.NodeRadius, Height, c.y + Mathf.Sin(a) * e.NodeRadius));
-                    }
-                    ring.positionCount = Segments;
-                    ring.SetPositions(Points);
+                    ring.alignment = LineAlignment.View;
+                    TerrainLineConform.SetCircle(ring, c, e.NodeRadius, Segments, Height);
                     ring.enabled = true;
                     int parent = k.LinkOf(i);
                     if (parent >= 0)
@@ -141,17 +140,16 @@ namespace GameLogic.View
                         LineRenderer link = Line(Links, links++, "PowerLink");
                         link.sharedMaterial = ViewMaterials.Get("Sprites/Default", color);
                         link.widthMultiplier = 0.25f;
-                        link.loop = false;
-                        link.positionCount = 2;
-                        link.SetPosition(0, BinGames.Sim.ViewOrigin.ToView(new Vector3(c.x, Height + 0.02f, c.y)));
-                        link.SetPosition(1, BinGames.Sim.ViewOrigin.ToView(new Vector3(pc.x, Height + 0.02f, pc.y)));
+                        link.alignment = LineAlignment.View;
+                        TerrainLineConform.SetSegment(link, c, pc, Height + 0.04f);
                         link.enabled = true;
                     }
                 }
                 else if (s < 0 && e.NodeRadius <= 0f && (e.DemandOn || e.SupplyOn) && HomeValleyPowerGrid.RecordAt(i) != null)
                 {
                     WorldBadge badge = BadgeAt(badges++);
-                    badge.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(c.x, 4.2f, c.y));
+                    float bgy = PlanetGroundSampler.SampleY(c.x, c.y);
+                    badge.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(c.x, bgy + 4.2f, c.y));
                     badge.SetIcon(ContentIcons.StateUnpowered);
                     badge.SetVisible(true);
                 }
@@ -195,12 +193,14 @@ namespace GameLogic.View
                 PreviewRadius = 0f;
                 return;
             }
+            bool genV6 = PlanetGroundSampler.IsActiveForObserved();
             int key = mode.HoverCell.X * 73856093 ^ mode.HoverCell.Y * 19349663 ^ mode.SelectedTypeId.GetHashCode();
-            if (key == _previewKey && _preview != null && _preview.enabled)
+            if (key == _previewKey && genV6 == _previewGenV6 && _preview != null && _preview.enabled)
             {
                 return;
             }
             _previewKey = key;
+            _previewGenV6 = genV6;
             EnsureRoot();
             if (_preview == null)
             {
@@ -208,16 +208,8 @@ namespace GameLogic.View
             }
             _preview.sharedMaterial = ViewMaterials.Get("Sprites/Default", new Color(1f, 1f, 1f, 0.9f));
             _preview.widthMultiplier = 0.7f;
-            _preview.loop = true;
-            float cx = mode.HoverCell.X;
-            float cy = mode.HoverCell.Y;
-            for (int n = 0; n < Segments; n++)
-            {
-                float a = n * Mathf.PI * 2f / Segments;
-                Points[n] = BinGames.Sim.ViewOrigin.ToView(new Vector3(cx + Mathf.Cos(a) * radius, Height + 0.04f, cy + Mathf.Sin(a) * radius));
-            }
-            _preview.positionCount = Segments;
-            _preview.SetPositions(Points);
+            _preview.alignment = LineAlignment.View;
+            TerrainLineConform.SetCircle(_preview, new Vector2(mode.HoverCell.X, mode.HoverCell.Y), radius, Segments, Height + 0.06f);
             _preview.enabled = true;
             PreviewRadius = radius;
         }

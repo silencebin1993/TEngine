@@ -55,6 +55,10 @@ namespace GameLogic.Campaign.Nav
         private static readonly List<long> Dirty = new List<long>(64);
         private static readonly List<long> PeekScratch = new List<long>(64);
         private static readonly HashSet<long> PushedGenV6Chunks = new HashSet<long>();
+        private static readonly List<int4> NavEndpointScratch = new List<int4>(64);
+        private static readonly List<long> StaticCircleTouched = new List<long>(16);
+        private static bool _hasStaticCircleSig;
+        private static long _lastStaticCircleSig;
         private static int[] _emptyOccupancy = new int[1024];
         private static bool _restoreFailed;
         private static readonly System.Diagnostics.Stopwatch Watch = new System.Diagnostics.Stopwatch();
@@ -259,6 +263,10 @@ namespace GameLogic.Campaign.Nav
             BoundState = null;
             Dirty.Clear();
             PushedGenV6Chunks.Clear();
+            NavEndpointScratch.Clear();
+            StaticCircleTouched.Clear();
+            _hasStaticCircleSig = false;
+            _lastStaticCircleSig = 0L;
         }
 
         /// <summary>家园战斗内核打开时绑定镜像（碰撞、路线检查都读它）。</summary>
@@ -288,7 +296,12 @@ namespace GameLogic.Campaign.Nav
             // FG6-DEF-02（FGR-DEF-010 / 011）：屏障 / 闸门按状态改挡路位——建成的闸门只挡敌方类别（己方机器通过，写死的规则）；
             // 还是虚影 / 已被摧毁的屏障与闸门不挡路（敌人打穿墙就能过去）。O(防御建筑数)，只在推进区块时。
             Defense.DefenseService.ApplyNavBlockBits(BoundState, _map, _occBlock, oc);
-            Kernel.PushChunk(cx, cy, c.Terrain, c.Occupancy, _occBlock, oc, asChange);
+            byte[] staticPropMask = null;
+            if (_map.TerrainSource is Terrain.TerrainV6GridSource v6Source)
+            {
+                v6Source.TryGetChunkObstacles(cx, cy, out staticPropMask, out _);
+            }
+            Kernel.PushChunk(cx, cy, c.Terrain, c.Occupancy, _occBlock, oc, asChange, staticPropMask);
             PushedChunks++;
         }
 
@@ -335,6 +348,68 @@ namespace GameLogic.Campaign.Nav
 
         private static readonly List<long> DynTouched = new List<long>(8);
 
+        /// <summary>
+        /// 将家园静态外部障碍圆（残骸1/2、训练靶、地表据点/侦察巢、遗迹/缓存/终端、阵营大门/高炉/地堡/防空阵地、室内入口门柱、冷却塔、噪声发射器）
+        /// 同步进 NavKernel 独立的静态圆层（与动态 EMG 阻路斑块互不覆盖）。按内容签名脏刷新，稳态 O(N) 轻量哈希。
+        /// 进场/读档恢复初始化时请传 <paramref name="asChange"/> = false，避免误触发 Kernel.Changed 失效刚恢复的路线。
+        /// </summary>
+        public static void SyncWorldStaticCircles(IReadOnlyList<float3> circles, bool asChange = true)
+        {
+            if (!IsBound || _map == null)
+            {
+                return;
+            }
+            long sig = ComputeCirclesSignature(circles);
+            if (_hasStaticCircleSig && sig == _lastStaticCircleSig)
+            {
+                return;
+            }
+            _hasStaticCircleSig = true;
+            _lastStaticCircleSig = sig;
+            Kernel.SetStaticCircleBlocks(circles, StaticCircleTouched);
+            for (int i = 0; i < StaticCircleTouched.Count; i++)
+            {
+                BinGames.Sim.Nav.NavGridOps.Unkey(StaticCircleTouched[i], out int cx, out int cy);
+                long key = HomeGridMap.Key(cx, cy);
+                if (_map.TryGetLoaded(cx, cy) != null)
+                {
+                    Push(key, asChange: asChange);
+                }
+                else if (_map.TerrainSource is Terrain.TerrainV6GridSource v6Source && v6Source.ChunkExists(cx, cy, _map.ChunkSize))
+                {
+                    int cs = Math.Max(1, _map.ChunkSize);
+                    int cellsPerChunk = cs * cs;
+                    if (_emptyOccupancy.Length < cellsPerChunk)
+                    {
+                        _emptyOccupancy = new int[cellsPerChunk];
+                    }
+                    Terrain.TerrainV6GridSource.ChunkData cd = v6Source.GetOrGenerateChunk(cx, cy);
+                    v6Source.TryGetChunkObstacles(cx, cy, out byte[] staticPropMask, out _);
+                    Kernel.PushChunk(cx, cy, cd.Terrain, _emptyOccupancy, null, 0, asChange: asChange, staticPropMask);
+                    PushedGenV6Chunks.Add(key);
+                    PushedChunks++;
+                }
+            }
+            StaticCircleTouched.Clear();
+        }
+
+        private static long ComputeCirclesSignature(IReadOnlyList<float3> circles)
+        {
+            int count = circles != null ? circles.Count : 0;
+            ulong h = 14695981039346656037UL;
+            h = unchecked((h ^ (ulong)count) * 1099511628211UL);
+            for (int i = 0; i < count; i++)
+            {
+                float3 c = circles[i];
+                if (c.z <= 0.01f) continue;
+                int ix = (int)Math.Round(c.x * 10f);
+                int iz = (int)Math.Round(c.y * 10f);
+                int ir = (int)Math.Round(c.z * 20f);
+                h = unchecked((h ^ (ulong)(ix * 73856093L ^ iz * 19349663L ^ ir * 83492791L)) * 1099511628211UL);
+            }
+            return unchecked((long)h);
+        }
+
         /// <summary>EMG2-PERSIST-01（ADR ⑯）：把一整套阻路圆写进镜像（只推有变化的区块，按“变化”走：路线失效、重新寻路都走现有流水线）。只在阻路斑块生成 / 消失时。</summary>
         public static void SyncDynamicBlocks(IReadOnlyList<float3> circles)
         {
@@ -348,6 +423,55 @@ namespace GameLogic.Campaign.Nav
                 BinGames.Sim.Nav.NavGridOps.Unkey(key, out int cx, out int cy);
                 Push(HomeGridMap.Key(cx, cy), asChange: true);
             }
+        }
+
+        /// <summary>
+        /// 异步注入 PlanetArtPack 废墟印章精确圆模板后，重推全部已缓存推送的 GenV6 区块（同步更新 NavGrid 掩码）。
+        /// 仅在模板首次绑定/切换时调用一次。
+        /// </summary>
+        public static void RefreshGenV6Obstacles()
+        {
+            if (!IsBound || _map == null || !(_map.TerrainSource is Terrain.TerrainV6GridSource v6Source))
+            {
+                return;
+            }
+            if (PushedGenV6Chunks.Count == 0)
+            {
+                return;
+            }
+            Dirty.Clear();
+            foreach (long key in PushedGenV6Chunks)
+            {
+                Dirty.Add(key);
+            }
+            Dirty.Sort();
+            int cs = Math.Max(1, _map.ChunkSize);
+            int cellsPerChunk = cs * cs;
+            if (_emptyOccupancy.Length < cellsPerChunk)
+            {
+                _emptyOccupancy = new int[cellsPerChunk];
+            }
+            for (int i = 0; i < Dirty.Count; i++)
+            {
+                long key = Dirty[i];
+                if (_map.TryGetLoaded(GetChunkX(key), GetChunkY(key)) != null)
+                {
+                    Push(key, asChange: true);
+                }
+                else
+                {
+                    int cx = GetChunkX(key);
+                    int cy = GetChunkY(key);
+                    Terrain.TerrainV6GridSource.ChunkData cd = v6Source.GetOrGenerateChunk(cx, cy);
+                    v6Source.TryGetChunkObstacles(cx, cy, out byte[] propMask, out _);
+                    Kernel.PushChunk(cx, cy, cd.Terrain, _emptyOccupancy, null, 0, asChange: true, propMask);
+                    PushedChunks++;
+                }
+            }
+            Dirty.Clear();
+
+            static int GetChunkX(long k) { HomeGridMap.Unkey(k, out int cx, out _); return cx; }
+            static int GetChunkY(long k) { HomeGridMap.Unkey(k, out _, out int cy); return cy; }
         }
 
         // ─────────────────────────────── 每步 ───────────────────────────────
@@ -409,6 +533,17 @@ namespace GameLogic.Campaign.Nav
             }
             if (home != null)
             {
+                if (_map.TerrainSource is Terrain.TerrainV6GridSource)
+                {
+                    int reqCount = home.PeekNavRequestEndpoints(NavEndpointScratch);
+                    int budget = 64;
+                    for (int q = 0; q < reqCount && budget > 0; q++)
+                    {
+                        int4 ep = NavEndpointScratch[q];
+                        budget -= EnsureGenV6CorridorPushed(new GridCell(ep.x, ep.y), new GridCell(ep.z, ep.w), corridorHalfWidth: 2, maxPushPerCall: budget);
+                    }
+                    NavEndpointScratch.Clear();
+                }
                 home.CollectNavRequests(Kernel, OwnerHomeCombat, tick);
             }
             Kernel.TrySchedule(tick);
@@ -586,11 +721,11 @@ namespace GameLogic.Campaign.Nav
         /// 为 GenV6 补推起终点沿线走廊区块到寻路镜像：
         /// 绕过 _map.ChunkAt，避免污染 HomeGridMap.LoadedChunks 或膨胀存档，同时防止远距遗迹/突袭因镜像缺块返回 Failed(3)。
         /// </summary>
-        private static void EnsureGenV6CorridorPushed(GridCell start, GridCell goal, int corridorHalfWidth, int maxPushPerCall)
+        private static int EnsureGenV6CorridorPushed(GridCell start, GridCell goal, int corridorHalfWidth, int maxPushPerCall)
         {
-            if (!IsBound || _map == null || !(_map.TerrainSource is Terrain.TerrainV6GridSource v6Source))
+            if (maxPushPerCall <= 0 || !IsBound || _map == null || !(_map.TerrainSource is Terrain.TerrainV6GridSource v6Source))
             {
-                return;
+                return 0;
             }
             int cs = Math.Max(1, _map.ChunkSize);
             int cellsPerChunk = cs * cs;
@@ -638,7 +773,8 @@ namespace GameLogic.Campaign.Nav
                         else
                         {
                             Terrain.TerrainV6GridSource.ChunkData cd = v6Source.GetOrGenerateChunk(cx, cy);
-                            Kernel.PushChunk(cx, cy, cd.Terrain, _emptyOccupancy, null, 0, asChange: false);
+                            v6Source.TryGetChunkObstacles(cx, cy, out byte[] staticPropMask, out _);
+                            Kernel.PushChunk(cx, cy, cd.Terrain, _emptyOccupancy, null, 0, asChange: false, staticPropMask);
                             PushedChunks++;
                         }
                         pushedNow++;
@@ -649,6 +785,7 @@ namespace GameLogic.Campaign.Nav
                 if (e2 >= dy) { err += dy; x0 += sx; }
                 if (e2 <= dx) { err += dx; y0 += sy; }
             }
+            return pushedNow;
         }
 
         /// <summary>后台通道正被占着（剧情遗产可达校验借用时不算：它会让出来，见 <see cref="StartBackground"/>）。</summary>

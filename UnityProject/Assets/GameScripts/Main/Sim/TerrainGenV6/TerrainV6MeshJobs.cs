@@ -1788,6 +1788,7 @@ namespace BinGames.Sim.TerrainGenV6
         [ReadOnly] public NativeArray<byte> TerrainCode36;
         [ReadOnly] public NativeArray<byte> Hazard32;
         [ReadOnly] public NativeArray<ChunkSemanticCell> Semantic36;
+        public byte SkipVisualOnly; // 1 = 跳过纯视觉草海/贴花/河岸草皮发射（供 TerrainV6StaticObstacleBaker 烘焙提速）
         public NativeList<TerrainPropInstance> OutDecals;
         public NativeList<TerrainPropInstance> OutScatter;
         public NativeList<TerrainPropInstance> OutGrass;
@@ -1859,7 +1860,7 @@ namespace BinGames.Sim.TerrainGenV6
                             prairieMotherCenters.Add(new float3(m.PosXZ.x, m.PosXZ.y, m.WorldWidth * 0.50f));
 
                             // (1) 母岩聚簇中心脚下同步投放 1 张收紧尺寸的接地泥土/AO 压暗贴花（图集下标 5，收紧至 1.25~1.40x 母岩宽即 3.0~5.4m）
-                            if (m.PosXZ.x >= baseWx && m.PosXZ.x < maxWx && m.PosXZ.y >= baseWz && m.PosXZ.y < maxWz && OutDecals.Length < cap)
+                            if (SkipVisualOnly == 0 && m.PosXZ.x >= baseWx && m.PosXZ.x < maxWx && m.PosXZ.y >= baseWz && m.PosXZ.y < maxWz && OutDecals.Length < cap)
                             {
                                 int mlx = math.clamp((int)math.floor(m.PosXZ.x - baseWx), 0, CS - 1);
                                 int mly = math.clamp((int)math.floor(m.PosXZ.y - baseWz), 0, CS - 1);
@@ -2092,7 +2093,7 @@ namespace BinGames.Sim.TerrainGenV6
                     float cellZ = OriginOffset.z + wz;
                     byte wear = (byte)((h >> 16) & 0xFFu);
 
-                    if (OutDecals.Length < cap)
+                    if (SkipVisualOnly == 0 && OutDecals.Length < cap)
                     {
                         EmitCellDecal(hx, hy, Halo, code, biomeId, flags, cellX, y, cellZ, normalWS, slopeGrade, roadMask, roadTan, erosion, craterBowl01, h, wear);
                     }
@@ -2102,7 +2103,7 @@ namespace BinGames.Sim.TerrainGenV6
                         EmitCellScatter(hx, hy, Halo, code, biomeId, flags, Hazard32[idx32], cellX, y, cellZ, wx, wz, rawH, normalWS.y, slopeGrade, roadMask, roadTan, waterDepth, isOcean, forestMask, distCoreSq, h, wear);
                     }
 
-                    if (OutGrass.Length < grassCap && code != TerrainCodeV6.AcidMarsh)
+                    if (SkipVisualOnly == 0 && OutGrass.Length < grassCap && code != TerrainCodeV6.AcidMarsh)
                     {
                         EmitCellGrass(code, biomeId, flags, cellX, y, cellZ, wx, wz, rawH, normalWS, slopeGrade, roadMask, waterDepth, isOcean, forestMask, distCoreSq, iSeed, h, wear, in prairieMotherCenters);
                     }

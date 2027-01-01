@@ -42,6 +42,11 @@ namespace BinGames.Presentation
             public Vector3 BaseA;
             public Vector3 BaseB;
             public Vector3 BaseC;
+            public float GroundHalfLength;
+            public float GroundHalfWidth;
+            public float GroundJounceMax;
+            public float GroundDroopMax;
+            public float GroundBellyClearance;
             public long SeenSteps;
         }
 
@@ -138,6 +143,29 @@ namespace BinGames.Presentation
 
         public static Transform NodeOf(int key, int slot) =>
             IndexOfKey.TryGetValue(key, out int i) ? (slot == 0 ? Entries[i].A : (slot == 1 ? Entries[i].B : Entries[i].C)) : null;
+
+        /// <summary>
+        /// 配置已登记底盘的真实接地半长/半宽与 9 点柔顺悬挂行程（供 VehicleGroundModule 读取，未调用时全 0 兼容旧白模与 5 点刚体逻辑）。
+        /// </summary>
+        public static void SetGroundCompliance(
+            int key,
+            float halfLength,
+            float halfWidth,
+            float jounceMax,
+            float droopMax,
+            float bellyClearance = 0.08f)
+        {
+            if (!IndexOfKey.TryGetValue(key, out int i))
+            {
+                return;
+            }
+            ref Entry e = ref Entries[i];
+            e.GroundHalfLength = math.max(0f, halfLength);
+            e.GroundHalfWidth = math.max(0f, halfWidth);
+            e.GroundJounceMax = math.max(0f, jounceMax);
+            e.GroundDroopMax = math.max(0f, droopMax);
+            e.GroundBellyClearance = math.max(0f, bellyClearance);
+        }
 
         /// <summary>读一台机器本帧的驱动信号（没登记 / 功能关时为 0）。</summary>
         public static bool TryGetSignals(int key, out VehicleRigSignals s)

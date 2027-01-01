@@ -4,6 +4,19 @@ using UnityEngine;
 namespace BinGames.TerrainVisual.GenV6
 {
     /// <summary>
+    /// 水体模拟与草地踏平的外部挂起原因位掩码（避免缩放中枢、战略图、轨道视角互相覆盖）。
+    /// </summary>
+    [System.Flags]
+    public enum TerrainSuspendReason
+    {
+        None = 0,
+        LegacyExternal = 1 << 0,
+        ZoomLod = 1 << 1,
+        StrategicMap = 1 << 2,
+        OrbitSpace = 1 << 3,
+    }
+
+    /// <summary>
     /// 90Hz 512x512 GPU 浅水波与流固耦合 + 正向光路追踪三层焦散全局驱动器。
     /// 主路径：Compute Shader (PlanetWaterPhysicsSim.compute) 3-Kernel：
     ///   - EvolveShallowWater   (90Hz 稳定拉普拉斯波方程 + CFL + 动量回溯平流 + 障碍反弹 + 拍湿记忆)
@@ -86,7 +99,26 @@ namespace BinGames.TerrainVisual.GenV6
         private static int _pendingCount;
 
         public static bool GlobalEnabled = true;
-        public static bool ExternalSuspended { get; set; }
+        private static TerrainSuspendReason _externalSuspendMask;
+        public static TerrainSuspendReason ExternalSuspendedMask => _externalSuspendMask;
+
+        /// <summary>按原因独立设置/清除外部挂起位（多源合成，互不踩踏）。</summary>
+        public static void SetExternalSuspended(TerrainSuspendReason reason, bool suspended)
+        {
+            if (suspended) _externalSuspendMask |= reason;
+            else _externalSuspendMask &= ~reason;
+        }
+
+        public static void ClearAllExternalSuspends()
+        {
+            _externalSuspendMask = TerrainSuspendReason.None;
+        }
+
+        public static bool ExternalSuspended
+        {
+            get => _externalSuspendMask != TerrainSuspendReason.None;
+            set => SetExternalSuspended(TerrainSuspendReason.LegacyExternal, value);
+        }
         public static float WaterLevelY { get; set; } = -0.45f;
         public static float CapillaryStrength { get; set; } = 0.90f;
         public static ComputeShader OverrideComputeShader { get; set; }
@@ -937,7 +969,9 @@ namespace BinGames.TerrainVisual.GenV6
                 float t = (WaterLevelY - camPos.y) / fwd.y;
                 if (t > 0f)
                 {
-                    t = Mathf.Min(t, 36f);
+                    // 随相机离水面高度自适应最大射线距离，避免高空俯视时被固定 36m 截断在半空
+                    float maxDist = Mathf.Clamp(Mathf.Abs(camPos.y - WaterLevelY) * 3.0f, 36f, 220f);
+                    t = Mathf.Min(t, maxDist);
                     focus = camPos + fwd * t;
                 }
             }

@@ -117,13 +117,10 @@ namespace GameLogic.View
                 {
                     LineRenderer lr = Line(Zones, used++, "RebuildZone", true);
                     lr.widthMultiplier = z.Enabled ? 0.3f : 0.1f;
+                    lr.alignment = LineAlignment.View;
                     lr.sharedMaterial = ViewMaterials.Get("Sprites/Default", z.Enabled ? new Color(0.35f, 0.9f, 0.45f, 0.85f) : new Color(0.6f, 0.6f, 0.62f, 0.6f));
-                    lr.positionCount = 4;
                     float x0 = z.X0 - 0.5f, x1 = z.X1 + 0.5f, y0 = z.Y0 - 0.5f, y1 = z.Y1 + 0.5f;
-                    lr.SetPosition(0, BinGames.Sim.ViewOrigin.ToView(new Vector3(x0, PlanetGroundSampler.SampleY(x0, y0, true) + Height, y0)));
-                    lr.SetPosition(1, BinGames.Sim.ViewOrigin.ToView(new Vector3(x1, PlanetGroundSampler.SampleY(x1, y0, true) + Height, y0)));
-                    lr.SetPosition(2, BinGames.Sim.ViewOrigin.ToView(new Vector3(x1, PlanetGroundSampler.SampleY(x1, y1, true) + Height, y1)));
-                    lr.SetPosition(3, BinGames.Sim.ViewOrigin.ToView(new Vector3(x0, PlanetGroundSampler.SampleY(x0, y1, true) + Height, y1)));
+                    TerrainLineConform.SetRectBox(lr, x0, y0, x1, y1, Height);
                     lr.enabled = true;
                     on += z.Enabled ? 1 : 0;
                 }
@@ -175,17 +172,8 @@ namespace GameLogic.View
             if (key != _rangeKey)
             {
                 _rangeKey = key;
-                int n = DefenseCatalog.ShieldRingSegments;
-                float radius = RepairDroneCatalog.Range;
-                _range.positionCount = n;
-                for (int i = 0; i < n; i++)
-                {
-                    float a = i * Mathf.PI * 2f / n;
-                    float vx = center.x + Mathf.Cos(a) * radius;
-                    float vz = center.y + Mathf.Sin(a) * radius;
-                    float vy = PlanetGroundSampler.SampleY(vx, vz, true) + Height;
-                    _range.SetPosition(i, BinGames.Sim.ViewOrigin.ToView(new Vector3(vx, vy, vz)));
-                }
+                _range.alignment = LineAlignment.View;
+                TerrainLineConform.SetCircle(_range, center, RepairDroneCatalog.Range, DefenseCatalog.ShieldRingSegments, Height);
             }
             _range.enabled = true;
         }

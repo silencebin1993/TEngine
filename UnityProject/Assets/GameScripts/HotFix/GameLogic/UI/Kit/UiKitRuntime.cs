@@ -82,8 +82,12 @@ namespace GameLogic.UI.Kit
             Create<OverlayHudUIToolkit>("[OverlayHudHost]"); // FG3-LOG-08：叠加层停靠条 / 选择器（FGU-12）/ 世界标签（HUD 4）。
             Create<DiagnosisPanelUIToolkit>("[DiagnosisPanelHost]"); // FG3-LOG-08：“为什么不工作”（30043，非模态停靠左侧）。
             Create<ProductionPanelUIToolkit>("[ProductionPanelHost]"); // FG4-ECO-02：生产建筑通用面板（状态与原因、配方、进度、缓存，30042，通知之上、诊断面板之下）。
+            Create<SceneLoadingScreenUIToolkit>("[SceneLoadingScreenHost]"); // 正式开局与切区异步加载进度屏（30250，常驻预热，盖住全部游戏与演出层）。
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             Create<UiKitGalleryUIToolkit>("[UiKitGalleryHost]");
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || BINGAMES_GM_ENABLED
+            Create<GM.GmConsoleUIToolkit>("[GmConsoleHost]");
 #endif
         }
 
@@ -147,8 +151,15 @@ namespace GameLogic.UI.Kit
             GameLogic.Campaign.Feedback.CameraNudge.Reset();
             SignalCore.SignalCoreHudUIToolkit.Close();
             UiKitGalleryUIToolkit.Close();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || BINGAMES_GM_ENABLED
+            GM.GmConsoleUIToolkit.Close();
+#endif
             NotificationHudUIToolkit.CloseCenter();
             PauseMenuUIToolkit.CloseForExit();
+            if (!Stage.WorldLoadingPipeline.IsLoading)
+            {
+                SceneLoadingScreenUIToolkit.HideImmediate();
+            }
             UiEscapeStack.Clear();
         }
 

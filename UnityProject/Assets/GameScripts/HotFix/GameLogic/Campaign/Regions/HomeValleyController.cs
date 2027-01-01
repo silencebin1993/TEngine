@@ -334,6 +334,7 @@ namespace GameLogic.Campaign.Regions
             _combat?.FrameRender(_camera, GameClock.StepAlpha);
             if (PlanetGroundSampler.IsActiveForObserved())
             {
+                bool realSphere = PlanetGroundSampler.IsRealSphereActive;
                 for (int i = 0; i < _machineMarkers.Count; i++)
                 {
                     HomeValleyMachineMarker m = _machineMarkers[i];
@@ -343,8 +344,23 @@ namespace GameLogic.Campaign.Regions
                     }
                     Vector3 vp = m.View.transform.position;
                     Vector3 wp = BinGames.Sim.ViewOrigin.ToWorld(vp);
-                    vp.y = PlanetGroundSampler.SampleY(wp.x, wp.z) + 1.0f;
-                    m.View.transform.position = vp;
+                    if (realSphere && PlanetGroundSampler.TryProjectToPlanetSurface(wp.x, 1.0f, wp.z, out Vector3 sphereVp, out Quaternion sphereUp))
+                    {
+                        m.View.transform.SetPositionAndRotation(sphereVp, sphereUp);
+                    }
+                    else
+                    {
+                        if (PlanetGroundSampler.SampleHeightAndNormal(wp.x, wp.z, out float gy, out _))
+                        {
+                            vp.y = gy + 1.0f;
+                            m.View.transform.position = vp;
+                        }
+                        // 契约 F：玩家机器父根严禁写倾斜旋转，全部偏航与坡面俯仰/侧倾由子节点 ArtAnchor 走 VehicleRigSystem→VehicleGroundModule 单一权威驱动
+                        if (m.View.transform.rotation != Quaternion.identity)
+                        {
+                            m.View.transform.rotation = Quaternion.identity;
+                        }
+                    }
                 }
                 GameLogic.View.TurretViews.ApplyPlanetGroundHeights();
             }
@@ -367,6 +383,12 @@ namespace GameLogic.Campaign.Regions
                 return; // 核心被毁：家园冻结，只剩失败页（ER3-SOFTLOCK-01）。
             }
             SyncSimEntities(state);
+            SyncStaticBlockers(state, asChange: true);
+            // FGR-BASE-021：纯模拟层驱动 GenV6 确定性障碍圆同步（仅对真实 TerrainV6GridSource 生效，观察/无头 100% 一致）
+            if (_combat != null && Grid.HomeGridService.BoundMap(state)?.TerrainSource is Terrain.TerrainV6GridSource v6SimSource)
+            {
+                Terrain.TerrainV6ObstacleBridge.SyncActiveUnitObstacles(_combat, v6SimSource);
+            }
             HomeValleyCombatTargets.SyncDummy(_combat, state); // 训练靶血量镜像（O(1)）。
             SquadCommands.TickSim(dt);
             // FG0-ARCH-03：机器的工作赶路、编队命令、直控移动、训练靶自动交战（射程与间隔）、家园突袭的突袭者与炮塔、弹体——
@@ -699,12 +721,10 @@ namespace GameLogic.Campaign.Regions
             }
 
             Ray ray = BinGames.Sim.ViewOrigin.WorldRay(_camera, screenPointer);
-            var groundPlane = new Plane(Vector3.up, Vector3.zero);
-            if (!groundPlane.Raycast(ray, out float enter))
+            if (!PlanetGroundSampler.TryWorldRayToPlanetGround(ray, out Vector3 worldPoint))
             {
                 return;
             }
-            Vector3 worldPoint = ray.GetPoint(enter);
 
             Vector3 originV3 = _possessed.Position3;
             Vector2 origin = new Vector2(originV3.x, originV3.z);
@@ -1195,6 +1215,13 @@ namespace GameLogic.Campaign.Regions
             SquadCommands.PointerSuppressed = false;
             DestroyVisuals();
             _machineMarkers.Clear();
+            _cachedExploredFeatureCircles.Clear();
+            _staticExploredRev = int.MinValue;
+            _staticOutpostsRef = null;
+            _staticPlanRef = null;
+            _staticBlockersSig = int.MinValue;
+            ClearExternalWorldMarkers();
+            Terrain.TerrainV6ObstacleBridge.ResetActiveUnitSyncCache();
             _rosterSynced = int.MinValue;
             _selected = null;
             // ER4-BLP-02：区域卸载与登记表解绑成对——清空当前会话的装配登记缓存（不影响
@@ -1430,10 +1457,21 @@ namespace GameLogic.Campaign.Regions
                 _objectiveMarker.SetVisible(false);
                 return;
             }
-            float gy = PlanetGroundSampler.SampleY(where.x, where.y);
-            _objectiveMarker.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(where.x, gy + ObjectiveMarkerHeight, where.y));
+            PlaceVisualOnPlanet(_objectiveMarker.transform, where.x, ObjectiveMarkerHeight, where.y);
             _objectiveMarker.SetIcon(ContentIcons.ObjectiveMarker);
             _objectiveMarker.SetVisible(true);
+        }
+
+        private static void PlaceVisualOnPlanet(Transform t, float wx, float heightOffset, float wz)
+        {
+            if (PlanetGroundSampler.TryProjectToPlanetSurface(wx, heightOffset, wz, out Vector3 vp, out Quaternion upRot))
+            {
+                t.SetPositionAndRotation(vp, upRot);
+            }
+            else
+            {
+                t.position = vp;
+            }
         }
 
         private const float ObjectiveMarkerHeight = 4.4f;
@@ -1502,8 +1540,7 @@ namespace GameLogic.Campaign.Regions
             }
             if (_buildingBadges.TryGetValue(key, out WorldBadge badge) && badge != null)
             {
-                float bgy = PlanetGroundSampler.SampleY(building.Position.x, building.Position.y);
-                badge.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(building.Position.x, bgy + 2.9f, building.Position.y));
+                PlaceVisualOnPlanet(badge.transform, building.Position.x, 2.9f, building.Position.y);
                 badge.SetIcon(icon);
             }
             GameLogic.View.Presentation.Building.PresentationBuildingHooks.VisualChanged?.Invoke(building, go.gameObject);
@@ -1547,10 +1584,76 @@ namespace GameLogic.Campaign.Regions
             {
                 height = 0.15f;
             }
-            float gy = PlanetGroundSampler.SampleY(building.Position.x, building.Position.y);
-            t.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(building.Position.x, gy + height * 0.5f, building.Position.y));
-            t.rotation = Quaternion.Euler(0f, GridMath.NormalizeRotation(building.Rotation), 0f);
+            int rotDeg = GridMath.NormalizeRotation(building.Rotation);
+            PlanetGroundSampler.SampleFootprintRange(
+                building.Position, size.x, size.y, rotDeg,
+                out float minY, out float maxY, out float gy, out _);
+            if (PlanetGroundSampler.TryProjectToPlanetSurface(building.Position.x, height * 0.5f, building.Position.y, out Vector3 bVp, out Quaternion bUp))
+            {
+                t.position = bVp;
+                t.rotation = bUp * Quaternion.Euler(0f, rotDeg, 0f);
+            }
+            else
+            {
+                t.position = bVp;
+                t.rotation = Quaternion.Euler(0f, rotDeg, 0f);
+            }
             t.localScale = new Vector3(Mathf.Max(0.5f, size.x - 0.2f), height, Mathf.Max(0.5f, size.y - 0.2f));
+            UpdateBuildingFoundationSkirt(t, size.x, size.y, rotDeg, gy, minY, maxY, height, ghost);
+        }
+
+        private const string FoundationSkirtName = "TerrainFoundationSkirt";
+        private static Material _foundationSkirtMat;
+
+        private static void UpdateBuildingFoundationSkirt(
+            Transform buildingRoot,
+            int footprintW,
+            int footprintH,
+            int rotationDeg,
+            float centerGy,
+            float minY,
+            float maxY,
+            float bodyHeight,
+            bool isGhost)
+        {
+            Transform existing = buildingRoot.Find(FoundationSkirtName);
+            float dropDepth = centerGy - minY;
+            bool needSkirt = !isGhost && PlanetGroundSampler.IsActiveForObserved() && dropDepth > 0.06f;
+            if (!needSkirt)
+            {
+                if (existing != null) existing.gameObject.SetActive(false);
+                return;
+            }
+
+            if (existing == null)
+            {
+                GameObject skirt = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                skirt.name = FoundationSkirtName;
+                GameLogic.View.UnityObjects.Release(skirt.GetComponent<Collider>());
+                skirt.transform.SetParent(buildingRoot, false);
+                if (_foundationSkirtMat == null)
+                {
+                    Shader lit = BinGames.Presentation.PresentationMaterials.FindShader(BinGames.Presentation.PresentationMaterialUse.Lit);
+                    _foundationSkirtMat = new Material(lit != null ? lit : Shader.Find("Universal Render Pipeline/Lit"))
+                    {
+                        name = "PL_BuildingFoundationSkirt",
+                        hideFlags = HideFlags.DontSave,
+                        color = new Color(0.24f, 0.26f, 0.29f, 1f),
+                    };
+                }
+                skirt.GetComponent<Renderer>().sharedMaterial = _foundationSkirtMat;
+                existing = skirt.transform;
+            }
+
+            float extraBelow = dropDepth + 0.35f;
+            float embedTop = Mathf.Min(0.18f, (maxY - centerGy) + 0.08f);
+            float worldSkirtH = extraBelow + embedTop;
+            // 父节点是非等比缩放的 Building_ Cube（高=bodyHeight），反缩放保证裙边尺寸精确贴合占地底面且不影响 ArtAnchor
+            float invBodyH = Mathf.Max(0.01f, bodyHeight);
+            existing.localPosition = new Vector3(0f, -0.5f + (embedTop - extraBelow) * 0.5f / invBodyH, 0f);
+            existing.localRotation = Quaternion.identity;
+            existing.localScale = new Vector3(1.01f, worldSkirtH / invBodyH, 1.01f);
+            existing.gameObject.SetActive(true);
         }
 
         // ── 可视化（占位几何体）────────────────────────────────────────────
@@ -1965,12 +2068,56 @@ namespace GameLogic.Campaign.Regions
             float fraction = ghost ? _siteView.FractionOf(CampaignSession.Current, building.BuildingId) : 0f;
             PlaceBuildingTransform(hitbox.transform, building, fraction);
             ArtViewFactory.RefreshAnchorLayout(hitbox);
+            SyncBuildingBoxCollider(hitbox, building);
             GameLogic.View.Presentation.Building.BuildingArtStateHelper.ApplyBuildingState(
                 hitbox,
                 building,
                 ghost,
                 fraction,
                 HomeValleyLayout.PowerProfile.ContainsKey(building.BuildingTypeId));
+        }
+
+        private static void SyncBuildingBoxCollider(GameObject hitbox, BuildingRecord building)
+        {
+            if (hitbox == null || building == null) return;
+            BoxCollider box = hitbox.GetComponent<BoxCollider>();
+            if (box == null) return;
+            Transform anchor = hitbox.transform.Find(ArtViewFactory.AnchorName);
+            if (anchor == null) return;
+
+            Renderer[] renderers = anchor.GetComponentsInChildren<Renderer>(true);
+            float maxLocalY = 0.5f;
+            bool found = false;
+            Transform rootT = hitbox.transform;
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer r = renderers[i];
+                if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) continue;
+                string rn = r.name;
+                if (rn.IndexOf("Shadow", StringComparison.OrdinalIgnoreCase) >= 0
+                    || rn.IndexOf("Decal", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                Bounds b = r.bounds;
+                Vector3 c = b.center;
+                Vector3 e = b.extents;
+                for (int sx = -1; sx <= 1; sx += 2)
+                {
+                    for (int sy = -1; sy <= 1; sy += 2)
+                    {
+                        for (int sz = -1; sz <= 1; sz += 2)
+                        {
+                            Vector3 lp = rootT.InverseTransformPoint(new Vector3(c.x + sx * e.x, c.y + sy * e.y, c.z + sz * e.z));
+                            if (lp.y > maxLocalY) maxLocalY = lp.y;
+                            found = true;
+                        }
+                    }
+                }
+            }
+            if (!found) return;
+            // 保留 X/Z 为标准 1.0 占地尺寸，仅按真模实际高度向上扩展 BoxCollider（绝不缩放 ArtAnchor）
+            float minLocalY = -0.5f;
+            float sizeY = Mathf.Clamp(maxLocalY - minLocalY, 1.0f, 30.0f);
+            box.center = new Vector3(0f, minLocalY + sizeY * 0.5f, 0f);
+            box.size = new Vector3(1f, sizeY, 1f);
         }
 
         /// <summary>建筑状态 → 悬浮标记（外形区分：损坏✕圆 / 欠电闪电三角 / 出口堵塞横杠八边形 /
@@ -2057,8 +2204,7 @@ namespace GameLogic.Campaign.Regions
             go.name = "Wreckage_" + wreckage.Id;
             go.transform.SetParent(_root.transform, false);
             RememberNamed(go);
-            float gy = PlanetGroundSampler.SampleY(wreckage.Position.x, wreckage.Position.y);
-            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(wreckage.Position.x, gy + 0.5f, wreckage.Position.y));
+            PlaceVisualOnPlanet(go.transform, wreckage.Position.x, 0.5f, wreckage.Position.y);
             go.transform.localScale = new Vector3(2.5f, 0.5f, 2.5f);
             Renderer renderer = go.GetComponent<Renderer>();
             renderer.sharedMaterial = ViewMaterials.Standard(new Color(0.45f, 0.35f, 0.25f));
@@ -2075,8 +2221,7 @@ namespace GameLogic.Campaign.Regions
             go.name = "BuildSite_" + site.Id;
             go.transform.SetParent(_root.transform, false);
             RememberNamed(go);
-            float gy = PlanetGroundSampler.SampleY(site.Position.x, site.Position.y);
-            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(site.Position.x, gy + 0.1f, site.Position.y));
+            PlaceVisualOnPlanet(go.transform, site.Position.x, 0.1f, site.Position.y);
             Vector2Int size = GridContent.TryGetBuilding(typeId, out GameConfig.fg.BuildingGrid g) ? new Vector2Int(g.FootprintW, g.FootprintH) : new Vector2Int(3, 3);
             go.transform.localScale = new Vector3(size.x, 0.2f, size.y);
             Renderer renderer = go.GetComponent<Renderer>();
@@ -2092,8 +2237,7 @@ namespace GameLogic.Campaign.Regions
             go.name = "GroundItem_" + item.GroundItemId;
             go.transform.SetParent(_root.transform, false);
             _groundVisuals[item.GroundItemId] = go.transform;
-            float gy = PlanetGroundSampler.SampleY(item.Position.x, item.Position.y);
-            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(item.Position.x, gy + 0.35f, item.Position.y));
+            PlaceVisualOnPlanet(go.transform, item.Position.x, 0.35f, item.Position.y);
             go.transform.localScale = new Vector3(0.9f, 0.7f, 0.9f);
             Renderer renderer = go.GetComponent<Renderer>();
             renderer.sharedMaterial = ViewMaterials.Standard(new Color(0.85f, 0.75f, 0.35f));
@@ -2113,8 +2257,7 @@ namespace GameLogic.Campaign.Regions
             go.transform.SetParent(_root.transform, false);
             RememberNamed(go);
             Vector2 pos = HomeValleyLayout.LowThreatTargetPosition;
-            float gy = PlanetGroundSampler.SampleY(pos.x, pos.y);
-            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(pos.x, gy + 0.6f, pos.y));
+            PlaceVisualOnPlanet(go.transform, pos.x, 0.6f, pos.y);
             go.transform.localScale = new Vector3(1.6f, 0.6f, 1.6f);
             Renderer renderer = go.GetComponent<Renderer>();
             renderer.sharedMaterial = ViewMaterials.Standard(new Color(0.8f, 0.2f, 0.2f));
@@ -2148,9 +2291,7 @@ namespace GameLogic.Campaign.Regions
             go.name = "BeaconSlot_Reserved";
             go.transform.SetParent(_root.transform, false);
             RememberNamed(go);
-            float gy = PlanetGroundSampler.SampleY(HomeValleyLayout.BeaconSlot.Position.x, HomeValleyLayout.BeaconSlot.Position.y);
-            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(HomeValleyLayout.BeaconSlot.Position.x, gy + 0.05f,
-                HomeValleyLayout.BeaconSlot.Position.y));
+            PlaceVisualOnPlanet(go.transform, HomeValleyLayout.BeaconSlot.Position.x, 0.05f, HomeValleyLayout.BeaconSlot.Position.y);
             go.transform.localScale = new Vector3(HomeValleyLayout.BeaconSlot.ClearanceRadius * 2f, 0.1f,
                 HomeValleyLayout.BeaconSlot.ClearanceRadius * 2f);
             GameLogic.View.UnityObjects.Release(go.GetComponent<Collider>());
@@ -2191,8 +2332,7 @@ namespace GameLogic.Campaign.Regions
             GameObject go = GameObject.CreatePrimitive(PrimitiveType.Capsule);
             go.name = "Machine_" + machine.ChassisId;
             go.transform.SetParent(_root.transform, false);
-            float gy = PlanetGroundSampler.SampleY(at.x, at.y);
-            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(at.x, gy + 1f, at.y));
+            PlaceVisualOnPlanet(go.transform, at.x, 1f, at.y);
             go.transform.localScale = new Vector3(1f, 1f, 1f);
             Renderer renderer = go.GetComponent<Renderer>();
             Color baseColor = new Color(0.7f, 0.75f, 0.8f);
@@ -2219,6 +2359,13 @@ namespace GameLogic.Campaign.Regions
                 obstacles.Add((anchor.Position, anchor.ClearanceRadius));
             }
             _combat.SetObstacles(CombatDemoContent.Obstacles(obstacles));
+            _staticBlockersSig = int.MinValue;
+            // 进场/读档恢复初始化使用 asChange=false，防止误置位 Kernel.Changed 失效刚恢复的路线
+            SyncStaticBlockers(state, asChange: false);
+            if (_combat != null && Grid.HomeGridService.BoundMap(state)?.TerrainSource is Terrain.TerrainV6GridSource v6OpenSource)
+            {
+                Terrain.TerrainV6ObstacleBridge.SyncActiveUnitObstacles(_combat, v6OpenSource);
+            }
             _machineMarkers.Clear();
             _rosterSynced = int.MinValue; // 新内核：第一步做一次完整对账。
             foreach (MachineRecord m in MachineRegistry.AllRecords)
@@ -2253,6 +2400,255 @@ namespace GameLogic.Campaign.Regions
             Env.HeatRadiationService.RestoreAfterLoad(state, _combat); // FG11-FAC-01：超频的高温辐射（热量上限 -25%、散热 -20%，派生量不进快照）
             Env.CoolingTowerService.RestoreAfterLoad(state, _combat); // FG11-REG-01：热寂数据城的冷却塔遗址（运转中的补上、已摧毁的移除；塔圈内热量上限恢复）
             Env.AcidMarshService.RestoreAfterLoad(state, _combat); // FG10-FAC-01：澄净的酸沼带与领地酸沼（每秒 2% 耐久，派生量不进快照）
+        }
+
+        private readonly List<float4> _staticBlockersScratch = new List<float4>(64);
+        private readonly List<float3> _worldStaticCirclesScratch = new List<float3>(64);
+        private readonly List<WorldGen.WorldFeature> _staticFeatureScratch = new List<WorldGen.WorldFeature>(32);
+        private readonly HashSet<string> _staticFeatureSeen = new HashSet<string>(StringComparer.Ordinal);
+        private int _staticBlockersSig = int.MinValue;
+        private BuildingRecord[] _staticBlockersRecordsRef;
+        private OutpostRecord[] _staticOutpostsRef;
+        private WorldGen.WorldPlan _staticPlanRef;
+        private int _staticExploredRev = int.MinValue;
+        private readonly List<float3> _cachedExploredFeatureCircles = new List<float3>(32);
+        private static readonly List<float3> _externalWorldMarkers = new List<float3>(32);
+        private static int _externalWorldMarkersRevision;
+
+        /// <summary>清空外部地表标记静态缓存（Exit / 世界卸载 / 切存档时调用，防止跨局泄漏）。</summary>
+        public static void ClearExternalWorldMarkers()
+        {
+            _externalWorldMarkers.Clear();
+            _externalWorldMarkersRevision = 0;
+        }
+
+        /// <summary>
+        /// 供扩展调用导出额外非格网静态建筑/标记，自动同步进家园 StaticBlockers 与 NavService.SyncWorldStaticCircles。按版本号脏刷新。
+        /// </summary>
+        public static void SetExternalWorldMarkers(IReadOnlyList<float3> markers, int revision)
+        {
+            if (revision == _externalWorldMarkersRevision && markers != null && _externalWorldMarkers.Count == markers.Count)
+            {
+                return;
+            }
+            _externalWorldMarkersRevision = revision;
+            _externalWorldMarkers.Clear();
+            if (markers == null) return;
+            for (int i = 0; i < markers.Count; i++)
+            {
+                if (markers[i].z > 0.01f)
+                {
+                    _externalWorldMarkers.Add(markers[i]);
+                }
+            }
+        }
+
+        private void SyncStaticBlockers(CampaignState state, bool asChange = true)
+        {
+            if (_combat == null || state == null) return;
+            BuildingRecord[] records = state.BuildingRecords;
+            OutpostRecord[] outposts = state.Raids?.Outposts;
+            WorldGen.WorldPlan plan = WorldGen.WorldGenService.PlanFor(state);
+            Grid.HomeGridMap map = Grid.HomeGridService.BoundMap(state);
+            int exploredRev = map != null ? map.ExploredRevision : -1;
+            RegionRecord region = state.RegionRecords?.FirstOrDefault(r => r.RegionId == HomeValleyLayout.RegionId);
+            int destroyedNodes = region?.DestroyedNodeIds != null ? region.DestroyedNodeIds.Length : 0;
+
+            int aliveOutposts = 0;
+            if (outposts != null)
+            {
+                for (int i = 0; i < outposts.Length; i++)
+                {
+                    if (outposts[i] != null && !outposts[i].Destroyed) aliveOutposts++;
+                }
+            }
+
+            int sig = destroyedNodes * 397;
+            sig = unchecked(sig * 31 + Env.CoolingTowerService.Revision);
+            sig = unchecked(sig * 31 + Env.EmNoiseService.Revision);
+            sig = unchecked(sig * 31 + aliveOutposts);
+            sig = unchecked(sig * 31 + exploredRev);
+            sig = unchecked(sig * 31 + _externalWorldMarkersRevision);
+            if (records != null)
+            {
+                for (int i = 0; i < records.Length; i++)
+                {
+                    BuildingRecord b = records[i];
+                    if (b == null || b.RegionId != HomeValleyLayout.RegionId) continue;
+                    sig = unchecked(((sig * 31 + (int)b.ConstructionState) * 31 + (int)b.Rotation) * 31 + b.GridX * 17 + b.GridY * 13);
+                }
+            }
+            if (ReferenceEquals(records, _staticBlockersRecordsRef)
+                && ReferenceEquals(outposts, _staticOutpostsRef)
+                && ReferenceEquals(plan, _staticPlanRef)
+                && sig == _staticBlockersSig)
+            {
+                return;
+            }
+            _staticBlockersRecordsRef = records;
+            _staticOutpostsRef = outposts;
+            _staticPlanRef = plan;
+            _staticBlockersSig = sig;
+            _staticBlockersScratch.Clear();
+            _worldStaticCirclesScratch.Clear();
+
+            // 1) 全部已建成普通建筑/屏障/炮塔（精确轴对齐包围盒，双保险防止任何情况下穿建筑或半身插墙）
+            //    保留 IsPlannedGhost 原有跳过行为，不误伤施工逻辑
+            if (records != null)
+            {
+                for (int i = 0; i < records.Length; i++)
+                {
+                    BuildingRecord b = records[i];
+                    if (b == null || b.RegionId != HomeValleyLayout.RegionId) continue;
+                    if (IsPlannedGhost(b) || Defense.DefenseService.IsRuin(b)) continue;
+                    // 闸门对己方放行，不写入无差别静态 AABB 阻挡（仍由 NavGrid 按敌我位阻挡敌方）
+                    if (Defense.DefenseCatalog.KindOf(b.BuildingTypeId) == Defense.DefenseKind.Gate) continue;
+                    Vector2Int sz = GridContent.TryGetBuilding(b.BuildingTypeId, out GameConfig.fg.BuildingGrid g)
+                        ? new Vector2Int(g.FootprintW, g.FootprintH)
+                        : new Vector2Int(3, 3);
+                    int rotDeg = GridMath.NormalizeRotation(b.Rotation);
+                    Vector2Int rotSz = GridMath.RotatedSize(sz.x, sz.y, rotDeg);
+                    float hx = Mathf.Max(0.25f, rotSz.x * 0.5f - 0.05f);
+                    float hz = Mathf.Max(0.25f, rotSz.y * 0.5f - 0.05f);
+                    _staticBlockersScratch.Add(new float4(b.Position.x, b.Position.y, hx, hz));
+                }
+            }
+
+            void AddStaticCircle(float x, float z, float r)
+            {
+                if (r <= 0.01f) return;
+                _staticBlockersScratch.Add(new float4(x, z, r, 0f));
+                _worldStaticCirclesScratch.Add(new float3(x, z, r));
+            }
+
+            // 2) 未拆毁残骸与训练靶（同步写入物理硬阻挡与寻路静态圆层）
+            bool w1Dead = region?.DestroyedNodeIds != null && region.DestroyedNodeIds.Contains(HomeValleyLayout.Wreckage1NodeId);
+            bool w2Dead = region?.DestroyedNodeIds != null && region.DestroyedNodeIds.Contains(HomeValleyLayout.Wreckage2NodeId);
+            if (!w1Dead)
+            {
+                Vector2 p = HomeValleyLayout.Wreckage1.Position;
+                AddStaticCircle(p.x, p.y, 1.25f);
+            }
+            if (!w2Dead)
+            {
+                Vector2 p = HomeValleyLayout.Wreckage2.Position;
+                AddStaticCircle(p.x, p.y, 1.25f);
+            }
+            Vector2 tp = HomeValleyLayout.LowThreatTargetPosition;
+            AddStaticCircle(tp.x, tp.y, 0.8f);
+
+            // 3) 运转中的冷却塔遗址（r=2.5m）
+            IReadOnlyList<Env.CoolingTowerService.Tower> towers = Env.CoolingTowerService.Towers(state);
+            float towerR = Env.CoolingTowerService.UnitRadius;
+            for (int i = 0; i < towers.Count; i++)
+            {
+                Env.CoolingTowerService.Tower tw = towers[i];
+                if (Env.CoolingTowerService.IsDestroyed(state, tw.Id)) continue;
+                AddStaticCircle(tw.X, tw.Y, towerR);
+            }
+
+            // 4) 存活的电磁噪声发射器（r=1.2m）
+            IReadOnlyList<WorldGen.PlannedHazardZone> noiseZones = Env.EmNoiseService.Zones(state);
+            for (int i = 0; i < noiseZones.Count; i++)
+            {
+                WorldGen.PlannedHazardZone nz = noiseZones[i];
+                string zid = Env.EmNoiseService.ZoneId(nz);
+                if (Env.EmNoiseService.IsDestroyed(state, zid)) continue;
+                AddStaticCircle(nz.CenterX, nz.CenterY, 1.2f);
+            }
+
+            // 5) 纯模拟状态驱动的存活据点 / 侦察巢（r=2.0m，彻底独立于相机视野，符合 FGR-BASE-021）
+            if (outposts != null)
+            {
+                for (int i = 0; i < outposts.Length; i++)
+                {
+                    OutpostRecord o = outposts[i];
+                    if (o == null || o.Destroyed) continue;
+                    AddStaticCircle(o.CellX, o.CellY, 2.0f);
+                }
+            }
+
+            // 6) 纯模拟状态驱动的非预留手工锚点：
+            //    室内入口仅阻挡两侧门柱（entry ± side * 2.2f, r=0.7f），保持正中心门洞 100% 畅通可进！
+            if (plan != null && plan.Anchors != null)
+            {
+                foreach (WorldGen.PlannedAnchor a in plan.Anchors)
+                {
+                    if (a == null || a.IsReserve) continue;
+                    if (a.IsIndoorEntrance)
+                    {
+                        Vector2 entry = WorldGen.TerritoryAnchorChecks.EntryOf(state, a);
+                        float rad = a.ForwardDeg * Mathf.Deg2Rad;
+                        var side = new Vector2(Mathf.Sin(rad), -Mathf.Cos(rad));
+                        Vector2 pLeft = entry - side * 2.2f;
+                        Vector2 pRight = entry + side * 2.2f;
+                        AddStaticCircle(pLeft.x, pLeft.y, 0.7f);
+                        AddStaticCircle(pRight.x, pRight.y, 0.7f);
+                    }
+                    if (a.Points == null) continue;
+                    foreach (WorldGen.PlannedAnchorPoint p in a.Points)
+                    {
+                        if (p == null || p.Kind == "entry") continue;
+                        float r = p.Kind == "core" ? 2.8f
+                            : (p.Kind == "gate" ? 2.2f
+                            : (p.Kind == "node" || p.Kind == "terminal" ? 1.1f : 2.4f));
+                        AddStaticCircle(p.X, p.Y, r);
+                    }
+                }
+            }
+
+            // 7) 纯模拟状态驱动的全部已探索遗迹 / 缓存 / 终端（仅按 ExploredRevision 脏重算，彻底解耦相机窗）
+            if (map != null && exploredRev != _staticExploredRev)
+            {
+                _staticExploredRev = exploredRev;
+                _cachedExploredFeatureCircles.Clear();
+                _staticFeatureSeen.Clear();
+                ExploredAreaRecord[] areas = map.ExploredAreas;
+                if (areas != null && WorldGen.WorldGenService.ContextFor(state) != null)
+                {
+                    for (int ai = 0; ai < areas.Length; ai++)
+                    {
+                        ExploredAreaRecord area = areas[ai];
+                        if (area == null || area.Radius <= 0) continue;
+                        _staticFeatureScratch.Clear();
+                        WorldGen.WorldGenQuery.FeaturesIn(
+                            state,
+                            area.CenterX - area.Radius,
+                            area.CenterY - area.Radius,
+                            area.CenterX + area.Radius,
+                            area.CenterY + area.Radius,
+                            _staticFeatureScratch);
+                        for (int fi = 0; fi < _staticFeatureScratch.Count; fi++)
+                        {
+                            WorldGen.WorldFeature f = _staticFeatureScratch[fi];
+                            if (f.Kind != WorldGen.WorldFeatureKind.Relic
+                                && f.Kind != WorldGen.WorldFeatureKind.Cache
+                                && f.Kind != WorldGen.WorldFeatureKind.Terminal)
+                            {
+                                continue;
+                            }
+                            if (!_staticFeatureSeen.Add(f.Id)) continue;
+                            if (!map.IsExploredNoLoad(new GridCell(f.X, f.Y))) continue;
+                            _cachedExploredFeatureCircles.Add(new float3(f.X, f.Y, 1.1f));
+                        }
+                    }
+                }
+            }
+            for (int i = 0; i < _cachedExploredFeatureCircles.Count; i++)
+            {
+                float3 fc = _cachedExploredFeatureCircles[i];
+                AddStaticCircle(fc.x, fc.y, fc.z);
+            }
+
+            // 8) 可选外部额外标记
+            for (int i = 0; i < _externalWorldMarkers.Count; i++)
+            {
+                float3 m = _externalWorldMarkers[i];
+                AddStaticCircle(m.x, m.y, m.z);
+            }
+
+            _combat.SetStaticBlockers(_staticBlockersScratch);
+            Nav.NavService.SyncWorldStaticCircles(_worldStaticCirclesScratch, asChange: asChange);
         }
 
         /// <summary>FG0-ARCH-04：还没建成的格网建筑（规划中 / 已预留材料 / 施工中）。</summary>
@@ -2330,6 +2726,10 @@ namespace GameLogic.Campaign.Regions
                 InitialDirectOrthographicSize = 14f,
                 StartFocus = focus,
                 Background = new Color(0.05f, 0.07f, 0.10f),
+                UseTrueAltitudeZoom = true,
+                InitialFarClip = 1250f,
+                EnableOrbitalZoom = true,
+                DefaultAltitudeAgl = 34f,
             };
         }
 
@@ -2559,20 +2959,14 @@ namespace GameLogic.Campaign.Regions
             return !consumedByCommands && InputRouter.GetMouseButtonUp(0, InputScope.Strategy) && InputRouter.TryGetPointer(InputScope.Strategy, out pointer);
         }
 
-        /// <summary>FG8-GEN-02：射线与 0 高度地面的交点附近（interior.pick_radius 格）有室内入口 → 请求打开入口面板，返回 true。</summary>
+        /// <summary>FG8-GEN-02：射线与地形表面的交点附近（interior.pick_radius 格）有室内入口 → 请求打开入口面板，返回 true。</summary>
         private static bool TryClickEntrance(Ray ray)
         {
             CampaignState state = CampaignSession.Current;
-            if (state == null || Mathf.Abs(ray.direction.y) < 1e-4f)
+            if (state == null || !PlanetGroundSampler.TryWorldRayToPlanetGround(ray, out Vector3 g))
             {
                 return false;
             }
-            float t = -ray.origin.y / ray.direction.y;
-            if (t <= 0f)
-            {
-                return false;
-            }
-            Vector3 g = ray.origin + ray.direction * t;
             WorldGen.PlannedAnchor a = InteriorSiteService.EntranceAt(state, new Vector2(g.x, g.z));
             if (a == null || !HomeGridService.MapFor(state).IsExploredNoLoad(new GridCell(Mathf.RoundToInt(g.x), Mathf.RoundToInt(g.z))))
             {
@@ -2646,16 +3040,10 @@ namespace GameLogic.Campaign.Regions
         private bool TryContextEntrance(Ray ray)
         {
             CampaignState state = CampaignSession.Current;
-            if (state == null || SquadCommands.Selection.Count == 0 || Mathf.Abs(ray.direction.y) < 1e-4f)
+            if (state == null || SquadCommands.Selection.Count == 0 || !PlanetGroundSampler.TryWorldRayToPlanetGround(ray, out Vector3 g))
             {
                 return false;
             }
-            float t = -ray.origin.y / ray.direction.y;
-            if (t <= 0f)
-            {
-                return false;
-            }
-            Vector3 g = ray.origin + ray.direction * t;
             WorldGen.PlannedAnchor a = InteriorSiteService.EntranceAt(state, new Vector2(g.x, g.z));
             if (a == null || !HomeGridService.MapFor(state).IsExploredNoLoad(new GridCell(Mathf.RoundToInt(g.x), Mathf.RoundToInt(g.z))))
             {
@@ -2864,19 +3252,13 @@ namespace GameLogic.Campaign.Regions
             return true;
         }
 
-        /// <summary>射线没打到任何碰撞体时（远处没有地面碰撞体）：按射线与 0 高度平面的交点找遗迹点，见 <see cref="TryContextRelicAt"/>。</summary>
+        /// <summary>射线没打到任何碰撞体时（远处没有地面碰撞体）：按射线与地形表面的交点找遗迹点，见 <see cref="TryContextRelicAt"/>。</summary>
         private bool TryContextRelic(HomeValleyMachineMarker moving, CampaignState state, Ray ray)
         {
-            if (moving == null || state == null || Mathf.Abs(ray.direction.y) < 1e-4f)
+            if (moving == null || state == null || !PlanetGroundSampler.TryWorldRayToPlanetGround(ray, out Vector3 p))
             {
                 return false;
             }
-            float t = -ray.origin.y / ray.direction.y;
-            if (t <= 0f)
-            {
-                return false;
-            }
-            Vector3 p = ray.origin + ray.direction * t;
             return TryContextRelicAt(moving, state, new Vector2(p.x, p.z));
         }
 
@@ -2953,19 +3335,13 @@ namespace GameLogic.Campaign.Regions
         /// <summary>FG7-ENV-05：自检入口——与右键同一条路径（射线 = 镜头到遗迹点的连线）。</summary>
         public bool ContextRelicForTests(HomeValleyMachineMarker moving, Ray ray) => TryContextRelic(moving, CampaignSession.Current, ray);
 
-        /// <summary>FG-GAP-246：射线未命中物理碰撞体时，按 0 高度平面交点检测内核残骸 / 固态斑块并派工。</summary>
+        /// <summary>FG-GAP-246：射线未命中物理碰撞体时，按地形表面交点检测内核残骸 / 固态斑块并派工。</summary>
         private bool TryContextSitePersistRay(HomeValleyMachineMarker moving, CampaignState state, Ray worldRay)
         {
-            if (moving == null || state == null || Mathf.Abs(worldRay.direction.y) < 1e-4f)
+            if (moving == null || state == null || !PlanetGroundSampler.TryWorldRayToPlanetGround(worldRay, out Vector3 p))
             {
                 return false;
             }
-            float t = -worldRay.origin.y / worldRay.direction.y;
-            if (t <= 0f)
-            {
-                return false;
-            }
-            Vector3 p = worldRay.origin + worldRay.direction * t;
             return TryContextSitePersistAt(moving, state, new Vector2(p.x, p.z));
         }
 
@@ -3242,39 +3618,39 @@ namespace GameLogic.Campaign.Regions
             if (_namedVisuals.TryGetValue("Wreckage_" + HomeValleyLayout.Wreckage1NodeId, out Transform w1) && w1 != null)
             {
                 Vector2 p = HomeValleyLayout.Wreckage1.Position;
-                w1.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(p.x, PlanetGroundSampler.SampleY(p.x, p.y) + 0.5f, p.y));
+                PlaceVisualOnPlanet(w1, p.x, 0.5f, p.y);
             }
             if (_namedVisuals.TryGetValue("Wreckage_" + HomeValleyLayout.Wreckage2NodeId, out Transform w2) && w2 != null)
             {
                 Vector2 p = HomeValleyLayout.Wreckage2.Position;
-                w2.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(p.x, PlanetGroundSampler.SampleY(p.x, p.y) + 0.5f, p.y));
+                PlaceVisualOnPlanet(w2, p.x, 0.5f, p.y);
             }
             if (_namedVisuals.TryGetValue("BuildSite_" + HomeValleyLayout.Generator2Site.Id, out Transform g2) && g2 != null)
             {
                 Vector2 p = HomeValleyLayout.Generator2Site.Position;
-                g2.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(p.x, PlanetGroundSampler.SampleY(p.x, p.y) + 0.1f, p.y));
+                PlaceVisualOnPlanet(g2, p.x, 0.1f, p.y);
             }
             if (_namedVisuals.TryGetValue("BuildSite_" + HomeValleyLayout.BeaconSlot.Id, out Transform bs) && bs != null)
             {
                 Vector2 p = HomeValleyLayout.BeaconSlot.Position;
-                bs.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(p.x, PlanetGroundSampler.SampleY(p.x, p.y) + 0.1f, p.y));
+                PlaceVisualOnPlanet(bs, p.x, 0.1f, p.y);
             }
             if (_namedVisuals.TryGetValue("BeaconSlot_Reserved", out Transform br) && br != null)
             {
                 Vector2 p = HomeValleyLayout.BeaconSlot.Position;
-                br.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(p.x, PlanetGroundSampler.SampleY(p.x, p.y) + 0.05f, p.y));
+                PlaceVisualOnPlanet(br, p.x, 0.05f, p.y);
             }
             if (_namedVisuals.TryGetValue("CombatTarget_" + HomeValleyCombatTargets.LowThreatTargetId, out Transform ct) && ct != null)
             {
                 Vector2 p = HomeValleyLayout.LowThreatTargetPosition;
-                ct.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(p.x, PlanetGroundSampler.SampleY(p.x, p.y) + 0.6f, p.y));
+                PlaceVisualOnPlanet(ct, p.x, 0.6f, p.y);
             }
             foreach (GroundItemRecord item in state?.GroundItems ?? Array.Empty<GroundItemRecord>())
             {
                 if (item != null && item.RegionId == HomeValleyLayout.RegionId
                     && _groundVisuals.TryGetValue(item.GroundItemId, out Transform gt) && gt != null)
                 {
-                    gt.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(item.Position.x, PlanetGroundSampler.SampleY(item.Position.x, item.Position.y) + 0.35f, item.Position.y));
+                    PlaceVisualOnPlanet(gt, item.Position.x, 0.35f, item.Position.y);
                 }
             }
         }
@@ -3328,6 +3704,11 @@ namespace GameLogic.Campaign.Regions
             if (_squadCtx != null)
             {
                 _squadCtx.VisualRoot = null;
+            }
+            if (_foundationSkirtMat != null)
+            {
+                GameLogic.View.UnityObjects.Release(_foundationSkirtMat);
+                _foundationSkirtMat = null;
             }
         }
 

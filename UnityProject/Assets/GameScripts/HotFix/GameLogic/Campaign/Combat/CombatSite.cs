@@ -2600,6 +2600,14 @@ namespace GameLogic.Campaign.Combat
         /// <summary>本步新发出的寻路请求整体转交寻路内核（AOT，O(1) 次调用）。</summary>
         public int CollectNavRequests(NavKernel nav, int ownerTag, long tick) => IsDisposed || nav == null ? 0 : nav.CollectFromCombat(Kernel, ownerTag, tick);
 
+        /// <summary>只读拷贝本步待发寻路请求的起终点格（x=startX, y=startY, z=goalX, w=goalY），供 NavService 预推 GenV6 走廊区块。</summary>
+        public int PeekNavRequestEndpoints(System.Collections.Generic.List<Unity.Mathematics.int4> outPairs) =>
+            IsDisposed ? 0 : Kernel.PeekNavRequestEndpoints(outPairs);
+
+        /// <summary>只读收集全部存活的地面可移动单位位置，供 TerrainV6ObstacleBridge 解耦相机视锥同步障碍圆。</summary>
+        public int CollectActiveGroundUnitPositions(System.Collections.Generic.List<Unity.Mathematics.float2> outPositions) =>
+            IsDisposed ? 0 : Kernel.CollectActiveGroundUnitPositions(outPositions);
+
         /// <summary>地形变化后：剩余路线被挡的单位重新要路线。</summary>
         public int InvalidateBlockedRoutes() => IsDisposed ? 0 : Kernel.InvalidateBlockedRoutes();
 
@@ -3616,12 +3624,21 @@ namespace GameLogic.Campaign.Combat
             }
         }
 
-        /// <summary>连续地形/废墟印章/独立巨岩碰撞圆（x, y, 半径），独立于建筑 Steering Obstacles。</summary>
+        /// <summary>连续地形/废墟印章/独立巨岩/生态树岩碰撞圆（x, y, 半径），独立于建筑 Steering Obstacles 与 StaticBlockers。</summary>
         public void SetTerrainCircles(IReadOnlyList<float3> circles)
         {
             if (!IsDisposed)
             {
                 Kernel.SetTerrainCircles(circles);
+            }
+        }
+
+        /// <summary>区域控制器独占的静态硬阻挡集合（建筑精确 AABB 或残骸/墙体/立柱圆）：w &gt; 0 为 AABB(中心=xy, 半宽=zw)，w == 0 为圆(中心=xy, 半径=z)。</summary>
+        public void SetStaticBlockers(IReadOnlyList<float4> blockers)
+        {
+            if (!IsDisposed)
+            {
+                Kernel.SetStaticBlockers(blockers);
             }
         }
 

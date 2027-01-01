@@ -278,6 +278,12 @@ namespace GameLogic.Campaign.Signal
         /// <summary>远距离跳转冷却还剩多少游戏秒（0 = 可以跳）。冷却记在信号上并进存档（FG01 第 6 章“远距离跳转冷却”）。</summary>
         public static double JumpCooldownRemaining(CampaignState s)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || BINGAMES_GM_ENABLED
+            if (GM.GmSessionService.ZeroCooldown || GM.GmSessionService.BypassUplinkLimits)
+            {
+                return 0;
+            }
+#endif
             long ready = s?.SignalCore?.JumpCooldownReadyTick ?? 0;
             return Math.Max(0, (ready - GameClock.Ticks) / (double)GameClock.StepHz);
         }
@@ -353,6 +359,12 @@ namespace GameLogic.Campaign.Signal
         /// <summary>某条核心固件还要冷却多少游戏秒（0 = 可以发动）。</summary>
         public static double CooldownRemaining(CampaignState s, string firmwareId)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || BINGAMES_GM_ENABLED
+            if (GM.GmSessionService.ZeroCooldown)
+            {
+                return 0;
+            }
+#endif
             SignalCoreCooldownRecord[] cds = s?.SignalCore?.CoreCooldowns;
             if (cds == null || string.IsNullOrEmpty(firmwareId))
             {
@@ -502,6 +514,12 @@ namespace GameLogic.Campaign.Signal
             {
                 return UplinkFailure.Dead;
             }
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || BINGAMES_GM_ENABLED
+            if (GM.GmSessionService.BypassUplinkLimits)
+            {
+                return UplinkFailure.None;
+            }
+#endif
             if (SilentNightProvider != null && SilentNightProvider())
             {
                 return UplinkFailure.SilentNight;
@@ -529,6 +547,12 @@ namespace GameLogic.Campaign.Signal
             {
                 return UplinkFailure.InDelivery;
             }
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || BINGAMES_GM_ENABLED
+            if (GM.GmSessionService.BypassUplinkLimits)
+            {
+                return UplinkFailure.None;
+            }
+#endif
             // FG13-FAC-01（FG09 第 8 章，ADR-FAC-008 ③）：屏蔽塔范围内拒绝接入——挂在接入判定的唯一入口（发起接入与死亡回弹同一套），O(屏蔽塔数)。
             CombatSite site = CombatSites.Get(rec.RegionId);
             if (site != null && site.AnyUplinkBlockAt(position, out float range))

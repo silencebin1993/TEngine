@@ -59,6 +59,13 @@ namespace GameLogic.Campaign.Regions
         private readonly List<HomeValleyMachineMarker> _machineMarkers = new List<HomeValleyMachineMarker>(5);
         /// <summary>FG0-ARCH-03：本地点的战斗内核（机器、敌人、首领主核心的逐单位逻辑都在里面）。</summary>
         private CombatSite _combat;
+        private Nav.LocalSiteNavAdapter _localNav;
+        private readonly List<float4> _baseStaticBlockers = new List<float4>(64);
+        private readonly List<(Vector2 Position, float Radius)> _baseObstacles = new List<(Vector2, float)>(64);
+        private readonly List<(Vector2 Position, float Radius)> _baseAnchorObstacles = new List<(Vector2, float)>(32);
+        private int _coreGateAppliedState = -1;
+        private int _localNavMinX = -40;
+        private int _localNavMaxX = 40;
         private FoundryOutpostCombatRules _combatRules;
         private RegionSquadCommandContext _squadCtx;
         /// <summary>上一次与内核对账时的敌人记录数组（首领初始化 / 召唤会替换数组；引用变了才对账，O(1) 判定）。</summary>
@@ -137,11 +144,13 @@ namespace GameLogic.Campaign.Regions
             RegisterAllRegionMachineLoadouts(state);
             state.CurrentRegionId = FoundryOutpostLayout.RegionId;
 
-            _obstacles = new List<(Vector2 Position, float Radius)>();
+            _baseAnchorObstacles.Clear();
             foreach (FoundryOutpostLayout.Anchor anchor in FoundryOutpostLayout.AllAnchors())
             {
-                _obstacles.Add((anchor.Position, anchor.ClearanceRadius));
+                if (!IsSolidObstacleAnchor(anchor.Id)) continue;
+                _baseAnchorObstacles.Add((anchor.Position, anchor.ClearanceRadius));
             }
+            _obstacles = new List<(Vector2 Position, float Radius)>(_baseAnchorObstacles);
             // FG9-ACT1-01：地点外圈是星球上这片领地的真实地形——悬崖 / 水面成为障碍（挡路、挡视线，与 Demo 锚点的净空同一套避障）。
             _siteGen = SiteGenLayout.For(state, FoundryOutpostLayout.RegionId);
             if (_siteGen != null)
@@ -298,6 +307,7 @@ namespace GameLogic.Campaign.Regions
             // FG0-ARCH-03：表现对象按内核位置插值（一次 Burst 作业）+ 实例化绘制（常数次调用，与单位数无关）。
             GameLogic.View.SeizeViews.FrameUpdate(_combat, _root != null ? _root.transform : null); // FG12-EVT-03：被夺控机器的故障特效与红色信号标记（O(夺控数)）
             _combat?.FrameRender(_camera, GameClock.StepAlpha);
+            ApplyPlanetGroundPostRender();
             SyncWorldVisuals(state);
         }
 
@@ -336,6 +346,7 @@ namespace GameLogic.Campaign.Regions
             CombatDemoContent.SyncBossFlags(_combat, state); // 阶段 → 内核标志（O(3)）。
             FoundryOutpostRegion.TickEnemies(state, dt); // 警戒值衰减（O(1)）。
             // FG0-ARCH-03：机器移动与编队命令、重炮散热、护甲机 / 步进炮 / 维修机 / 干扰支援 / 主核心的 AI 与攻击、兴趣点发现——全部在战斗内核的一步里（Burst）。
+            _localNav?.Step(_combat);
             _combat?.Step(dt, GameClock.GameSeconds);
             TickWipeDetection(state);
         }
@@ -362,6 +373,39 @@ namespace GameLogic.Campaign.Regions
             _gateRegionsRef = state.RegionRecords;
             CoreGateRecomputeCount++;
             FoundryOutpostRegion.RecomputeCoreGate(state);
+            RegionRecord region = FoundryOutpostRegion.Find(state);
+            if (region != null)
+            {
+                SyncCoreGateBlocking(region.CoreGateUnlocked);
+            }
+        }
+
+        private void SyncCoreGateBlocking(bool unlocked)
+        {
+            int want = unlocked ? 1 : 0;
+            if (_coreGateAppliedState == want) return;
+            _coreGateAppliedState = want;
+
+            _obstacles.Clear();
+            _obstacles.AddRange(_baseObstacles);
+            var blockers = new List<float4>(_baseStaticBlockers.Count + 1);
+            blockers.AddRange(_baseStaticBlockers);
+            if (!unlocked)
+            {
+                Vector2 gp = FoundryOutpostLayout.CoreGate.Position;
+                float gr = FoundryOutpostLayout.CoreGate.ClearanceRadius;
+                _obstacles.Add((gp, gr));
+                blockers.Add(new float4(gp.x, gp.y, gr, 0f));
+            }
+            _combat?.SetObstacles(CombatDemoContent.Obstacles(_obstacles));
+            _combat?.SetStaticBlockers(blockers);
+            // 锁门时封锁整条 CoreGateBlockLineY 横带防从两侧绕门撞钳制线；解锁后立即整条清空
+            _localNav?.SetHorizontalGateBand(
+                _localNavMinX,
+                _localNavMaxX,
+                FoundryOutpostLayout.CoreGateBlockLineY + 1.0f,
+                halfThickness: 1.0f,
+                blocked: !unlocked);
         }
 
         private void TickCoreZoneEntry(CampaignState state)
@@ -447,6 +491,9 @@ namespace GameLogic.Campaign.Regions
             {
                 return;
             }
+            _localNav?.Dispose();
+            _localNav = null;
+            _coreGateAppliedState = -1;
 
             CampaignState state = CampaignSession.Current;
             if (state != null)
@@ -718,12 +765,10 @@ namespace GameLogic.Campaign.Regions
             }
 
             Ray ray = BinGames.Sim.ViewOrigin.WorldRay(_camera, screenPointer);
-            var groundPlane = new Plane(Vector3.up, Vector3.zero);
-            if (!groundPlane.Raycast(ray, out float enter))
+            if (!GameLogic.View.Presentation.Art.PlanetGroundSampler.TryWorldRayToPlanetGround(ray, out Vector3 worldPoint))
             {
                 return;
             }
-            Vector3 worldPoint = ray.GetPoint(enter);
 
             Vector3 originV3 = _possessed.Position3;
             Vector2 origin = new Vector2(originV3.x, originV3.z);
@@ -1203,6 +1248,9 @@ namespace GameLogic.Campaign.Regions
             _root = new GameObject("[FoundryOutpostRoot]");
             _root.transform.position = BinGames.Sim.ViewOrigin.ToView(Vector3.zero); // FG15-SYS-02：根物体放在世界原点的画面位置（子物体用世界坐标作局部坐标）
             _enemyBadges.Clear();
+            _enemyViews.Clear();
+            _enemyYawDeg.Clear();
+            _enemyPrevXZ.Clear();
             SiteGenVisuals.Build(_root.transform, state, _siteGen); // FG9-ACT1-01：生成内容的占位表现（DEBT-FG9ACT101-01）
 
             BuildAnchorVisual(FoundryOutpostLayout.EntryEvac, PrimitiveType.Cylinder, new Color(0.2f, 0.7f, 0.9f, 0.5f), 0.05f, true);
@@ -1291,7 +1339,9 @@ namespace GameLogic.Campaign.Regions
                 GameObject go = GameObject.CreatePrimitive(PrimitiveType.Capsule);
                 go.name = "Enemy_" + enemy.EnemyInstanceId;
                 go.transform.SetParent(_root.transform, false);
-                go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(at.x, 1f, at.y));
+                float gy = PlanetGroundSampler.IsActiveForSite(SiteId) ? PlanetGroundSampler.SampleY(at.x, at.y) : 0f;
+                go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(at.x, gy + 1f, at.y));
+                _enemyViews[enemy.EnemyInstanceId] = go;
                 if (_combat != null && _combat.TryGetEnemyUnit(enemy.EnemyInstanceId, out int enemyUnit))
                 {
                     _combat.BindView(enemyUnit, go.transform, 1f); // 位置每帧由内核插值写入（FrameRender）。
@@ -1344,7 +1394,8 @@ namespace GameLogic.Campaign.Regions
             GameObject go = GameObject.CreatePrimitive(PrimitiveType.Capsule);
             go.name = "Machine_" + machine.ChassisId + "_" + machine.LogicId;
             go.transform.SetParent(_root.transform, false);
-            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(at.x, 1f, at.y));
+            float gy = PlanetGroundSampler.IsActiveForSite(SiteId) ? PlanetGroundSampler.SampleY(at.x, at.y) : 0f;
+            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(at.x, gy + 1f, at.y));
             Renderer renderer = go.GetComponent<Renderer>();
             Color baseColor = new Color(0.75f, 0.8f, 0.9f); // 与另两区域机器配色区分（偏冷灰蓝）。
             renderer.sharedMaterial = ViewMaterials.Standard(baseColor);
@@ -1357,13 +1408,97 @@ namespace GameLogic.Campaign.Regions
             _combat?.BindView(marker.UnitId, go.transform, 1f);
         }
 
+        private static bool IsSolidObstacleAnchor(string id)
+        {
+            return id != FoundryOutpostLayout.EntryEvacId
+                && id != FoundryOutpostLayout.ArmorBotLeftSpawnId
+                && id != FoundryOutpostLayout.ArmorBotRightSpawnId
+                && id != FoundryOutpostLayout.StriderSpawnId
+                && id != FoundryOutpostLayout.RepairBotSpawnId
+                && id != FoundryOutpostLayout.CoreZoneEntryId
+                && id != FoundryOutpostLayout.FlankerSpawnId
+                && id != FoundryOutpostLayout.JammerSupportSpawnId
+                && id != FoundryOutpostLayout.CoreRepairBotSummonId
+                && id != FoundryOutpostLayout.CoreReinforcementSpawnId
+                && id != FoundryOutpostLayout.CoreGateId; // 动态门禁由 SyncCoreGateBlocking 管理
+        }
+
         /// <summary>FG0-ARCH-03：进场 / 读档时建立本地点的战斗内核：障碍、兴趣点、机器、敌人、标记、首领阶段标志。</summary>
         private void OpenCombat(CampaignState state, bool resume)
         {
             _combatRules = new FoundryOutpostCombatRules { OnEnemyVisualChanged = RefreshEnemyView };
             _combat = CombatSites.Open(SiteId, state, resume, _combatRules, out bool restored);
             _combat.Squad = SquadCommands;
-            _combat.SetObstacles(CombatDemoContent.Obstacles(_obstacles));
+            _baseObstacles.Clear();
+            _baseObstacles.AddRange(_baseAnchorObstacles);
+            _baseStaticBlockers.Clear();
+            var artificialBlockers = new List<float4>(_baseAnchorObstacles.Count + 64);
+            for (int i = 0; i < _baseAnchorObstacles.Count; i++)
+            {
+                if (_baseAnchorObstacles[i].Radius > 0.01f)
+                {
+                    var b = new float4(_baseAnchorObstacles[i].Position.x, _baseAnchorObstacles[i].Position.y, _baseAnchorObstacles[i].Radius, 0f);
+                    artificialBlockers.Add(b);
+                    _baseStaticBlockers.Add(b);
+                }
+            }
+            var naturalCircles = new List<float3>(_siteGen != null ? _siteGen.Obstacles.Count : 0);
+            if (_siteGen != null)
+            {
+                for (int i = 0; i < _siteGen.Obstacles.Count; i++)
+                {
+                    Vector3 o = _siteGen.Obstacles[i];
+                    naturalCircles.Add(new float3(o.x, o.y, o.z));
+                    _baseStaticBlockers.Add(new float4(o.x, o.y, o.z, 0f));
+                    _baseObstacles.Add((new Vector2(o.x, o.y), o.z));
+                }
+                for (int i = 0; i < _siteGen.Garrisons.Count; i++)
+                {
+                    SiteGarrisonPoint g = _siteGen.Garrisons[i];
+                    OutpostRecord outpost = WorldOutpostSystem.Find(state, g.OutpostId);
+                    if (outpost != null && outpost.Destroyed) continue;
+                    var b = new float4(g.Local.x, g.Local.y, SiteGenLayout.GarrisonColliderRadius, 0f);
+                    artificialBlockers.Add(b);
+                    _baseStaticBlockers.Add(b);
+                    _baseObstacles.Add((g.Local, SiteGenLayout.GarrisonColliderRadius));
+                }
+                Vector2 evac = FoundryOutpostLayout.EntryEvac.Position;
+                for (int i = 0; i < _siteGen.Rubble.Count; i++)
+                {
+                    Vector2 rPos = _siteGen.Rubble[i];
+                    if ((rPos - evac).sqrMagnitude < 4.5f * 4.5f) continue;
+                    var b = new float4(rPos.x, rPos.y, SiteGenLayout.RubbleColliderRadius, 0f);
+                    artificialBlockers.Add(b);
+                    _baseStaticBlockers.Add(b);
+                    _baseObstacles.Add((rPos, SiteGenLayout.RubbleColliderRadius));
+                }
+            }
+
+            _localNav?.Dispose();
+            int minX = -(int)Math.Ceiling(FoundryOutpostLayout.CameraBoundsHalfExtentX) - 16;
+            int maxX = (int)Math.Ceiling(FoundryOutpostLayout.CameraBoundsHalfExtentX) + 16;
+            int minY = -(int)Math.Ceiling(FoundryOutpostLayout.CameraBoundsHalfExtentZ) - 16;
+            int maxY = (int)Math.Ceiling(FoundryOutpostLayout.CameraBoundsHalfExtentZ) + 16;
+            if (_siteGen != null)
+            {
+                minX = Math.Min(minX, (int)Math.Floor(_siteGen.Center.x - _siteGen.HalfX) - 8);
+                maxX = Math.Max(maxX, (int)Math.Ceiling(_siteGen.Center.x + _siteGen.HalfX) + 8);
+                minY = Math.Min(minY, (int)Math.Floor(_siteGen.Center.y - _siteGen.HalfY) - 8);
+                maxY = Math.Max(maxY, (int)Math.Ceiling(_siteGen.Center.y + _siteGen.HalfY) + 8);
+            }
+            _localNavMinX = minX;
+            _localNavMaxX = maxX;
+            _localNav = new Nav.LocalSiteNavAdapter(minX, minY, maxX, maxY);
+            _localNav.BakeAndBind(
+                _combat,
+                artificialBlockers,
+                naturalCircles,
+                new[] { new float3(FoundryOutpostLayout.EntryEvac.Position.x, FoundryOutpostLayout.EntryEvac.Position.y, 3.0f) });
+
+            RegionRecord gateRegion = FoundryOutpostRegion.Find(state);
+            _coreGateAppliedState = -1;
+            SyncCoreGateBlocking(gateRegion != null && gateRegion.CoreGateUnlocked);
+
             // FG9-ACT1-01（ADR-FAC-003 第 9 节第 13 条的承接）：前哨外圈的熔渣热区——区内武器散热变慢，敌我同一规则（派生量，进场 / 读档都重写一次）。
             Env.SlagHeatService.ApplySiteZones(_combat, _siteGen);
             _combat.SetMeltGround(_siteGen?.MeltCircles()); // EMG4-TER-01：可熔地面（派生量，进场 / 读档都重写一次）
@@ -1475,6 +1610,68 @@ namespace GameLogic.Campaign.Regions
 
         /// <summary>ER8-CONTENT-01：敌人头顶标记，按 EnemyInstanceId 索引。</summary>
         private readonly Dictionary<string, WorldBadge> _enemyBadges = new Dictionary<string, WorldBadge>();
+        private readonly Dictionary<string, GameObject> _enemyViews = new Dictionary<string, GameObject>();
+        private readonly Dictionary<string, float> _enemyYawDeg = new Dictionary<string, float>();
+        private readonly Dictionary<string, Vector2> _enemyPrevXZ = new Dictionary<string, Vector2>();
+
+        private void ApplyPlanetGroundPostRender()
+        {
+            if (!PlanetGroundSampler.IsActiveForSite(SiteId))
+            {
+                return;
+            }
+            for (int i = 0; i < _machineMarkers.Count; i++)
+            {
+                HomeValleyMachineMarker m = _machineMarkers[i];
+                if (m?.View == null || !m.View.gameObject.activeInHierarchy)
+                {
+                    continue;
+                }
+                Vector3 vp = m.View.transform.position;
+                Vector3 wp = BinGames.Sim.ViewOrigin.ToWorld(vp);
+                if (PlanetGroundSampler.SampleHeightAndNormal(wp.x, wp.z, out float gy, out _))
+                {
+                    vp.y = gy + 1.0f;
+                    m.View.transform.position = vp;
+                }
+                // 契约 F：玩家机器父根严禁写倾斜旋转
+                if (m.View.transform.rotation != Quaternion.identity)
+                {
+                    m.View.transform.rotation = Quaternion.identity;
+                }
+            }
+            float maxTurn = 360f * Mathf.Max(0.001f, Time.deltaTime);
+            foreach (KeyValuePair<string, GameObject> kv in _enemyViews)
+            {
+                GameObject ego = kv.Value;
+                if (ego == null || !ego.activeInHierarchy)
+                {
+                    continue;
+                }
+                Vector3 vp = ego.transform.position;
+                Vector3 wp = BinGames.Sim.ViewOrigin.ToWorld(vp);
+                Vector2 curXZ = new Vector2(wp.x, wp.z);
+                float yawDeg = _enemyYawDeg.TryGetValue(kv.Key, out float prevYaw) ? prevYaw : 0f;
+                if (_enemyPrevXZ.TryGetValue(kv.Key, out Vector2 prevXZ))
+                {
+                    float dx = curXZ.x - prevXZ.x;
+                    float dz = curXZ.y - prevXZ.y;
+                    if (dx * dx + dz * dz > 1e-4f)
+                    {
+                        float targetYaw = Mathf.Atan2(dx, dz) * Mathf.Rad2Deg;
+                        yawDeg = Mathf.MoveTowardsAngle(yawDeg, targetYaw, maxTurn);
+                    }
+                }
+                _enemyPrevXZ[kv.Key] = curXZ;
+                _enemyYawDeg[kv.Key] = yawDeg;
+                if (PlanetGroundSampler.SampleHeightAndNormal(wp.x, wp.z, out float gy, out Vector3 normal))
+                {
+                    vp.y = gy + 1.0f;
+                    ego.transform.position = vp;
+                    ego.transform.rotation = PlanetGroundSampler.AlignYawToNormal(yawDeg, normal, 20f);
+                }
+            }
+        }
 
         private void RefreshColor(string childName, Color color)
         {
@@ -1559,6 +1756,9 @@ namespace GameLogic.Campaign.Regions
             }
             _combat?.ClearViews();
             _enemyBadges.Clear();
+            _enemyViews.Clear();
+            _enemyYawDeg.Clear();
+            _enemyPrevXZ.Clear();
             if (_squadCtx != null)
             {
                 _squadCtx.VisualRoot = null;

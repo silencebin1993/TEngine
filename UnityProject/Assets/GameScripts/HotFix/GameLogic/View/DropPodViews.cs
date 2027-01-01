@@ -46,14 +46,22 @@ namespace GameLogic.View
             int used = 0;
             foreach ((Vector2 pos, Vector2 to, double left) in Scratch)
             {
-                float h = left <= DropPodService.LandingSeconds ? Mathf.Lerp(0.6f, CruiseHeight, (float)(left / Math.Max(0.01f, DropPodService.LandingSeconds))) : CruiseHeight;
+                float hOff = left <= DropPodService.LandingSeconds
+                    ? Mathf.Lerp(0.6f, CruiseHeight, (float)(left / Math.Max(0.01f, DropPodService.LandingSeconds)))
+                    : CruiseHeight;
                 GameObject pod = Pod(used);
-                pod.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(pos.x, h, pos.y));
+                if (PlanetGroundSampler.TryProjectToPlanetSurface(pos.x, hOff, pos.y, out Vector3 podView, out Quaternion upRot))
+                {
+                    pod.transform.SetPositionAndRotation(podView, upRot);
+                }
+                else
+                {
+                    pod.transform.SetPositionAndRotation(podView, Quaternion.identity);
+                }
                 pod.SetActive(true);
                 LineRenderer lr = Trail(used);
-                lr.positionCount = 2;
-                lr.SetPosition(0, BinGames.Sim.ViewOrigin.ToView(new Vector3(pos.x, 0.15f, pos.y)));
-                lr.SetPosition(1, BinGames.Sim.ViewOrigin.ToView(new Vector3(to.x, 0.15f, to.y)));
+                lr.alignment = LineAlignment.View;
+                TerrainLineConform.SetSegment(lr, pos, to, 0.15f);
                 lr.enabled = true;
                 used++;
             }

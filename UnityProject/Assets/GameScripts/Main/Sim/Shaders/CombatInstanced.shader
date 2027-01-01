@@ -53,6 +53,9 @@ Shader "BinGames/CombatInstanced"
             float _GameTime;
             // FG5-RND-03：全息画法开关（CombatRenderer.Hologram）。
             float _Holo;
+            // 真 3D 球面全局投影参数：xyz = 球心视图空间坐标 (coreX + off.x, -R + off.y, coreZ + off.z)，w = 球体半径 R；
+            // w <= 0.5 时走旧平面路径零开销，保障靶场/远征/室内 100% 零回归。
+            float4 _PlanetSphereParams;
 
             struct appdata
             {
@@ -184,8 +187,34 @@ Shader "BinGames/CombatInstanced"
                         p = c + dir * (local.y * max(0.35, len * 2.0)) + perp * (local.x * w);
                     }
                 }
+                float3 worldPos;
+                if (_PlanetSphereParams.w > 0.5)
+                {
+                    float planetR = _PlanetSphereParams.w;
+                    float2 dSphere = p - _PlanetSphereParams.xz;
+                    float rArc = length(dSphere);
+                    float3 sphereDir;
+                    if (rArc > 1e-5)
+                    {
+                        float theta = rArc / planetR;
+                        float sinT, cosT;
+                        sincos(theta, sinT, cosT);
+                        float invR = 1.0 / rArc;
+                        sphereDir = float3(dSphere.x * invR * sinT, cosT, dSphere.y * invR * sinT);
+                    }
+                    else
+                    {
+                        sphereDir = float3(0.0, 1.0, 0.0);
+                    }
+                    worldPos = _PlanetSphereParams.xyz + sphereDir * (planetR + _Height);
+                }
+                else
+                {
+                    worldPos = float3(p.x, _Height, p.y);
+                }
+
                 v2f o;
-                o.pos = mul(UNITY_MATRIX_VP, float4(p.x, _Height, p.y, 1.0));
+                o.pos = mul(UNITY_MATRIX_VP, float4(worldPos, 1.0));
                 o.uv = local + 0.5;
                 o.data = it.b;
                 return o;

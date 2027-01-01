@@ -100,17 +100,17 @@ namespace BinGames.TerrainVisual.GenV6
         public static TerrainSeamlessRuntimeConfig Default => new TerrainSeamlessRuntimeConfig
         {
             IsInitialized = true,
-            GrassDistRefM = 18f,
+            GrassDistRefM = 12f,
             GrassWidthBaseScale = 1.0f,
             GrassWidthDistRate = 0.18f,
             GrassWidthMinScale = 0.75f,
-            GrassWidthMaxScale = 2.40f,
+            GrassWidthMaxScale = 4.50f,
             GrassHeightBaseScale = 1.0f,
-            GrassHeightDistRate = -0.04f,
+            GrassHeightDistRate = 0.0f,
             GrassHeightMinScale = 0.35f,
             GrassHeightMaxScale = 1.80f,
 
-            GrassFadeStartAglM = 42f,
+            GrassFadeStartAglM = 60f,
             GrassFadeEndAglM = 110f,
             AquaticFadeStartAglM = 40f,
             AquaticFadeEndAglM = 85f,
@@ -473,7 +473,7 @@ namespace BinGames.TerrainVisual.GenV6
 
         [Header("13. 草地距离防噪点缩放（9 项）")]
         [Tooltip("距离缩放参考基准距离(m)，在此距离内保持基础粗细与高度 [LiveShader]")]
-        [Range(5f, 60f)] public float GrassDistRefM = 18f;
+        [Range(5f, 60f)] public float GrassDistRefM = 12f;
         [Tooltip("草叶基础宽度倍率 [LiveShader]")]
         [Range(0.3f, 2.5f)] public float GrassWidthBaseScale = 1.0f;
         [Tooltip("草叶宽度每增加 10 米的变化率（略微变宽防远景闪碎点）[LiveShader]")]
@@ -481,11 +481,11 @@ namespace BinGames.TerrainVisual.GenV6
         [Tooltip("草叶宽度缩放最小下限 [LiveShader]")]
         [Range(0.2f, 2.0f)] public float GrassWidthMinScale = 0.75f;
         [Tooltip("草叶宽度缩放最大上限 [LiveShader]")]
-        [Range(0.5f, 5.0f)] public float GrassWidthMaxScale = 2.40f;
+        [Range(0.5f, 6.0f)] public float GrassWidthMaxScale = 4.50f;
         [Tooltip("草叶基础高度倍率 [LiveShader]")]
         [Range(0.3f, 2.5f)] public float GrassHeightBaseScale = 1.0f;
         [Tooltip("草叶高度每增加 10 米的变化率 [LiveShader]")]
-        [Range(-0.5f, 1.0f)] public float GrassHeightDistRate = -0.04f;
+        [Range(-0.5f, 1.0f)] public float GrassHeightDistRate = 0.0f;
         [Tooltip("草叶高度缩放最小下限 [LiveShader]")]
         [Range(0.1f, 2.0f)] public float GrassHeightMinScale = 0.35f;
         [Tooltip("草叶高度缩放最大上限 [LiveShader]")]
@@ -493,7 +493,7 @@ namespace BinGames.TerrainVisual.GenV6
 
         [Header("14. 全元素缓动起止高度与地表/模型缩放（21 项）")]
         [Tooltip("草海开始平滑变稀压低的离地高度(m) [LiveShader]")]
-        [Range(15f, 120f)] public float GrassFadeStartAglM = 42f;
+        [Range(15f, 120f)] public float GrassFadeStartAglM = 60f;
         [Tooltip("草海完全融进地表的离地高度(m) [LiveShader]")]
         [Range(40f, 240f)] public float GrassFadeEndAglM = 110f;
         [Tooltip("水生植物开始平滑淡出的离地高度(m) [LiveShader]")]
@@ -1108,7 +1108,7 @@ namespace BinGames.TerrainVisual.GenV6
             GrassWidthBaseScale = SafePosClamp(GrassWidthBaseScale, d.GrassWidthBaseScale, 0.3f, 2.5f);
             GrassWidthDistRate = SafeFiniteClamp(GrassWidthDistRate, d.GrassWidthDistRate, -0.5f, 1.0f);
             GrassWidthMinScale = SafePosClamp(GrassWidthMinScale, d.GrassWidthMinScale, 0.2f, 2.0f);
-            GrassWidthMaxScale = SafePosClamp(GrassWidthMaxScale, d.GrassWidthMaxScale, 0.5f, 5.0f);
+            GrassWidthMaxScale = SafePosClamp(GrassWidthMaxScale, d.GrassWidthMaxScale, 0.5f, 6.0f);
             if (GrassWidthMaxScale < GrassWidthMinScale) GrassWidthMaxScale = GrassWidthMinScale;
             GrassHeightBaseScale = SafePosClamp(GrassHeightBaseScale, d.GrassHeightBaseScale, 0.3f, 2.5f);
             GrassHeightDistRate = SafeFiniteClamp(GrassHeightDistRate, d.GrassHeightDistRate, -0.5f, 1.0f);

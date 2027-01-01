@@ -314,6 +314,16 @@ namespace BinGames.Sim.Nav
         public static void ComputeChunkCells(NativeArray<ushort> terrainCell, NativeArray<byte> terrain, NativeArray<int> occupancy, NativeArray<byte> occupantBlock,
             int occupantCount, int chunkSize, int cx, int cy, int coordLimit, NativeArray<ushort> outCells)
         {
+            ComputeChunkCells(terrainCell, terrain, occupancy, occupantBlock, occupantCount, default, 0, chunkSize, cx, cy, coordLimit, outCells);
+        }
+
+        /// <summary>
+        /// 由格网区块的地形层 + 占用层 + 可选静态自然/人造摆件掩码算出通行编码（Burst）：
+        /// staticPropMask: 0=无, 1=自然石块/树干(带 FlagNaturalObstacle), 2=人造废墟/桥墩/工事(清 FlagNaturalObstacle)。
+        /// </summary>
+        public static void ComputeChunkCells(NativeArray<ushort> terrainCell, NativeArray<byte> terrain, NativeArray<int> occupancy, NativeArray<byte> occupantBlock,
+            int occupantCount, NativeArray<byte> staticPropMask, int hasStaticPropMask, int chunkSize, int cx, int cy, int coordLimit, NativeArray<ushort> outCells)
+        {
             int n = chunkSize * chunkSize;
             int bx = cx * chunkSize;
             int by = cy * chunkSize;
@@ -333,6 +343,19 @@ namespace BinGames.Sim.Nav
                     byte bits = occ <= occupantCount ? occupantBlock[occ - 1] : NavConst.BlockAll;
                     c = (ushort)((c & ~NavConst.FlagNaturalObstacle) | bits);
                 }
+                else if (hasStaticPropMask != 0 && staticPropMask[i] != 0)
+                {
+                    // 静态摆件阻挡全部地面类别（Player|Hostile|Amphibious|Climb = 0x0F）
+                    const ushort blockGround = 0x0F;
+                    if (staticPropMask[i] == 1)
+                    {
+                        c = (ushort)(c | blockGround | NavConst.FlagNaturalObstacle);
+                    }
+                    else
+                    {
+                        c = (ushort)((c & ~NavConst.FlagNaturalObstacle) | NavConst.BlockAll);
+                    }
+                }
                 outCells[i] = c;
             }
             // 沿岸 1 格潮间浅滩：无占用的可行陆地格紧贴无占用的纯水域格时放行 ClassNaval（仅限区块内 8 邻域，纯 Burst 无分配）
@@ -341,7 +364,7 @@ namespace BinGames.Sim.Nav
                 for (int lx = 0; lx < chunkSize; lx++)
                 {
                     int i = ly * chunkSize + lx;
-                    if (occupancy[i] > 0)
+                    if (occupancy[i] > 0 || (hasStaticPropMask != 0 && staticPropMask[i] != 0))
                     {
                         continue;
                     }
@@ -399,6 +422,8 @@ namespace BinGames.Sim.Nav
         [ReadOnly] public NativeArray<byte> Terrain;
         [ReadOnly] public NativeArray<int> Occupancy;
         [ReadOnly] public NativeArray<byte> OccupantBlock;
+        [ReadOnly] public NativeArray<byte> StaticPropMask;
+        public int HasStaticPropMask;
         public int OccupantCount;
         public int ChunkSize;
         public int ChunkX;
@@ -408,7 +433,7 @@ namespace BinGames.Sim.Nav
 
         public void Execute()
         {
-            NavGridOps.ComputeChunkCells(TerrainCell, Terrain, Occupancy, OccupantBlock, OccupantCount, ChunkSize, ChunkX, ChunkY, CoordLimit, Out);
+            NavGridOps.ComputeChunkCells(TerrainCell, Terrain, Occupancy, OccupantBlock, OccupantCount, StaticPropMask, HasStaticPropMask, ChunkSize, ChunkX, ChunkY, CoordLimit, Out);
         }
     }
 }

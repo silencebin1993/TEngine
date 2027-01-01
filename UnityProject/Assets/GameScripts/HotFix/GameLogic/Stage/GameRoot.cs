@@ -1,4 +1,5 @@
 using System.Linq;
+using Cysharp.Threading.Tasks;
 using GameLogic.Campaign;
 using GameLogic.Campaign.Regions;
 using GameLogic.Campaign.WorldSim;
@@ -225,6 +226,8 @@ namespace GameLogic.Stage
             HomeValleyController home = WorldSimulation.LoadHome(resume: false);
             if (home != null && home.IsLoaded)
             {
+                // 先完成表现宿主注册与首次 Reload 对账，再 Observe 触发 BuildVisuals，杜绝初始异步 DressAsync 被截杀。
+                View.Presentation.PresentationHostBridge.Tick(inWorld: true);
                 WorldView.Observe(home.SiteId);
             }
         }
@@ -256,6 +259,7 @@ namespace GameLogic.Stage
                 {
                     CampaignSession.Current.CurrentRegionId = HomeValleyLayout.RegionId;
                 }
+                View.Presentation.PresentationHostBridge.Tick(inWorld: true);
                 WorldView.Observe(home.SiteId);
                 // FG8-GEN-02 修复轮 2（审查 P1）：家园是这里重新载入的（出发 / 到达事务回滚读回了档）——存档里有机器在室内场地的，室内一起恢复，
                 // 与主菜单读档（ResumeCampaign）同一入口；存档时镜头正看着室内就放回室内。家园本来就在运行时室内也一直在运行，不碰。
@@ -319,6 +323,7 @@ namespace GameLogic.Stage
             bool interiorObserved = WorldView.ObservedSite is Campaign.Regions.InteriorSiteController inside && inside.IsLoaded;
             if (home != null && home.IsLoaded && !interiorObserved)
             {
+                View.Presentation.PresentationHostBridge.Tick(inWorld: true);
                 WorldView.Observe(home.SiteId);
             }
             // FG1-SIG-03（FG01 第 5 章“存档时玩家在机器里 → 读档后信号仍在那台机器里”）：世界与镜头就位后恢复接入。
@@ -338,6 +343,7 @@ namespace GameLogic.Stage
             FracturedCityController site = WorldSimulation.LoadFracturedCity(expeditionLogicIds, resume: false);
             if (site != null && site.IsLoaded)
             {
+                View.Presentation.PresentationHostBridge.Tick(inWorld: true);
                 WorldView.Observe(site.SiteId);
                 GuidanceHooks.Raise(GuidanceHooks.WorldFirstDispatch);
             }
@@ -358,6 +364,7 @@ namespace GameLogic.Stage
             FracturedCityController site = WorldSimulation.LoadFracturedCity(alreadyThere, resume: true);
             if (site != null && site.IsLoaded)
             {
+                View.Presentation.PresentationHostBridge.Tick(inWorld: true);
                 WorldView.Observe(site.SiteId);
             }
         }
@@ -380,6 +387,7 @@ namespace GameLogic.Stage
             FoundryOutpostController site = WorldSimulation.LoadFoundryOutpost(expeditionLogicIds, resume: false);
             if (site != null && site.IsLoaded)
             {
+                View.Presentation.PresentationHostBridge.Tick(inWorld: true);
                 WorldView.Observe(site.SiteId);
                 GuidanceHooks.Raise(GuidanceHooks.WorldFirstDispatch);
             }
@@ -400,6 +408,7 @@ namespace GameLogic.Stage
             FoundryOutpostController site = WorldSimulation.LoadFoundryOutpost(alreadyThere, resume: true);
             if (site != null && site.IsLoaded)
             {
+                View.Presentation.PresentationHostBridge.Tick(inWorld: true);
                 WorldView.Observe(site.SiteId);
             }
         }
@@ -476,6 +485,37 @@ namespace GameLogic.Stage
             ResumeCampaign();
             SaveContentReconciler.RaiseLoadNotices(result.Notices);
             return result;
+        }
+
+        /// <summary>异步分帧版重读当前活动槽位（供失败页在 Play 模式下显示加载进度条；原同步 <see cref="ReloadActiveSlot"/> 保持不变供自检调用）。</summary>
+        public static UniTask<RestoreResult> ReloadActiveSlotAsync() => ReloadFromAsync(CampaignSession.ActiveSlotIndex);
+
+        /// <summary>异步分帧版快速读档（供暂停菜单与快捷键在 Play 模式下显示加载进度条；原同步 <see cref="QuickLoad"/> 保持不变）。</summary>
+        public static UniTask<RestoreResult> QuickLoadAsync()
+        {
+            int home = CampaignSession.ActiveSlotIndex;
+            if (home < 0 || !Campaign.CampaignAutoSaveService.HasQuickSave())
+            {
+                Campaign.Feedback.FeedbackCues.Raise(Campaign.Feedback.FeedbackCueId.Failure, GameLogic.Localization.GameText.Get("save.quick.none"));
+                return UniTask.FromResult(new RestoreResult(RestoreOutcome.Fail, RestoreStep.VersionAndChecksum, GameLogic.Localization.GameText.Get("save.quick.none"), null, false, null));
+            }
+            return ReloadFromAsync(Campaign.CampaignSaveService.QuickSlot(home));
+        }
+
+        /// <summary>异步分帧版读档恢复（收起世界 + 分帧恢复 + 预载星球正式资产 + 等待首圈地形与三维真模）。</summary>
+        public static UniTask<RestoreResult> ReloadFromAsync(int slot)
+        {
+            if (!Application.isPlaying)
+            {
+                return UniTask.FromResult(ReloadFrom(slot));
+            }
+            return WorldLoadingPipeline.ReloadFromAsync(slot);
+        }
+
+        /// <summary>局内切区异步加载进度条入口（远征/室内/返回家园）。</summary>
+        public static UniTask<bool> TransitionToSiteAsync(string siteId, System.Func<bool> performSwitch)
+        {
+            return WorldLoadingPipeline.TransitionWithActionAsync(WorldLoadingPipeline.TitleForSite(siteId), performSwitch);
         }
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD

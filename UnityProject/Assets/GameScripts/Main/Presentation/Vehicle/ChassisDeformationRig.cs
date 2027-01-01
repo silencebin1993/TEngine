@@ -202,6 +202,7 @@ namespace BinGames.Presentation
         // Wheeled & Tracked 共用（SoA 拆分：值类型直传 Burst，托管引用留于主线程）
         private WheelSim[] _wheelSim = Array.Empty<WheelSim>();
         private WheelNodes[] _wheelNodes = Array.Empty<WheelNodes>();
+        private float[] _extWheelGroundY = Array.Empty<float>();
         private Transform _sharedWheelParent;
         private bool _allWheelsShareParent;
         private bool _sharedParentIsRoot;
@@ -212,6 +213,7 @@ namespace BinGames.Presentation
         // Tracked
         private BeltSim[] _beltSim = Array.Empty<BeltSim>();
         private BeltNodes[] _beltNodes = Array.Empty<BeltNodes>();
+        private float4[] _extBeltGroundDeltas = Array.Empty<float4>();
         private BogieSim[] _bogieSim = Array.Empty<BogieSim>();
         private BogieNodes[] _bogieNodes = Array.Empty<BogieNodes>();
 
@@ -241,6 +243,7 @@ namespace BinGames.Presentation
 
         public ChassisDeformKind Kind => _kind;
         public ChassisDeformTelemetry Telemetry => _telemetry;
+        public bool HasResidual => _hasResidual;
 
         public void Bind(
             Transform modelRoot,
@@ -310,16 +313,60 @@ namespace BinGames.Presentation
             switch (_kind)
             {
                 case ChassisDeformKind.Wheeled:
-                    UpdateWheeled(safeDt, isFlat, in sampler);
+                    UpdateWheeled(safeDt, isFlat, in sampler, null, 0f, 0f);
                     break;
                 case ChassisDeformKind.Tracked:
-                    UpdateTracked(safeDt, isFlat, in sampler);
+                    UpdateTracked(safeDt, isFlat, in sampler, null, 0f, 0f);
                     break;
                 case ChassisDeformKind.Hover:
-                    UpdateHover(safeDt, isFlat, in sampler);
+                    UpdateHover(safeDt, isFlat, in sampler, null, 0f, 0f);
                     break;
                 case ChassisDeformKind.LeggedVat:
-                    UpdateLeggedVat(safeDt, isFlat, in sampler);
+                    UpdateLeggedVat(safeDt, isFlat, in sampler, null, 0f, 0f);
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// 零 GC 外部连续地形驱动入口（供 GenV6 星球连续地形激活时使用）：
+        /// 主线程预采车轮/负重轮/履带 4 站/气垫四角高度后直传 Burst 内核执行同一套悬挂与形变物理，
+        /// 严禁在 Burst 内调用托管委托；<paramref name="externalWorldHeightSampler"/> 为 null 时自动平滑回平。
+        /// </summary>
+        public void Update(float dt, Func<float, float, float> externalWorldHeightSampler, bool applyViewOrigin = true)
+        {
+            if (_modelRoot == null || _kind == ChassisDeformKind.None)
+            {
+                return;
+            }
+
+            if (externalWorldHeightSampler == null)
+            {
+                if (_hasResidual)
+                {
+                    MicroReliefSurfaceSampler flat = MicroReliefSurfaceSampler.Flat;
+                    Update(dt, in flat);
+                }
+                return;
+            }
+
+            float safeDt = Mathf.Clamp(dt, 0f, 0.1f);
+            float ox = applyViewOrigin ? (float)BinGames.Sim.ViewOrigin.X : 0f;
+            float oz = applyViewOrigin ? (float)BinGames.Sim.ViewOrigin.Z : 0f;
+            MicroReliefSurfaceSampler dummy = MicroReliefSurfaceSampler.Flat;
+
+            switch (_kind)
+            {
+                case ChassisDeformKind.Wheeled:
+                    UpdateWheeled(safeDt, isFlat: false, in dummy, externalWorldHeightSampler, ox, oz);
+                    break;
+                case ChassisDeformKind.Tracked:
+                    UpdateTracked(safeDt, isFlat: false, in dummy, externalWorldHeightSampler, ox, oz);
+                    break;
+                case ChassisDeformKind.Hover:
+                    UpdateHover(safeDt, isFlat: false, in dummy, externalWorldHeightSampler, ox, oz);
+                    break;
+                case ChassisDeformKind.LeggedVat:
+                    UpdateLeggedVat(safeDt, isFlat: false, in dummy, externalWorldHeightSampler, ox, oz);
                     break;
             }
         }
@@ -456,6 +503,7 @@ namespace BinGames.Presentation
             _ownedLinks.Clear();
             _wheelSim = Array.Empty<WheelSim>();
             _wheelNodes = Array.Empty<WheelNodes>();
+            _extWheelGroundY = Array.Empty<float>();
             _sharedWheelParent = null;
             _allWheelsShareParent = false;
             _sharedParentIsRoot = false;
@@ -463,6 +511,7 @@ namespace BinGames.Presentation
             _wheelParentToRoot = Array.Empty<float4x4>();
             _beltSim = Array.Empty<BeltSim>();
             _beltNodes = Array.Empty<BeltNodes>();
+            _extBeltGroundDeltas = Array.Empty<float4>();
             _bogieSim = Array.Empty<BogieSim>();
             _bogieNodes = Array.Empty<BogieNodes>();
             _hoverSkirt = null;
@@ -567,6 +616,7 @@ namespace BinGames.Presentation
             int count = s_leftWheels.Count;
             _wheelSim = new WheelSim[count];
             _wheelNodes = new WheelNodes[count];
+            _extWheelGroundY = count > 0 ? new float[count] : Array.Empty<float>();
             for (int i = 0; i < count; i++)
             {
                 _wheelSim[i] = s_leftWheels[i].Sim;
@@ -725,6 +775,7 @@ namespace BinGames.Presentation
             int totalWheels = s_leftWheels.Count + s_rightWheels.Count;
             _wheelSim = new WheelSim[totalWheels];
             _wheelNodes = new WheelNodes[totalWheels];
+            _extWheelGroundY = totalWheels > 0 ? new float[totalWheels] : Array.Empty<float>();
             int idx = 0;
             for (int i = 0; i < s_leftWheels.Count; i++)
             {
@@ -756,6 +807,7 @@ namespace BinGames.Presentation
             int beltCount = (hasLeftBelt ? 1 : 0) + (hasRightBelt ? 1 : 0);
             _beltSim = new BeltSim[beltCount];
             _beltNodes = new BeltNodes[beltCount];
+            _extBeltGroundDeltas = beltCount > 0 ? new float4[beltCount] : Array.Empty<float4>();
             int bIdx = 0;
             if (hasLeftBelt)
             {
@@ -923,7 +975,13 @@ namespace BinGames.Presentation
             _telemetry.ActiveElementCount = _hoverSkirt != null ? 1 : 0;
         }
 
-        private unsafe void UpdateWheeled(float dt, bool isFlat, in MicroReliefSurfaceSampler sampler)
+        private unsafe void UpdateWheeled(
+            float dt,
+            bool isFlat,
+            in MicroReliefSurfaceSampler sampler,
+            Func<float, float, float> extWorldHeight,
+            float ox,
+            float oz)
         {
             int count = _wheelSim.Length;
             if (count == 0)
@@ -983,15 +1041,25 @@ namespace BinGames.Presentation
                 }
             }
 
+            byte useExt = 0;
+            if (extWorldHeight != null && !isFlat)
+            {
+                useExt = 1;
+                SampleWheelGroundHeightsManaged(count, shareFlag != 0, in sharedParentL2W, in fwdXZ, extWorldHeight, ox, oz);
+            }
+
             float maxComp, maxExt, maxAxleDeg;
             byte residual;
             fixed (WheelSim* pWheels = _wheelSim)
             fixed (float4x4* pL2W = _wheelParentL2W)
             fixed (float4x4* pToRoot = _wheelParentToRoot)
+            fixed (float* pExtY = _extWheelGroundY)
             {
                 ChassisDeformBurstKernel.StepWheeled(
                     dt,
                     isFlat ? (byte)1 : (byte)0,
+                    useExt,
+                    pExtY,
                     in sampler,
                     in fwdXZ,
                     shareFlag,
@@ -1061,7 +1129,13 @@ namespace BinGames.Presentation
             _telemetry.MaxTrackBeltDeformMeters = 0f;
         }
 
-        private unsafe void UpdateTracked(float dt, bool isFlat, in MicroReliefSurfaceSampler sampler)
+        private unsafe void UpdateTracked(
+            float dt,
+            bool isFlat,
+            in MicroReliefSurfaceSampler sampler,
+            Func<float, float, float> extWorldHeight,
+            float ox,
+            float oz)
         {
             int wheelCount = _wheelSim.Length;
             int bogieCount = _bogieSim.Length;
@@ -1131,16 +1205,35 @@ namespace BinGames.Presentation
                 }
             }
 
+            byte useExt = 0;
+            if (extWorldHeight != null && !isFlat)
+            {
+                useExt = 1;
+                if (wheelCount > 0)
+                {
+                    SampleWheelGroundHeightsManaged(wheelCount, shareFlag != 0, in sharedParentL2W, in fwdXZ, extWorldHeight, ox, oz);
+                }
+                if (beltCount > 0)
+                {
+                    SampleBeltGroundDeltasManaged(beltCount, extWorldHeight, ox, oz);
+                }
+            }
+
             float maxComp, maxExt, maxBeltDef;
             byte residual;
             fixed (WheelSim* pWheels = _wheelSim)
             fixed (float4x4* pL2W = _wheelParentL2W)
             fixed (BogieSim* pBogies = _bogieSim)
             fixed (BeltSim* pBelts = _beltSim)
+            fixed (float* pExtY = _extWheelGroundY)
+            fixed (float4* pExtBelt = _extBeltGroundDeltas)
             {
                 ChassisDeformBurstKernel.StepTracked(
                     dt,
                     isFlat ? (byte)1 : (byte)0,
+                    useExt,
+                    pExtY,
+                    pExtBelt,
                     in sampler,
                     in fwdXZ,
                     shareFlag,
@@ -1232,7 +1325,13 @@ namespace BinGames.Presentation
             _telemetry.MaxTrackBeltDeformMeters = maxBeltDef;
         }
 
-        private void UpdateHover(float dt, bool isFlat, in MicroReliefSurfaceSampler sampler)
+        private void UpdateHover(
+            float dt,
+            bool isFlat,
+            in MicroReliefSurfaceSampler sampler,
+            Func<float, float, float> extWorldHeight,
+            float ox,
+            float oz)
         {
             if (_hoverSkirt == null || _hoverParent == null)
             {
@@ -1241,7 +1340,28 @@ namespace BinGames.Presentation
             }
 
             float4x4 hoverParentL2W = isFlat ? float4x4.identity : (float4x4)_hoverParent.localToWorldMatrix;
-            ChassisDeformBurstKernel.StepHover(dt, isFlat ? (byte)1 : (byte)0, in sampler, in hoverParentL2W, ref _hoverSim);
+            byte useExt = 0;
+            float4 extQuad = float4.zero;
+            if (extWorldHeight != null && !isFlat)
+            {
+                useExt = 1;
+                float lx = _hoverSim.HalfLength * 0.72f;
+                float lz = _hoverSim.HalfWidth * 0.72f;
+                float3 restWorld = math.transform(hoverParentL2W, _hoverSim.RestPos);
+                float3 dx = hoverParentL2W.c0.xyz * lx;
+                float3 dz = hoverParentL2W.c2.xyz * lz;
+                float3 fwdPt = restWorld + dx;
+                float3 rearPt = restWorld - dx;
+                float3 leftPt = restWorld + dz;
+                float3 rightPt = restWorld - dz;
+                extQuad = new float4(
+                    extWorldHeight(fwdPt.x + ox, fwdPt.z + oz) - fwdPt.y,
+                    extWorldHeight(rearPt.x + ox, rearPt.z + oz) - rearPt.y,
+                    extWorldHeight(leftPt.x + ox, leftPt.z + oz) - leftPt.y,
+                    extWorldHeight(rightPt.x + ox, rightPt.z + oz) - rightPt.y);
+            }
+
+            ChassisDeformBurstKernel.StepHover(dt, isFlat ? (byte)1 : (byte)0, useExt, in extQuad, in sampler, in hoverParentL2W, ref _hoverSim);
 
             Vector3 pos = _hoverSim.OutPos;
             Vector3 scale = _hoverSim.OutScale;
@@ -1267,7 +1387,13 @@ namespace BinGames.Presentation
             _telemetry.MaxTrackBeltDeformMeters = 0f;
         }
 
-        private void UpdateLeggedVat(float dt, bool isFlat, in MicroReliefSurfaceSampler sampler)
+        private void UpdateLeggedVat(
+            float dt,
+            bool isFlat,
+            in MicroReliefSurfaceSampler sampler,
+            Func<float, float, float> extWorldHeight,
+            float ox,
+            float oz)
         {
             if (_leggedRenderer == null)
             {
@@ -1277,7 +1403,28 @@ namespace BinGames.Presentation
 
             _leggedSim.HasWrittenMpb = _legHasWrittenMpb ? (byte)1 : (byte)0;
             float4x4 rootL2W = isFlat ? float4x4.identity : (float4x4)_modelRoot.localToWorldMatrix;
-            ChassisDeformBurstKernel.StepLeggedVat(dt, isFlat ? (byte)1 : (byte)0, in sampler, in rootL2W, ref _leggedSim);
+            byte useExt = 0;
+            float4 extQuad = float4.zero;
+            if (extWorldHeight != null && !isFlat)
+            {
+                useExt = 1;
+                float lx = _leggedSim.HalfLength * 0.72f;
+                float lz = _leggedSim.HalfWidth * 0.72f;
+                float3 origin = rootL2W.c3.xyz;
+                float3 dx = rootL2W.c0.xyz * lx;
+                float3 dz = rootL2W.c2.xyz * lz;
+                float3 pFL = origin + dx + dz;
+                float3 pFR = origin + dx - dz;
+                float3 pRL = origin - dx + dz;
+                float3 pRR = origin - dx - dz;
+                extQuad = new float4(
+                    extWorldHeight(pFL.x + ox, pFL.z + oz) - pFL.y,
+                    extWorldHeight(pFR.x + ox, pFR.z + oz) - pFR.y,
+                    extWorldHeight(pRL.x + ox, pRL.z + oz) - pRL.y,
+                    extWorldHeight(pRR.x + ox, pRR.z + oz) - pRR.y);
+            }
+
+            ChassisDeformBurstKernel.StepLeggedVat(dt, isFlat ? (byte)1 : (byte)0, useExt, in extQuad, in sampler, in rootL2W, ref _leggedSim);
 
             if (_leggedSim.OutAction == 2)
             {
@@ -1303,6 +1450,100 @@ namespace BinGames.Presentation
             _telemetry.MaxExtensionMeters = _leggedSim.OutMaxExt;
             _telemetry.MaxAxleAngleDeg = 0f;
             _telemetry.MaxTrackBeltDeformMeters = 0f;
+        }
+
+        private void SampleWheelGroundHeightsManaged(
+            int count,
+            bool allShareParent,
+            in float4x4 sharedParentL2W,
+            in float3 fwdXZ,
+            Func<float, float, float> extWorldHeight,
+            float ox,
+            float oz)
+        {
+            float3 sharedUp = allShareParent ? math.normalizesafe(sharedParentL2W.c1.xyz, new float3(0f, 1f, 0f)) : float3.zero;
+            for (int i = 0; i < count; i++)
+            {
+                ref WheelSim w = ref _wheelSim[i];
+                if (w.Valid == 0)
+                {
+                    _extWheelGroundY[i] = 0f;
+                    continue;
+                }
+                float4x4 pL2W = allShareParent ? sharedParentL2W : _wheelParentL2W[i];
+                float3 parentUp = allShareParent ? sharedUp : math.normalizesafe(pL2W.c1.xyz, new float3(0f, 1f, 0f));
+                float3 restCenterWorld = math.transform(pL2W, w.RestLocalPos);
+                float3 restContactWorld = restCenterWorld - parentUp * w.Radius;
+                float span = w.Radius * 0.45f;
+                float2 baseXZ = restContactWorld.xz;
+                float2 stepXZ = fwdXZ.xz * span;
+
+                float h0 = extWorldHeight(baseXZ.x + ox, baseXZ.y + oz);
+                float hF = extWorldHeight(baseXZ.x + stepXZ.x + ox, baseXZ.y + stepXZ.y + oz);
+                float hR = extWorldHeight(baseXZ.x - stepXZ.x + ox, baseXZ.y - stepXZ.y + oz);
+                _extWheelGroundY[i] = math.max(h0, math.max(hF, hR));
+            }
+        }
+
+        private void SampleBeltGroundDeltasManaged(
+            int beltCount,
+            Func<float, float, float> extWorldHeight,
+            float ox,
+            float oz)
+        {
+            for (int bIdx = 0; bIdx < beltCount; bIdx++)
+            {
+                ref BeltSim b = ref _beltSim[bIdx];
+                if (b.Valid == 0)
+                {
+                    _extBeltGroundDeltas[bIdx] = float4.zero;
+                    continue;
+                }
+                float beltUpY = math.max(math.normalizesafe(b.BeltL2W.c1.xyz, new float3(0f, 1f, 0f)).y, 0.5f);
+                float3 origin = math.transform(b.BeltL2W, new float3(0f, b.BottomY, b.CenterZ));
+                float3 axisX = b.BeltL2W.c0.xyz;
+                _extBeltGroundDeltas[bIdx] = new float4(
+                    SampleBeltStationRawDeltaManaged(in b, origin, axisX, 0f, beltUpY, extWorldHeight, ox, oz),
+                    SampleBeltStationRawDeltaManaged(in b, origin, axisX, 1f / 3f, beltUpY, extWorldHeight, ox, oz),
+                    SampleBeltStationRawDeltaManaged(in b, origin, axisX, 2f / 3f, beltUpY, extWorldHeight, ox, oz),
+                    SampleBeltStationRawDeltaManaged(in b, origin, axisX, 1f, beltUpY, extWorldHeight, ox, oz));
+            }
+        }
+
+        private static float SampleBeltStationRawDeltaManaged(
+            in BeltSim b,
+            float3 origin,
+            float3 axisX,
+            float u,
+            float beltUpY,
+            Func<float, float, float> extWorldHeight,
+            float ox,
+            float oz)
+        {
+            float halfSpan = (b.XMax - b.XMin) * 0.08f;
+            float xLocal = math.lerp(b.XMin, b.XMax, u);
+            float xA = math.max(b.XMin, xLocal - halfSpan);
+            float xB = math.min(b.XMax, xLocal + halfSpan);
+
+            float3 p0 = origin + axisX * xLocal;
+            float3 pA = origin + axisX * xA;
+            float3 pB = origin + axisX * xB;
+
+            float d0 = (extWorldHeight(p0.x + ox, p0.z + oz) - p0.y) / beltUpY;
+            float dA = (extWorldHeight(pA.x + ox, pA.z + oz) - pA.y) / beltUpY;
+            float dB = (extWorldHeight(pB.x + ox, pB.z + oz) - pB.y) / beltUpY;
+
+            float dPeak = math.max(d0, math.max(dA, dB));
+            float dTrough = math.min(d0, math.min(dA, dB));
+            if (d0 < -0.015f)
+            {
+                return math.min(d0, 0.5f * (d0 + dTrough));
+            }
+            if (dPeak > 0.015f)
+            {
+                return dPeak;
+            }
+            return d0;
         }
 
         private void UpdateWheeledLinkRest(ref WheelSim ws, ref WheelNodes wn)
@@ -1585,6 +1826,8 @@ namespace BinGames.Presentation
         public static void StepWheeled(
             float dt,
             byte isFlatByte,
+            byte useExternalHeights,
+            float* extWheelGroundY,
             in MicroReliefSurfaceSampler sampler,
             in float3 fwdXZ,
             byte allShareParent,
@@ -1631,14 +1874,23 @@ namespace BinGames.Presentation
                     float parentUpY = allShareParent != 0 ? sharedUpY : math.max(parentUp.y, 0.5f);
                     float3 restCenterWorld = math.transform(pL2W, w.RestLocalPos);
                     float3 restContactWorld = restCenterWorld - parentUp * w.Radius;
-                    float span = w.Radius * 0.45f;
-                    float2 baseXZ = restContactWorld.xz;
-                    float2 stepXZ = fwdXZ.xz * span;
 
-                    float h0 = sampler.SampleHeight(baseXZ);
-                    float hF = sampler.SampleHeight(baseXZ + stepXZ);
-                    float hR = sampler.SampleHeight(baseXZ - stepXZ);
-                    float hGround = math.max(h0, math.max(hF, hR));
+                    float hGround;
+                    if (useExternalHeights != 0)
+                    {
+                        hGround = extWheelGroundY[i];
+                    }
+                    else
+                    {
+                        float span = w.Radius * 0.45f;
+                        float2 baseXZ = restContactWorld.xz;
+                        float2 stepXZ = fwdXZ.xz * span;
+
+                        float h0 = sampler.SampleHeight(baseXZ);
+                        float hF = sampler.SampleHeight(baseXZ + stepXZ);
+                        float hR = sampler.SampleHeight(baseXZ - stepXZ);
+                        hGround = math.max(h0, math.max(hF, hR));
+                    }
 
                     target = math.clamp((hGround - restContactWorld.y) / parentUpY, -w.DroopMax, w.JounceMax);
                 }
@@ -1707,6 +1959,9 @@ namespace BinGames.Presentation
         public static void StepTracked(
             float dt,
             byte isFlatByte,
+            byte useExternalHeights,
+            float* extWheelGroundY,
+            float4* extBeltRawDeltas,
             in MicroReliefSurfaceSampler sampler,
             in float3 fwdXZ,
             byte allShareParent,
@@ -1755,14 +2010,23 @@ namespace BinGames.Presentation
                     float parentUpY = allShareParent != 0 ? sharedUpY : math.max(parentUp.y, 0.5f);
                     float3 restCenterWorld = math.transform(pL2W, w.RestLocalPos);
                     float3 restContactWorld = restCenterWorld - parentUp * w.Radius;
-                    float span = w.Radius * 0.45f;
-                    float2 baseXZ = restContactWorld.xz;
-                    float2 stepXZ = fwdXZ.xz * span;
 
-                    float h0 = sampler.SampleHeight(baseXZ);
-                    float hF = sampler.SampleHeight(baseXZ + stepXZ);
-                    float hR = sampler.SampleHeight(baseXZ - stepXZ);
-                    float hGround = math.max(h0, math.max(hF, hR));
+                    float hGround;
+                    if (useExternalHeights != 0)
+                    {
+                        hGround = extWheelGroundY[i];
+                    }
+                    else
+                    {
+                        float span = w.Radius * 0.45f;
+                        float2 baseXZ = restContactWorld.xz;
+                        float2 stepXZ = fwdXZ.xz * span;
+
+                        float h0 = sampler.SampleHeight(baseXZ);
+                        float hF = sampler.SampleHeight(baseXZ + stepXZ);
+                        float hR = sampler.SampleHeight(baseXZ - stepXZ);
+                        hGround = math.max(h0, math.max(hF, hR));
+                    }
                     target = math.clamp((hGround - restContactWorld.y) / parentUpY, -w.DroopMax, w.JounceMax);
                 }
 
@@ -1946,13 +2210,24 @@ namespace BinGames.Presentation
                 float t0 = 0f, t1 = 0f, t2 = 0f, t3 = 0f;
                 if (!isFlat)
                 {
-                    float beltUpY = math.max(math.normalizesafe(b.BeltL2W.c1.xyz, new float3(0f, 1f, 0f)).y, 0.5f);
-                    float3 origin = math.transform(b.BeltL2W, new float3(0f, b.BottomY, b.CenterZ));
-                    float3 axisX = b.BeltL2W.c0.xyz;
-                    t0 = ComputeBeltStationTarget(in b, origin, axisX, 0f, beltUpY, wheels, in sampler);
-                    t1 = ComputeBeltStationTarget(in b, origin, axisX, 1f / 3f, beltUpY, wheels, in sampler);
-                    t2 = ComputeBeltStationTarget(in b, origin, axisX, 2f / 3f, beltUpY, wheels, in sampler);
-                    t3 = ComputeBeltStationTarget(in b, origin, axisX, 1f, beltUpY, wheels, in sampler);
+                    if (useExternalHeights != 0)
+                    {
+                        float4 raw = extBeltRawDeltas[bIdx];
+                        t0 = BlendBeltStationRawDelta(in b, raw.x, 0f, wheels);
+                        t1 = BlendBeltStationRawDelta(in b, raw.y, 1f / 3f, wheels);
+                        t2 = BlendBeltStationRawDelta(in b, raw.z, 2f / 3f, wheels);
+                        t3 = BlendBeltStationRawDelta(in b, raw.w, 1f, wheels);
+                    }
+                    else
+                    {
+                        float beltUpY = math.max(math.normalizesafe(b.BeltL2W.c1.xyz, new float3(0f, 1f, 0f)).y, 0.5f);
+                        float3 origin = math.transform(b.BeltL2W, new float3(0f, b.BottomY, b.CenterZ));
+                        float3 axisX = b.BeltL2W.c0.xyz;
+                        t0 = ComputeBeltStationTarget(in b, origin, axisX, 0f, beltUpY, wheels, in sampler);
+                        t1 = ComputeBeltStationTarget(in b, origin, axisX, 1f / 3f, beltUpY, wheels, in sampler);
+                        t2 = ComputeBeltStationTarget(in b, origin, axisX, 2f / 3f, beltUpY, wheels, in sampler);
+                        t3 = ComputeBeltStationTarget(in b, origin, axisX, 1f, beltUpY, wheels, in sampler);
+                    }
                 }
 
                 StepBeltStation(ref b.S0, ref b.V0, t0, dt, b.JounceMax, b.DroopMax);
@@ -2006,6 +2281,8 @@ namespace BinGames.Presentation
         public static void StepHover(
             float dt,
             byte isFlatByte,
+            byte useExternalHeights,
+            in float4 extHoverDeltas,
             in MicroReliefSurfaceSampler sampler,
             in float4x4 hoverParentL2W,
             ref ChassisDeformationRig.HoverSim h)
@@ -2019,18 +2296,29 @@ namespace BinGames.Presentation
             {
                 float lx = h.HalfLength * 0.72f;
                 float lz = h.HalfWidth * 0.72f;
-                float3 restWorld = math.transform(hoverParentL2W, h.RestPos);
-                float3 dx = hoverParentL2W.c0.xyz * lx;
-                float3 dz = hoverParentL2W.c2.xyz * lz;
-                float3 fwdPt = restWorld + dx;
-                float3 rearPt = restWorld - dx;
-                float3 leftPt = restWorld + dz;
-                float3 rightPt = restWorld - dz;
+                float dF, dR, dL, dRi;
+                if (useExternalHeights != 0)
+                {
+                    dF = extHoverDeltas.x;
+                    dR = extHoverDeltas.y;
+                    dL = extHoverDeltas.z;
+                    dRi = extHoverDeltas.w;
+                }
+                else
+                {
+                    float3 restWorld = math.transform(hoverParentL2W, h.RestPos);
+                    float3 dx = hoverParentL2W.c0.xyz * lx;
+                    float3 dz = hoverParentL2W.c2.xyz * lz;
+                    float3 fwdPt = restWorld + dx;
+                    float3 rearPt = restWorld - dx;
+                    float3 leftPt = restWorld + dz;
+                    float3 rightPt = restWorld - dz;
 
-                float dF = sampler.SampleHeight(fwdPt.xz) - fwdPt.y;
-                float dR = sampler.SampleHeight(rearPt.xz) - rearPt.y;
-                float dL = sampler.SampleHeight(leftPt.xz) - leftPt.y;
-                float dRi = sampler.SampleHeight(rightPt.xz) - rightPt.y;
+                    dF = sampler.SampleHeight(fwdPt.xz) - fwdPt.y;
+                    dR = sampler.SampleHeight(rearPt.xz) - rearPt.y;
+                    dL = sampler.SampleHeight(leftPt.xz) - leftPt.y;
+                    dRi = sampler.SampleHeight(rightPt.xz) - rightPt.y;
+                }
 
                 float maxPush = math.max(0f, math.max(math.max(dF, dR), math.max(dL, dRi)));
                 targetLift = math.clamp(maxPush, 0f, HoverMaxLift);
@@ -2084,6 +2372,8 @@ namespace BinGames.Presentation
         public static void StepLeggedVat(
             float dt,
             byte isFlatByte,
+            byte useExternalHeights,
+            in float4 extLeggedDeltas,
             in MicroReliefSurfaceSampler sampler,
             in float4x4 modelRootL2W,
             ref ChassisDeformationRig.LeggedSim l)
@@ -2092,20 +2382,30 @@ namespace BinGames.Presentation
             float tFL = 0f, tFR = 0f, tRL = 0f, tRR = 0f;
             if (!isFlat)
             {
-                float lx = l.HalfLength * 0.72f;
-                float lz = l.HalfWidth * 0.72f;
-                float3 origin = modelRootL2W.c3.xyz;
-                float3 dx = modelRootL2W.c0.xyz * lx;
-                float3 dz = modelRootL2W.c2.xyz * lz;
-                float3 pFL = origin + dx + dz;
-                float3 pFR = origin + dx - dz;
-                float3 pRL = origin - dx + dz;
-                float3 pRR = origin - dx - dz;
+                if (useExternalHeights != 0)
+                {
+                    tFL = math.clamp(extLeggedDeltas.x, -LeggedMaxTravel, LeggedMaxTravel);
+                    tFR = math.clamp(extLeggedDeltas.y, -LeggedMaxTravel, LeggedMaxTravel);
+                    tRL = math.clamp(extLeggedDeltas.z, -LeggedMaxTravel, LeggedMaxTravel);
+                    tRR = math.clamp(extLeggedDeltas.w, -LeggedMaxTravel, LeggedMaxTravel);
+                }
+                else
+                {
+                    float lx = l.HalfLength * 0.72f;
+                    float lz = l.HalfWidth * 0.72f;
+                    float3 origin = modelRootL2W.c3.xyz;
+                    float3 dx = modelRootL2W.c0.xyz * lx;
+                    float3 dz = modelRootL2W.c2.xyz * lz;
+                    float3 pFL = origin + dx + dz;
+                    float3 pFR = origin + dx - dz;
+                    float3 pRL = origin - dx + dz;
+                    float3 pRR = origin - dx - dz;
 
-                tFL = math.clamp(sampler.SampleHeight(pFL.xz) - pFL.y, -LeggedMaxTravel, LeggedMaxTravel);
-                tFR = math.clamp(sampler.SampleHeight(pFR.xz) - pFR.y, -LeggedMaxTravel, LeggedMaxTravel);
-                tRL = math.clamp(sampler.SampleHeight(pRL.xz) - pRL.y, -LeggedMaxTravel, LeggedMaxTravel);
-                tRR = math.clamp(sampler.SampleHeight(pRR.xz) - pRR.y, -LeggedMaxTravel, LeggedMaxTravel);
+                    tFL = math.clamp(sampler.SampleHeight(pFL.xz) - pFL.y, -LeggedMaxTravel, LeggedMaxTravel);
+                    tFR = math.clamp(sampler.SampleHeight(pFR.xz) - pFR.y, -LeggedMaxTravel, LeggedMaxTravel);
+                    tRL = math.clamp(sampler.SampleHeight(pRL.xz) - pRL.y, -LeggedMaxTravel, LeggedMaxTravel);
+                    tRR = math.clamp(sampler.SampleHeight(pRR.xz) - pRR.y, -LeggedMaxTravel, LeggedMaxTravel);
+                }
             }
 
             StepFootStation(ref l.FL, ref l.FLVel, tFL, dt);
@@ -2220,8 +2520,17 @@ namespace BinGames.Presentation
             {
                 rawDelta = d0;
             }
-            float groundDelta = math.clamp(rawDelta, -b.DroopMax, b.JounceMax);
+            return BlendBeltStationRawDelta(in b, rawDelta, u, wheels);
+        }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static float BlendBeltStationRawDelta(
+            in ChassisDeformationRig.BeltSim b,
+            float rawDelta,
+            float u,
+            ChassisDeformationRig.WheelSim* wheels)
+        {
+            float groundDelta = math.clamp(rawDelta, -b.DroopMax, b.JounceMax);
             if (b.WheelCount <= 0)
             {
                 return groundDelta;

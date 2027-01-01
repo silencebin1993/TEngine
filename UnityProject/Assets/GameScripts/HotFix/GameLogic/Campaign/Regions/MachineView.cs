@@ -315,10 +315,47 @@ namespace GameLogic.Campaign.Regions
                 mr.receiveShadows = false;
             }
 
-            // UnitCapsule 中心 y=1，底面接地 y=-1.0，光圈抬高 0.04m 防 Z-fighting
-            _selectionRing.transform.localPosition = new Vector3(0f, -0.96f, 0f);
-            _selectionRing.transform.localRotation = Quaternion.identity;
+            // UnitCapsule 中心 y=1，底面接地 y=-1.0；真球模式下父节点 m.View 已贴球（+1.0m 且对齐 sphereUp），直接用局部偏移避免二次缩距
+            if (PlanetGroundSampler.IsRealSphereActive)
+            {
+                _selectionRing.transform.localPosition = new Vector3(0f, -0.94f, 0f);
+                _selectionRing.transform.localRotation = Quaternion.identity;
+            }
+            else
+            {
+                Vector3 worldPos = BinGames.Sim.ViewOrigin.ToWorld(transform.position);
+                if (PlanetGroundSampler.SampleHeightAndNormal(worldPos.x, worldPos.z, out float gy, out Vector3 normal))
+                {
+                    _selectionRing.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(worldPos.x, gy, worldPos.z) + normal * 0.06f);
+                    _selectionRing.transform.rotation = Quaternion.FromToRotation(Vector3.up, normal);
+                }
+                else
+                {
+                    _selectionRing.transform.localPosition = new Vector3(0f, -0.96f, 0f);
+                    _selectionRing.transform.localRotation = Quaternion.identity;
+                }
+            }
             _selectionRing.transform.localScale = new Vector3(diameter, 1f, diameter);
+        }
+
+        private void LateUpdate()
+        {
+            if (!_isSelected || _selectionRing == null || !_selectionRing.activeSelf || !PlanetGroundSampler.IsActiveForObserved())
+            {
+                return;
+            }
+            if (PlanetGroundSampler.IsRealSphereActive)
+            {
+                _selectionRing.transform.localPosition = new Vector3(0f, -0.94f, 0f);
+                _selectionRing.transform.localRotation = Quaternion.identity;
+                return;
+            }
+            Vector3 worldPos = BinGames.Sim.ViewOrigin.ToWorld(transform.position);
+            if (PlanetGroundSampler.SampleHeightAndNormal(worldPos.x, worldPos.z, out float gy, out Vector3 normal))
+            {
+                _selectionRing.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(worldPos.x, gy, worldPos.z) + normal * 0.06f);
+                _selectionRing.transform.rotation = Quaternion.FromToRotation(Vector3.up, normal);
+            }
         }
 
         private static Mesh EnsureRingMesh()

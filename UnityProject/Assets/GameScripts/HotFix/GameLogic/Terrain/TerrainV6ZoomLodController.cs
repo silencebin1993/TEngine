@@ -80,11 +80,14 @@ namespace GameLogic.Terrain
         // 相机与 URP 原始状态保存（退出时 100% 恢复，绝不脏写磁盘资产）
         private Camera _boundCamera;
         private CameraClearFlags _origClearFlags;
+        private Color _origBackgroundColor;
         private bool _hasSavedCameraFlags;
         private UniversalAdditionalCameraData _boundUacd;
         private CameraOverrideOption _origRequiresColorOption;
         private bool _origRenderShadows;
         private bool _hasSavedUacd;
+
+        private static readonly Color DeepSpaceBgColor = new Color(0.010f, 0.018f, 0.036f, 1.0f);
 
         private static UniversalRenderPipelineAsset _savedUrpAsset;
         private static float _savedUrpShadowDistance;
@@ -93,6 +96,12 @@ namespace GameLogic.Terrain
 
         private TerrainV6ZoomLodSnapshot _lastSnapshot;
         private bool _disposed;
+
+        /// <summary>
+        /// 真 3D 星球模式开关：开启后强制清零假曲率与 GroundToGlobe dither 溶解、隐藏 FarRing，
+        /// 并仅在低空纯俯视关闭天空盒，高空自然过渡到深空底色。
+        /// </summary>
+        public bool IsTrueSphereMode { get; set; }
 
         public TerrainV6ZoomLodSnapshot CurrentSnapshot => _lastSnapshot;
 
@@ -236,6 +245,7 @@ namespace GameLogic.Terrain
                     focusGroundY,
                     effectiveAgl,
                     tier,
+                    IsTrueSphereMode,
                     out _cachedHasGroundFrustum,
                     out _cachedQuadMinXZ,
                     out _cachedQuadMaxXZ,
@@ -255,7 +265,7 @@ namespace GameLogic.Terrain
             else
             {
                 // 仅更新 Tier 门限对天空盒的约束
-                if (tier >= 3)
+                if (IsTrueSphereMode ? (effectiveAgl >= 160f) : (tier >= 3))
                 {
                     _cachedDisableSkybox = false;
                 }
@@ -299,8 +309,9 @@ namespace GameLogic.Terrain
             // 未完全过渡到远景柔和水面前绝不关闭 OpaqueCopy，防黑屏断档
             bool waterOpaqueCopyEnabled = waterFarBlend01 < 0.995f;
             float ambientFxFade01 = 1f - SmoothStep01(35f, 75f, effectiveAgl);
-            float curvatureWeight01 = SmoothStep01(curvStartM, curvFullM, effectiveAgl);
-            float groundToGlobeBlend01 = SmoothStep01(g2gStartM, g2gEndM, effectiveAgl);
+            float curvatureWeight01 = IsTrueSphereMode ? 0f : SmoothStep01(curvStartM, curvFullM, effectiveAgl);
+            float groundToGlobeBlend01 = IsTrueSphereMode ? 0f : SmoothStep01(g2gStartM, g2gEndM, effectiveAgl);
+            bool hideFarRing = IsTrueSphereMode || (pitchDeg >= 68f && effectiveAgl < 95f && tier < 2);
 
             int waterTier = tier == 0 ? 0 : ((tier == 1 && effectiveAgl < 65f) ? 1 : 2);
             float shadowDist = tier == 0 ? 100f : (tier == 1 ? 135f : 0f);
@@ -336,7 +347,7 @@ namespace GameLogic.Terrain
                 ShadowDistanceOverride = shadowDist,
                 DynamicLod0Cheb = lod0Cheb,
                 DisableSkybox = _cachedDisableSkybox,
-                HideFarRing = pitchDeg >= 68f && effectiveAgl < 95f && tier < 2,
+                HideFarRing = hideFarRing,
                 AdaptiveBudgetScale = _adaptiveBudgetScale,
                 AquaticFade01 = aquaticFade01,
                 MinorPropFade01 = minorPropFade01,
@@ -385,11 +396,28 @@ namespace GameLogic.Terrain
 
             CaptureCameraOriginalsIfNeeded(cam);
 
-            // 免天空盒（俯视看不见地平线时省去全屏 ProceduralSky FBM）
-            CameraClearFlags wantClear = _lastSnapshot.DisableSkybox ? CameraClearFlags.SolidColor : _origClearFlags;
-            if (cam.clearFlags != wantClear)
+            // 免天空盒（低空俯视省去 ProceduralSky FBM；真球模式高空平滑切至深空底色）
+            if (IsTrueSphereMode && _lastSnapshot.AltitudeAGL >= 380f)
             {
-                cam.clearFlags = wantClear;
+                if (cam.clearFlags != CameraClearFlags.SolidColor)
+                {
+                    cam.clearFlags = CameraClearFlags.SolidColor;
+                }
+                float spaceT = SmoothStep01(380f, 880f, _lastSnapshot.AltitudeAGL);
+                Color wantBg = Color.Lerp(_origBackgroundColor, DeepSpaceBgColor, spaceT);
+                cam.backgroundColor = wantBg;
+            }
+            else
+            {
+                CameraClearFlags wantClear = _lastSnapshot.DisableSkybox ? CameraClearFlags.SolidColor : _origClearFlags;
+                if (cam.clearFlags != wantClear)
+                {
+                    cam.clearFlags = wantClear;
+                }
+                if (IsTrueSphereMode && cam.backgroundColor != _origBackgroundColor)
+                {
+                    cam.backgroundColor = _origBackgroundColor;
+                }
             }
 
             if (_boundUacd != null)
@@ -441,6 +469,7 @@ namespace GameLogic.Terrain
             if (_boundCamera != null && _hasSavedCameraFlags)
             {
                 _boundCamera.clearFlags = _origClearFlags;
+                _boundCamera.backgroundColor = _origBackgroundColor;
             }
             if (_boundUacd != null && _hasSavedUacd)
             {
@@ -509,7 +538,11 @@ namespace GameLogic.Terrain
             }
             if (_boundCamera != null && _boundCamera != cam)
             {
-                if (_hasSavedCameraFlags) _boundCamera.clearFlags = _origClearFlags;
+                if (_hasSavedCameraFlags)
+                {
+                    _boundCamera.clearFlags = _origClearFlags;
+                    _boundCamera.backgroundColor = _origBackgroundColor;
+                }
                 if (_boundUacd != null && _hasSavedUacd)
                 {
                     _boundUacd.requiresColorOption = _origRequiresColorOption;
@@ -519,6 +552,7 @@ namespace GameLogic.Terrain
 
             _boundCamera = cam;
             _origClearFlags = cam.clearFlags;
+            _origBackgroundColor = cam.backgroundColor;
             _hasSavedCameraFlags = true;
 
             _boundUacd = cam.GetUniversalAdditionalCameraData();
@@ -587,6 +621,7 @@ namespace GameLogic.Terrain
             float focusGroundY,
             float effectiveAgl,
             int tier,
+            bool isTrueSphereMode,
             out bool hasFrustum,
             out Vector2 minXZ,
             out Vector2 maxXZ,
@@ -602,7 +637,9 @@ namespace GameLogic.Terrain
             Ray rTL = cam.ViewportPointToRay(new Vector3(0f, 1f, 0f));
 
             float maxTopRayY = Mathf.Max(rTL.direction.y, rTR.direction.y);
-            disableSkybox = maxTopRayY < -0.02f && tier < 3;
+            disableSkybox = isTrueSphereMode
+                ? (maxTopRayY < -0.02f && effectiveAgl < 160f)
+                : (maxTopRayY < -0.02f && tier < 3);
 
             float maxRayDist = Mathf.Min(Mathf.Max(cam.farClipPlane, 120f), Mathf.Max(220f, effectiveAgl * 6.5f));
             float yLow = focusGroundY + GroundMinRelY;

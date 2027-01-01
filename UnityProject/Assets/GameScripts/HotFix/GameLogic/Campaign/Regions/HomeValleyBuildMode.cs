@@ -1541,20 +1541,7 @@ namespace GameLogic.Campaign.Regions
 
         private static bool TryPointerCell(Camera camera, Vector3 screen, out GridCell cell)
         {
-            Ray ray = BinGames.Sim.ViewOrigin.WorldRay(camera, screen);
-            cell = default;
-            if (Mathf.Abs(ray.direction.y) < 1e-4f)
-            {
-                return false;
-            }
-            float t = -ray.origin.y / ray.direction.y;
-            if (t <= 0f)
-            {
-                return false;
-            }
-            Vector3 hit = ray.origin + ray.direction * t;
-            cell = GridCell.FromWorld(new Vector2(hit.x, hit.z));
-            return true;
+            return GameLogic.View.Presentation.Art.PlanetGroundSampler.TryRayToPlanetCell(camera, screen, out cell);
         }
 
         /// <summary>重算虚影校验——只在（格子、朝向、选择、建筑记录、废料）变化时做，O(占地)。
@@ -1970,7 +1957,21 @@ namespace GameLogic.Campaign.Regions
                 edge.SetActive(false);
                 _boxEdges.Add(edge);
             }
+            var boxGo = new GameObject("BuildBoxOutline");
+            boxGo.transform.SetParent(_root.transform, false);
+            _boxOutline = boxGo.AddComponent<LineRenderer>();
+            _boxOutline.useWorldSpace = true;
+            _boxOutline.loop = true;
+            _boxOutline.widthMultiplier = 0.22f;
+            _boxOutline.alignment = LineAlignment.View;
+            _boxOutline.numCapVertices = 2;
+            _boxOutline.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            _boxOutline.receiveShadows = false;
+            _boxOutline.sharedMaterial = _markMaterial;
+            _boxOutline.enabled = false;
         }
+
+        private LineRenderer _boxOutline;
 
         private GameObject NewPrimitive(PrimitiveType type, string name, Transform parent, Material material)
         {
@@ -1999,6 +2000,7 @@ namespace GameLogic.Campaign.Regions
             _boxEdges.Clear();
             _marks.Clear();
             _cross = null;
+            _boxOutline = null;
             ReleaseRouteLines(); // FG6-DEF-02：预览线随 _root 销毁，这里释放材质
             _terrain?.Dispose();
             _terrain = null;
@@ -2206,6 +2208,10 @@ namespace GameLogic.Campaign.Regions
                 {
                     e.SetActive(false);
                 }
+                if (_boxOutline != null)
+                {
+                    _boxOutline.enabled = false;
+                }
             }
             _cross.SetActive(showCross);
             ActiveTileCount = tile;
@@ -2215,8 +2221,8 @@ namespace GameLogic.Campaign.Regions
         /// <summary>当前显示的虚影 / 路径格数（自检读取）。</summary>
         public int ActiveTileCount { get; private set; }
 
-        /// <summary>框选指示器（四条边）是否可见（自检读取）。</summary>
-        public bool BoxIndicatorVisible => _boxEdges.Count > 0 && _boxEdges[0].activeSelf;
+        /// <summary>框选指示器是否可见（自检读取）。</summary>
+        public bool BoxIndicatorVisible => (_boxOutline != null && _boxOutline.enabled) || (_boxEdges.Count > 0 && _boxEdges[0].activeSelf);
 
         private void PlaceBox(GridCell min, GridCell max)
         {
@@ -2224,6 +2230,16 @@ namespace GameLogic.Campaign.Regions
             float x1 = max.X + 0.5f;
             float y0 = min.Y - 0.5f;
             float y1 = max.Y + 0.5f;
+            if (_boxOutline != null)
+            {
+                foreach (GameObject e in _boxEdges)
+                {
+                    e.SetActive(false);
+                }
+                _boxOutline.enabled = true;
+                GameLogic.View.Presentation.Art.TerrainLineConform.SetRectBox(_boxOutline, x0, y0, x1, y1, 0.22f);
+                return;
+            }
             float w = x1 - x0;
             float h = y1 - y0;
             const float t = 0.2f;
@@ -2259,9 +2275,11 @@ namespace GameLogic.Campaign.Regions
             }
             GameObject go = _tiles[index];
             go.SetActive(true);
-            float gy = GameLogic.View.Presentation.Art.PlanetGroundSampler.SampleY(cell.X, cell.Y, true);
-            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(cell.X, gy + height, cell.Y));
-            go.transform.localScale = new Vector3(0.9f, 0.08f, 0.9f); // FG3-LOG-04：地下段的小方块会改尺寸，池化复用时先复原。
+            GameLogic.View.Presentation.Art.PlanetGroundSampler.SampleHeightAndNormal(cell.X, cell.Y, out float gy, out Vector3 normal);
+            float lift = height <= 0.5f ? 0.14f : height;
+            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(cell.X, gy + lift, cell.Y));
+            go.transform.rotation = height <= 0.5f ? Quaternion.FromToRotation(Vector3.up, normal) : Quaternion.identity;
+            go.transform.localScale = new Vector3(0.92f, height <= 0.5f ? 0.06f : 0.08f, 0.92f); // 贴合坡面法线防穿土，同时复原地下段小方块尺寸
             Renderer r = go.GetComponent<Renderer>();
             if (r.sharedMaterial != material)
             {

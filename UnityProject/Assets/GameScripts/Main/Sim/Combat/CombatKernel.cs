@@ -288,6 +288,39 @@ namespace BinGames.Sim.Combat
             return true;
         }
 
+        /// <summary>只读拷贝本步待发寻路请求的起终点格（x=startX, y=startY, z=goalX, w=goalY），供 NavService 在收集前预推 GenV6 走廊区块。</summary>
+        public int PeekNavRequestEndpoints(List<int4> outPairs)
+        {
+            if (outPairs == null) return 0;
+            outPairs.Clear();
+            if (IsDisposed || !_d.NavOut.IsCreated) return 0;
+            int n = _d.NavOut.Length;
+            for (int i = 0; i < n; i++)
+            {
+                CombatNavRequest r = _d.NavOut[i];
+                outPairs.Add(new int4(r.Start.x, r.Start.y, r.Goal.x, r.Goal.y));
+            }
+            return n;
+        }
+
+        /// <summary>只读收集全部存活的地面可移动单位位置（不含静态结构/空中单位），供 TerrainV6ObstacleBridge 围绕活跃单位同步确定性障碍圆。</summary>
+        public int CollectActiveGroundUnitPositions(List<float2> outPositions)
+        {
+            if (outPositions == null) return 0;
+            outPositions.Clear();
+            if (IsDisposed || !_d.Id.IsCreated) return 0;
+            int n = _d.Count;
+            for (int i = 0; i < n; i++)
+            {
+                if (!_d.IsAlive(i)) continue;
+                if (_d.Behavior[i] == (byte)CombatBehavior.None) continue;
+                if (CombatLogic.IsAir(ref _d, i)) continue;
+                double2 p = _d.Pos[i];
+                outPositions.Add(new float2((float)p.x, (float)p.y));
+            }
+            return outPositions.Count;
+        }
+
         /// <summary>沿路线剩余的长度（米）；没有在沿路线走时返回 -1。</summary>
         public double RemainingRoute(int id)
         {
@@ -367,21 +400,87 @@ namespace BinGames.Sim.Combat
             }
         }
 
-        /// <summary>设置 3D 地形/悬崖/巨石装饰精确连续碰撞圆（独立于建筑 Steering 的 Obstacles，零 MeshCollider）。</summary>
+        /// <summary>设置 3D 地形/悬崖/巨石/生态实体精确连续碰撞圆（独立于建筑 Steering 的 Obstacles 与 StaticBlockers，上限 2048，建 16m 空间哈希实现 O(1) 碰撞查表）。</summary>
         public void SetTerrainCircles(IReadOnlyList<float3> circles)
         {
             _d.TerrainCircles.Clear();
-            if (circles == null)
+            _d.TerrainCircleGrid.Clear();
+            _d.TerrainCircleGridIndices.Clear();
+            if (circles == null || circles.Count == 0)
             {
                 return;
             }
-            for (int i = 0; i < circles.Count; i++)
+            const int maxCircles = 2048;
+            for (int i = 0; i < circles.Count && _d.TerrainCircles.Length < maxCircles; i++)
             {
                 if (circles[i].z > 0.01f)
                 {
                     _d.TerrainCircles.Add(circles[i]);
                 }
             }
+            RebuildTerrainCircleGrid();
+        }
+
+        /// <summary>设置区域控制器独占的静态硬阻挡集合（建筑 AABB 或残骸/墙体/立柱圆）：w &gt; 0 为 AABB(中心=xy, 半宽=zw)，w == 0 为圆(中心=xy, 半径=z)。</summary>
+        public void SetStaticBlockers(IReadOnlyList<float4> blockers)
+        {
+            _d.StaticBlockers.Clear();
+            if (blockers == null)
+            {
+                return;
+            }
+            for (int i = 0; i < blockers.Count; i++)
+            {
+                float4 b = blockers[i];
+                if (b.z > 0.01f && (b.w <= 0f || b.w > 0.01f))
+                {
+                    _d.StaticBlockers.Add(b);
+                }
+            }
+        }
+
+        private void RebuildTerrainCircleGrid()
+        {
+            int n = _d.TerrainCircles.Length;
+            if (n == 0) return;
+
+            const float invCell = 1f / 16f;
+            var counts = new NativeHashMap<int, int>(math.max(16, n / 2), Allocator.Temp);
+            var keys = new NativeArray<int>(n, Allocator.Temp);
+            for (int i = 0; i < n; i++)
+            {
+                float3 ob = _d.TerrainCircles[i];
+                int cx = (int)math.floor(ob.x * invCell);
+                int cz = (int)math.floor(ob.y * invCell);
+                int key = ((cx & 0xFFFF) << 16) | (cz & 0xFFFF);
+                keys[i] = key;
+                counts[key] = counts.TryGetValue(key, out int c) ? c + 1 : 1;
+            }
+
+            _d.TerrainCircleGridIndices.ResizeUninitialized(n);
+            var cursors = new NativeHashMap<int, int>(counts.Count, Allocator.Temp);
+            int offset = 0;
+            using (var kv = counts.GetEnumerator())
+            {
+                while (kv.MoveNext())
+                {
+                    int key = kv.Current.Key;
+                    int cnt = kv.Current.Value;
+                    _d.TerrainCircleGrid.TryAdd(key, new int2(offset, cnt));
+                    cursors.TryAdd(key, offset);
+                    offset += cnt;
+                }
+            }
+            for (int i = 0; i < n; i++)
+            {
+                int key = keys[i];
+                int pos = cursors[key];
+                _d.TerrainCircleGridIndices[pos] = i;
+                cursors[key] = pos + 1;
+            }
+            counts.Dispose();
+            keys.Dispose();
+            cursors.Dispose();
         }
 
         /// <summary>设置兴趣点（x, y, 发现半径）。已发现标记保留长度相同的前缀（读档后重设不会重复发现）。</summary>

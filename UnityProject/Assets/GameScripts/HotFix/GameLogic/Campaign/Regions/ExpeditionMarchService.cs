@@ -1584,8 +1584,16 @@ namespace GameLogic.Campaign.Regions
                 Feedback.FeedbackCues.RaiseLocated(Feedback.FeedbackCueId.ExpeditionMarchArrived, arrivedPos, GameText.Get(ExpeditionTextKeys.SiteNameKey(siteId)));
                 if (follow)
                 {
-                    // 玩家正在跟随远征队：镜头跟进地点（玩家要求的跟随，不是抢镜头）。
-                    WorldView.Observe(siteId);
+                    // 玩家正在跟随远征队：镜头跟进地点（Play 模式下走切区加载进度条，编辑模式自检保持同步）。
+                    if (Application.isPlaying && !WorldLoadingPipeline.IsLoading)
+                    {
+                        Cysharp.Threading.Tasks.UniTaskExtensions.Forget(
+                            GameRoot.TransitionToSiteAsync(siteId, () => WorldView.Observe(siteId)));
+                    }
+                    else
+                    {
+                        WorldView.Observe(siteId);
+                    }
                 }
                 Log.Info($"[ExpeditionMarchService] 远征队到达 {siteId}：{alive.Count} 台进入地点（行军 {(GameClock.Ticks - m.DepartTick) / (double)GameClock.StepHz:0.0} 游戏秒）。");
             }

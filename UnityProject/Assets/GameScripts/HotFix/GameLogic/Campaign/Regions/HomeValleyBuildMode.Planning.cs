@@ -387,7 +387,8 @@ namespace GameLogic.Campaign.Regions
             }
             GameObject go = _marks[index];
             go.SetActive(true);
-            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(cell.X, 0.7f, cell.Y));
+            float gy = GameLogic.View.Presentation.Art.PlanetGroundSampler.SampleY(cell.X, cell.Y, true);
+            go.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(cell.X, gy + 0.7f, cell.Y));
         }
 
         // ── 升级 ────────────────────────────────────────────────────────────────

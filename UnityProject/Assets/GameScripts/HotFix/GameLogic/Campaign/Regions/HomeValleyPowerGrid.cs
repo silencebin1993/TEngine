@@ -156,6 +156,12 @@ namespace GameLogic.Campaign.Regions
                 BuildingPowerState now = use == PowerUse.Powered ? BuildingPowerState.Powered
                     : use == PowerUse.Brownout ? BuildingPowerState.Brownout
                     : BuildingPowerState.Unpowered;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || BINGAMES_GM_ENABLED
+                if (GM.GmSessionService.InfinitePower && building.ConstructionState == BuildingConstructionState.Operational)
+                {
+                    now = BuildingPowerState.Powered;
+                }
+#endif
                 building.PowerState = now;
                 if (before != now)
                 {
@@ -236,6 +242,12 @@ namespace GameLogic.Campaign.Regions
             {
                 totalSupply += kernel.Subnet(s).Supply;
             }
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || BINGAMES_GM_ENABLED
+            if (GM.GmSessionService.InfinitePower)
+            {
+                totalSupply = Math.Max(totalSupply, totalDemand + 9999f);
+            }
+#endif
             state.PowerCapacity = totalSupply;
             state.PowerDemand = totalDemand;
             state.DefensePowerDemand = defenseDemand;

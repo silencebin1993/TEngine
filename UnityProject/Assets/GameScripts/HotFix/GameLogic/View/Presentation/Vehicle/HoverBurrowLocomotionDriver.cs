@@ -94,12 +94,15 @@ namespace GameLogic.View.Presentation.Vehicle
                 return;
             }
 
+            Transform modelSpace = (string.Equals(root.name, "ArtAnchor", StringComparison.Ordinal) && root.childCount > 0)
+                ? root.GetChild(0)
+                : root;
             var candidates = new List<Transform>(4);
-            Transform[] all = root.GetComponentsInChildren<Transform>(true);
+            Transform[] all = modelSpace.GetComponentsInChildren<Transform>(true);
             for (int i = 0; i < all.Length; i++)
             {
                 Transform t = all[i];
-                if (t == null || t == root)
+                if (t == null || t == root || t == modelSpace)
                 {
                     continue;
                 }
@@ -180,8 +183,8 @@ namespace GameLogic.View.Presentation.Vehicle
                         if (float.IsNaN(_lastAppliedPitchDeg) || Mathf.Abs(_smoothedPitchDeg - _lastAppliedPitchDeg) > 1e-3f)
                         {
                             _lastAppliedPitchDeg = _smoothedPitchDeg;
-                            // 绕左轴 +Z 倾斜俯仰（车头 +X 抬头/低头）
-                            _bodyNode.localRotation = Quaternion.AngleAxis(_smoothedPitchDeg, Vector3.forward) * _baseBodyLocalRot;
+                            // 右乘绕模型局部左轴 +Z 倾斜俯仰（车头 +X 抬头/低头），杜绝在 ModelForwardAlignment=Euler(0,-90,0) 下左乘变成绕前进轴侧滚
+                            _bodyNode.localRotation = _baseBodyLocalRot * Quaternion.AngleAxis(_smoothedPitchDeg, Vector3.forward);
                         }
 
                         if (_thrusters.Count > 0)
@@ -264,6 +267,19 @@ namespace GameLogic.View.Presentation.Vehicle
 
         public static bool IsRotaryHeadName(string lowerName)
         {
+            if (string.IsNullOrEmpty(lowerName)
+                || lowerName.EndsWith("_base", StringComparison.Ordinal)
+                || lowerName.StartsWith("mch_", StringComparison.Ordinal)
+                || lowerName.StartsWith("enm_", StringComparison.Ordinal)
+                || lowerName.StartsWith("bos_", StringComparison.Ordinal)
+                || lowerName.StartsWith("tur_", StringComparison.Ordinal)
+                || lowerName.StartsWith("bld_", StringComparison.Ordinal)
+                || lowerName.StartsWith("lgs_", StringComparison.Ordinal)
+                || lowerName.StartsWith("env_", StringComparison.Ordinal)
+                || lowerName.StartsWith("itm_", StringComparison.Ordinal))
+            {
+                return false;
+            }
             return lowerName.Contains("cutter")
                    || lowerName.Contains("drill")
                    || lowerName.Contains("auger")

@@ -94,11 +94,8 @@ namespace GameLogic.Campaign.Regions
                         continue;
                     }
                     LineRenderer lr = RouteLine(used++);
-                    lr.positionCount = line.Count;
-                    for (int i = 0; i < line.Count; i++)
-                    {
-                        lr.SetPosition(i, BinGames.Sim.ViewOrigin.ToView(new Vector3(line[i].X, 0.45f, line[i].Y)));
-                    }
+                    lr.alignment = LineAlignment.View;
+                    GameLogic.View.Presentation.Art.TerrainLineConform.SetPolyline(lr, line, 0.45f);
                     // 堵死 = 品红（另有状态栏文字“会把敌人的来路完全堵死”）；改道 = 橙色。颜色之外有文字，色盲安全（B15）。
                     Color c = route.Sealed ? new Color(0.95f, 0.2f, 0.85f, 0.95f) : new Color(1f, 0.55f, 0.1f, 0.95f);
                     lr.startColor = c;
@@ -165,7 +162,8 @@ namespace GameLogic.Campaign.Regions
                 {
                     bar.localScale = new Vector3(1.4f, 0.15f, 0.3f);
                 }
-                _cross.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(bad.X, 0.6f, bad.Y));
+                float gy = GameLogic.View.Presentation.Art.PlanetGroundSampler.SampleY(bad.X, bad.Y, true);
+                _cross.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(bad.X, gy + 0.6f, bad.Y));
             }
             return tile;
         }

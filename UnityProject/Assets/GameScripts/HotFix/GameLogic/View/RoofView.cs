@@ -97,10 +97,16 @@ namespace GameLogic.View
             DrawFormalRoofs(s, observed, build);
         }
 
+        private static bool IsHiddenEffective(CampaignState s)
+        {
+            bool? gmRoofs = WorldPlanetView.GmRoofsVisibilityOverride;
+            return gmRoofs.HasValue ? !gmRoofs.Value : RoofService.Hidden(s);
+        }
+
         /// <summary>按存档里的顶棚与当前视角刷新（自检直接调）。</summary>
         public static void Refresh(CampaignState s, bool observed, bool buildMode)
         {
-            bool hidden = RoofService.Hidden(s);
+            bool hidden = IsHiddenEffective(s);
             if (!observed || s == null)
             {
                 SetVisible(false);
@@ -197,7 +203,15 @@ namespace GameLogic.View
                 Color c = b.State == 0 ? new Color(0.42f, 0.47f, 0.52f, 1f) : new Color(0.62f, 0.78f, 0.86f, 0.55f);
                 AddQuad(x0 + 0.04f, z0 + 0.04f, n - 0.08f, gy + Height, c);
 
-                Matrix4x4 worldMat = Matrix4x4.TRS(new Vector3(cx, gy, cz), ArtViewFactory.ModelForwardAlignment, blockScale);
+                Matrix4x4 worldMat;
+                if (PlanetGroundSampler.TryProjectToPlanetSurface(cx, 0f, cz, out Vector3 spherePos, out Quaternion upRot))
+                {
+                    worldMat = Matrix4x4.TRS(BinGames.Sim.ViewOrigin.ToWorld(spherePos), upRot * ArtViewFactory.ModelForwardAlignment, blockScale);
+                }
+                else
+                {
+                    worldMat = Matrix4x4.TRS(new Vector3(cx, gy, cz), ArtViewFactory.ModelForwardAlignment, blockScale);
+                }
                 if (b.State == 0)
                 {
                     BuiltWorldMatrices.Add(worldMat);
@@ -217,7 +231,7 @@ namespace GameLogic.View
 
         private static void DrawFormalRoofs(CampaignState s, bool observed, bool buildMode)
         {
-            if (!observed || s == null || !PresentationArt.IsEnabled || !_formalReady || _roofParts == null || !Visible || RoofService.Hidden(s))
+            if (!observed || s == null || !PresentationArt.IsEnabled || !_formalReady || _roofParts == null || !Visible || IsHiddenEffective(s))
             {
                 FormalDrawnCount = 0;
                 return;

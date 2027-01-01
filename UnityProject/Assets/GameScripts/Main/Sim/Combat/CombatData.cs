@@ -258,6 +258,11 @@ namespace BinGames.Sim.Combat
         public NativeList<float3> Obstacles;
         /// <summary>3D 地形/悬崖/巨石装饰精确连续碰撞圆（x, y, 半径）：仅用于 MoveCollide 圆角硬阻挡，独立于建筑 Steering。</summary>
         public NativeList<float3> TerrainCircles;
+        /// <summary>区域控制器独占的静态硬阻挡集合（建筑精确 AABB 或残骸/立柱/墙圆）：w &gt; 0 时表示 AABB(中心=xy, 半宽=zw)；w == 0 时表示圆(中心=xy, 半径=z)。不进快照，与 WorldPlanetView 独占的 TerrainCircles 解耦。</summary>
+        public NativeList<float4> StaticBlockers;
+        /// <summary>TerrainCircles 的 16m 空间哈希索引（key = 打包格坐标，value = (起始下标, 数量)），仅在 SetTerrainCircles 时重建。</summary>
+        public NativeHashMap<int, int2> TerrainCircleGrid;
+        public NativeList<int> TerrainCircleGridIndices;
         /// <summary>兴趣点（x, y, 发现半径）与是否已被发现。</summary>
         public NativeList<float3> Pois;
         public NativeList<byte> PoiReached;
@@ -472,6 +477,9 @@ namespace BinGames.Sim.Combat
                 Profiles = new NativeList<CombatBehaviorProfile>(16, Allocator.Persistent),
                 Obstacles = new NativeList<float3>(16, Allocator.Persistent),
                 TerrainCircles = new NativeList<float3>(4, Allocator.Persistent),
+                StaticBlockers = new NativeList<float4>(16, Allocator.Persistent),
+                TerrainCircleGrid = new NativeHashMap<int, int2>(16, Allocator.Persistent),
+                TerrainCircleGridIndices = new NativeList<int>(16, Allocator.Persistent),
                 Pois = new NativeList<float3>(8, Allocator.Persistent),
                 PoiReached = new NativeList<byte>(8, Allocator.Persistent),
                 Projectiles = new NativeList<CombatProjectile>(math.max(16, config.ProjectileCapacity), Allocator.Persistent),
@@ -581,6 +589,9 @@ namespace BinGames.Sim.Combat
             Profiles.Dispose();
             Obstacles.Dispose();
             if (TerrainCircles.IsCreated) TerrainCircles.Dispose();
+            if (StaticBlockers.IsCreated) StaticBlockers.Dispose();
+            if (TerrainCircleGrid.IsCreated) TerrainCircleGrid.Dispose();
+            if (TerrainCircleGridIndices.IsCreated) TerrainCircleGridIndices.Dispose();
             Pois.Dispose();
             PoiReached.Dispose();
             Projectiles.Dispose();

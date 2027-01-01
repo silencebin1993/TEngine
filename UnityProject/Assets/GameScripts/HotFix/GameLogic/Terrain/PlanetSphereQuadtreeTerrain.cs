@@ -37,6 +37,9 @@ namespace GameLogic.Terrain
         private static readonly int PropCloudAltM = Shader.PropertyToID("_CloudAltM");
         private static readonly int PropGlobalWhiteTideRevealed = Shader.PropertyToID("_GlobalWhiteTideRevealed");
         private static readonly int PropWaterLevelY = Shader.PropertyToID("_WaterLevelY");
+        private static readonly int PropPlanetExploredTex = Shader.PropertyToID("_PlanetExploredTex");
+        private static readonly int PropPlanetExploredBounds = Shader.PropertyToID("_PlanetExploredBounds");
+        private static readonly int PropPlanetExploredEnabled = Shader.PropertyToID("_PlanetExploredEnabled");
 
         private sealed class PatchObject
         {
@@ -72,7 +75,7 @@ namespace GameLogic.Terrain
             public float2 UvMin;
             public float2 UvMax;
             public float3 CenterDir;
-            public Vector3 CenterWS;
+            public Vector3 CenterLocal;
             public float PatchArcLenM;
             public float PatchRadiusM;
             public float MinHeight;
@@ -81,6 +84,9 @@ namespace GameLogic.Terrain
 
             public bool IsMeshReady;
             public bool IsVisible;
+            public bool IsCulled;
+            public bool IsHorizonCulled;
+            public bool IsFrustumCulled;
             public bool IsSplit;
             public bool PendingChildren;
             public bool JobQueued;
@@ -96,7 +102,7 @@ namespace GameLogic.Terrain
                 UvMin = float2.zero;
                 UvMax = float2.zero;
                 CenterDir = new float3(0f, 1f, 0f);
-                CenterWS = Vector3.zero;
+                CenterLocal = Vector3.zero;
                 PatchArcLenM = 0f;
                 PatchRadiusM = 0f;
                 MinHeight = 0f;
@@ -104,6 +110,9 @@ namespace GameLogic.Terrain
                 HasWater = false;
                 IsMeshReady = false;
                 IsVisible = false;
+                IsCulled = false;
+                IsHorizonCulled = false;
+                IsFrustumCulled = false;
                 IsSplit = false;
                 PendingChildren = false;
                 JobQueued = false;
@@ -120,30 +129,42 @@ namespace GameLogic.Terrain
         private readonly List<QuadNode> _inFlightNodes = new List<QuadNode>(32);
         private readonly List<QuadNode> _pendingQueue = new List<QuadNode>(128);
         private readonly QuadNode[] _roots = new QuadNode[PlanetSphereMath.CubeFaceCount];
+        private readonly Plane[] _frustumPlanes = new Plane[6];
 
         private PlanetSphereSnapshot _snapshot;
         private Material _groundMat;
         private Material _waterMat;
         private PlanetArtPack _artPack;
+        private Texture2D _exploredTex;
+        private Vector4 _exploredBounds;
+        private Vector3 _viewOriginOffset;
         private bool _useFormalArt;
         private bool _whiteTideRevealed;
+        private bool _treeVisible = true;
         private float _radiusM = PlanetSphereMath.DefaultRadiusM;
         private float _coreX;
         private float _coreZ;
         private float _configuredCloudAltM = -1f;
+        private float _lastCamAlt;
         private int _totalAllocatedNodes;
         private bool _isReady;
         private bool _disposed;
 
         public int ActiveLeafCount { get; private set; }
+        public int VisibleLeafCount { get; private set; }
+        public int HorizonCulledLeafCount { get; private set; }
+        public int FrustumCulledLeafCount { get; private set; }
         public int ActiveWaterLeafCount { get; private set; }
         public int MaxActiveLod { get; private set; }
         public int InFlightJobCount => _inFlightNodes.Count;
         public float RadiusM => _radiusM;
         public float CoreX => _coreX;
         public float CoreZ => _coreZ;
-        public Vector3 SphereCenterWS => new Vector3(_coreX, -_radiusM, _coreZ);
+        public Vector3 ViewOriginOffset => _viewOriginOffset;
+        public Vector3 SphereCenterLocal => new Vector3(_coreX, -_radiusM, _coreZ);
+        public Vector3 SphereCenterWS => new Vector3(_coreX + _viewOriginOffset.x, -_radiusM + _viewOriginOffset.y, _coreZ + _viewOriginOffset.z);
         public bool IsReady => _isReady && !_disposed && _snapshot != null && _snapshot.IsCreated;
+        public bool IsVisible => _treeVisible;
         public PlanetSphereSnapshot Snapshot => _snapshot;
         public Material GroundMaterial => _groundMat;
         public Material WaterMaterial => _waterMat;
@@ -207,8 +228,52 @@ namespace GameLogic.Terrain
             RecountStats();
         }
 
+        /// <summary>同步浮动原点偏移（WorldPlanetView._root 重设 ViewOrigin 后调用），零漂移刷新全局球心参数。</summary>
+        public void SetViewOriginOffset(Vector3 viewOriginOffset)
+        {
+            _viewOriginOffset = viewOriginOffset;
+            if (_rootGo != null && _parent != null)
+            {
+                _rootGo.transform.localPosition = Vector3.zero;
+            }
+            if (_isReady && !_disposed)
+            {
+                PushSphereGlobals(_lastCamAlt);
+            }
+        }
+
+        /// <summary>绑定全局探索迷雾柔光图（为空时关闭探索迷雾）。</summary>
+        public void SetExploredMaskTexture(Texture2D exploredTex, Vector4 worldBoundsMinMaxXZ)
+        {
+            _exploredTex = exploredTex;
+            _exploredBounds = worldBoundsMinMaxXZ;
+            ApplyExploredMaskToMaterial();
+        }
+
+        /// <summary>整体显示或隐藏真 3D 球面地形（切战略地图/室内时一键静默隐藏并清零全局球面参数，恢复时立即回推零重建）。</summary>
+        public void SetVisible(bool visible)
+        {
+            _treeVisible = visible;
+            if (_rootGo != null && _rootGo.activeSelf != visible)
+            {
+                _rootGo.SetActive(visible);
+            }
+            if (!visible)
+            {
+                // 离场/进远征/室内不走 Dispose 时必须清零全局球面参数，杜绝 CombatInstanced 误投球面
+                Shader.SetGlobalVector(PropPlanetSphereParams, Vector4.zero);
+                Shader.SetGlobalFloat(PropPlanetExploredEnabled, 0f);
+            }
+            else if (_isReady && !_disposed)
+            {
+                PushSphereGlobals(_lastCamAlt);
+                ApplyExploredMaskToMaterial();
+            }
+            RecountStats();
+        }
+
         /// <summary>
-        /// 每帧驱动动态四叉树分裂/合并、异步 Burst 作业整合与原子切换。
+        /// 每帧驱动动态四叉树分裂/合并、异步 Burst 作业整合、Orbis Horizon 背面裁剪、视锥裁剪与原子切换。
         /// </summary>
         public void UpdateForCamera(Camera cam, float lodDetailMult = 1.0f)
         {
@@ -216,7 +281,8 @@ namespace GameLogic.Terrain
             {
                 return;
             }
-            UpdateForPosition(cam.transform.position, lodDetailMult, maxIntegrate: MaxIntegratePerFrame, forceSyncPending: false);
+            GeometryUtility.CalculateFrustumPlanes(cam, _frustumPlanes);
+            UpdateForPosition(cam.transform.position, lodDetailMult, hasFrustum: true, maxIntegrate: MaxIntegratePerFrame, forceSyncPending: false);
         }
 
         /// <summary>供自动化探针或截屏脚本快速推进若干步四叉树细分收敛。</summary>
@@ -227,10 +293,11 @@ namespace GameLogic.Terrain
                 return;
             }
             Vector3 camPos = cam.transform.position;
+            GeometryUtility.CalculateFrustumPlanes(cam, _frustumPlanes);
             int steps = Mathf.Clamp(maxSteps, 1, 96);
             for (int i = 0; i < steps; i++)
             {
-                bool hadActivity = UpdateForPosition(camPos, lodDetailMult, maxIntegrate: MaxInFlightJobs, forceSyncPending: true);
+                bool hadActivity = UpdateForPosition(camPos, lodDetailMult, hasFrustum: true, maxIntegrate: MaxInFlightJobs, forceSyncPending: true);
                 if (!hadActivity)
                 {
                     break;
@@ -238,12 +305,21 @@ namespace GameLogic.Terrain
             }
         }
 
-        private bool UpdateForPosition(Vector3 camPos, float lodDetailMult, int maxIntegrate, bool forceSyncPending)
+        private bool UpdateForPosition(Vector3 camPos, float lodDetailMult, bool hasFrustum, int maxIntegrate, bool forceSyncPending)
         {
             Vector3 relCam = camPos - SphereCenterWS;
             float camDistC = relCam.magnitude;
             Vector3 camDir = camDistC > 1e-4f ? (relCam / camDistC) : Vector3.up;
             float camAlt = Mathf.Max(0f, camDistC - _radiusM);
+            _lastCamAlt = camAlt;
+
+            // Orbis 地平线背面球体裁剪精确距：d1 = sqrt(D² - rMin²), d2 = sqrt(rMax² - rMin²), horizon = d1 + d2
+            float horizonRMin = Mathf.Max(10f, _radiusM - 50f);
+            float horizonRMax = _radiusM + 90f;
+            float d1 = Mathf.Sqrt(Mathf.Max(0f, camDistC * camDistC - horizonRMin * horizonRMin));
+            float d2 = Mathf.Sqrt(Mathf.Max(0f, horizonRMax * horizonRMax - horizonRMin * horizonRMin));
+            float horizonBaseDist = d1 + d2;
+            bool horizonCullActive = camDistC > (horizonRMin + 5f);
 
             PushSphereGlobals(camAlt);
             float clampedLod = Mathf.Clamp(lodDetailMult, 0.4f, 2.0f);
@@ -270,7 +346,7 @@ namespace GameLogic.Terrain
                 integrated++;
             }
 
-            // 2. 递归评估 6 棵四叉树的分裂/合并状态并执行原子切换
+            // 2. 递归评估 6 棵四叉树的分裂/合并状态、Horizon/视锥裁剪与原子切换
             _pendingQueue.Clear();
             int switches = 0;
             for (int f = 0; f < PlanetSphereMath.CubeFaceCount; f++)
@@ -278,17 +354,18 @@ namespace GameLogic.Terrain
                 QuadNode root = _roots[f];
                 if (root != null)
                 {
-                    EvaluateNode(root, camPos, camDir, camAlt, clampedLod, ref switches);
+                    EvaluateNode(root, camPos, camDir, camAlt, clampedLod, horizonCullActive, horizonBaseDist, hasFrustum, ref switches);
                 }
             }
 
             // 3. 按距离相机由近到远调度待构建队列（严控后台并发上限 MaxInFlightJobs，且必须无条件清零所有项 JobQueued 防止死锁）
             if (_pendingQueue.Count > 1)
             {
+                Vector3 viewOff = _viewOriginOffset;
                 _pendingQueue.Sort((a, b) =>
                 {
-                    float da = (a.CenterWS - camPos).sqrMagnitude;
-                    float db = (b.CenterWS - camPos).sqrMagnitude;
+                    float da = ((a.CenterLocal + viewOff) - camPos).sqrMagnitude;
+                    float db = ((b.CenterLocal + viewOff) - camPos).sqrMagnitude;
                     return da.CompareTo(db);
                 });
             }
@@ -322,17 +399,75 @@ namespace GameLogic.Terrain
             return integrated > 0 || switches > 0 || _inFlightNodes.Count > 0 || pendingCount > 0;
         }
 
-        private void EvaluateNode(QuadNode node, Vector3 camPos, Vector3 camDir, float camAlt, float lodDetailMult, ref int switches)
+        private void EvaluateNode(
+            QuadNode node,
+            Vector3 camPos,
+            Vector3 camDir,
+            float camAlt,
+            float lodDetailMult,
+            bool horizonCullActive,
+            float horizonBaseDist,
+            bool hasFrustum,
+            ref int switches)
         {
-            float dist = Mathf.Max(0f, Vector3.Distance(camPos, node.CenterWS) - node.PatchRadiusM);
+            Vector3 nodeCenterView = node.CenterLocal + _viewOriginOffset;
+            float centerToCam = Vector3.Distance(camPos, nodeCenterView);
+            float dist = Mathf.Max(0f, centerToCam - node.PatchRadiusM);
             float splitThreshold = node.PatchArcLenM * SplitFactor * lodDetailMult;
             float mergeThreshold = splitThreshold * MergeHysteresis;
+
+            // 1. Orbis 地平线背面球体裁剪（留足包围球半径 + 地形余量防山脊裁切闪现）
+            float horizonSafeDist = horizonBaseDist + node.PatchRadiusM + Mathf.Max(60f, node.PatchArcLenM * 0.25f);
+            bool isHorizonCulled = horizonCullActive && centerToCam > horizonSafeDist;
+
+            // 2. 相机视锥裁剪（仅针对距相机较远节点启用，近处留足安全余量防旋转闪现与阴影缺失）
+            bool isFrustumCulled = false;
+            if (!isHorizonCulled && hasFrustum)
+            {
+                float frustumSafeDist = node.PatchArcLenM * 1.6f + 60f;
+                if (centerToCam > frustumSafeDist)
+                {
+                    float bRad = node.PatchRadiusM + Mathf.Max(45f, node.PatchArcLenM * 0.25f);
+                    Bounds nodeBounds = new Bounds(nodeCenterView, new Vector3(bRad * 2f, bRad * 2f, bRad * 2f));
+                    isFrustumCulled = !GeometryUtility.TestPlanesAABB(_frustumPlanes, nodeBounds);
+                }
+            }
+
+            if (isHorizonCulled)
+            {
+                if (node.IsSplit && AllChildrenAreStableLeaves(node))
+                {
+                    CollapseNodeAtomic(node);
+                    switches++;
+                }
+                else if (node.PendingChildren)
+                {
+                    CancelAndReleaseChildren(node);
+                    node.PendingChildren = false;
+                    node.JobQueued = false;
+                    SetNodeVisible(node, node.IsMeshReady);
+                    switches++;
+                }
+                SetNodeCulled(node, true, horizonCulled: true, frustumCulled: false);
+                if (node.IsSplit && node.Children != null)
+                {
+                    for (int i = 0; i < 4; i++)
+                    {
+                        if (node.Children[i] != null)
+                        {
+                            EvaluateNode(node.Children[i], camPos, camDir, camAlt, lodDetailMult, horizonCullActive, horizonBaseDist, hasFrustum, ref switches);
+                        }
+                    }
+                }
+                return;
+            }
 
             // 高空轨道半球最低细分底线（含角度滞回死区防抖）：消灭 2000m/3500m 轮廓与海岸粗多边形锯齿
             float faceDot = Vector3.Dot(new Vector3(node.CenterDir.x, node.CenterDir.y, node.CenterDir.z), camDir);
             bool needOrbitFloor =
-                (camAlt >= 600f && faceDot > 0.12f && node.Lod < 3) ||
-                (camAlt >= 600f && camAlt < 2400f && faceDot > 0.72f && node.Lod < 4);
+                !isFrustumCulled &&
+                ((camAlt >= 600f && faceDot > 0.12f && node.Lod < 3) ||
+                 (camAlt >= 600f && camAlt < 2400f && faceDot > 0.72f && node.Lod < 4));
             bool keepOrbitFloor =
                 (camAlt >= 600f && faceDot > 0.02f && node.Lod < 3) ||
                 (camAlt >= 600f && camAlt < 2600f && faceDot > 0.60f && node.Lod < 4);
@@ -340,20 +475,22 @@ namespace GameLogic.Terrain
             if (node.IsSplit)
             {
                 // 判断 4 个子节点是否全部为无挂起子节点的叶子节点且已远离合并阈值
-                bool canMerge = !keepOrbitFloor && dist > mergeThreshold && AllChildrenAreStableLeaves(node);
+                bool canMerge = !keepOrbitFloor && (dist > mergeThreshold || (isFrustumCulled && dist > splitThreshold * 1.1f)) && AllChildrenAreStableLeaves(node);
                 if (canMerge)
                 {
                     CollapseNodeAtomic(node);
+                    SetNodeCulled(node, isFrustumCulled, horizonCulled: false, frustumCulled: isFrustumCulled);
                     switches++;
                     return;
                 }
 
+                SetNodeCulled(node, false, horizonCulled: false, frustumCulled: false);
                 for (int i = 0; i < 4; i++)
                 {
                     QuadNode child = node.Children[i];
                     if (child != null)
                     {
-                        EvaluateNode(child, camPos, camDir, camAlt, lodDetailMult, ref switches);
+                        EvaluateNode(child, camPos, camDir, camAlt, lodDetailMult, horizonCullActive, horizonBaseDist, hasFrustum, ref switches);
                     }
                 }
                 return;
@@ -361,17 +498,19 @@ namespace GameLogic.Terrain
 
             if (node.PendingChildren)
             {
-                // 若镜头已迅速远离父节点，则取消未完成分裂并回收子节点
-                if (!keepOrbitFloor && dist > mergeThreshold)
+                // 若镜头已迅速远离父节点或转离视锥，则取消未完成分裂并回收子节点
+                if (!keepOrbitFloor && (dist > mergeThreshold || isFrustumCulled))
                 {
                     CancelAndReleaseChildren(node);
                     node.PendingChildren = false;
                     node.JobQueued = false;
                     SetNodeVisible(node, node.IsMeshReady);
+                    SetNodeCulled(node, isFrustumCulled, horizonCulled: false, frustumCulled: isFrustumCulled);
                     switches++;
                     return;
                 }
 
+                SetNodeCulled(node, isFrustumCulled, horizonCulled: false, frustumCulled: isFrustumCulled);
                 bool allReady = true;
                 for (int i = 0; i < 4; i++)
                 {
@@ -399,6 +538,7 @@ namespace GameLogic.Terrain
                     for (int i = 0; i < 4; i++)
                     {
                         SetNodeVisible(node.Children[i], true);
+                        SetNodeCulled(node.Children[i], false, horizonCulled: false, frustumCulled: false);
                     }
                     node.PendingChildren = false;
                     node.IsSplit = true;
@@ -407,8 +547,9 @@ namespace GameLogic.Terrain
                 return;
             }
 
-            // 当前为活跃叶子节点：判断是否需要触发分裂
-            if (node.Lod < MaxLod && (needOrbitFloor || dist < splitThreshold) && _totalAllocatedNodes < MinMaxSubdivSafety)
+            // 当前为活跃叶子节点：同步视锥裁剪显示状态，并判断是否触发细分
+            SetNodeCulled(node, isFrustumCulled, horizonCulled: false, frustumCulled: isFrustumCulled);
+            if (!isFrustumCulled && node.Lod < MaxLod && (needOrbitFloor || dist < splitThreshold) && _totalAllocatedNodes < MinMaxSubdivSafety)
             {
                 BeginSplitNode(node);
                 switches++;
@@ -480,20 +621,20 @@ namespace GameLogic.Terrain
 
                 PlanetSpherePatchStats st = h.Stats;
                 node.PatchArcLenM = Mathf.Max(1f, st.PatchArcLenM);
-                node.PatchRadiusM = node.PatchArcLenM * 0.78f;
+                node.PatchRadiusM = Mathf.Max(node.PatchArcLenM * 0.78f, st.BoundingRadiusM);
                 node.MinHeight = st.MinHeight;
                 node.MaxHeight = st.MaxHeight;
-                node.CenterWS = new Vector3(st.PatchCenterWS.x, st.PatchCenterWS.y, st.PatchCenterWS.z);
+                node.CenterLocal = new Vector3(st.PatchCenterWS.x, st.PatchCenterWS.y, st.PatchCenterWS.z);
 
                 node.PatchObj.GroundGo.name = $"SpherePatch_F{node.FaceIndex}_L{node.Lod}";
-                node.PatchObj.GroundGo.transform.position = node.CenterWS;
+                node.PatchObj.GroundGo.transform.localPosition = node.CenterLocal;
 
                 h.ApplyToGroundMesh(node.PatchObj.GroundMesh);
                 bool hasWater = h.ApplyToWaterMesh(node.PatchObj.WaterMesh);
                 node.HasWater = hasWater;
                 node.PatchObj.HasWater = hasWater;
                 node.IsMeshReady = true;
-                node.PatchObj.SetVisible(node.IsVisible);
+                node.PatchObj.SetVisible(node.IsVisible && !node.IsCulled);
             }
             finally
             {
@@ -506,7 +647,18 @@ namespace GameLogic.Terrain
             node.IsVisible = visible;
             if (node.PatchObj != null)
             {
-                node.PatchObj.SetVisible(visible);
+                node.PatchObj.SetVisible(visible && !node.IsCulled);
+            }
+        }
+
+        private static void SetNodeCulled(QuadNode node, bool culled, bool horizonCulled, bool frustumCulled)
+        {
+            node.IsCulled = culled;
+            node.IsHorizonCulled = horizonCulled;
+            node.IsFrustumCulled = frustumCulled;
+            if (node.PatchObj != null)
+            {
+                node.PatchObj.SetVisible(node.IsVisible && !culled);
             }
         }
 
@@ -569,6 +721,9 @@ namespace GameLogic.Terrain
             _inFlightNodes.Clear();
             _pendingQueue.Clear();
             ActiveLeafCount = 0;
+            VisibleLeafCount = 0;
+            HorizonCulledLeafCount = 0;
+            FrustumCulledLeafCount = 0;
             ActiveWaterLeafCount = 0;
             MaxActiveLod = 0;
             _isReady = false;
@@ -588,14 +743,14 @@ namespace GameLogic.Terrain
             float3 d00 = PlanetSphereMath.CubeFaceUvToSphereDir(faceIndex, new float2(uvMin.x, uvMin.y));
             float3 d10 = PlanetSphereMath.CubeFaceUvToSphereDir(faceIndex, new float2(uvMax.x, uvMin.y));
             float3 d01 = PlanetSphereMath.CubeFaceUvToSphereDir(faceIndex, new float2(uvMin.x, uvMax.y));
-            float arcU = math.acos(math.clamp(math.dot(d00, d10), -1f, 1f)) * _radiusM;
-            float arcV = math.acos(math.clamp(math.dot(d00, d01), -1f, 1f)) * _radiusM;
+            float arcU = 2.0f * math.asin(math.clamp(math.length(d10 - d00) * 0.5f, 0.0f, 1.0f)) * _radiusM;
+            float arcV = 2.0f * math.asin(math.clamp(math.length(d01 - d00) * 0.5f, 0.0f, 1.0f)) * _radiusM;
 
             node.CenterDir = dir;
             node.PatchArcLenM = Mathf.Max(1f, Mathf.Max(arcU, arcV));
             node.PatchRadiusM = node.PatchArcLenM * 0.78f;
             float3 center = PlanetSphereMath.GetSphereCenter(_coreX, _coreZ, _radiusM) + dir * _radiusM;
-            node.CenterWS = new Vector3(center.x, center.y, center.z);
+            node.CenterLocal = new Vector3(center.x, center.y, center.z);
 
             _totalAllocatedNodes++;
             return node;
@@ -668,21 +823,35 @@ namespace GameLogic.Terrain
         private void RecountStats()
         {
             int leaves = 0;
+            int visibleLeaves = 0;
+            int horizonCulled = 0;
+            int frustumCulled = 0;
             int waterLeaves = 0;
             int maxLod = 0;
             for (int f = 0; f < PlanetSphereMath.CubeFaceCount; f++)
             {
                 if (_roots[f] != null)
                 {
-                    AccumulateStats(_roots[f], ref leaves, ref waterLeaves, ref maxLod);
+                    AccumulateStats(_roots[f], _treeVisible, ref leaves, ref visibleLeaves, ref horizonCulled, ref frustumCulled, ref waterLeaves, ref maxLod);
                 }
             }
             ActiveLeafCount = leaves;
+            VisibleLeafCount = visibleLeaves;
+            HorizonCulledLeafCount = horizonCulled;
+            FrustumCulledLeafCount = frustumCulled;
             ActiveWaterLeafCount = waterLeaves;
             MaxActiveLod = maxLod;
         }
 
-        private static void AccumulateStats(QuadNode node, ref int leaves, ref int waterLeaves, ref int maxLod)
+        private static void AccumulateStats(
+            QuadNode node,
+            bool treeVisible,
+            ref int leaves,
+            ref int visibleLeaves,
+            ref int horizonCulled,
+            ref int frustumCulled,
+            ref int waterLeaves,
+            ref int maxLod)
         {
             if (node.IsSplit && node.Children != null)
             {
@@ -690,7 +859,7 @@ namespace GameLogic.Terrain
                 {
                     if (node.Children[i] != null)
                     {
-                        AccumulateStats(node.Children[i], ref leaves, ref waterLeaves, ref maxLod);
+                        AccumulateStats(node.Children[i], treeVisible, ref leaves, ref visibleLeaves, ref horizonCulled, ref frustumCulled, ref waterLeaves, ref maxLod);
                     }
                 }
                 return;
@@ -698,7 +867,10 @@ namespace GameLogic.Terrain
             if (node.IsVisible)
             {
                 leaves++;
-                if (node.HasWater) waterLeaves++;
+                if (node.IsHorizonCulled) horizonCulled++;
+                else if (node.IsFrustumCulled) frustumCulled++;
+                else if (treeVisible) visibleLeaves++;
+                if (node.HasWater && !node.IsCulled && treeVisible) waterLeaves++;
                 if (node.Lod > maxLod) maxLod = node.Lod;
             }
         }
@@ -767,13 +939,34 @@ namespace GameLogic.Terrain
             float cloudAlt = Mathf.Clamp(TerrainSeamlessRuntimeConfig.Current.RealPlanetCloudAltitudeM, 80f, 420f);
             if (_groundMat.HasProperty(PropCloudAltM)) _groundMat.SetFloat(PropCloudAltM, cloudAlt);
             if (_waterMat != null && _waterMat.HasProperty(PropCloudAltM)) _waterMat.SetFloat(PropCloudAltM, cloudAlt);
+
+            ApplyExploredMaskToMaterial();
+        }
+
+        private void ApplyExploredMaskToMaterial()
+        {
+            bool enabled = _exploredTex != null;
+            Shader.SetGlobalFloat(PropPlanetExploredEnabled, enabled ? 1.0f : 0.0f);
+            Shader.SetGlobalVector(PropPlanetExploredBounds, _exploredBounds);
+            if (enabled)
+            {
+                Shader.SetGlobalTexture(PropPlanetExploredTex, _exploredTex);
+            }
+            if (_groundMat != null)
+            {
+                if (_groundMat.HasProperty(PropPlanetExploredEnabled)) _groundMat.SetFloat(PropPlanetExploredEnabled, enabled ? 1.0f : 0.0f);
+                if (_groundMat.HasProperty(PropPlanetExploredBounds)) _groundMat.SetVector(PropPlanetExploredBounds, _exploredBounds);
+                if (enabled && _groundMat.HasProperty(PropPlanetExploredTex)) _groundMat.SetTexture(PropPlanetExploredTex, _exploredTex);
+            }
         }
 
         private void PushSphereGlobals(float camAlt = 0f)
         {
-            Shader.SetGlobalVector(PropPlanetSphereParams, new Vector4(_coreX, -_radiusM, _coreZ, _radiusM));
+            Shader.SetGlobalVector(
+                PropPlanetSphereParams,
+                new Vector4(_coreX + _viewOriginOffset.x, -_radiusM + _viewOriginOffset.y, _coreZ + _viewOriginOffset.z, _radiusM));
             // 严禁与旧平面弯曲公式二次下弯叠加
-            Shader.SetGlobalVector(PropTerrainCurvatureParams, new Vector4(_coreX, _coreZ, 0f, _radiusM));
+            Shader.SetGlobalVector(PropTerrainCurvatureParams, new Vector4(_coreX + _viewOriginOffset.x, _coreZ + _viewOriginOffset.z, 0f, _radiusM));
 
             float baseCloudAlt = _configuredCloudAltM > 0f
                 ? _configuredCloudAltM
@@ -804,7 +997,7 @@ namespace GameLogic.Terrain
             return t * t * (3f - 2f * t);
         }
 
-        /// <summary>按单位球面方向采样地表真实高程与 3D 世界坐标。</summary>
+        /// <summary>按单位球面方向采样地表真实高程与 3D 视图世界坐标（含 ViewOrigin 偏移）。</summary>
         public bool SampleSurfaceAtDir(Vector3 sphereDir, out float elevationY, out Vector3 surfaceWS)
         {
             if (_disposed || _snapshot == null || !_snapshot.IsCreated)
@@ -815,11 +1008,11 @@ namespace GameLogic.Terrain
             }
             float3 dir = new float3(sphereDir.x, sphereDir.y, sphereDir.z);
             elevationY = PlanetSphereTerrainField.SampleSphereElevation(_snapshot, dir, out float3 pos);
-            surfaceWS = new Vector3(pos.x, pos.y, pos.z);
+            surfaceWS = new Vector3(pos.x + _viewOriginOffset.x, pos.y + _viewOriginOffset.y, pos.z + _viewOriginOffset.z);
             return true;
         }
 
-        /// <summary>按平面世界坐标 (wx, wz) 采样真 3D 球面地表真实高程、世界位置与球面单位法向。</summary>
+        /// <summary>按平面世界坐标 (wx, wz) 采样真 3D 球面地表真实高程、视图世界位置（含 ViewOrigin 偏移）与球面单位法向。</summary>
         public float SampleSurfaceElevation(float wx, float wz, out Vector3 surfaceWS, out Vector3 sphereDir)
         {
             if (_disposed || _snapshot == null || !_snapshot.IsCreated)
@@ -830,9 +1023,24 @@ namespace GameLogic.Terrain
                 return 0f;
             }
             float h = PlanetSphereTerrainField.SampleSphereElevation(_snapshot, wx, wz, out float3 pos, out float3 dir);
-            surfaceWS = new Vector3(pos.x, pos.y, pos.z);
+            surfaceWS = new Vector3(pos.x + _viewOriginOffset.x, pos.y + _viewOriginOffset.y, pos.z + _viewOriginOffset.z);
             sphereDir = new Vector3(dir.x, dir.y, dir.z);
             return h;
+        }
+
+        /// <summary>
+        /// 精确球面地形射线求交（供 WorldPlanetView 点击地面/建造/移动/轨道俯冲直接调用，已自动适配 ViewOrigin 偏移）。
+        /// </summary>
+        public bool TryRaycastSurface(Ray ray, out Vector3 hitWorldPos, out Vector2 flatXZ, out float groundY)
+        {
+            if (TryRaycastSurface(ray, 20000f, out hitWorldPos, out Vector3 hitSphereDir, out flatXZ))
+            {
+                float3 dir = new float3(hitSphereDir.x, hitSphereDir.y, hitSphereDir.z);
+                groundY = PlanetSphereTerrainField.SampleSphereElevation(_snapshot, dir, out _);
+                return true;
+            }
+            groundY = 0f;
+            return false;
         }
 
         /// <summary>
@@ -932,7 +1140,7 @@ namespace GameLogic.Terrain
             float targetR = _radiusM + Mathf.Max(h, TerrainV6Const.DefaultWaterLevelY);
             hitSphereDir = new Vector3(dir.x, dir.y, dir.z);
             hitWS = h >= TerrainV6Const.DefaultWaterLevelY
-                ? new Vector3(surfPos.x, surfPos.y, surfPos.z)
+                ? new Vector3(surfPos.x + _viewOriginOffset.x, surfPos.y + _viewOriginOffset.y, surfPos.z + _viewOriginOffset.z)
                 : (center + hitSphereDir * targetR);
 
             PlanetSphereMath.SphereDirToFlat(dir, _coreX, _coreZ, _radiusM, out float wx, out float wz, out _);
@@ -969,6 +1177,7 @@ namespace GameLogic.Terrain
 
             // 恢复平面模式，避免污染其他场景或测试
             Shader.SetGlobalVector(PropPlanetSphereParams, Vector4.zero);
+            Shader.SetGlobalFloat(PropPlanetExploredEnabled, 0f);
         }
 
         private static void DestroyObj(UnityEngine.Object obj)

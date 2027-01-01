@@ -18,10 +18,16 @@ namespace GameLogic.View.Presentation.Vehicle
         {
             public Transform Node;
             public Quaternion BaseLocalRotation;
+            public float Radius;
+            public float RollDeg;
+            public float LastAppliedRollDeg;
             public bool IsFront;
             public bool ApplySteer;
             public bool ApplySpin;
         }
+
+        private const float MinWheelRadius = 0.06f;
+        private const float MaxWheelRadius = 0.60f;
 
         private readonly List<WheelSlot> _wheels = new List<WheelSlot>(8);
         private float _wheelRadius = DefaultWheelRadius;
@@ -51,18 +57,19 @@ namespace GameLogic.View.Presentation.Vehicle
                 return;
             }
 
+            Transform modelSpace = ResolveModelSpaceRoot(root);
             var candidates = new List<Transform>(8);
-            Transform[] all = root.GetComponentsInChildren<Transform>(true);
+            Transform[] all = modelSpace.GetComponentsInChildren<Transform>(true);
             for (int i = 0; i < all.Length; i++)
             {
                 Transform t = all[i];
-                if (t == null || t == root)
+                if (t == null || t == root || t == modelSpace)
                 {
                     continue;
                 }
 
                 string lower = t.name.ToLowerInvariant();
-                if (!lower.Contains("wheel") || lower.Contains("fender") || lower.StartsWith("skt_", StringComparison.Ordinal))
+                if (!IsWheelNodeName(lower))
                 {
                     continue;
                 }
@@ -75,7 +82,7 @@ namespace GameLogic.View.Presentation.Vehicle
                 return;
             }
 
-            // 计算候选轮中心 X，用于缺少显式 _fl/_fr/_rl/_rr 命名时回退判定前轮
+            // 计算候选轮中心 X（在模型 +X 前向空间内），用于缺少显式 _fl/_fr/_rl/_rr 命名时回退判定前轮
             float sumX = 0f;
             int validPosCount = 0;
             bool anyExplicitTag = false;
@@ -87,7 +94,7 @@ namespace GameLogic.View.Presentation.Vehicle
                     anyExplicitTag = true;
                 }
 
-                sumX += root.InverseTransformPoint(candidates[i].position).x;
+                sumX += modelSpace.InverseTransformPoint(candidates[i].position).x;
                 validPosCount++;
             }
 
@@ -103,7 +110,7 @@ namespace GameLogic.View.Presentation.Vehicle
                 if (lower.Contains("spin"))
                 {
                     Transform p = t.parent;
-                    while (p != null && p != root)
+                    while (p != null && p != root && p != modelSpace)
                     {
                         if (candidateSet.Contains(p))
                         {
@@ -123,7 +130,7 @@ namespace GameLogic.View.Presentation.Vehicle
                 bool hasWheelAncestor = false;
                 bool ancestorHasSpinChild = false;
                 Transform p = t.parent;
-                while (p != null && p != root)
+                while (p != null && p != root && p != modelSpace)
                 {
                     if (candidateSet.Contains(p))
                     {
@@ -144,7 +151,7 @@ namespace GameLogic.View.Presentation.Vehicle
                 }
 
                 bool isFront = HasExplicitFrontTag(lower)
-                               || (!anyExplicitTag && root.InverseTransformPoint(t.position).x > avgX + 0.05f);
+                               || (!anyExplicitTag && modelSpace.InverseTransformPoint(t.position).x > avgX + 0.05f);
 
                 bool isSteerParent = parentsWithSpinChild.Contains(t);
                 bool applySteer = isFront && (isSteerParent || !ancestorHasSpinChild);
@@ -159,6 +166,9 @@ namespace GameLogic.View.Presentation.Vehicle
                 {
                     Node = t,
                     BaseLocalRotation = t.localRotation,
+                    Radius = ResolveWheelRadius(t, _wheelRadius),
+                    RollDeg = 0f,
+                    LastAppliedRollDeg = float.NaN,
                     IsFront = isFront,
                     ApplySteer = applySteer,
                     ApplySpin = applySpin,
@@ -181,20 +191,34 @@ namespace GameLogic.View.Presentation.Vehicle
             float clampedSteer = Mathf.Clamp(steerAngleDeg, -MaxSteerAngleDeg, MaxSteerAngleDeg);
             _lastSteerAngleDeg = clampedSteer;
 
-            if (dt > 0f && Mathf.Abs(moveSpeed) > 1e-4f)
+            bool moving = dt > 0f && Mathf.Abs(moveSpeed) > 1e-4f;
+            if (moving)
             {
                 // Unity 左手系下：前向 +X，绕左轴 +Z 滚动时负角把顶部 +Y 旋向 +X
-                float deltaRad = (moveSpeed * dt) / _wheelRadius;
+                float refRadius = _wheels[0].Radius > 1e-3f ? _wheels[0].Radius : _wheelRadius;
+                float deltaRad = (moveSpeed * dt) / refRadius;
                 _rollAngleDeg = Mathf.Repeat(_rollAngleDeg - deltaRad * Mathf.Rad2Deg, 360f);
             }
 
             if (!applyTransforms)
             {
+                if (moving)
+                {
+                    for (int i = 0; i < _wheels.Count; i++)
+                    {
+                        WheelSlot slot = _wheels[i];
+                        if (!slot.ApplySpin) continue;
+                        float r = slot.Radius > 1e-3f ? slot.Radius : _wheelRadius;
+                        slot.RollDeg = Mathf.Repeat(slot.RollDeg - ((moveSpeed * dt) / r) * Mathf.Rad2Deg, 360f);
+                        _wheels[i] = slot;
+                    }
+                }
                 return;
             }
 
-            if (Mathf.Abs(_rollAngleDeg - _lastAppliedRollDeg) < 1e-3f
-                && Mathf.Abs(clampedSteer - _lastAppliedSteerDeg) < 1e-3f)
+            bool steerChanged = float.IsNaN(_lastAppliedSteerDeg) || Mathf.Abs(clampedSteer - _lastAppliedSteerDeg) >= 1e-3f;
+            bool rollChanged = float.IsNaN(_lastAppliedRollDeg) || Mathf.Abs(_rollAngleDeg - _lastAppliedRollDeg) >= 1e-3f;
+            if (!moving && !steerChanged && !rollChanged)
             {
                 return;
             }
@@ -202,8 +226,6 @@ namespace GameLogic.View.Presentation.Vehicle
             _lastAppliedSteerDeg = clampedSteer;
 
             Quaternion steerRot = Quaternion.AngleAxis(clampedSteer, Vector3.up);
-            Quaternion spinRot = Quaternion.AngleAxis(_rollAngleDeg, Vector3.forward);
-            Quaternion frontCombined = steerRot * spinRot;
 
             for (int i = 0; i < _wheels.Count; i++)
             {
@@ -213,9 +235,26 @@ namespace GameLogic.View.Presentation.Vehicle
                     continue;
                 }
 
+                if (moving && slot.ApplySpin)
+                {
+                    float r = slot.Radius > 1e-3f ? slot.Radius : _wheelRadius;
+                    slot.RollDeg = Mathf.Repeat(slot.RollDeg - ((moveSpeed * dt) / r) * Mathf.Rad2Deg, 360f);
+                }
+
+                bool slotDirty = steerChanged || float.IsNaN(slot.LastAppliedRollDeg) || Mathf.Abs(slot.RollDeg - slot.LastAppliedRollDeg) >= 1e-3f;
+                if (!slotDirty)
+                {
+                    _wheels[i] = slot;
+                    continue;
+                }
+
+                slot.LastAppliedRollDeg = slot.RollDeg;
+                _wheels[i] = slot;
+
                 if (slot.ApplySteer && slot.ApplySpin)
                 {
-                    slot.Node.localRotation = frontCombined * slot.BaseLocalRotation;
+                    Quaternion spinRot = Quaternion.AngleAxis(slot.RollDeg, Vector3.forward);
+                    slot.Node.localRotation = (steerRot * spinRot) * slot.BaseLocalRotation;
                 }
                 else if (slot.ApplySteer)
                 {
@@ -223,6 +262,7 @@ namespace GameLogic.View.Presentation.Vehicle
                 }
                 else if (slot.ApplySpin)
                 {
+                    Quaternion spinRot = Quaternion.AngleAxis(slot.RollDeg, Vector3.forward);
                     slot.Node.localRotation = spinRot * slot.BaseLocalRotation;
                 }
             }
@@ -237,11 +277,65 @@ namespace GameLogic.View.Presentation.Vehicle
             for (int i = 0; i < _wheels.Count; i++)
             {
                 WheelSlot slot = _wheels[i];
+                slot.RollDeg = 0f;
+                slot.LastAppliedRollDeg = float.NaN;
+                _wheels[i] = slot;
                 if (slot.Node != null)
                 {
                     slot.Node.localRotation = slot.BaseLocalRotation;
                 }
             }
+        }
+
+        private static Transform ResolveModelSpaceRoot(Transform root)
+        {
+            if (root != null && string.Equals(root.name, "ArtAnchor", StringComparison.Ordinal) && root.childCount > 0)
+            {
+                return root.GetChild(0);
+            }
+            return root;
+        }
+
+        private static bool IsWheelNodeName(string lower)
+        {
+            if (string.IsNullOrEmpty(lower)
+                || lower.StartsWith("skt_", StringComparison.Ordinal)
+                || lower.Contains("fender")
+                || lower.EndsWith("_base", StringComparison.Ordinal)
+                || IsPrefabRootPrefix(lower))
+            {
+                return false;
+            }
+            return lower.StartsWith("p_wheel", StringComparison.Ordinal)
+                   || lower.StartsWith("j_wheel", StringComparison.Ordinal)
+                   || lower.Contains("wheel");
+        }
+
+        private static bool IsPrefabRootPrefix(string lower)
+        {
+            return lower.StartsWith("mch_", StringComparison.Ordinal)
+                   || lower.StartsWith("enm_", StringComparison.Ordinal)
+                   || lower.StartsWith("bos_", StringComparison.Ordinal)
+                   || lower.StartsWith("tur_", StringComparison.Ordinal)
+                   || lower.StartsWith("bld_", StringComparison.Ordinal)
+                   || lower.StartsWith("lgs_", StringComparison.Ordinal)
+                   || lower.StartsWith("env_", StringComparison.Ordinal)
+                   || lower.StartsWith("itm_", StringComparison.Ordinal);
+        }
+
+        private static float ResolveWheelRadius(Transform node, float fallbackRadius)
+        {
+            MeshFilter mf = node.GetComponent<MeshFilter>();
+            if (mf != null && mf.sharedMesh != null)
+            {
+                Bounds b = mf.sharedMesh.bounds;
+                float r = Mathf.Max(b.extents.x, b.extents.y);
+                if (r > 1e-3f)
+                {
+                    return Mathf.Clamp(r, MinWheelRadius, MaxWheelRadius);
+                }
+            }
+            return fallbackRadius;
         }
 
         private static bool HasExplicitFrontTag(string lowerName)

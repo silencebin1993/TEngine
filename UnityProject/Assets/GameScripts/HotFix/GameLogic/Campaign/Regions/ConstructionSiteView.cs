@@ -5,6 +5,7 @@ using GameLogic.Campaign.Logistics;
 using GameLogic.Core;
 using GameLogic.UI.Common;
 using GameLogic.UI.Kit;
+using GameLogic.View.Presentation.Art;
 using UnityEngine;
 
 namespace GameLogic.Campaign.Regions
@@ -123,6 +124,7 @@ namespace GameLogic.Campaign.Regions
             int n = 0;
             int destroyed = 0;
             int upgrading = 0;
+            bool isPlanet = PlanetGroundSampler.IsActiveForObserved();
             foreach (PlannedBeltRecord p in state.Grid?.PlannedBelts ?? Array.Empty<PlannedBeltRecord>())
             {
                 if (p?.Xs == null)
@@ -136,9 +138,27 @@ namespace GameLogic.Campaign.Regions
                         continue;
                     }
                     GameObject tile = Tile(n++);
-                    tile.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(p.Xs[i], 0.06f, p.Ys[i]));
-                    tile.transform.rotation = Quaternion.Euler(0f, p.Dirs[i] * 90f, 0f);
-                    // FG3-LOG-03：被摧毁的虚影更窄更短（“断条”），红色调；普通规划是淡蓝长条。
+                    float gx = p.Xs[i];
+                    float gz = p.Ys[i];
+                    float yOff = p.Upgrade ? 0.30f : 0.08f;
+                    if (isPlanet && PlanetGroundSampler.IsRealSphereActive
+                        && PlanetGroundSampler.TryProjectToPlanetSurface(gx, yOff, gz, out Vector3 sp, out Quaternion sUp))
+                    {
+                        tile.transform.position = sp;
+                        tile.transform.rotation = sUp * Quaternion.Euler(0f, p.Dirs[i] * 90f, 0f);
+                    }
+                    else
+                    {
+                        float gy = 0f;
+                        Vector3 normal = Vector3.up;
+                        if (isPlanet)
+                        {
+                            PlanetGroundSampler.SampleHeightAndNormal(gx, gz, out gy, out normal);
+                        }
+                        tile.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(gx, gy, gz) + normal * yOff);
+                        tile.transform.rotation = Quaternion.FromToRotation(Vector3.up, normal) * Quaternion.Euler(0f, p.Dirs[i] * 90f, 0f);
+                    }
+                    // FG3-LOG-03：被摧毁的虚影更窄更短（“断条”），红色调；普通规划是淡蓝半透明工程蓝图条。
                     // FG3-LOG-04：分流器 / 合流器的虚影是方块，地下传送带两端是横着的短条（形状区分，不只靠颜色；占位 B22）。
                     // FG3-LOG-05：管线层的虚影——管线是细方块、泵是小方块、储罐是大方块、阀门是沿流向的短条，青色调（与传送带的淡蓝区分；占位 B22）。
                     // FG3-LOG-07：升级中的件——建成的件上面一块扁平的黄色大方板（形状 + 颜色都与虚影不同；占位 B22）。
@@ -150,11 +170,7 @@ namespace GameLogic.Campaign.Regions
                         : p.PipePiece == 4 ? new Vector3(0.35f, 0.1f, 0.8f)
                         : p.NodeKind == 1 || p.NodeKind == 2 ? new Vector3(0.85f, 0.08f, 0.85f)
                         : p.NodeKind == 3 ? new Vector3(0.9f, 0.08f, 0.35f)
-                        : new Vector3(0.55f, 0.08f, 0.9f);
-                    if (p.Upgrade)
-                    {
-                        tile.transform.position = BinGames.Sim.ViewOrigin.ToView(new Vector3(p.Xs[i], 0.3f, p.Ys[i]));
-                    }
+                        : new Vector3(0.55f, 0.06f, 0.9f);
                     tile.GetComponent<Renderer>().sharedMaterial = p.Upgrade ? UpgradeMaterial() : p.Destroyed ? _destroyedMaterial : p.PipePiece > 0 ? PipeGhostMaterial() : _beltMaterial;
                     if (p.Destroyed)
                     {
@@ -221,14 +237,9 @@ namespace GameLogic.Campaign.Regions
             if (allowed && state != null && camera != null && !InputRouter.IsUiPointerBlocked())
             {
                 Vector3 screen = InputRouter.Reader.MousePosition;
-                Ray ray = BinGames.Sim.ViewOrigin.WorldRay(camera, screen);
-                if (Mathf.Abs(ray.direction.y) > 1e-4f)
+                if (PlanetGroundSampler.TryScreenToPlanetGround(camera, screen, out Vector3 hit))
                 {
-                    float t = -ray.origin.y / ray.direction.y;
-                    if (t > 0f)
-                    {
-                        Vector3 hit = ray.origin + ray.direction * t;
-                        GridCell cell = GridCell.FromWorld(new Vector2(hit.x, hit.z));
+                    GridCell cell = GridCell.FromWorld(new Vector2(hit.x, hit.z));
                         if (IsSiteCell(state, cell))
                         {
                             over = true;
@@ -359,7 +370,6 @@ namespace GameLogic.Campaign.Regions
                             _hoveringPollution = true;
                             UiTooltip.HoverWorld(PollutionHoverKey, new Vector2(screen.x, screen.y), _pollutionProvider);
                         }
-                    }
                 }
             }
             if (!overRelic && _hoveringRelic)

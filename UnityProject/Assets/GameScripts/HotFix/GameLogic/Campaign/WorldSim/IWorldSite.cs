@@ -59,5 +59,15 @@ namespace GameLogic.Campaign.WorldSim
         public float InitialDirectOrthographicSize = 14f;
         public Vector2 StartFocus;
         public Color Background = new Color(0.05f, 0.07f, 0.10f);
+
+        // 契约 A：PCG 全尺度真高度镜头与轨道穿云配置（默认保持旧逻辑兼容）
+        /// <summary>启用真高度俯仰缩放（贴地微距 → 战术 → 高空 → 穿云 → 3D 星球）。</summary>
+        public bool UseTrueAltitudeZoom;
+        /// <summary>初始远裁剪面（<=0 保持旧逻辑，星球表面建议 1250f 以完整显示 1200m 远环）。</summary>
+        public float InitialFarClip;
+        /// <summary>true 允许滚轮平滑穿云到 3D 轨道星球（不让战略图抢占滚轮溢出事件）。</summary>
+        public bool EnableOrbitalZoom;
+        /// <summary>初始离地高度（米，<=0 保持旧默认；星球表面建议 34f 以开局呈现满密 3D 草海、浅水波与近景树影）。</summary>
+        public float DefaultAltitudeAgl;
     }
 }

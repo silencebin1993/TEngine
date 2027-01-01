@@ -1583,6 +1583,10 @@ namespace BinGames.Sim.Combat
         public byte NavEnabled;
         /// <summary>FG0-ARCH-06：分离（同阵营移动单位互相推开，不叠在同一处）的最大推开速度占移动速度的比例；0 = 关。</summary>
         public float SeparationFactor;
+        /// <summary>1 = 即使 NavEnabled==0 也对 TerrainCircles 与 StaticBlockers 执行硬圆/AABB 排斥推出，防止直控/RTS/敌军穿透建筑与障碍；默认 0 保抽象战斗老测试零回归。</summary>
+        public byte HardObstaclePush;
+        /// <summary>1 = 地面单位启用跨阵营（敌我）与直控机物理分离推挤（仅防中心穿体，推至 r_i+r_j 外沿）；默认 0 保老测试零回归。</summary>
+        public byte CrossFactionSeparation;
         /// <summary>FG2-FW-02：同时存在的区域 / 待结算回波 / 无人机上限（0 = 用 <see cref="CombatConst"/> 的默认值；超出的不生成并计数）。</summary>
         public int ZoneCapacity;
         /// <summary>FG6-DEF-02 复审修复：陷阱发射器场地的上限（0 = <see cref="CombatConst.DefaultFieldZoneCapacity"/>）；与 <see cref="ZoneCapacity"/> 分开计数。</summary>
@@ -1741,6 +1745,8 @@ namespace BinGames.Sim.Combat
             AvoidWeight = 1.35f,
             NavEnabled = 0,
             SeparationFactor = 0.5f,
+            HardObstaclePush = 0,
+            CrossFactionSeparation = 0,
             FuseTraceSeconds = 0.15f,
             EmgBusPerStep = EmgConst.DefaultBusPerStep,
             EmgMaxFanout = EmgConst.DefaultMaxFanout,

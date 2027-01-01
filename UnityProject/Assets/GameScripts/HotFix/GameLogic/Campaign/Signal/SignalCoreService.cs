@@ -118,11 +118,26 @@ namespace GameLogic.Campaign.Signal
         public static Func<CampaignState, int> OverrideArrayActiveTierProvider;
 
         /// <summary>已建成的超控阵列等级（= 已解锁的多出槽数）。</summary>
-        public static int OverrideArrayTier(CampaignState s) => Math.Max(0, OverrideArrayTierProvider?.Invoke(s) ?? OverrideArrayService.BuiltTier(s));
+        public static int OverrideArrayTier(CampaignState s)
+        {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || BINGAMES_GM_ENABLED
+            if (GM.GmSessionService.UnlockAllSignalSlots)
+            {
+                return Math.Max(0, MaxSlots - InitialSlots);
+            }
+#endif
+            return Math.Max(0, OverrideArrayTierProvider?.Invoke(s) ?? OverrideArrayService.BuiltTier(s));
+        }
 
         /// <summary>生效的超控阵列等级（运转中且有电；不超过已建成等级）。</summary>
         public static int OverrideArrayActiveTier(CampaignState s)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || BINGAMES_GM_ENABLED
+            if (GM.GmSessionService.UnlockAllSignalSlots)
+            {
+                return Math.Max(0, MaxSlots - InitialSlots);
+            }
+#endif
             int built = OverrideArrayTier(s);
             int active = OverrideArrayActiveTierProvider != null ? OverrideArrayActiveTierProvider(s)
                 : OverrideArrayTierProvider != null ? built
